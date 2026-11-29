@@ -37,6 +37,17 @@ class Rac1CommerceSelectorWiringTest {
         assertFalse(pda.contains("Rac1ShopPreviewDrawing.KioskTarget"));
         assertFalse(pda.contains("GLFW.GLFW_KEY_TAB"));
     }
+    @Test void placedCursorCueIsOnlyDispatchedAfterAnAdmittedBrowseStep() throws Exception {
+        var screen=source("shop/Rac1ShopPreviewScreen");
+        var movement=screen.substring(screen.indexOf("private void moveCatalog"),
+                screen.indexOf("private void releaseTexture"));
+        var dispatch="playCue(Role.CURSOR,source.cursorCue());";
+        int guard=movement.indexOf("if (!switchable() || !compositionVisible() || !commerce.move(direction)) return;");
+        assertTrue(guard>=0 && movement.indexOf(dispatch)>guard);
+        assertEquals(screen.indexOf("Role.CURSOR"),screen.lastIndexOf("Role.CURSOR"),
+                "Only the browse edge dispatches the placed cue");
+        assertFalse(movement.contains("voice.cancel()"));
+    }
     @Test void tabOnlyRevealsLiveOwnerBalanceInReservedFooter() throws Exception {
         var screen=source("shop/Rac1ShopPreviewScreen");
         var pressed=screen.substring(screen.indexOf("boolean keyPressed"),screen.indexOf("if (key==GLFW.GLFW_KEY_ESCAPE)"));

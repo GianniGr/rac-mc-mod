@@ -19,7 +19,7 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
         Rac1ShopSceneLightSource light,Rac1ShopPrototypeTextIds ids,Rac1ShopText text,
         Rac1ShopPreviewOffer.Facts facts,Rac1ShopUiSource ui,Rac1ShopNormalGeometry popup,Pixels led,
         Actor product,Actor presenter,Actor ammo,Rac1ShopPresentationSource presentation,Rac1ShopVoiceData voice,
-        Rac1AudioCatalog.Clip deniedCue,Rac1AudioCatalog.Clip purchaseCue,BombShowcase bomb) {
+        Rac1AudioCatalog.Clip cursorCue,Rac1AudioCatalog.Clip deniedCue,Rac1AudioCatalog.Clip purchaseCue,BombShowcase bomb) {
     public record Actor(int id,Rac1AnimatedAsset animated,Rac1ShopNormalGeometry normal,List<Pixels> textures) {
         public Actor { textures=List.copyOf(textures); }
     }
@@ -123,7 +123,7 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
             var blasterIcons=sprites.frames(60015,5,32,32);
             var led=sprites.frames(59701,1,64,64).getFirst();
             var bomb=spokenVendor ? bomb(level,overlay,pal,sprites,allText):null;
-            var cues=spokenVendor ? Rac1ShopKioskCues.optional(image,level):new Rac1ShopKioskCues.Clips(null,null);
+            var cues=spokenVendor ? Rac1ShopKioskCues.optional(image,level):new Rac1ShopKioskCues.Clips(null,null,null);
             return new Rac1ShopPreviewSource(pal,shop,body,profileTimes.measure("normal-body",() -> Rac1ShopNormalGeometry.read(level,11)),font,
                     List.copyOf(textures),blasterIcons,Rac1ShopSceneLightSource.read(overlay,pal,gameplay,profile.imageSha1()),
                     ids,Rac1ShopText.read(allText,0,required),Rac1ShopPreviewOffer.Facts.read(overlay,pal),ui,Rac1ShopNormalGeometry.read(level,1137),
@@ -132,7 +132,7 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
                     profileTimes.measure("presenter-conversion",() -> actor(level,12,shop.models().salesman())),
                     profileTimes.measure("ammo-conversion",() -> actor(level,1006,null)),Rac1ShopPresentationSource.read(overlay,pal),
                       spokenVendor ? Rac1ShopVoiceData.read(image,toc,overlay,pal):null,
-                      cues.denied(),cues.purchased(),bomb);
+                      cues.cursor(),cues.denied(),cues.purchased(),bomb);
     }
     private static Rac1ShopAssets shop(Rac1DiscImage validated,Rac1DiscImage image,Rac1LevelAssets level,
                                        String sha1,Path root,Rac1ShopImportProfile profile) throws Exception {

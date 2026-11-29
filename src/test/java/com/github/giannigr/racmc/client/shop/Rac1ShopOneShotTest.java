@@ -27,5 +27,26 @@ class Rac1ShopOneShotTest {
         assertThrows(IllegalArgumentException.class,() -> new Rac1ShopOneShot(clip(70,true,0),DENIED));
         assertThrows(IllegalArgumentException.class,() -> new Rac1ShopOneShot(clip(70,false,-1),PURCHASE));
         assertThrows(IllegalArgumentException.class,() -> new Rac1ShopOneShot(clip(75,true,0),PURCHASE));
+        assertThrows(IllegalArgumentException.class,() -> new Rac1ShopOneShot(clip(70,false,-1),CURSOR));
+        assertThrows(IllegalArgumentException.class,() -> new Rac1ShopOneShot(clip(69,true,0),CURSOR));
+    }
+    @Test void cursorIsRelativeAndDoesNotOwnDenialOrPurchaseStreams() throws Exception {
+        var cursor=new Rac1ShopOneShot(clip(69,false,-1),CURSOR);
+        var denial=new Rac1ShopOneShot(clip(70,false,-1),DENIED);
+        var purchase=new Rac1ShopOneShot(clip(75,false,-1),PURCHASE);
+        try {
+            assertTrue(cursor.isRelative());
+            assertFalse(cursor.isLooping());
+            assertNotEquals(cursor.getLocation(),denial.getLocation());
+            assertNotEquals(cursor.getLocation(),purchase.getLocation());
+            cursor.close();
+            assertEquals(0,cursor.getStream(null,null,false).join().read(128).remaining());
+            assertEquals(56,denial.getStream(null,null,false).join().read(128).remaining());
+            assertEquals(56,purchase.getStream(null,null,false).join().read(128).remaining());
+        } finally {
+            cursor.close();
+            denial.close();
+            purchase.close();
+        }
     }
 }

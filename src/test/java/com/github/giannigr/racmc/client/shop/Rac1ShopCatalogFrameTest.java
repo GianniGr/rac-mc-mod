@@ -10,6 +10,8 @@ import static com.github.giannigr.racmc.shop.Rac1ShopDelivery.Kind.*;
 import static com.github.giannigr.racmc.shop.Rac1ShopOffer.*;
 import static com.github.giannigr.racmc.shop.Rac1ShopPurchases.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT;
+import static org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT;
 
 class Rac1ShopCatalogFrameTest {
     @Test void stableShortListStartsOnBlasterStopsAtBothEndsAndShowsEachSlotsKind() {
@@ -57,6 +59,31 @@ class Rac1ShopCatalogFrameTest {
             assertEquals(BOMB_AMMO,lost.selected().stock());
             assertFalse(lost.selected().ammo(),"A receipt is never durable ownership");
         }
+    }
+    @Test void browseEdgeAdmitsOneStepBetweenStocksButNoneDuringQuantityReview() {
+        var shop=new Rac1ShopScreenCommerce(UUID.randomUUID(),true);
+        var flow=shop.flow();
+        assertTrue(flow.activationDown(GLFW_KEY_LEFT));
+        assertFalse(shop.move(-1));
+        flow.release(GLFW_KEY_LEFT);
+        assertTrue(flow.activationDown(GLFW_KEY_RIGHT));
+        assertTrue(shop.move(1));
+        assertFalse(flow.activationDown(GLFW_KEY_RIGHT));
+        flow.release(GLFW_KEY_RIGHT);
+        assertTrue(flow.activationDown(GLFW_KEY_RIGHT));
+        assertFalse(shop.move(1));
+
+        var request=shop.request();
+        assertFalse(shop.move(-1));
+        var ammo=quote(BOMB_AMMO,AMMO);
+        assertTrue(receive(shop,request,QUOTED,ammo,false,1,() -> {}));
+        assertTrue(shop.adjust(1));
+        assertFalse(shop.move(-1));
+        assertEquals(BOMB_AMMO,shop.frame(key -> true,2).selected().stock());
+        flow.cancel();
+        assertTrue(flow.activationDown(GLFW_KEY_LEFT));
+        assertTrue(shop.move(-1));
+        assertFalse(flow.activationDown(GLFW_KEY_LEFT));
     }
 
     @Test void missingSyncExpiresAndNewWeaponQuoteSupersedesReceipt() {

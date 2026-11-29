@@ -51,6 +51,14 @@ class RealDiscGadgetronCatalogTest {
                 assertTrue(popup.y()+popup.height()<=pair.y(),"GUI pulse must stay outside the popup");
                 System.out.println(revision+" monitor 5: one="+single+" two="+pair);
 
+                var cursor=source.cursorCue();
+                assertNotNull(cursor);
+                assertEquals(69,cursor.cueId());
+                assertEquals(61*56,cursor.pcm().length);
+                assertEquals(22050,cursor.rate(),.01);
+                assertFalse(cursor.repeat()); assertEquals(-1,cursor.loopStart());
+                assertEquals("2500b2b095f5d7526e7792bd391e25a1b44c53ff1daa939c4bffcba0c76a08af",cursor.adpcmHash());
+
                 var cue=source.purchaseCue();
                 assertNotNull(cue);
                 assertEquals(75,cue.cueId());

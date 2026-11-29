@@ -16,9 +16,13 @@ final class Rac1ShopOneShot extends AbstractSoundInstance implements TickableSou
     private final Rac1PcmStream stream;
     private boolean stopped;
     Rac1ShopOneShot(Rac1AudioCatalog.Clip clip,Role role) {
-        super(ResourceLocation.fromNamespaceAndPath("racmc",role==Role.PURCHASE ? "shop_purchase_pcm":"shop_denied_pcm"),
-                SoundSource.PLAYERS,RandomSource.create(0));
-        if (role!=Role.DENIED && role!=Role.PURCHASE || clip.cueId()!=68+role.slot() || clip.repeat() || clip.loopStart()!=-1)
+        super(ResourceLocation.fromNamespaceAndPath("racmc",switch (role) {
+            case CURSOR -> "shop_cursor_pcm";
+            case DENIED -> "shop_denied_pcm";
+            case PURCHASE -> "shop_purchase_pcm";
+            default -> throw new IllegalArgumentException("Unsupported kiosk cue: "+role);
+        }),SoundSource.PLAYERS,RandomSource.create(0));
+        if (clip.cueId()!=68+role.slot() || clip.repeat() || clip.loopStart()!=-1)
             throw new IllegalArgumentException("Verified vendor one-shot required");
         stream=new Rac1PcmStream(clip.pcm(),clip.rate());
         volume=clip.gain(); pitch=1; looping=false; relative=true; attenuation=Attenuation.NONE;

@@ -93,8 +93,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
         }
     }
     private void stopCues() {
-        stopCue(Role.DENIED);
-        stopCue(Role.PURCHASE);
+        for (var role:java.util.List.copyOf(cues.keySet())) stopCue(role);
     }
     private void playCue(Role role,Rac1AudioCatalog.Clip clip) {
         if (clip==null || error!=null || minecraft.screen!=this || !valid() || !minecraft.isWindowActive()) return;
@@ -514,6 +513,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
         held=heldFrames=0; mouseConfirmation.clear(); stopCue(Role.DENIED); presenterSession.select(catalog.blaster());
         pendingVoiceReceipt=false;
         dirty=true;
+        playCue(Role.CURSOR,source.cursorCue());
     }
     private void releaseTexture() {
         if (texture!=null) { minecraft.getTextureManager().release(texture); texture=null; }

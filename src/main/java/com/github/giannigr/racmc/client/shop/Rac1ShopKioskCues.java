@@ -9,8 +9,9 @@ import java.io.IOException;
 /** Verified Novalis class-11 one-shots loaded together from the level bank. */
 final class Rac1ShopKioskCues {
     private Rac1ShopKioskCues() {}
+    private static final String CURSOR_ADPCM="2500b2b095f5d7526e7792bd391e25a1b44c53ff1daa939c4bffcba0c76a08af";
     private static final String PURCHASE_ADPCM="7818a571259cdcffc1c5b76be53c2cb34e096995f547c85e4d6521ed765d0217";
-    record Clips(Rac1AudioCatalog.Clip denied,Rac1AudioCatalog.Clip purchased) {}
+    record Clips(Rac1AudioCatalog.Clip cursor,Rac1AudioCatalog.Clip denied,Rac1AudioCatalog.Clip purchased) {}
 
     static Rac1AudioCatalog.Clip read(Rac1DiscImage image,Rac1LevelAssets level) throws Exception {
         return read(bank(image),level,Role.DENIED);
@@ -28,23 +29,35 @@ final class Rac1ShopKioskCues {
         var definition=Rac1SoundMap.resolve(level.coreIndex().bytes(),level.classBlob(entry.offset()),11,role.slot());
         if (definition.cue()!=68+role.slot()) throw new IOException("Vendor sound binding differs from verified reference");
         var tone=bank.tone(definition.cue());
+        verifyTone(role,tone);
         var decoded=tone.decoded();
-        boolean purchase=role==Role.PURCHASE;
-        if (tone.grain()!=302+role.slot() || tone.toneFlags()!=0 || tone.centerNote()!=72 || tone.fine()!=0
-                || decoded.repeat() || decoded.loopStart()!=-1 || decoded.frames()!=(purchase ? 660:514)
-                || purchase && !PURCHASE_ADPCM.equals(tone.adpcmHash()))
-            throw new IOException("Vendor one-shot metadata differs from verified reference: "+role);
         return new Rac1AudioCatalog.Clip(decoded.pcm(),tone.sampleRate(),definition.metadata(),
                 tone.rawCue(),tone.rawGrain(),bank.digest(),tone.adpcmHash(),tone.cue(),
                 decoded.loopStart(),decoded.loopEnd(),decoded.repeat());
     }
+    static void verifyTone(Role role,Rac1SoundBank.Tone tone) throws IOException {
+        int frames=switch (role) {
+            case CURSOR -> 61;
+            case DENIED -> 514;
+            case PURCHASE -> 660;
+            default -> throw new IllegalArgumentException("Unsupported kiosk cue: "+role);
+        };
+        var decoded=tone.decoded();
+        if (tone.cue()!=68+role.slot() || tone.grain()!=302+role.slot() || tone.toneFlags()!=0
+                || tone.centerNote()!=72 || tone.fine()!=0
+                || decoded.repeat() || decoded.loopStart()!=-1 || decoded.frames()!=frames
+                || (role==Role.CURSOR && !CURSOR_ADPCM.equals(tone.adpcmHash()))
+                || (role==Role.PURCHASE && !PURCHASE_ADPCM.equals(tone.adpcmHash())))
+            throw new IOException("Vendor one-shot metadata differs from verified reference: "+role);
+    }
     static Clips optional(Rac1DiscImage image,Rac1LevelAssets level) {
         try {
             var bank=bank(image);
-            return new Clips(optional(bank,level,Role.DENIED),optional(bank,level,Role.PURCHASE));
+            return new Clips(optional(bank,level,Role.CURSOR),optional(bank,level,Role.DENIED),
+                    optional(bank,level,Role.PURCHASE));
         } catch (Exception unavailable) {
             warn("bank",unavailable);
-            return new Clips(null,null);
+            return new Clips(null,null,null);
         }
     }
     private static Rac1AudioCatalog.Clip optional(Rac1SoundBank bank,Rac1LevelAssets level,Role role) {
