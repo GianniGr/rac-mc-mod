@@ -47,7 +47,7 @@ class Rac1CommerceSelectorWiringTest {
         assertFalse(pressed.contains("moveCatalog"));
         assertFalse(pressed.contains("send("));
         assertTrue(screen.contains("if (key==GLFW.GLFW_KEY_TAB) { boltsHeld=false; return true; }"));
-        assertTrue(screen.contains("if (!minecraft.isWindowActive()) {\n            boltsHeld=false;"));
+        assertTrue(screen.replace("\r\n","\n").contains("if (!minecraft.isWindowActive()) {\n            boltsHeld=false;"));
         assertTrue(screen.contains("reveal ? player.getPersistentData().getLong(\"racmcBolts\"):0"));
         assertTrue(screen.contains("footer-2*font.lineHeight-4"));
         assertEquals("Hold Tab: show bolts",Rac1ShopPreviewScreen.boltLabel(false,42));
