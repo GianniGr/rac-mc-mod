@@ -21,10 +21,21 @@ class Rac1CommerceSelectorWiringTest {
             assertTrue(s.contains("commerce.request()"));
             assertTrue(s.contains("Rac1CommerceCatalogDrawing.draw"));
             assertTrue(s.contains("!catalogPresented"));
-            assertTrue(s.contains("Rac1ShopPreviewDrawing.renderCatalog"));
             assertTrue(s.contains("private boolean switchable()"));
         }
         assertTrue(source("shop/Rac1ShopClientPackets").contains("packet.token(),clicked"));
+    }
+    @Test void kioskComposesBothRowsInOneTargetAndPdaKeepsItsRemoteRoutes() throws Exception {
+        var kiosk=source("shop/Rac1ShopPreviewScreen");
+        assertTrue(kiosk.contains("scene=new Rac1ShopPreviewDrawing.KioskTarget(source,catalog.rows().size())"));
+        assertTrue(kiosk.contains("scene.frame(next,ui)"));
+        assertFalse(kiosk.contains("Rac1ShopPreviewDrawing.renderCatalog("));
+        assertFalse(kiosk.contains("Rac1ShopPreviewDrawing.renderRemote("));
+
+        var pda=source("pda/Rac1PdaOriginalScreen");
+        assertTrue(pda.contains("catalog.blaster() ? Rac1ShopPreviewDrawing.renderRemote(source.graphics(),presentation())"));
+        assertTrue(pda.contains(":Rac1ShopPreviewDrawing.renderCatalog(source.graphics(),presentation(),true)"));
+        assertFalse(pda.contains("Rac1ShopPreviewDrawing.KioskTarget"));
     }
     @Test void supplementalCatalogCannotSubstituteBlasterProductArtOrSpeech() throws Exception {
         var draw=source("shop/Rac1ShopPreviewDrawing");
