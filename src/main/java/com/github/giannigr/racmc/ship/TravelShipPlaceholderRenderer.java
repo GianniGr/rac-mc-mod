@@ -34,6 +34,12 @@ final class TravelShipPlaceholderRenderer extends EntityRenderer<Rac1TravelShip>
                 .subtract(ship.getPosition(tickDelta)).yRot(yaw * Mth.DEG_TO_RAD);
         pose.pushPose();
         pose.mulPose(Axis.YP.rotationDegrees(-yaw));
+        float bank = ship.visualBank(tickDelta);
+        if (bank != 0) {
+            var pivot = ship.visualBankPivot();
+            pose.rotateAround(Axis.ZP.rotationDegrees(bank), (float) pivot.x, (float) pivot.y, (float) pivot.z);
+            cameraInShip = cameraInShip.subtract(pivot).zRot(bank * Mth.DEG_TO_RAD).add(pivot);
+        }
         boolean open = ship.hasRefitCockpit() && openCockpit(ship.accessPhase(), ship.isVehicle(),
                 ship.accessPath() != null);
         // The visible switch is an authored portal, not an animation of the verified frame-zero hull.

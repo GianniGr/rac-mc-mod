@@ -9,9 +9,10 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.Shapes;
 
-/** Read-only evidence for presentation. Never contributes to motion or exit admission. */
+/** Read-only flight clearance and engine-contact evidence. */
 final class ShipEnginePhysics {
     static final int LOOKAHEAD_TICKS = 8;
+    private static final double CRUISE_CLEARANCE = .85;
     private static final double CONTACT_PROBE = 1e-5;
     private static final double MOTION_EPS = 1e-7;
 
@@ -36,7 +37,27 @@ final class ShipEnginePhysics {
         return null;
     }
 
-    static boolean verifiedApproach(ServerLevel level, Rac1TravelShip ship, int flags,
+    static boolean clearForCruise(ServerLevel level, Rac1TravelShip ship, AABB hull) {
+        var beneath = new AABB(hull.minX, hull.minY - CRUISE_CLEARANCE, hull.minZ,
+                hull.maxX, hull.minY, hull.maxZ);
+        return ShipSpace.loaded(level, beneath) && !level.getBlockCollisions(ship, beneath).iterator().hasNext();
+    }
+
+    static ShipFlight.Step flightStep(ServerLevel level, Rac1TravelShip ship, AABB hull, int flags,
+                                     int mouseYaw, float yaw, Vec3 velocity, boolean supported,
+                                     boolean clear, boolean cruise) {
+        var step = ShipFlight.step(flags, mouseYaw, yaw, velocity, supported, clear, cruise);
+        if (step.velocity().horizontalDistanceSqr() > 0) {
+            var projected = hull.expandTowards(step.velocity().x, Math.min(0, step.velocity().y), step.velocity().z);
+            // Let the main sweep reject the entire requested movement at an unloaded boundary.
+            if (ShipSpace.loaded(level, projected) && !clearForCruise(level, ship, projected)) {
+                return ShipFlight.step(flags, mouseYaw, yaw, velocity, supported, false, false);
+            }
+        }
+        return step;
+    }
+
+    static boolean verifiedApproach(ServerLevel level, Rac1TravelShip ship, int flags, boolean cruise,
                                     Vec3 actual, Vec3 requested) {
         if (actual.y >= -MOTION_EPS || clipped(actual, requested)) return false;
         AABB box = ship.getBoundingBox();
@@ -45,7 +66,9 @@ final class ShipEnginePhysics {
         for (int i = 0; i < LOOKAHEAD_TICKS; i++) {
             // The same controller and native shape order as the live zero-step-height ship.
             boolean supported = ShipSpace.solidUnder(level, ship, sole(box));
-            var step = ShipFlight.step(flags, yaw, velocity, supported, ship.isBoosted());
+            // An already-consumed mouse impulse must never be projected forward.
+            var step = flightStep(level, ship, box, flags, 0, yaw, velocity, supported,
+                    clearForCruise(level, ship, box), cruise);
             var wanted = step.velocity();
             if (wanted.y >= -MOTION_EPS) return false;
             var sweep = box.expandTowards(wanted);
@@ -60,6 +83,7 @@ final class ShipEnginePhysics {
             if (state != AIRBORNE || Math.abs(resolved.y - wanted.y) > MOTION_EPS) return false;
             velocity = wanted;
             yaw = step.yaw();
+            cruise = step.forward();
         }
         return false;
     }

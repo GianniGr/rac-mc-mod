@@ -5,11 +5,13 @@ import com.github.giannigr.racmc.client.clank.Rac1HydroHeldKeys;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
@@ -18,16 +20,36 @@ import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 final class ShipClient {
-    private static final KeyMapping BOOST = ShipPilotInput.boostMapping(() -> {
-        var mc = Minecraft.getInstance();
-        return ShipPilotInput.isSeated(mc) && mc.screen == null;
-    });
+    private static final KeyMapping FREE_LOOK =
+            ShipPilotInput.freeLookMapping(() -> activeShip(Minecraft.getInstance()) != null);
+    private static Rac1TravelShip viewShip;
+    private static float viewHullYaw;
+    private static boolean followYaw;
+
+    private static Rac1TravelShip activeShip(Minecraft mc) {
+        if (mc.player == null || !mc.player.isAlive() || !mc.isWindowActive()
+                || mc.screen != null || mc.getOverlay() != null
+                || !(mc.player.getVehicle() instanceof Rac1TravelShip ship) || ship.seatSession() == 0
+                || ship.accessPhase() != Rac1TravelShip.AccessPhase.PILOTING) return null;
+        return ship;
+    }
+
+    private static boolean updateMouseMode(Rac1TravelShip ship) {
+        boolean freeLook = ship != null && Rac1HydroHeldKeys.down(FREE_LOOK, true);
+        if (ShipPilotInput.MOUSE.mode(ship, ship == null ? 0 : ship.seatSession(), freeLook)) followYaw = false;
+        return ship != null && !freeLook;
+    }
+
+    static double horizontalMouse(double delta) {
+        updateMouseMode(activeShip(Minecraft.getInstance()));
+        return ShipPilotInput.MOUSE.capture(delta);
+    }
 
     @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
     @SuppressWarnings("removal")
     public static final class Registration {
         @SubscribeEvent public static void keys(RegisterKeyMappingsEvent event) {
-            event.register(BOOST);
+            event.register(FREE_LOOK);
         }
         @SubscribeEvent public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
             event.registerEntityRenderer(Rac1Ships.SHIP.get(), TravelShipPlaceholderRenderer::new);
@@ -70,27 +92,50 @@ final class ShipClient {
         }
 
         @SubscribeEvent
+        public static void keyChanged(InputEvent.Key event) {
+            updateMouseMode(activeShip(Minecraft.getInstance()));
+        }
+
+        @SubscribeEvent
+        public static void mouseButtonChanged(InputEvent.MouseButton.Post event) {
+            updateMouseMode(activeShip(Minecraft.getInstance()));
+        }
+
+        @SubscribeEvent
         public static void tick(ClientTickEvent.Post event) {
             var mc = Minecraft.getInstance();
             if (mc.player == null || mc.getConnection() == null
                     || !(mc.player.getVehicle() instanceof Rac1TravelShip ship) || ship.seatSession() == 0) {
                 ShipPilotInput.interrupt();
+                viewShip = null;
+                followYaw = false;
                 return;
             }
             var options = mc.options;
-            boolean active = mc.isWindowActive() && mc.screen == null
-                    && ship.accessPhase() == Rac1TravelShip.AccessPhase.PILOTING;
+            boolean active = activeShip(mc) == ship;
+            boolean following = updateMouseMode(active ? ship : null);
+            float yaw = ship.getYRot();
+            if (following && followYaw && ship == viewShip) {
+                // After native passenger tick history has been captured; keep the local eye
+                // and free-look offset, and add only the interpolated hull's heading change.
+                mc.player.setYRot(mc.player.getYRot() + Mth.wrapDegrees(yaw - viewHullYaw));
+            }
+            viewShip = ship;
+            viewHullYaw = yaw;
+            followYaw = following;
             var keys = new ShipPilotInput.Keys(options.keyUp, options.keyDown, options.keyLeft,
-                    options.keyRight, options.keyJump, options.keyShift, BOOST);
+                    options.keyRight, options.keyJump, options.keyShift, options.keySprint);
             PacketDistributor.sendToServer(ShipPilotInput.FRAMES.frame(ship.getId(), ship.seatSession(),
-                    ship.groundSerial(), active, keys, key -> Rac1HydroHeldKeys.down(key, true)));
+                    ship.groundSerial(), active, keys, key -> Rac1HydroHeldKeys.down(key, true),
+                    ShipPilotInput.MOUSE.drain()));
         }
 
         @SubscribeEvent
         public static void hud(RenderGuiEvent.Post event) {
             var mc = Minecraft.getInstance();
             if (mc.player == null || mc.options.hideGui || mc.screen != null
-                    || !(mc.player.getVehicle() instanceof Rac1TravelShip ship) || !ship.isBoosted()) return;
+                    || !(mc.player.getVehicle() instanceof Rac1TravelShip ship)
+                    || ship.engineThrust() != ShipThrust.BOOST) return;
             var graphics = event.getGuiGraphics();
             var label = Component.translatable("hud.racmc.travel_ship.boost");
             int x = Math.min(graphics.guiWidth() - mc.font.width(label) - 6, graphics.guiWidth() / 2 + 98);

@@ -37,7 +37,7 @@ public final class ShipDedicatedProbe {
                     Double.parseDouble(saved.get(3)));
             var profile = ShipCockpitRefit.activeProfile();
             if (!(ship instanceof Rac1TravelShip craft) || !craft.position().equals(point) || craft.getYRot() != 43
-                    || craft.isVehicle() || craft.isBoosted() || craft.seatSession() != 0
+                    || craft.isVehicle() || craft.engineThrust() != ShipThrust.OFF || craft.seatSession() != 0
                     || !craft.accessSnapshot().seatLocal().equals(profile.seatLocal())
                     || craft.getBbWidth() != profile.width()
                     || craft.getBbHeight() != profile.height()

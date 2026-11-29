@@ -17,9 +17,12 @@ class GreenShipAudioStateTest {
         assertNull(late.cue());
         assertTrue(late.loop());
         assertEquals(BOOST, late.thrust());
-        assertEquals(OFF, audio.sample(AIRBORNE, OFF, null, true, 51).thrust());
+        var released = audio.sample(AIRBORNE, NORMAL, null, true, 51);
+        assertTrue(released.loop());
+        assertEquals(NORMAL, released.thrust());
+        assertNull(released.cue());
         var contact = beat(Kind.TOUCHDOWN, 2, 52);
-        var landed = audio.sample(APPROACH, NORMAL, contact, true, 52);
+        var landed = audio.sample(APPROACH, BOOST, contact, true, 52);
         assertEquals(Kind.TOUCHDOWN, landed.cue());
         assertFalse(landed.loop());
         assertFalse(audio.sample(APPROACH, NORMAL, null, true, 53).loop());

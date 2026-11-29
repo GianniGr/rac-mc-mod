@@ -12,7 +12,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
 @SuppressWarnings("removal")
-public record ShipInputPayload(int craftId, int session, int sequence, int groundSerial, int flags)
+public record ShipInputPayload(int craftId, int session, int sequence, int groundSerial, int flags, int mouseYaw)
         implements CustomPacketPayload {
     public static final Type<ShipInputPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "travel_ship_input"));
@@ -23,14 +23,16 @@ public record ShipInputPayload(int craftId, int session, int sequence, int groun
                 buf.writeInt(input.sequence);
                 buf.writeInt(input.groundSerial);
                 buf.writeShort(input.flags);
+                buf.writeShort(input.mouseYaw);
             },
-            buf -> new ShipInputPayload(buf.readInt(), buf.readInt(), buf.readInt(), buf.readInt(), buf.readUnsignedShort()));
+            buf -> new ShipInputPayload(buf.readInt(), buf.readInt(), buf.readInt(), buf.readInt(),
+                    buf.readUnsignedShort(), buf.readShort()));
 
     @Override public Type<ShipInputPayload> type() { return TYPE; }
 
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
-        event.registrar("travel-ship-1").playToServer(TYPE, CODEC, (packet, context) -> {
+        event.registrar("travel-ship-2").playToServer(TYPE, CODEC, (packet, context) -> {
             if (context.player() instanceof ServerPlayer pilot) packet.apply(pilot);
         });
     }
@@ -38,6 +40,6 @@ public record ShipInputPayload(int craftId, int session, int sequence, int groun
     boolean apply(ServerPlayer pilot) {
         // No entity/chunk lookup from an untrusted ID. The server mount is the only candidate.
         return pilot.getVehicle() instanceof Rac1TravelShip ship && ship.getId() == craftId
-                && ship.receive(pilot, session, sequence, groundSerial, flags);
+                && ship.receive(pilot, session, sequence, groundSerial, flags, mouseYaw);
     }
 }
