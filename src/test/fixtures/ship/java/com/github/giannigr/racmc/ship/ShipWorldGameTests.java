@@ -150,6 +150,8 @@ public final class ShipWorldGameTests {
         double[] measuredMax = {0, 0, 0};
         boolean[] observedDiagonal = {false};
         boolean[] observedCeilingClip = {false};
+        double paneFront = base.getZ() + 33 + 7.0 / 16;
+        double[] stoppedZ = {0};
         for (int tick = 18; tick <= 58; tick++) h.runAtTickTime(tick, () -> {
             double horizontal = ship.getDeltaMovement().horizontalDistance();
             double y = ship.getDeltaMovement().y;
@@ -166,8 +168,38 @@ public final class ShipWorldGameTests {
                             && observedDiagonal[0] && observedCeilingClip[0]
                             && ship.getBoundingBox().maxY <= center.y + 9.000001,
                     "Normal climb cap, powered ascent or ceiling sweep failed");
-            double paneFront = base.getZ() + 33 + 7.0 / 16;
-            h.assertTrue(Math.abs(ship.getBoundingBox().maxZ - paneFront) < .00001, "Boost crossed/missed thin pane");
+            var hull = ship.getBoundingBox();
+            double gap = paneFront - hull.maxZ;
+            h.assertTrue(gap > 0 && gap < BOOST_SPEED
+                            && ShipEnginePhysics.clearForCruise(level, ship, hull)
+                            && !ShipEnginePhysics.clearForCruise(level, ship, hull.expandTowards(0, 0, BOOST_SPEED)),
+                    "Projected low-clearance guard did not stop within one boost step of the pane: " + gap);
+            h.assertTrue(ship.getDeltaMovement().equals(Vec3.ZERO) && ship.engineThrust() == ShipThrust.OFF,
+                    "Projected guard retained movement or rear thrust");
+            stoppedZ[0] = ship.getZ();
+            // Clear below the flight path while leaving the upper pane at hull height,
+            // so the next deliberate press tests native collision independently of the guard.
+            for (int x = -4; x <= 4; x++) for (int y = 0; y <= 6; y++)
+                level.setBlockAndUpdate(base.offset(x, y, 33), Blocks.AIR.defaultBlockState());
+            h.assertTrue(ShipEnginePhysics.clearForCruise(level, ship, hull.expandTowards(0, 0, BOOST_SPEED)),
+                    "Upper pane still obstructs the ground-clearance probe");
+        });
+        for (int tick = 62; tick <= 64; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE | FORWARD | BOOST_HELD));
+        }
+        h.runAtTickTime(65, () -> {
+            h.assertTrue(ship.getZ() == stoppedZ[0] && ship.engineThrust() == ShipThrust.OFF,
+                    "Held W rearmed after the projected obstruction was removed");
+            frames.send(ACTIVE);
+        });
+        for (int tick = 66; tick <= 69; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE | FORWARD | BOOST_HELD));
+        }
+        h.runAtTickTime(70, () -> {
+            h.assertTrue(ship.getZ() > stoppedZ[0]
+                            && Math.abs(ship.getBoundingBox().maxZ - paneFront) < .00001
+                            && level.noCollision(ship, ship.getBoundingBox()),
+                    "Fresh W failed to reach the upper pane or native collision penetrated it");
             h.assertTrue(ship.getDeltaMovement().lengthSqr() < 1e-6, "Collision retained blocked velocity");
             h.assertTrue(observer.nearShipPackets > 2 && observer.farShipPackets > 0 && observer.vehicleCorrections == 0,
                     "Near/far observer did not use relative native tracking");
@@ -185,7 +217,7 @@ public final class ShipWorldGameTests {
             assertUnloadedSweep(h, ship);
             assertRefitEnvelopeStopsAtUnloadedHalo(h, ship);
         });
-        for (int tick = 65; tick <= 69; tick++) h.runAtTickTime(tick, () -> frames.send(ACTIVE | RIGHT));
+        for (int tick = 71; tick <= 75; tick++) h.runAtTickTime(tick, () -> frames.send(ACTIVE | RIGHT));
         h.runAtTickTime(77, () -> h.assertTrue(ship.getYRot() >= 14 && ship.getYRot() <= 32
                 && ship.getY() > center.y + 5.4, "Yaw freshness or neutral hover failed"));
         boolean[] sawApproach = {false};
@@ -518,13 +550,39 @@ public final class ShipWorldGameTests {
             exitWall(level, base, Direction.WEST, false);
             frames.send(ACTIVE);
         });
-        for (int tick = 29; tick <= 43; tick++) {
+        for (int tick = 29; tick <= 40; tick++) {
             int flags = ACTIVE | UP | (tick >= 38 ? FORWARD | BOOST_HELD : 0);
             h.runAtTickTime(tick, () -> frames.send(flags));
         }
-        h.runAtTickTime(45, () -> {
-            h.assertTrue(ship.engineThrust() == ShipThrust.BOOST && ship.getY() > point.y + 1,
-                    "Setup: not boosted airborne");
+        double[] stoppedZ = {0};
+        h.runAtTickTime(41, () -> {
+            var hull = ship.getBoundingBox();
+            h.assertTrue(ship.getZ() > point.z && hull.maxZ < base.getZ() + 2
+                            && ship.getDeltaMovement().horizontalDistanceSqr() == 0
+                            && ship.engineThrust() == ShipThrust.OFF
+                            && !ShipEnginePhysics.clearForCruise(level, ship, hull.expandTowards(0, 0, BOOST_SPEED)),
+                    "Expected a guarded forward stop at the remaining south exit wall");
+            stoppedZ[0] = ship.getZ();
+            exitWall(level, base, Direction.SOUTH, false);
+            next.setPos(point.add(3, 0, 2.5));
+            h.assertTrue(ShipEnginePhysics.clearForCruise(level, ship, hull.expandTowards(0, 0, BOOST_SPEED)),
+                    "South flight path was still obstructed after clearing the exit wall");
+        });
+        for (int tick = 41; tick <= 43; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE | UP | FORWARD | BOOST_HELD));
+        }
+        h.runAtTickTime(44, () -> {
+            h.assertTrue(ship.getZ() == stoppedZ[0] && ship.engineThrust() == ShipThrust.OFF,
+                    "Holding W resumed cruise after opening the south flight path");
+            frames.send(ACTIVE | UP);
+        });
+        for (int tick = 45; tick <= 47; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE | UP | FORWARD | BOOST_HELD));
+        }
+        h.runAtTickTime(48, () -> {
+            h.assertTrue(ship.engineThrust() == ShipThrust.BOOST && ship.getY() > point.y + 1
+                            && ship.getZ() > stoppedZ[0],
+                     "Setup: not boosted airborne");
             var playerSave = pilot.saveWithoutId(new CompoundTag());
             h.assertFalse(playerSave.contains("RootVehicle"), "Player save duplicated world-owned vehicle");
             h.assertTrue(playerSave.getList("Pos", 6).getDouble(1) == point.y, "Save missed the valid ground berth");
@@ -545,7 +603,7 @@ public final class ShipWorldGameTests {
             h.assertTrue(level.addFreshEntity(restored) && !next.startRiding(restored, true),
                     "Reload did not publish a single empty craft");
             restored.setPos(point);
-            exitWall(level, base, Direction.SOUTH, false);
+            next.setPos(point.add(0, 0, 2.5));
             board(h, restored, next);
             h.runAfterDelay(12, () -> {
                 h.assertFalse(new ShipInputPayload(ship.getId(), session, 60, 0, ACTIVE | UP, 0).apply(next),
