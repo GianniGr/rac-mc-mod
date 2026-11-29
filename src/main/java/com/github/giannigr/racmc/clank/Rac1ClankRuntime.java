@@ -103,8 +103,12 @@ public final class Rac1ClankRuntime {
         c.tick=tick;c.controlled=false;c.proof=false;c.landed=false;c.actualY=0;
         if(!eligible(c)) {
             boolean wasActive=c.grace.active()||c.fall.active()||c.session.motion().action()!=Action.IDLE;
+            // The physical Jump sample can arrive before vanilla's abilities packet from
+            // the same client tick. Retire it even when the pack never began an action.
+            boolean flightInput=player.isCreative()&&player.getAbilities().flying
+                    &&(c.input.at(tick).jumpHeld()||c.input.takeJumpEdge(tick));
             cancel(c);c.lastPosition=player.position();
-            if(wasActive)Rac1ClankServer.cancelEpisode(player);
+            if(wasActive||flightInput)Rac1ClankServer.cancelEpisode(player);
             return;
         }
         if((c.grace.active()||activeHeli(c))&&player.onGround()

@@ -6,6 +6,7 @@ import com.github.giannigr.racmc.clank.Rac1ClankCapability.Action;
 import com.github.giannigr.racmc.clank.Rac1ClankMotion.Vector;
 import java.util.ArrayDeque;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.Input;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Player;
@@ -38,6 +39,7 @@ public final class Rac1ClankPrediction {
         var view=Rac1ClankClient.VIEWS.get(player.getUUID());
         if(view==null||!view.equipment().worn()){clear();return;}
         if(epoch!=view.epoch()||world!=player.level())reset(view.epoch(),player.level());
+        if(player.getAbilities().flying){yieldToFlight();return;}
         var nativeInput=event.getInput();
         frame=minecraft.screen==null?Rac1ClankInput.digital(
                 minecraft.options.keyJump.isDown(),nativeInput.jumping,nativeInput.shiftKeyDown,
@@ -59,13 +61,19 @@ public final class Rac1ClankPrediction {
                 admitted=true;break;
             }
         }
-        if(admitted)nativeInput.jumping=false;
+        resolveJumpInput(nativeInput,admitted,player.isCreative()&&player.mayFly());
         // Denied/waiting/ordinary jumps retain native input and native travel.
+    }
+    static void resolveJumpInput(Input nativeInput,boolean admitted,boolean creativeFlightAccess) {
+        // LocalPlayer checks its native rising edge *after* this event. Let vanilla see
+        // both taps; a single held Jump can still admit glide while flight remains off.
+        if(admitted&&!creativeFlightAccess)nativeInput.jumping=false;
     }
     private static boolean travel(Player entity) {
         var player=Minecraft.getInstance().player;
         if(entity!=player||player==null)return false;
         if(Rac1HydroClient.travel(player))return true;
+        if(player.getAbilities().flying){yieldToFlight();return false;}
         var view=Rac1ClankClient.VIEWS.get(player.getUUID());
         if(view==null||!view.equipment().worn()||epoch!=view.epoch()
                 ||world!=player.level()||!Rac1ClankNativeCollision.compatible(player)){
@@ -101,6 +109,7 @@ public final class Rac1ClankPrediction {
         var view=Rac1ClankClient.VIEWS.get(player.getUUID());
         if(view==null||update.epoch()!=view.epoch()||update.epoch()<epoch)return;
         if(epoch!=update.epoch()||world!=player.level())reset(update.epoch(),player.level());
+        if(player.getAbilities().flying){yieldToFlight();return;}
         if(update.serverTick()<=lastServerTick||update.acknowledged()<lastAcknowledged
                 ||update.acknowledged()>=serial)return;
         lastServerTick=update.serverTick();
@@ -119,6 +128,10 @@ public final class Rac1ClankPrediction {
             }
         }
         // Ordinary inactive vanilla movement is never replayed or repositioned by Clank.
+    }
+    private static void yieldToFlight() {
+        motion.cancel();motion.discardBufferedInput();PENDING.clear();
+        travelTick=controlledTick=-1;
     }
     private static void reset(long nextEpoch,Object nextWorld) {
         epoch=nextEpoch;world=nextWorld;serial=0;lastServerTick=lastAcknowledged=-1;

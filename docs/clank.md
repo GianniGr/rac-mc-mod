@@ -193,6 +193,14 @@ feedback before another step. Equipment changes cancel without replenishing the
 same controller's airborne jump budget. Glide is separately gated and can still
 use held input; it is not prohibited by an arbitrary once-per-flight cooldown.
 
+For a Creative player with native flight permission, the configured Jump
+binding also remains visible to vanilla's double-tap check. A single held
+Jump can still start an eligible pack glide, and crouch plus Jump still
+requests the pack jumps while flight is off. The first tap can briefly
+start a glide; when vanilla accepts the second tap, Creative flight owns
+travel and discards pending Clank movement. Survival keeps the original
+pack/native Jump arbitration.
+
 The controller retains different Heli/Thruster hop ramps, windup, gravity,
 horizontal targets, high-lift stages and jump-to-glide holdoffs. Thruster long
 slows toward3.5u/s from source tick55 and its gravity approaches25 after tick54.
