@@ -19,10 +19,10 @@ class GreenShipCockpitGlassFitTest {
     }
 
     @Test
-    void rejectsAHeadIntersectionBetweenTriangleVerticesBeyondTheOlderAuditWidth() {
-        var side = triangle(.61, 1.5, 1, .61, 4, 1, .61, 2.6, 4);
+    void rejectsAHeadIntersectionBetweenTriangleVerticesAtTheRightSeat() {
+        var side = triangle(1.06, 1.5, 1, 1.06, 4, 1, 1.06, 2.6, 4);
         assertEquals(BLOCKED, GreenShipCockpitGlassFit.check(List.of(FRONT, side)));
-        var clearSide = triangle(.70, 1.5, 1, .70, 4, 1, .70, 2.6, 4);
+        var clearSide = triangle(1.15, 1.5, 1, 1.15, 4, 1, 1.15, 2.6, 4);
         assertEquals(CLEAR, GreenShipCockpitGlassFit.check(List.of(FRONT, clearSide)));
     }
 

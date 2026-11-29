@@ -520,11 +520,13 @@ public final class Rac1TravelShip extends Entity {
 
     private @Nullable Vec3 findSideExit(ServerLevel level, ServerPlayer pilot) {
         double lateral = ShipSideAccess.exitSide(getYRot(), pilot.getDimensions(Pose.STANDING).width());
+        // The exterior station stays aligned with the inboard sill as the interior seat moves.
+        double stationZ = cockpit.sillLocal().z;
         int first = preferredExitSide != 0 ? preferredExitSide : 1;
         for (int side : new int[]{first, -first}) {
             for (double longitudinal : new double[]{0, -.45, .45}) {
                 for (double drop : new double[]{0, .5, 1}) {
-                    Vec3 stand = localToWorld(new Vec3(side * lateral, -drop, cockpit.seatLocal().z + longitudinal));
+                    Vec3 stand = localToWorld(new Vec3(side * lateral, -drop, stationZ + longitudinal));
                     if (clearExit(level, pilot, stand)) return stand;
                 }
             }
@@ -534,7 +536,7 @@ public final class Rac1TravelShip extends Entity {
 
     private boolean isCockpitSide(ServerPlayer pilot, Vec3 feet) {
         return routedCockpit() && ShipSideAccess.besideCockpit(worldToLocal(feet), getYRot(),
-                pilot.getDimensions(Pose.STANDING).width(), cockpit.seatLocal());
+                pilot.getDimensions(Pose.STANDING).width(), cockpit.sillLocal());
     }
 
     private boolean canAimAtCockpitSide(ServerLevel level, ServerPlayer pilot, Vec3 feet) {
@@ -543,7 +545,7 @@ public final class Rac1TravelShip extends Entity {
         // the current native right-click. Use the server's latest player look rotation.
         var direction = rotateAccessVector(pilot.calculateViewVector(pilot.getXRot(), pilot.getYRot()), -getYRot());
         Vec3 hit = ShipSideAccess.aimPoint(worldToLocal(eye), direction, pilot.entityInteractionRange(),
-                Math.signum(worldToLocal(feet).x), cockpit.seatLocal(), cockpit.height());
+                Math.signum(worldToLocal(feet).x), cockpit.sillLocal(), cockpit.height());
         if (hit == null) return false;
         return clearHullRay(level, pilot, eye, localToWorld(hit));
     }

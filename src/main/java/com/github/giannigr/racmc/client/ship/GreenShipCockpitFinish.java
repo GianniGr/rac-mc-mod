@@ -11,10 +11,12 @@ import net.minecraft.world.phys.AABB;
 
 /** Mod-authored upholstery, pedal metal, and a low-profile footwell liner. No imported pixels. */
 final class GreenShipCockpitFinish {
-    static final AABB FLOOR = new AABB(-.875, .985, 1.235, .875, 1.015, 3.205);
+    static final AABB FLOOR = new AABB(-.875, 1.09, 1.235, 1.62, 1.12, 3.43);
     static final Rac1Mesh FLOOR_MESH = box(FLOOR, 2);
     static final Rac1Mesh CUSHION_MESH = box(GreenShipCockpitInterior.CUSHION, 0);
     static final Rac1Mesh PEDAL_MESH = box(GreenShipCockpitInterior.PEDAL, 1);
+    static final Rac1Mesh COMPANION_PAD = box(GreenShipCockpitInterior.COMPANION_PAD, 0);
+    static final Rac1Mesh COMPANION_BACK = box(GreenShipCockpitInterior.COMPANION_BACK, 0);
 
     // Starts on the first actual draw, not when the server loads shared geometry.
     private static ResourceLocation[] texture;

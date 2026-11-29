@@ -86,7 +86,7 @@ class GreenShipCockpitInteriorTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void conservativeAllAngleHeadSphereFitsOpaqueOpeningButExceedsPriorGlassProofByThirtyMilliblocks(boolean slim) {
+    void paddedAllAngleHeadSphereFitsInsideTheOpaqueOpening(boolean slim) {
         var model = new PlayerModel<>(LayerDefinition.create(PlayerModel.createMesh(CubeDeformation.NONE, slim),
                 64, 64).bakeRoot(), slim);
         var scale = new PoseStack();
@@ -100,11 +100,7 @@ class GreenShipCockpitInteriorTest {
                 "The restored side strips cannot enter the padded all-angle head sphere");
         assertTrue(p.y - radius > c.minY() && p.y + radius < c.maxY());
         assertTrue(p.z - radius > c.minZ() && p.z + radius < c.maxZ());
-        // This is an evidence gap, not proof that the retail windshield actually intersects.
-        var verifiedColumn = ShipCockpitRefit.portalColumn();
-        assertTrue(p.x + radius > verifiedColumn.maxX);
-        assertTrue(p.y - radius > verifiedColumn.minY && p.y + radius < verifiedColumn.maxY);
-        assertTrue(p.z - radius > verifiedColumn.minZ && p.z + radius < verifiedColumn.maxZ);
+        assertTrue(p.z - radius - .025 > c.minZ() && p.z + radius + .025 < c.maxZ());
     }
 
     private static List<Vec3> corners(AABB a) {

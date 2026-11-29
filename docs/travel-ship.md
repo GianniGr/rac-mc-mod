@@ -174,12 +174,20 @@ visual clearance. Do not use the `.225` envelope comparison as a cockpit fit.
 
 ### Ratio-cockpit access contract (proportional retest)
 
-The measured profile is enabled in the isolated retest: `k=1.331490788`, body
-seat `(0,1.30,2.12)`, eye Y `2.92` for the normal standing eye offset,
+The measured profile is enabled in the isolated retest: `k=1.331490788`, right
+pilot origin `(.45,1.21,2.00)`, eye Y `2.83` for the normal standing eye offset,
 sill `(0,4.15,2.12)`, outer envelope `10.40×4.05`. NTSC uses the
 in-memory local cut and verified glass; PAL retains its no-glass
-fallback. Cushion and pedals are mod-authored on both. Use the same
-artifact/profile on both peers; `-Dracmc.shipLegacyProfile=true` is
+fallback. The cut remains open during access and occupancy. The authored floor
+liner covers its footprint. The pilot uses the same classic/slim cushion and
+pedal contact pose, with the third-person draw tilted with the hull while
+piloting. The camera and native rider position use their normal paths.
+
+The left chair holds the worn Clank model at `(-.43,1.67,2.00)` while the pilot
+is seated. The mesh must fit the checked bay at its original imported size.
+The carried draw returns on exit or if seated media is unavailable. There is
+one gameplay seat. Use the same artifact/profile on both peers;
+`-Dracmc.shipLegacyProfile=true` is
 the isolated regression escape hatch, not a live toggle.
 
 For Creative placement, stand outside the planned footprint and click the near
@@ -197,7 +205,8 @@ Reserve clear space above the roof for access as well as for the parked hull.
   body at the vanilla interpolated rider feet (no second translation);
   use the itinerary and confirmed progress for limb posing and joins.
   Each of the three normal legs lasts **8 server ticks (24 total)**:
-  rise outside, cross above roof, descend to seat; reverse for exit.
+  rise outside, cross above roof, then descend from the inboard sill
+  diagonally to the right seat; reverse for exit.
   The access snapshot's phase clock and serial match the itinerary.
   Start/end support and model posing are not substitutes for the actual
   per-leg waypoint. On rollback there are one to three reverse-prefix
@@ -216,9 +225,12 @@ Reserve clear space above the roof for access as well as for the parked hull.
   or force a chunk and ordinary Minecraft hazards still apply. Seat/path
   state is cleared on detach, logout/removal or reload; no route is saved.
 
-Offline gates cover classic/slim model vertices at the supports, actual NTSC
-triangles, native placement and access, and boosted boundary rejection. They
-do not establish visual acceptance: observe pad contact, free look,
+Offline checks cover classic/slim vertices at the supports and the scoped
+NTSC triangles for both paired hull poses. Pilot sightline and clearance
+measurements are bounded to the existing ±7° pitch and bank. A wider visual
+attitude requires a new fit check. The native placement and access fixture
+still requires execution. Offline checks do not establish visual acceptance:
+observe pad contact, free look,
 pilot/observer alignment during access and rollback, and near/far boosted
 movement in the owner-coordinated retest.
 

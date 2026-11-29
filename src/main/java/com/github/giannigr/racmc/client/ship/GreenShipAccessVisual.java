@@ -26,10 +26,11 @@ public final class GreenShipAccessVisual {
         var p = path.sample(checkedTicks);
         var seat = snapshot.seatLocal();
         // Use only server-confirmed legs, including reversed prefixes and their new serials.
-        if (Math.abs(p.x - seat.x) < .001 && Math.abs(p.z - seat.z) < .001) return seated;
-        if (p.y < sill.y - .001) return stand;
-        // Blend on the overhead crossing, not during descent onto the supports.
-        double closeness = Math.clamp(1 - p.distanceTo(sill) / 1.5, 0, 1);
+        if (p.y >= sill.y - .001) return stand;
+        double down = Math.clamp((sill.y - p.y) / (sill.y - seat.y), 0, 1);
+        if (p.distanceToSqr(sill.lerp(seat, down)) > .001 * .001) return stand;
+        // The inboard leg was checked in this pose progression in both directions.
+        double closeness = Math.clamp((down - .62) / .38, 0, 1);
         if (closeness == 0) return stand;
         return new GreenShipPilotPose.Angles(seated.torso() * closeness, seated.rightArm() * closeness,
                 seated.leftArm() * closeness, seated.rightLeg() * closeness, seated.leftLeg() * closeness);

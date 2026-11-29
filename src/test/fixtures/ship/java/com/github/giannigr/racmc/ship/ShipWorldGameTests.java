@@ -345,14 +345,15 @@ public final class ShipWorldGameTests {
                             value.value() instanceof CompoundTag tag && route.equals(ShipAccessPath.decode(tag))),
                     "A fresh tracker would not receive the server route, clock and serial");
         });
-        h.runAtTickTime(20, () -> h.assertTrue(Math.abs(pilot.getX() - center.x) < 1e-6
-                && Math.abs(pilot.getZ() - center.z - 2.12) < 1e-6
-                && pilot.getY() > center.y + 1.30 && pilot.getY() < center.y + 4.15,
-                "Third leg did not descend through the cockpit column"));
+        h.runAtTickTime(20, () -> h.assertTrue(pilot.getX() > center.x
+                && pilot.getZ() < center.z + 2.12
+                && pilot.getY() > center.y + 1.21 && pilot.getY() < center.y + 4.15
+                && pilot.position().distanceToSqr(ship.localToWorld(route.sample(ship.accessPathProgress()))) < 1e-9,
+                "Third leg did not descend along the inboard diagonal"));
         h.runAtTickTime(28, () -> {
             h.assertTrue(ship.accessPath() == null && ship.accessPhase() == Rac1TravelShip.AccessPhase.PILOTING
                     && pilot.position().distanceToSqr(ship.pilotAnchor()) < 1e-9
-                    && Math.abs(pilot.getEyeY() - center.y - 2.92) < 1e-6,
+                    && Math.abs(pilot.getEyeY() - center.y - 2.83) < 1e-6,
                     "Mount completion did not join the shared seat and eye");
             frames.send(ACTIVE);
         });

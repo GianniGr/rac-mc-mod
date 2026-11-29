@@ -19,7 +19,7 @@ final class ShipRefitFallback {
                 part(Blocks.GRAY_CONCRETE, -2.35, .31, -4.24, -1.30, 1.22, -2.25),
                 part(Blocks.GRAY_CONCRETE, 1.30, .31, -4.24, 2.35, 1.22, -2.25),
                 part(Blocks.LIME_CONCRETE, -1.10, .96, .35, -.88, 2.28, 3.20),
-                part(Blocks.LIME_CONCRETE, .88, .96, .35, 1.10, 2.28, 3.20),
+                part(Blocks.LIME_CONCRETE, 1.05, .96, .35, 1.27, 2.28, 3.20),
                 part(Blocks.GREEN_CONCRETE, -.88, .96, -.60, .88, 1.92, 1.23));
     }
 

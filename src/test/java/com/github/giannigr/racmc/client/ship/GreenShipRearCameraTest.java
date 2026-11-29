@@ -10,7 +10,7 @@ class GreenShipRearCameraTest {
     @Test
     void measuredAftClearanceIncludesRoomBeyondTheTailWithoutChangingOrbit() {
         var eye = ShipCockpitRefit.CANDIDATE.seatLocal().add(0, 1.62, 0);
-        assertEquals(9.749, GreenShipRearCamera.framingDistance(eye, new Vec3(0, 0, -1)), .001);
+        assertEquals(9.629, GreenShipRearCamera.framingDistance(eye, new Vec3(0, 0, -1)), .001);
         assertEquals(6.25, GreenShipRearCamera.framingDistance(eye, new Vec3(1, 0, 0)), .001);
         var diagonal = new Vec3(1, 0, -1).normalize();
         assertTrue(GreenShipRearCamera.framingDistance(eye, diagonal) > 9);
