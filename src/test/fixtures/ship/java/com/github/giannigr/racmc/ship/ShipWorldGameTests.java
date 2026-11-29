@@ -739,7 +739,7 @@ public final class ShipWorldGameTests {
                                 + " levelTarget=" + (level.getEntity(ship.getId()) == ship));
                 if (yaw == 225) {
                     var frames = new Frames(h, ship, pilot);
-                    var berth = ship.localToWorld(new Vec3(x, 0, seat.z));
+                    var berth = ship.localToWorld(new Vec3(x, 0, ShipCockpitRefit.CANDIDATE.sillLocal().z));
                     h.runAtTickTime(26, () -> {
                         h.assertTrue(ship.accessPhase() == Rac1TravelShip.AccessPhase.PILOTING
                                 && pilot.position().distanceToSqr(ship.pilotAnchor()) < 1e-8,
