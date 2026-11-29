@@ -59,6 +59,62 @@ class Rac1HydroContractTest {
         var admitted=m.step(swim,new Vector(0,0,1),false,false);
         assertTrue(admitted.controlled());m.resolved(admitted.displacement());
     }
+    @Test void aBlockedPoweredMoveStopsPublishingThrustEvenWithFreshHeldInput() {
+        var motion=new Rac1HydroMotion();
+        var thrust=Rac1HydroBoost.ARMED_DOWN.drive(keys(true,1));
+        for(int i=0;i<33;i++)step(motion,thrust);
+        assertEquals(Rac1HydroMotion.Stage.THRUST,motion.state().stage());
+
+        var intoWall=motion.step(thrust,Vector.ZERO,false,false);
+        assertTrue(intoWall.displacement().z()>0);
+        assertTrue(motion.resolved(Vector.ZERO));
+        assertEquals(Rac1HydroMotion.Stage.NATIVE,motion.state().stage(),
+                "A fresh input cannot advertise thrust when the native move made no progress");
+        assertEquals(Vector.ZERO,motion.velocity());
+    }
+    @Test void glancingCollisionAndAReleasedBrakeDoNotCountAsPoweredStalls() {
+        var motion=new Rac1HydroMotion();
+        var thrust=Rac1HydroBoost.ARMED_DOWN.drive(keys(true,1));
+        motion.step(thrust,Vector.ZERO,false,false);
+        assertFalse(motion.resolved(new Vector(.001,0,0)));
+        assertEquals(Rac1HydroMotion.Stage.THRUST,motion.state().stage());
+
+        var opposite=Rac1HydroBoost.ARMED_DOWN.drive(keys(true,-1));
+        assertFalse(opposite.thrust());
+        var brake=motion.step(opposite,Vector.ZERO,false,false);
+        assertEquals(Vector.ZERO,brake.displacement());
+        assertFalse(motion.resolved(Vector.ZERO));
+        assertEquals(Rac1HydroMotion.Stage.DRIFT,motion.state().stage());
+    }
+    @Test void stalledLatchNeedsAFreshPressInTheSameEligibleWater() {
+        var motion=new Rac1HydroMotion();
+        var held=keys(true,1);
+        var boost=Rac1HydroBoost.READY.sample(held,true);
+        step(motion,boost.drive(held));
+        motion.step(boost.drive(held),Vector.ZERO,false,false);
+        assertTrue(motion.resolved(Vector.ZERO));
+        boost=Rac1HydroBoost.BLOCKED.sample(held,true);
+
+        for(int tick=0;tick<60;tick++) {
+            boost=boost.sample(held,true);
+            assertFalse(motion.step(boost.drive(held),Vector.ZERO,false,false).controlled());
+        }
+        var backingAway=keys(true,-1);
+        boost=boost.sample(backingAway,true);
+        assertFalse(motion.step(boost.drive(backingAway),new Vector(0,0,-2),false,false).controlled());
+        assertEquals(Rac1HydroBoost.BLOCKED,boost);
+
+        boost=boost.sample(keys(false,0),true);
+        assertEquals(Rac1HydroBoost.READY,boost);
+        var freshPress=keys(true,0);
+        boost=boost.sample(freshPress,true);
+        assertTrue(boost.armed());
+        assertFalse(motion.step(boost.drive(freshPress),Vector.ZERO,false,false).controlled());
+        boost=boost.sample(keys(false,1),true);
+        step(motion,boost.drive(keys(false,1)));
+        assertEquals(Rac1HydroMotion.Stage.THRUST,motion.state().stage());
+        assertEquals(1,motion.state().phase(),"The retry starts a new thrust phase");
+    }
     @Test void noWJumpOrSneakWhileBrakingNeverAddsNewHorizontalDrive() {
         for(boolean rise:new boolean[]{true,false}) {
             var m=new Rac1HydroMotion();

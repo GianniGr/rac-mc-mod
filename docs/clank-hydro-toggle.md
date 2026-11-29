@@ -11,6 +11,11 @@
 - Tap Sprint during thrust to disarm. Repeat with hold and toggle Sprint
   options and a remapped binding. On dry land and outside Hydro eligibility,
   normal vanilla Sprint still applies.
+- Propel straight into a solid wall in deep still water. Once collision stops
+  movement, Hydro disarms: no new bubbles and the loop enters its ordinary wet
+  release. A glancing hit that still moves the player can keep thrust. With
+  Sprint still held, back into clear water and press W: Hydro must stay off.
+  Release Sprint, tap it once to arm, then press W to retry in the same water.
 - Hold Sprint across leaving and reentering eligible water or an unequip/re-equip
   boundary. W alone must not restart Hydro: release and make a fresh submerged
   Sprint press. Check pitch, Jump/Sneak, air, and a native current separately.

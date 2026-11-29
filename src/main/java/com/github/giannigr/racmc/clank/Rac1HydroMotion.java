@@ -90,11 +90,17 @@ public final class Rac1HydroMotion {
                 -Math.toRadians(70)*DT,Math.toRadians(70)*DT);
         pitch=Math.clamp(pitch+pitchRate,-Math.toRadians(78),Math.toRadians(78));
     }
-    public void resolved(Vector actual) {
+    /** True when a powered move stalled against native collision and ended the episode. */
+    public boolean resolved(Vector actual) {
         if(!unresolved)throw new IllegalStateException("No Hydro collision pending");
+        // Use resolved travel rather than native collision flags: a glancing hit can still
+        // carry us along a wall, and a normal release can legitimately brake to zero.
+        boolean stalled=stage==Stage.THRUST&&actual.length()<=1e-5;
         unresolved=false;effective=actual.scale(60);
         if(effective.length()>32)effective=effective.scale(32/effective.length());
         speed=Math.min(speed,effective.length());
+        if(stalled)cancel();
+        return stalled;
     }
     public void cancel(){stage=Stage.NATIVE;phase=0;stroke=0;diveIn=-1;unresolved=false;}
     public boolean controlled(){return stage!=Stage.NATIVE;}

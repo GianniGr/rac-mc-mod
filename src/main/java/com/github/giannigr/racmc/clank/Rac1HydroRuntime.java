@@ -126,10 +126,15 @@ public final class Rac1HydroRuntime {
                 Vector actual=vector(player.position().subtract(before));
                 if(!sameEpisode(c,episode))return;
                 if(actual.length()>.54+player.maxUpStep()){c.motion.cancel();break;}
-                c.motion.resolved(actual);
+                boolean stalled=c.motion.resolved(actual);
                 player.doCheckFallDamage(actual.x(),actual.y(),actual.z(),player.onGround());
                 if(!sameEpisode(c,episode))return;
                 c.controlled=true;
+                if(stalled) {
+                    c.boost=Rac1HydroBoost.BLOCKED.sample(keys,true);
+                    c.handoff=true; // This tick already attempted native collision; yield next tick.
+                    break;
+                }
                 diveEntry=false;
             }
             if(c.controlled) {
