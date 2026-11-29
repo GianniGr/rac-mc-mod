@@ -25,6 +25,7 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -165,6 +166,58 @@ public final class BombGloveGameTests {
             player.releaseUsingItem();
             NeoForge.EVENT_BUS.unregister(veto);
         }
+    }
+
+    @GameTest(template = "empty", batch = "bomb_sync")
+    public static void trackedReloadUsesLiveAmmoAndCreativeAbilities(GameTestHelper h) {
+        var owner = player(h);
+        var watcher = player(h);
+        var view = new BombGloveTracking.View(owner.level().dimension().location());
+        var observed = new ArrayList<Rac1Bomb>();
+        Consumer<BombGloveActionEvent> onRelease = e -> {
+            if (e.kind() == BombGloveActionEvent.Kind.RELEASE && e.bomb().getOwner() == owner)
+                observed.add(e.bomb());
+        };
+        NeoForge.EVENT_BUS.addListener(onRelease);
+        try {
+            BombGloveThrows.tick(new PlayerTickEvent.Post(owner));
+            h.assertTrue(!watcherSeesHeld(owner, watcher, view), "An empty Survival glove was loaded");
+            owner.setGameMode(GameType.CREATIVE);
+            BombGloveThrows.tick(new PlayerTickEvent.Post(owner));
+            h.assertTrue(watcherSeesHeld(owner, watcher, view), "Creative needed inventory ammo to show a bomb");
+            h.assertTrue(use(owner, InteractionHand.MAIN_HAND), "Creative zero-inventory windup failed");
+            owner.useTicks(BombGlovePose.WINDUP_TICKS);
+            h.assertTrue(observed.size() == 1 && BombGloveAmmo.count(owner) == 0
+                    && !watcherSeesHeld(owner, watcher, view), "Creative release did not hide the held copy");
+            owner.releaseUsingItem();
+            for (int i = 0; i <= BombGloveThrows.COOLDOWN_TICKS; i++) owner.getCooldowns().tick();
+            BombGloveThrows.tick(new PlayerTickEvent.Post(owner));
+            h.assertTrue(watcherSeesHeld(owner, watcher, view), "Creative did not reload with zero inventory");
+
+            owner.setGameMode(GameType.SURVIVAL);
+            BombGloveThrows.tick(new PlayerTickEvent.Post(owner));
+            h.assertTrue(!watcherSeesHeld(owner, watcher, view), "Returning to empty Survival leaked a held bomb");
+            var pickup = new ItemEntity(owner.level(), owner.getX(), owner.getY(), owner.getZ(),
+                    new ItemStack(RacMcItems.BOMB_GLOVE_AMMO.get()));
+            pickup.setNoPickUpDelay();
+            pickup.playerTouch(owner);
+            BombGloveThrows.tick(new PlayerTickEvent.Post(owner));
+            h.assertTrue(BombGloveAmmo.count(owner) == 1 && watcherSeesHeld(owner, watcher, view),
+                    "Actual ammo pickup did not restore the tracked bomb");
+            h.succeed();
+        } finally {
+            owner.releaseUsingItem();
+            BombGloveThrows.logout(new PlayerEvent.PlayerLoggedOutEvent(owner));
+            NeoForge.EVENT_BUS.unregister(onRelease);
+            observed.forEach(Rac1Bomb::discard);
+        }
+    }
+
+    private static boolean watcherSeesHeld(Probe owner, Probe watcher, BombGloveTracking.View view) {
+        watcher.snapshots.clear();
+        BombGloveThrows.tracking(new PlayerEvent.StartTracking(watcher, owner));
+        watcher.snapshots.forEach(view::held);
+        return view.heldBomb(owner.getUUID(), owner.getId()) != null;
     }
 
     @GameTest(template = "empty", batch = "bomb_sync")

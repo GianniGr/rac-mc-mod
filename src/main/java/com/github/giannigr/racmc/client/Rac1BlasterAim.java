@@ -134,6 +134,37 @@ public final class Rac1BlasterAim {
         return difference.mul(new Matrix3f(space).invert());
     }
 
+    /** Fit the grip toward the shared carry lane without leaving the physical muzzle's screen ray. */
+    public static Vector3f alignInCarryLane(Matrix4f chain, Matrix4f modelView, Matrix4f worldProjection,
+                                           Matrix4f handProjection, Vector3f worldMuzzle, boolean right) {
+        var space = new Matrix4f(modelView).mul(chain);
+        var muzzle = space.transformPosition(new Vector3f(MOUTH));
+        var gripFromMuzzle = space.getTranslation(new Vector3f()).sub(muzzle);
+        var target = screen(worldProjection, worldMuzzle);
+        var muzzleRay = atDepth(handProjection, target, 1);
+        var gripRay = atDepth(handProjection, new Vector2f(
+                (float) (right ? WeaponFirstPersonFraming.SIDE : -WeaponFirstPersonFraming.SIDE),
+                (float) WeaponFirstPersonFraming.HEIGHT), 1);
+
+        // The two perspective rays need not intersect the fixed grip-to-bore
+        // offset. Optimize the projected grip along the muzzle ray and bound
+        // depth to keep the Blaster's apparent size close to its own setup.
+        var rayDifference = new Vector2f(gripRay.x - muzzleRay.x, gripRay.y - muzzleRay.y)
+                .mul(handProjection.m00(), handProjection.m11());
+        var gripOffset = new Vector2f(gripFromMuzzle.x + muzzleRay.x * gripFromMuzzle.z,
+                gripFromMuzzle.y + muzzleRay.y * gripFromMuzzle.z)
+                .mul(handProjection.m00(), handProjection.m11());
+        float gripDepth = -muzzle.z - gripFromMuzzle.z;
+        float minDepth = gripDepth * .85f;
+        float maxDepth = gripDepth * 1.18f;
+        if (minDepth > .1f && gripOffset.lengthSquared() > 1e-6f) {
+            float inverseDepth = gripOffset.dot(rayDifference) / gripOffset.lengthSquared();
+            gripDepth = 1 / Math.clamp(inverseDepth, 1 / maxDepth, 1 / minDepth);
+        }
+        var wanted = muzzleRay.mul(gripDepth + gripFromMuzzle.z);
+        return wanted.sub(muzzle).mul(new Matrix3f(space).invert());
+    }
+
     /**
      * The direction of an axis of the mesh of the weapon in the space of the camera.
      *

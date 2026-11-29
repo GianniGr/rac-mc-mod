@@ -32,6 +32,38 @@ class BombGloveStevePoseTest {
     private static final BombGloveStevePose.Motion IDLE = new BombGloveStevePose.Motion(0, 0, 0);
     private static final BombGloveFirstPersonFrame.Lens LENS = new BombGloveFirstPersonFrame.Lens(.8, 1.43, 0, 0);
 
+    @Test void seatedBombContactsThePalmarRimAndConvergesToTheUnshiftedFlightOrigin() {
+        // Asymmetric geometry detects using the frame normal directly on the mesh.
+        float[] vertices = {-.1f, -.02f, .03f, .11f, .04f, -.01f, 0, .08f, .05f, .02f, -.06f, -.09f};
+        float clearance = BombGloveStevePose.shellClearance(vertices);
+        for (boolean right : new boolean[]{true, false}) {
+            var worldArm = BombGloveWornDrawing.sample(Vec3.ZERO, 1.62, 40, right).armRotation();
+            var camera = new Quaternionf().rotationYXZ(2.3f, .6f, 0);
+            var firstArm = BombGloveFirstPersonFrame.sample(LENS, right,
+                    new Vec3(right ? .33 : -.33, -.38, -.64), IDLE).rotation();
+            for (boolean first : new boolean[]{true, false}) {
+                var arm = first ? firstArm : worldArm;
+                var mesh = first ? new Quaternionf(camera).conjugate() : new Quaternionf();
+                float armScale = first ? 1 : .9375f;
+                var seat = BombGloveStevePose.heldOffset(vertices, arm, mesh, armScale, clearance, 0);
+                var normal = arm.transform(new Vector3f(0, 2, -1).normalize());
+                var contact = arm.transform(new Vector3f(0, -clearance, -.063f).mul(armScale));
+                float nearest = Float.POSITIVE_INFINITY;
+                for (int i = 0; i < vertices.length; i += 3) {
+                    var point = mesh.transform(new Vector3f(vertices[i], vertices[i + 1], vertices[i + 2]));
+                    nearest = Math.min(nearest, point.add(seat).sub(contact).dot(normal));
+                }
+                assertEquals(0, nearest, 1e-6);
+                assertTrue(arm.transformInverse(new Vector3f(seat)).z < -.063f);
+                assertTrue(BombGloveStevePose.heldOffset(vertices, arm, mesh, armScale, clearance, .999)
+                        .length() < .001f);
+                assertEquals(0, BombGloveStevePose.heldOffset(vertices, arm, mesh, armScale, clearance, 1).length());
+            }
+            assertTrue(camera.transform(new Quaternionf(camera).conjugate().transform(new Vector3f(1, 2, 3)))
+                    .distance(1, 2, 3) < 1e-5f);
+        }
+    }
+
     @Test void cameraLocalFacingAndRollStayStableAcrossYawPitchAndSide() {
         for (boolean right : new boolean[]{false, true}) {
             var arm = BombGloveStevePose.frame(new Vec3(right ? -.08 : .08, .11, -1), new Vec3(1, 0, 0));

@@ -77,13 +77,49 @@ the release arrives first, held hides and flight waits for its metadata. Either
 ordering can briefly show neither, but it cannot show both for that throw.
 
 First person draws the imported Glove on the configured primary side without
-the Steve arm/sleeve. It does not suppress offhand or third-person skin. The
-held mesh meets the palm at its directional support plane; this visual seating
-does not move the authoritative release origin or change throw motion. No
-usable ammo hides the held mesh, not an accepted projectile; Creative remains
-unlimited. Live FOV/pose and two-client checks are pending.
+the Steve arm/sleeve. It uses the worn arm's wrist orientation and keeps its
+low, off-center carry position. The third-person glove keeps its native carry
+and throw transforms. Both views seat the bomb against the palmar rim using
+the bomb mesh's directional support distance. The visual offset converges to
+zero during the forward cast; the held mesh uses the flight mesh's rest
+orientation and the unmodified world launch socket at the handoff.
 
-No dedicated equip or paid kiosk-sale cue is evidenced in retained R19:
-the glove has no proven normal on-foot equip dispatch and the original did
-not sell it at Gadgetron. No substitution or guessed cue is wired. Existing
-dry-blast and portable UI sound bindings are unchanged.
+The Blaster targets the same first-person carry area, constrained by the
+physical muzzle's projection. Its grip can move along that projection within a
+bounded depth range; the two weapons' anchors need not land on the same pixel.
+The Blaster's grip-to-bore geometry, model scale and animation correction are
+preserved.
+
+The glove shell remains visible at zero Survival ammo. In both local views the
+held bomb needs the tracked permission and usable local ammo; remote views use
+the server's tracked permission. The last admitted round ends the held state,
+and ammo pickup restores it once the use/cooldown gates permit. Creative with
+zero inventory ammo can still display, throw and reload normally. Live
+FOV/pose, handoff and two-client checks are pending.
+
+### Original presentation evidence
+
+- [ReRAC, right-arm pose layer](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/docs/plan/hero_gameplay.md#L777-L801)
+  and [hand-item attachment](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hero/items.rs#L497-L535):
+  Ratchet holds the original in his right hand. Class 192 uses the joint-chain
+  attachment and copies Ratchet's hand pose (joints 55–70). Minecraft adapts
+  the fit to either primary arm and both Steve arm widths.
+- [OpenRAC PAL, joint 0 and throw trigger](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/trespasser_and_throwing_gloves.c#L1037-L1097)
+  and [ReRAC, glove behavior](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hero/gloves.rs#L175-L267):
+  the held class-121 bomb follows joint 0 plus a joint-local offset. The
+  original launch point is separate (about 0.859 units out, 0.491 up);
+  [PAL release writes that point into the bomb](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/mine_bomb_and_debris.c#L1221-L1229).
+  Minecraft retains its existing shared world palm socket and uses a visual
+  seating offset only before release.
+- [OpenRAC PAL, held-only visibility branch](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/mine_bomb_and_debris.c#L1495-L1508)
+  and [ReRAC, first-person flag interpretation](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/moby_update/classes/bomb.rs#L149-L170):
+  the original hides the held bomb in first person. Showing the loaded bomb
+  in Minecraft first person is deliberate.
+- The PAL throw trigger above calls Ratchet voice entry `0x1a`. The ReRAC
+  [weapon swap trace](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/docs/plan/hero_gameplay.md#L870-L885)
+  shows the Blaster advances its take-out sounds but gloves do not advance
+  those animation triggers. ReRAC's
+  [glove-specific branches](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hero/gloves.rs#L113-L167)
+  assign class sound 0 to empty Doom/Decoy throws; the Bomb Glove branch
+  creates a bomb. Neither pin verifies a Bomb Glove equip cue.
+  The original free grant also provides no evidence of a paid kiosk-sale cue.

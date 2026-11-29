@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.client;
 import com.github.giannigr.racmc.item.Rac1BlasterGrip;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.block.model.ItemTransform;
+import net.minecraft.world.item.ItemDisplayContext;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Vector2f;
@@ -29,6 +30,71 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * rule and its measures are kept, so that the rule can be turned on again.
  */
 class Rac1BlasterAimTest {
+    @Test
+    void productionCarryFitApproachesSharedLaneWithoutChangingMuzzleProjectionOrBore() {
+        var modelView = new Matrix4f();
+        for (boolean right : new boolean[]{true, false}) {
+            int side = right ? 1 : -1;
+            var base = new Matrix4f().translation(side * .56f, -.52f, -.72f)
+                    .rotateY((float) (side * Math.PI)).rotateZ((float) (Math.PI / 2)).scale(.55f);
+            var lane = new Vector2f(side * .53f, -.40f);
+            for (int fov : new int[]{65, 70, 77, 95, 110}) {
+                var worldProjection = projection(fov);
+                var handProjection = projection(70);
+                for (var worldMuzzle : new Vector3f[]{new Vector3f(side * .48f, -.60f, -.89f),
+                        new Vector3f(side * .19f, -.33f, -.90f), new Vector3f(side * .31f, -.27f, -.75f)}) {
+                    var old = new Matrix4f(base).translate(
+                            Rac1BlasterAim.align(base, modelView, worldProjection, handProjection, worldMuzzle));
+                    var move = Rac1BlasterAim.alignInCarryLane(base, modelView, worldProjection,
+                            handProjection, worldMuzzle, right);
+                    var fitted = new Matrix4f(base).translate(move);
+                    var grip = fitted.getTranslation(new Vector3f());
+                    var gripScreen = Rac1BlasterAim.screen(handProjection, grip);
+                    assertTrue(gripScreen.distance(lane) <= Rac1BlasterAim.screen(handProjection,
+                            old.getTranslation(new Vector3f())).distance(lane) + 1e-6f);
+                    assertTrue(-grip.z >= .72f * .85f - 1e-6f && -grip.z <= .72f * 1.18f + 1e-6f);
+                    assertTrue(Rac1BlasterAim.screen(worldProjection, worldMuzzle)
+                            .distance(Rac1BlasterAim.screen(handProjection, drawnMuzzle(fitted, modelView))) < 1e-5f);
+                    assertEquals(new Matrix3f(base), new Matrix3f(fitted));
+                }
+            }
+        }
+    }
+
+    @Test
+    void sharedCarryTargetIsConstrainedByTheRealMuzzleForBothWorldArmFits() throws Exception {
+        var display = BlasterWorldHandContractTest.display();
+        var handProjection = projection(70);
+        for (boolean left : new boolean[]{false, true}) {
+            var pose = new PoseStack();
+            pose.translate(left ? -.56f : .56f, -.52f, -.72f);
+            display.getTransform(left ? ItemDisplayContext.FIRST_PERSON_LEFT_HAND
+                    : ItemDisplayContext.FIRST_PERSON_RIGHT_HAND).apply(left, pose);
+            var chain = pose.last().pose();
+            int side = left ? -1 : 1;
+            var target = new Vector2f(side * .53f, -.40f);
+            for (boolean slim : new boolean[]{false, true}) for (boolean crouch : new boolean[]{false, true})
+                for (int fov : new int[]{70, 95, 110}) {
+                    var worldProjection = projection(fov);
+                    var muzzle = BlasterWorldHandContractTest.world(display, left, slim, crouch)
+                            .transformPosition(new Vector3f(Rac1BlasterAim.MOUTH));
+                    muzzle.set(-muzzle.x, muzzle.y - (crouch ? 1.27f : 1.62f), -muzzle.z);
+                    var worldScreen = Rac1BlasterAim.screen(worldProjection, muzzle);
+                    var move = Rac1BlasterAim.alignInCarryLane(chain, new Matrix4f(), worldProjection,
+                            handProjection, muzzle, !left);
+                    var fitted = new Matrix4f(chain).translate(move);
+                    var grip = Rac1BlasterAim.screen(handProjection, fitted.getTranslation(new Vector3f()));
+                    assertTrue(side * grip.x > .05f && grip.y < 0 && grip.y > -1.1f,
+                            () -> "Grip left=" + left + " slim=" + slim + " crouch=" + crouch + " FOV=" + fov + " " + grip);
+                    var oldMove = Rac1BlasterAim.align(chain, new Matrix4f(), worldProjection, handProjection, muzzle);
+                    var oldGrip = Rac1BlasterAim.screen(handProjection,
+                            new Matrix4f(chain).translate(oldMove).getTranslation(new Vector3f()));
+                    assertTrue(grip.distance(target) <= oldGrip.distance(target) + 1e-6f);
+                    assertTrue(Rac1BlasterAim.screen(handProjection,
+                            fitted.transformPosition(new Vector3f(Rac1BlasterAim.MOUTH))).distance(worldScreen) < 1e-5f);
+                }
+        }
+    }
 
     /** The place of the eye of the player above the place of the player. */
     private static final double EYE = 1.62;

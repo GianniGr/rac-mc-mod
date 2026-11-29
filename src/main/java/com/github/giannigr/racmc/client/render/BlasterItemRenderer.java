@@ -146,9 +146,8 @@ public final class BlasterItemRenderer extends BlockEntityWithoutLevelRenderer {
      * drawn with the projection of the hand of the player, which is another projection. The move
      * is made with the matrices of the game of blocks of the frame that is drawn, so that the
      * mouth of the drawn weapon stands in the column of the mouth of the weapon in the world for
-     * every field of view of the game. The move in the height is limited, so that the crosshair
-     * of the screen stays clear and the weapon of the game stays in the lower right of the
-     * screen.
+     * every field of view. The grip is fitted toward the low side lane
+     * within that projection constraint.
      *
      * @param poseStack the stack of the poses of the game
      * @param context the place the weapon is drawn at
@@ -174,9 +173,9 @@ public final class BlasterItemRenderer extends BlockEntityWithoutLevelRenderer {
         Vector4f world = new Vector4f((float) (muzzle.x() - camera.x),
                 (float) (muzzle.y() - camera.y), (float) (muzzle.z() - camera.z), 1.0f)
                 .mul(modelView);
-        Vector3f move = Rac1BlasterAim.align(poseStack.last().pose(), modelView,
+        Vector3f move = Rac1BlasterAim.alignInCarryLane(poseStack.last().pose(), modelView,
                 Rac1BlasterFrame.projection(), RenderSystem.getProjectionMatrix(),
-                new Vector3f(world.x, world.y, world.z));
+                new Vector3f(world.x, world.y, world.z), player.getMainArm() == HumanoidArm.RIGHT);
         poseStack.translate(move.x, move.y, move.z);
     }
 
