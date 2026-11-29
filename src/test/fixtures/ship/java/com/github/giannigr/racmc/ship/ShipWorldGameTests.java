@@ -93,7 +93,7 @@ public final class ShipWorldGameTests {
                         && ship.localToWorld(access.boardingLocal()).distanceToSqr(center.add(-2, 0, 0)) < .001
                         && ship.getControllingPassenger() == null, "Boarding seam or native ownership incorrect");
         h.assertFalse(other.startRiding(ship, true), "Forced mount bypassed seat");
-        h.assertFalse(new ShipInputPayload(ship.getId(), ship.seatSession(), 1, 0, ACTIVE | UP, 0).apply(other),
+        h.assertFalse(new ShipInputPayload(ship.getId(), ship.seatSession(), 1, 0, ACTIVE | UP, 0, 0).apply(other),
                 "Observer input was admitted");
         var seen = new ArrayList<Packet<?>>();
         var tracker = new ServerEntity(level, ship, 1, true, seen::add);
@@ -131,7 +131,7 @@ public final class ShipWorldGameTests {
                     "Native vehicle packet steered or corrected the server-owned craft");
             RacMcMod.LOGGER.info("[Turbo authority] forged MoveVehicle ship={} unchanged={} corrections={}",
                     ship.getId(), ship.position(), sink.vehicleCorrections);
-            h.assertFalse(new ShipInputPayload(ship.getId(), ship.seatSession() - 1, 1, ship.groundSerial(), ACTIVE, 0).apply(pilot),
+            h.assertFalse(new ShipInputPayload(ship.getId(), ship.seatSession() - 1, 1, ship.groundSerial(), ACTIVE, 0, 0).apply(pilot),
                     "Stale seat admitted");
         });
         h.runAtTickTime(11, () -> frames.send(ACTIVE));
@@ -265,6 +265,49 @@ public final class ShipWorldGameTests {
             tracker.sendChanges();
             h.assertTrue(seen.stream().anyMatch(packet -> passenger(packet, ship, -1)), "Observer did not clear seat");
             clean(level, ship, pilot, other);
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "empty")
+    public static void groundedSteeringWaitsForFreshAirborneInput(GameTestHelper h) {
+        var level = h.getLevel();
+        var center = Vec3.atBottomCenterOf(pad(h));
+        var ship = craft(level, center);
+        var pilot = player(level, center.add(-2, 0, 0), "grounded-steering");
+        var frames = new Frames(h, ship, pilot);
+        board(h, ship, pilot);
+        h.runAtTickTime(11, () -> frames.send(ACTIVE | RIGHT, 500, -600));
+        h.runAtTickTime(12, () -> frames.send(ACTIVE | LEFT));
+        h.runAtTickTime(13, () -> {
+            h.assertTrue(ship.position().equals(center) && ship.getYRot() == 0,
+                    "Mouse or A/D steered or moved the hull on the pad");
+            frames.send(ACTIVE | UP | RIGHT, 500, -600);
+        });
+        h.runAtTickTime(16, () -> h.assertTrue(ship.getY() > center.y && ship.getYRot() == 0,
+                "Lift failed or grounded steering carried into the first airborne ticks"));
+        for (int tick = 17; tick <= 26; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE | UP));
+        }
+        for (int tick = 27; tick <= 35; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE));
+        }
+        h.runAtTickTime(36, () -> {
+            h.assertTrue(ship.getY() > center.y + .85 && ship.getDeltaMovement().equals(Vec3.ZERO),
+                    "Ship did not settle into an airborne hover");
+            frames.send(ACTIVE | FORWARD | LEFT, 500, -600);
+        });
+        h.runAtTickTime(37, () -> {
+            h.assertTrue(ship.getYRot() == 5 && ship.getDeltaMovement().y > 0
+                            && ship.engineThrust() == ShipThrust.NORMAL,
+                    "Fresh airborne mouse input did not steer and climb during cruise");
+            frames.send(ACTIVE, 0, 600);
+        });
+        h.runAtTickTime(38, () -> frames.send(ACTIVE, 0, 600));
+        h.runAtTickTime(39, () -> {
+            h.assertTrue(ship.getDeltaMovement().y < 0 && ship.engineThrust() == ShipThrust.NORMAL,
+                    "Positive mouse pitch did not steer cruise downward");
+            clean(level, ship, pilot);
             h.succeed();
         });
     }
@@ -506,10 +549,10 @@ public final class ShipWorldGameTests {
         ship.setPos(center.add(0, .4, 0));
         ship.setDeltaMovement(new Vec3(0, -.13, 0));
         Vec3 motion = new Vec3(0, -.13, 0);
-        h.assertFalse(ShipEnginePhysics.verifiedApproach(level, ship, ACTIVE | SNEAK, false, motion, motion),
+        h.assertFalse(ShipEnginePhysics.verifiedApproach(level, ship, ACTIVE | SNEAK, false, 0, motion, motion),
                 "Side-only collision projected as a touchdown");
         level.setBlockAndUpdate(base.below(), Blocks.MAGMA_BLOCK.defaultBlockState());
-        h.assertFalse(ShipEnginePhysics.verifiedApproach(level, ship, ACTIVE | SNEAK, false, motion, motion),
+        h.assertFalse(ShipEnginePhysics.verifiedApproach(level, ship, ACTIVE | SNEAK, false, 0, motion, motion),
                 "Hazardous floor projected as a touchdown");
         ship.setPos(center);
         h.assertTrue(ShipEnginePhysics.contact(level, ship, ship.getBoundingBox()) == ShipEngineState.UNVERIFIED,
@@ -606,7 +649,7 @@ public final class ShipWorldGameTests {
             next.setPos(point.add(0, 0, 2.5));
             board(h, restored, next);
             h.runAfterDelay(12, () -> {
-                h.assertFalse(new ShipInputPayload(ship.getId(), session, 60, 0, ACTIVE | UP, 0).apply(next),
+                h.assertFalse(new ShipInputPayload(ship.getId(), session, 60, 0, ACTIVE | UP, 0, 0).apply(next),
                         "Pre-unload craft ID authorized new pilot");
                 next.kill();
             });
@@ -756,7 +799,7 @@ public final class ShipWorldGameTests {
                     Vec3 inFlight = center.add(0, 1, 0);
                     ship.setPos(inFlight);
                     ship.setDeltaMovement(new Vec3(0, 0, 1));
-                    ship.fly(level, ACTIVE, 0);
+                    ship.fly(level, ACTIVE, MouseTurn.NONE);
                     h.assertTrue(ship.position().equals(inFlight) && ship.getDeltaMovement().equals(Vec3.ZERO),
                             "Moving hull passed through an unrelated stationary walker");
                 }
@@ -908,20 +951,20 @@ public final class ShipWorldGameTests {
                 ship.setYRot(-90);
                 Vec3 descending = new Vec3(BOOST_SPEED, -.27, 0);
                 ship.setDeltaMovement(descending);
-                h.assertFalse(ShipEnginePhysics.verifiedApproach(level, ship, ACTIVE | FORWARD | SNEAK, false,
+                h.assertFalse(ShipEnginePhysics.verifiedApproach(level, ship, ACTIVE | FORWARD | SNEAK, false, 0,
                                 descending, descending),
                         "Approach looked through an unavailable chunk halo");
                 ship.setDeltaMovement(Vec3.ZERO);
-                ship.fly(level, ACTIVE, 0);
+                ship.fly(level, ACTIVE, MouseTurn.NONE);
                 ship.setDeltaMovement(new Vec3(BOOST_SPEED, 0, 0));
-                ship.fly(level, ACTIVE | FORWARD | BOOST_HELD, 0);
+                ship.fly(level, ACTIVE | FORWARD | BOOST_HELD, MouseTurn.NONE);
                 h.assertTrue(ship.position().equals(edge) && ship.getDeltaMovement().equals(Vec3.ZERO)
                         && ship.engineState() == ShipEngineState.UNVERIFIED
                         && chunks.getChunkNow(missing.x, missing.z) == null && chunks.getChunkDebugData(missing).equals(before),
                         "Boost advanced into halo or altered missing chunk state");
                 double previousX = ship.getX();
                 for (int i = 0; i < 10; i++) {
-                    ship.fly(level, ACTIVE | FORWARD | BOOST_HELD, 0);
+                    ship.fly(level, ACTIVE | FORWARD | BOOST_HELD, MouseTurn.NONE);
                     h.assertTrue(ship.getX() >= previousX && ShipSpace.loaded(level, ship.getBoundingBox()),
                             "Repeated boundary stop reversed the ship or entered the missing halo");
                     previousX = ship.getX();
@@ -961,9 +1004,9 @@ public final class ShipWorldGameTests {
                 ship.setBoundingBox(envelope);
                 ship.setYRot(-90);
                 ship.setDeltaMovement(Vec3.ZERO);
-                ship.fly(level, ACTIVE, 0);
+                ship.fly(level, ACTIVE, MouseTurn.NONE);
                 ship.setDeltaMovement(new Vec3(BOOST_SPEED, MAX_CLIMB, 0));
-                ship.fly(level, ACTIVE | FORWARD | UP | BOOST_HELD, 0);
+                ship.fly(level, ACTIVE | FORWARD | UP | BOOST_HELD, MouseTurn.NONE);
                 h.assertTrue(ship.position().equals(edge) && ship.getDeltaMovement().equals(Vec3.ZERO)
                                 && ship.engineState() == ShipEngineState.UNVERIFIED
                                 && chunks.getChunkNow(missing.x, missing.z) == null,
@@ -1019,7 +1062,11 @@ public final class ShipWorldGameTests {
             this.pilot = pilot;
         }
         void send(int flags) {
-            var packet = new ShipInputPayload(ship.getId(), ship.seatSession(), ++sequence, ship.groundSerial(), flags, 0);
+            send(flags, 0, 0);
+        }
+        void send(int flags, int mouseYaw, int mousePitch) {
+            var packet = new ShipInputPayload(ship.getId(), ship.seatSession(), ++sequence, ship.groundSerial(),
+                    flags, mouseYaw, mousePitch);
             h.assertTrue(packet.apply(pilot), "Current seat packet dropped unexpectedly: " + packet);
             h.assertFalse(packet.apply(pilot), "Replay/duplicate server tick accepted");
         }

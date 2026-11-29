@@ -29,17 +29,15 @@ final class TravelShipPlaceholderRenderer extends EntityRenderer<Rac1TravelShip>
 
     @Override
     public void render(Rac1TravelShip ship, float yaw, float tickDelta, PoseStack pose, MultiBufferSource buffers, int light) {
-        int hullLight = GreenShipFlightFxRender.draw(ship, yaw, tickDelta, pose, buffers, light);
+        var attitude = ship.visualAttitude(tickDelta);
+        int hullLight = GreenShipFlightFxRender.draw(ship, yaw, attitude, tickDelta, pose, buffers, light);
         var cameraInShip = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition()
                 .subtract(ship.getPosition(tickDelta)).yRot(yaw * Mth.DEG_TO_RAD);
         pose.pushPose();
         pose.mulPose(Axis.YP.rotationDegrees(-yaw));
-        float bank = ship.visualBank(tickDelta);
-        if (bank != 0) {
-            var pivot = ship.visualBankPivot();
-            pose.rotateAround(Axis.ZP.rotationDegrees(bank), (float) pivot.x, (float) pivot.y, (float) pivot.z);
-            cameraInShip = cameraInShip.subtract(pivot).zRot(bank * Mth.DEG_TO_RAD).add(pivot);
-        }
+        var pivot = attitude.pivot();
+        pose.rotateAround(attitude.rotation(), (float) pivot.x, (float) pivot.y, (float) pivot.z);
+        cameraInShip = attitude.toHullLocal(cameraInShip);
         boolean open = ship.hasRefitCockpit() && openCockpit(ship.accessPhase(), ship.isVehicle(),
                 ship.accessPath() != null);
         // The visible switch is an authored portal, not an animation of the verified frame-zero hull.

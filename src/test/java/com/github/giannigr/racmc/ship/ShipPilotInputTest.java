@@ -73,31 +73,32 @@ class ShipPilotInputTest {
     void mouseTotalsAreFrameRateIndependentBelowCapAndDiscardedAcrossModeChanges() {
         var mouse = new ShipPilotInput.MouseSteering();
         var ship = new Object();
-        assertEquals(4, mouse.capture(4));
+        assertFalse(mouse.capture(4, -8));
         mouse.mode(ship, 1, false);
-        assertEquals(0, mouse.capture(400));
-        mouse.capture(20);
-        assertEquals(300, mouse.drain());
-        for (int i = 0; i < 10; i++) mouse.capture(2);
-        assertEquals(300, mouse.drain());
-        mouse.capture(400);
-        assertEquals(MAX_MOUSE_YAW, mouse.drain());
-        mouse.capture(20);
+        assertTrue(mouse.capture(400, 400));
+        assertTrue(mouse.capture(20, -10));
+        var sample = new MouseTurn(300, -150);
+        assertEquals(sample, mouse.drain());
+        for (int i = 0; i < 10; i++) mouse.capture(2, -1);
+        assertEquals(sample, mouse.drain());
+        mouse.capture(400, -400);
+        assertEquals(new MouseTurn(MAX_MOUSE_TURN, -MAX_MOUSE_TURN), mouse.drain());
+        mouse.capture(20, 10);
         mouse.mode(ship, 1, true);
-        assertEquals(0, mouse.drain());
-        assertEquals(0, mouse.capture(400));
-        assertEquals(20, mouse.capture(20));
-        assertEquals(0, mouse.drain());
+        assertEquals(MouseTurn.NONE, mouse.drain());
+        assertTrue(mouse.capture(400, 400));
+        assertFalse(mouse.capture(20, -10));
+        assertEquals(MouseTurn.NONE, mouse.drain());
         mouse.mode(ship, 1, false);
-        mouse.capture(400);
-        assertEquals(0, mouse.drain());
-        mouse.capture(-400);
-        assertEquals(-MAX_MOUSE_YAW, mouse.drain());
-        mouse.capture(20);
+        mouse.capture(400, -400);
+        assertEquals(MouseTurn.NONE, mouse.drain());
+        mouse.capture(-400, 400);
+        assertEquals(new MouseTurn(-MAX_MOUSE_TURN, MAX_MOUSE_TURN), mouse.drain());
+        mouse.capture(20, 10);
         mouse.mode(ship, 2, false);
-        assertEquals(0, mouse.drain());
-        mouse.capture(400);
-        assertEquals(0, mouse.drain());
+        assertEquals(MouseTurn.NONE, mouse.drain());
+        mouse.capture(400, 400);
+        assertEquals(MouseTurn.NONE, mouse.drain());
     }
 
     private static InputConstants.Key key(int key) { return InputConstants.Type.KEYSYM.getOrCreate(key); }
@@ -114,7 +115,7 @@ class ShipPilotInputTest {
         void press(int value) { held.add(key(value)); }
         int flags(int seat, int ground, boolean active) {
             return state.frame(34, seat, ground, active, keys,
-                    mapping -> Rac1HydroHeldKeys.down(mapping, true, held::contains), 0).flags();
+                    mapping -> Rac1HydroHeldKeys.down(mapping, true, held::contains), MouseTurn.NONE).flags();
         }
     }
 }

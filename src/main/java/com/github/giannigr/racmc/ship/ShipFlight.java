@@ -7,34 +7,49 @@ import net.minecraft.world.phys.Vec3;
 final class ShipFlight {
     static final int FORWARD = 1, BRAKE = 2, LEFT = 4, RIGHT = 8, UP = 16, SNEAK = 32;
     static final int ACTIVE = 64, EXIT_PRESS = 128, BOOST_HELD = 256, RESET_CRUISE = 512;
-    static final int MAX_MOUSE_YAW = 600; // hundredths of a degree per control frame
+    static final int MAX_MOUSE_TURN = 600; // hundredths of a degree per axis and control frame
+    static final float MAX_PITCH = 7F;
     static final double NORMAL_SPEED = .40, BOOST_SPEED = 1.50;
     static final double MAX_CLIMB = .18, MAX_DESCENT = .14;
     static final int FRESH_TICKS = 4;
 
-    record Step(float yaw, float turn, Vec3 velocity, boolean forward, boolean boost) {
+    record MouseTurn(int yaw, int pitch) {
+        static final MouseTurn NONE = new MouseTurn(0, 0);
+    }
+
+    record Step(float yaw, float pitch, float turn, Vec3 velocity, boolean forward, boolean boost) {
         boolean deliveredForward(Vec3 moved) {
             double heading = Math.toRadians(yaw);
             return forward && moved.z * Math.cos(heading) - moved.x * Math.sin(heading) > 1e-7;
         }
     }
 
-    static boolean valid(int flags, int mouseYaw) {
+    static boolean valid(int flags, MouseTurn mouse) {
         return (flags & ~1023) == 0 && (flags == 0 || (flags & ACTIVE) != 0)
                 && ((flags & EXIT_PRESS) == 0 || (flags & SNEAK) != 0)
-                && (mouseYaw == 0 || ((flags & ACTIVE) != 0 && Math.abs((long) mouseYaw) <= MAX_MOUSE_YAW));
+                && Math.abs((long) mouse.yaw) <= MAX_MOUSE_TURN && Math.abs((long) mouse.pitch) <= MAX_MOUSE_TURN
+                && ((flags & ACTIVE) != 0 || mouse.equals(MouseTurn.NONE));
     }
 
-    static Step step(int flags, int mouseYaw, float yaw, Vec3 previous, boolean grounded,
+    static Step step(int flags, MouseTurn mouse, float yaw, float pitch, Vec3 previous, boolean grounded,
                      boolean clearForCruise, boolean cruise) {
-        float turn = mouseYaw != 0 ? mouseYaw / 100F : 3.5F * (held(flags, RIGHT) - held(flags, LEFT));
-        yaw = Mth.wrapDegrees(yaw + turn);
+        float turn = grounded ? 0F : mouse.yaw != 0
+                ? mouse.yaw / 100F : 3.5F * (held(flags, RIGHT) - held(flags, LEFT));
+        if (!grounded) yaw = Mth.wrapDegrees(yaw + turn);
+        // Use Minecraft's pitch sign: positive is nose down. Ground, guards and stale input level the hull.
+        pitch = clearForCruise && !grounded && (flags & (ACTIVE | RESET_CRUISE)) == ACTIVE
+                ? Mth.clamp(pitch + mouse.pitch / 100F, -MAX_PITCH, MAX_PITCH) : 0F;
         int lift = held(flags, UP) - (grounded ? 0 : held(flags, SNEAK));
-        boolean thrust = cruise && clearForCruise && (flags & (BRAKE | SNEAK)) == 0;
+        boolean thrust = cruise && clearForCruise && !grounded && (flags & (BRAKE | SNEAK)) == 0;
         boolean boost = thrust && (flags & BOOST_HELD) != 0;
         double heading = Math.toRadians(yaw);
         double speed = thrust ? (boost ? BOOST_SPEED : NORMAL_SPEED) : 0;
         double vertical = lift > 0 ? MAX_CLIMB : lift < 0 ? -MAX_DESCENT : 0;
+        if (thrust && (flags & (UP | SNEAK)) == 0) {
+            double slope = Math.toRadians(pitch);
+            vertical = Math.clamp(-Math.sin(slope) * speed, -MAX_DESCENT, MAX_CLIMB);
+            speed *= Math.cos(slope);
+        }
         double rate = thrust ? 0.27 : 0.65;
         double x = clearForCruise ? Mth.lerp(rate, previous.x, -Math.sin(heading) * speed) : 0;
         double z = clearForCruise ? Mth.lerp(rate, previous.z, Math.cos(heading) * speed) : 0;
@@ -45,7 +60,7 @@ final class ShipFlight {
             z *= limit;
         }
         double y = Mth.clamp(Mth.lerp(0.42, previous.y, vertical), -MAX_DESCENT, MAX_CLIMB);
-        return new Step(yaw, turn, new Vec3(deadband(x), deadband(y), deadband(z)), thrust, boost);
+        return new Step(yaw, pitch, turn, new Vec3(deadband(x), deadband(y), deadband(z)), thrust, boost);
     }
 
     private static double deadband(double v) {
@@ -90,10 +105,10 @@ final class ShipFlight {
         private int armedGround;
         private int exitGround;
         private long exitAt;
-        private int mouseYaw;
+        private MouseTurn mouse = MouseTurn.NONE;
         private boolean cruiseReset;
 
-        boolean accept(int seq, int clientGround, int serverGround, int value, int turn, long tick) {
+        boolean accept(int seq, int clientGround, int serverGround, int value, MouseTurn turn, long tick) {
             if (!valid(value, turn) || tick <= last || seq <= sequence) return false;
             // A new packet can arrive before tick() samples the first stale game tick.
             cruiseReset |= fresh(tick) == 0 || (value & ACTIVE) == 0;
@@ -114,7 +129,7 @@ final class ShipFlight {
             }
             sequence = seq;
             flags = value;
-            mouseYaw = turn;
+            mouse = turn;
             last = tick;
             return true;
         }
@@ -130,9 +145,9 @@ final class ShipFlight {
             return requested;
         }
 
-        int consumeMouseYaw(long tick) {
-            int turn = fresh(tick) != 0 ? mouseYaw : 0;
-            mouseYaw = 0;
+        MouseTurn consumeMouse(long tick) {
+            MouseTurn turn = fresh(tick) != 0 ? mouse : MouseTurn.NONE;
+            mouse = MouseTurn.NONE;
             return turn;
         }
 
@@ -146,10 +161,15 @@ final class ShipFlight {
             // A rolled-back exit can return to piloting with the same seat session.
             // Retire the previous intent without reopening its packet sequence.
             flags = 0;
-            mouseYaw = 0;
+            mouse = MouseTurn.NONE;
             armedGround = 0;
             exitGround = 0;
             cruiseReset = true;
+        }
+
+        void clearSteering() {
+            flags &= ~(LEFT | RIGHT);
+            mouse = MouseTurn.NONE;
         }
     }
 }

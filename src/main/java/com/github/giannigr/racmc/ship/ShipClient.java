@@ -23,8 +23,8 @@ final class ShipClient {
     private static final KeyMapping FREE_LOOK =
             ShipPilotInput.freeLookMapping(() -> activeShip(Minecraft.getInstance()) != null);
     private static Rac1TravelShip viewShip;
-    private static float viewHullYaw;
-    private static boolean followYaw;
+    private static float viewHullYaw, viewHullPitch;
+    private static boolean followAttitude;
 
     private static Rac1TravelShip activeShip(Minecraft mc) {
         if (mc.player == null || !mc.player.isAlive() || !mc.isWindowActive()
@@ -35,14 +35,14 @@ final class ShipClient {
     }
 
     private static boolean updateMouseMode(Rac1TravelShip ship) {
-        boolean freeLook = ship != null && Rac1HydroHeldKeys.down(FREE_LOOK, true);
-        if (ShipPilotInput.MOUSE.mode(ship, ship == null ? 0 : ship.seatSession(), freeLook)) followYaw = false;
-        return ship != null && !freeLook;
+        boolean vanillaLook = ship != null && (!ship.engineState().inFlight() || Rac1HydroHeldKeys.down(FREE_LOOK, true));
+        if (ShipPilotInput.MOUSE.mode(ship, ship == null ? 0 : ship.seatSession(), vanillaLook)) followAttitude = false;
+        return ship != null && !vanillaLook;
     }
 
-    static double horizontalMouse(double delta) {
+    static boolean steerMouse(double horizontal, double vertical) {
         updateMouseMode(activeShip(Minecraft.getInstance()));
-        return ShipPilotInput.MOUSE.capture(delta);
+        return ShipPilotInput.MOUSE.capture(horizontal, vertical);
     }
 
     @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
@@ -108,21 +108,24 @@ final class ShipClient {
                     || !(mc.player.getVehicle() instanceof Rac1TravelShip ship) || ship.seatSession() == 0) {
                 ShipPilotInput.interrupt();
                 viewShip = null;
-                followYaw = false;
+                followAttitude = false;
                 return;
             }
             var options = mc.options;
             boolean active = activeShip(mc) == ship;
             boolean following = updateMouseMode(active ? ship : null);
             float yaw = ship.getYRot();
-            if (following && followYaw && ship == viewShip) {
+            float pitch = ship.visualPitch(1);
+            if (following && followAttitude && ship == viewShip) {
                 // After native passenger tick history has been captured; keep the local eye
-                // and free-look offset, and add only the interpolated hull's heading change.
+                // and free-look offset, and add only the tracked attitude change.
                 mc.player.setYRot(mc.player.getYRot() + Mth.wrapDegrees(yaw - viewHullYaw));
+                mc.player.setXRot(Mth.clamp(mc.player.getXRot() + pitch - viewHullPitch, -90F, 90F));
             }
             viewShip = ship;
             viewHullYaw = yaw;
-            followYaw = following;
+            viewHullPitch = pitch;
+            followAttitude = following;
             var keys = new ShipPilotInput.Keys(options.keyUp, options.keyDown, options.keyLeft,
                     options.keyRight, options.keyJump, options.keyShift, options.keySprint);
             PacketDistributor.sendToServer(ShipPilotInput.FRAMES.frame(ship.getId(), ship.seatSession(),
