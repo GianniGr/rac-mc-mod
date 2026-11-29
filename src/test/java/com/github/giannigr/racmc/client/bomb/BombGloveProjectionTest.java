@@ -18,6 +18,33 @@ class BombGloveProjectionTest {
     private static final float RADIUS = .105f, CLEARANCE = RADIUS + .003f;
     private static final float[] BOMB = {-RADIUS,0,0, RADIUS,0,0, 0,-RADIUS,0, 0,RADIUS,0, 0,0,-RADIUS, 0,0,RADIUS};
 
+    @Test void crossingEitherCarryLaneEdgeDuringForwardCastDoesNotJumpTheLoadedBomb() {
+        var lens = new BombGloveFirstPersonFrame.Lens(.8, 1.43, 0, 0);
+        var camera = new Quaternionf();
+        var motion = new BombGloveStevePose.Motion(.3, 0, .70);
+        for (boolean right : new boolean[]{false, true}) {
+            for (double edge : new double[]{-.62, -.12}) {
+                var below = lens.at(right ? .4 : -.4, edge - 1e-4, .65);
+                var above = lens.at(right ? .4 : -.4, edge + 1e-4, .65);
+                var before = heldCenter(lens, camera, right, below, motion);
+                var after = heldCenter(lens, camera, right, above, motion);
+                assertTrue(before.distanceTo(after) < 1e-3,
+                        () -> "Loaded bomb jumped across edge " + edge + ": " + before.distanceTo(after));
+                var release = new BombGloveStevePose.Motion(0, 0, 1);
+                assertEquals(below, heldCenter(lens, camera, right, below, release));
+                assertEquals(above, heldCenter(lens, camera, right, above, release));
+            }
+        }
+    }
+
+    private static Vec3 heldCenter(BombGloveFirstPersonFrame.Lens lens, Quaternionf camera, boolean right,
+                                   Vec3 physicalSocket, BombGloveStevePose.Motion motion) {
+        var frame = BombGloveFirstPersonFrame.sample(lens, right, physicalSocket, motion);
+        var mesh = BombGloveFirstPersonFrame.heldBombRotation(frame.rotation(), camera, motion.toRelease());
+        var offset = BombGloveStevePose.heldOffset(BOMB, frame.rotation(), mesh, 1, CLEARANCE, motion.toRelease());
+        return frame.palm().add(offset.x, offset.y, offset.z);
+    }
+
     @Test void shellGrowsAroundTheSameWristForClassicAndSlimWithoutSpendingClearance() {
         for (var fit : BombGloveCuff.ArmFit.values()) {
             boolean right = fit.name().endsWith("RIGHT");

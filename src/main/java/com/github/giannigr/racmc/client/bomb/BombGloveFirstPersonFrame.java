@@ -48,8 +48,11 @@ final class BombGloveFirstPersonFrame {
         double releasedY = release.z < -.05 ? lens.y * release.y / -release.z - lens.shiftY : 2;
         // An off-edge real socket cannot be reframed without moving the flight.
         // Hold the usable layout longer in that case, then join exactly once.
-        boolean inCarryLane = releasedY > -.62 && releasedY < -.12;
-        double joinStart = inCarryLane ? .54 : .78;
+        // Fade the early join in over the inside edge of the lane. A look turn
+        // crossing either edge during the cast must not jump the hand forward.
+        double laneDepth = Math.min(releasedY + .62, -.12 - releasedY);
+        double inside = Math.clamp(laneDepth / .10, 0, 1);
+        double joinStart = .78 - .24 * inside * inside * (3 - 2 * inside);
         double t = Math.clamp((motion.toRelease() - joinStart) / (1 - joinStart), 0, 1);
         double join = t * t * (3 - 2 * t);
         var palm = join == 1 ? release : composed.lerp(release, join);
