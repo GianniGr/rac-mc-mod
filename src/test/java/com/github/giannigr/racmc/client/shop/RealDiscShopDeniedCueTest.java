@@ -26,6 +26,7 @@ class RealDiscShopDeniedCueTest {
                 assertEquals(70,cue.cueId()); assertFalse(cue.repeat()); assertEquals(-1,cue.loopStart());
                 assertEquals(514*56,cue.pcm().length); assertEquals(22050,cue.rate(),.01);
                 assertTrue(cue.gain()>0 && cue.gain()<=1);
+                assertEquals("ae74ce496e7ea88b48f2e1d5c6fd40f9fe3482345ccf1ab3a6fc226b1eb165c8",cue.adpcmHash());
                 System.out.println("DENIED SOURCE "+lease.discKey()+" cue="+cue.cueId()+" samples="+cue.loopEnd()
                         +" rate="+cue.rate()+" gain="+cue.gain()+" repeat="+cue.repeat()+"; no playback/dump");
                 media.invalidateLeases();

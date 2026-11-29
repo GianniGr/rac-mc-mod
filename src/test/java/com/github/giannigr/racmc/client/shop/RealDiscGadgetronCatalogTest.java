@@ -59,6 +59,11 @@ class RealDiscGadgetronCatalogTest {
                 assertFalse(cursor.repeat()); assertEquals(-1,cursor.loopStart());
                 assertEquals("2500b2b095f5d7526e7792bd391e25a1b44c53ff1daa939c4bffcba0c76a08af",cursor.adpcmHash());
 
+                var denied=source.deniedCue();
+                assertNotNull(denied);
+                assertEquals(70,denied.cueId());
+                assertEquals("ae74ce496e7ea88b48f2e1d5c6fd40f9fe3482345ccf1ab3a6fc226b1eb165c8",denied.adpcmHash());
+
                 var cue=source.purchaseCue();
                 assertNotNull(cue);
                 assertEquals(75,cue.cueId());

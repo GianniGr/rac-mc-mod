@@ -123,7 +123,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
         long denied=flow.deniedOpening();
         if (commerce.receive(packet,minecraft.player.getPersistentData().getLong("racmcBolts"),quantityTicks,
                 () -> { if (source!=null) playCue(Role.PURCHASE,source.purchaseCue()); })) {
-            if (flow.deniedOpening()!=denied && catalog.blaster() && source!=null) playCue(Role.DENIED,source.deniedCue());
+            if (flow.deniedOpening()!=denied && source!=null) playCue(Role.DENIED,source.deniedCue());
             if (Rac1ShopPresenter.purchased(previous,flow.mode(),flow.outcome())) {
                 if (catalog.blaster()) {
                     if (presenter!=null) presenter.purchaseAccepted();

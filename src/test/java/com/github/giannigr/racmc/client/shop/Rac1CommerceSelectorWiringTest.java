@@ -48,6 +48,15 @@ class Rac1CommerceSelectorWiringTest {
                 "Only the browse edge dispatches the placed cue");
         assertFalse(movement.contains("voice.cancel()"));
     }
+    @Test void placedDenialCueUsesTheAcceptedOpeningEdgeWithoutAStockFilter() throws Exception {
+        var screen=source("shop/Rac1ShopPreviewScreen");
+        var reply=screen.substring(screen.indexOf("public void reply("),screen.indexOf("@Override protected void init()"));
+        int accepted=reply.indexOf("if (commerce.receive(");
+        int denied=reply.indexOf("if (flow.deniedOpening()!=denied && source!=null) playCue(Role.DENIED,source.deniedCue());");
+        int presenterStockFilter=reply.indexOf("catalog.blaster()");
+        assertTrue(accepted>=0 && denied>accepted && denied<presenterStockFilter);
+        assertTrue(reply.substring(0,accepted).contains("long denied=flow.deniedOpening();"));
+    }
     @Test void tabOnlyRevealsLiveOwnerBalanceInReservedFooter() throws Exception {
         var screen=source("shop/Rac1ShopPreviewScreen");
         var pressed=screen.substring(screen.indexOf("boolean keyPressed"),screen.indexOf("if (key==GLFW.GLFW_KEY_ESCAPE)"));
