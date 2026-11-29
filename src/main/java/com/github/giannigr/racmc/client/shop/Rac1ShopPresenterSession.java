@@ -17,9 +17,7 @@ public final class Rac1ShopPresenterSession implements AutoCloseable {
         return presenter=new Rac1ShopPresenter(animations,data,voice,random);
     }
     public void select(boolean blaster) {
-        if (this.blaster==blaster) return;
         this.blaster=blaster;
-        voice.cancel();
     }
     public Rac1ShopPresenter.Frame tick(int frames,boolean focused) {
         if (presenter==null) throw new IllegalStateException("Presenter not attached");

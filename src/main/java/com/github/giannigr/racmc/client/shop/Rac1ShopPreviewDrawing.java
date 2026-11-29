@@ -100,16 +100,11 @@ public final class Rac1ShopPreviewDrawing {
             // Minecraft adaptation: live world is composed behind actual primitive coverage.
             // No source/world snapshot and no RGB chroma-key/background replacement.
             gpu.clear(scene,new Rgba(0,0,0,0),false,0,0);
-            // Source above-pad model is distinct from the weapon shown inside the item panel.
+            // Production placed-shop frames have stock and keep only the item monitor model.
+            if (stock==null) drawReferenceAbovePad(gpu,scene,source,offer,remote,catalog);
             var bomb=stock!=null && stock.selected().stock()==Rac1ShopOffer.BOMB_AMMO
                     ? Objects.requireNonNull(source.bomb(),"Missing item-10 Gadgetron source"):null;
             var product=bomb==null ? source.product():bomb.product();
-            var ammo=bomb==null ? source.ammo():bomb.ammo();
-            var holo=bomb==null ? Rac1ShopHologram.placement(source,offer)
-                    :Rac1ShopHologram.placement(bomb.holograms(),offer.ammo(),null);
-            var hologram=offer.ammo() ? ammo:product;
-            if (!remote && !catalog) Rac1ShopActorDrawing.draw(gpu,scene,source,hologram,
-                    offer.ammo() ? 0:Rac1ShopActorDrawing.initial(hologram),0,holo.rotation(),holo.position(),false);
             float[] record=source.light().vendorLightRecord(),directions=new float[9],colors=new float[12];
             for (int k=0;k<2;k++) {
                 System.arraycopy(record,k*8,colors,k*4,4);
@@ -216,6 +211,15 @@ public final class Rac1ShopPreviewDrawing {
                         (float)(rect.width()/512),(float)(rect.height()/128),new Rgba(128,128,128,128),true);
             }
             return gpu.readOverlay(scene);
+    }
+    /** Legacy single-offer reference render only; PDA is always excluded from this pass. */
+    private static void drawReferenceAbovePad(Rac1ShopOrderedGpu gpu,Rac1ShopOrderedGpu.Surface scene,
+                                              Rac1ShopPreviewSource source,Rac1ShopPreviewOffer offer,
+                                              boolean remote,boolean catalog) {
+        var placement=Rac1ShopHologram.placement(source,offer);
+        var actor=offer.ammo() ? source.ammo():source.product();
+        if (!remote && !catalog) Rac1ShopActorDrawing.draw(gpu,scene,source,actor,
+                offer.ammo() ? 0:Rac1ShopActorDrawing.initial(actor),0,placement.rotation(),placement.position(),false);
     }
     private static void drawStock(Rac1ShopOrderedGpu gpu,Rac1ShopOrderedGpu.Surface text,Rac1ShopPreviewSource source,
                                   Rac1ShopCatalogFrame stock) {

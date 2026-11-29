@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.asset.*;
 import com.github.giannigr.racmc.asset.shop.Rac1ShopKioskPose;
 import com.github.giannigr.racmc.block.Rac1VendorBlockEntity;
 import com.github.giannigr.racmc.shop.*;
+import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
@@ -16,6 +17,9 @@ import net.neoforged.neoforge.event.level.ChunkEvent;
 /** Legacy channel sink plus shopper-local physical motion. Remote occupancy never animates a kiosk. */
 @EventBusSubscriber(modid=RacMcConstants.MOD_ID,value=Dist.CLIENT)
 public final class Rac1ShopObserverClient {
+    public record PhysicalPose(Rac1VendorPose.Mesh mesh,float yaw) {
+        public void orient(PoseStack stack) { Rac1ShopFacing.rotateAtAnchor(stack,yaw); }
+    }
     private static final class Local {
         final Rac1ShopLocalMotion motion=new Rac1ShopLocalMotion();
         Rac1ShopMotion.Stamp stamp;
@@ -33,7 +37,7 @@ public final class Rac1ShopObserverClient {
         if (world!=mc.level) { poses.clear(); world=mc.level; }
         if (assets!=content) { poses.clear(); failedSource=null; assets=content; }
     }
-    public static Rac1VendorPose.Mesh pose(Rac1VendorBlockEntity vendor,Rac1VendorAsset source,float partialTick) {
+    public static PhysicalPose pose(Rac1VendorBlockEntity vendor,Rac1VendorAsset source,float partialTick) {
         var mc=Minecraft.getInstance(); generation(mc);
         if (source==null || source==failedSource) return null;
         long profile=Rac1ShopFrameProfile.begin();
@@ -46,11 +50,11 @@ public final class Rac1ShopObserverClient {
         }
         finally { Rac1ShopFrameProfile.end(Rac1ShopFrameProfile.Stage.KIOSK_POSE,profile); }
     }
-    public static boolean unfolded(Rac1VendorBlockEntity vendor) {
+    static boolean unfolded(Rac1VendorBlockEntity vendor,Rac1ShopFacing facing) {
         var local=poses.get(vendor);
-        return local!=null && local.stamp!=null && local.stamp.phase()==Rac1ShopMotion.Phase.OPEN;
+        return local!=null && local.motion.openedFor(facing);
     }
-    private static Rac1VendorPose.Mesh sample(Rac1VendorBlockEntity vendor,Rac1VendorAsset source,float partialTick) {
+    private static PhysicalPose sample(Rac1VendorBlockEntity vendor,Rac1VendorAsset source,float partialTick) {
         var mc=Minecraft.getInstance();
         var local=poses.get(vendor);
         if (local==null || local.stamp==null || source==null || vendor.getLevel()!=mc.level || mc.level==null) return null;
@@ -67,14 +71,15 @@ public final class Rac1ShopObserverClient {
         } else if (frame.phase()==Rac1ShopMotion.Phase.OPEN && frame.seconds()*60<8)
             pose=evaluator.blend(2,evaluator.endTime(2),3,0,frame.seconds()*60/8,List.of());
         else pose=evaluator.stage(Rac1ShopKioskPose.Stage.OPEN,0,List.of());
-        return new Rac1VendorPose.Mesh(pose.positions(),pose.normals());
+        return new PhysicalPose(new Rac1VendorPose.Mesh(pose.positions(),pose.normals()),local.motion.yaw(frame));
     }
     @SubscribeEvent public static void tick(ClientTickEvent.Post event) {
         Rac1ShopObserverNetwork.client(Rac1ShopObserverClient::receive);
         var mc=Minecraft.getInstance();
         generation(mc);
         if (mc.level==null) return;
-        var target=mc.screen instanceof Rac1ShopPreviewScreen shop ? shop.animationTarget():null;
+        var shop=mc.screen instanceof Rac1ShopPreviewScreen screen ? screen:null;
+        var target=shop==null ? null:shop.animationTarget();
         Rac1ShopFrameProfile.phase(target==null ? "OBSERVER_IDLE":"LOADING");
         if (target!=null) poses.computeIfAbsent(target,key -> new Local());
         var entries=poses.entrySet().iterator();
@@ -85,7 +90,7 @@ public final class Rac1ShopObserverClient {
                     || !mc.level.hasChunkAt(vendor.getBlockPos())
                     || mc.level.getBlockEntity(vendor.getBlockPos())!=vendor) { entries.remove(); continue; }
             var local=entry.getValue();
-            local.stamp=local.motion.tick(vendor==target);
+            local.stamp=local.motion.tick(vendor==target ? shop.facing():null);
             if (vendor==target || target==null) Rac1ShopFrameProfile.phase(local.stamp.phase(),vendor!=target);
             if (local.stamp.phase()==Rac1ShopMotion.Phase.CLOSED) entries.remove();
         }

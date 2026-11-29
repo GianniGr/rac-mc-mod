@@ -9,39 +9,53 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Rac1ShopPresenterTest {
-    @Test void productionSessionSurvivesBothDirectionsAndDoesNotPermanentlyCloseVoice() throws Exception {
+    @Test void browsingBothDirectionsKeepsAuthoredCueAndActiveVoiceInTheSameEpoch() throws Exception {
         var driver=new Rac1ShopVoicePlaybackTest.Driver();
         var live=new AtomicBoolean(true);
         try (var session=new Rac1ShopPresenterSession(live::get,Rac1ShopVoiceSound.backend(driver))) {
-            var p=session.attach(animations(),data(),n -> 0);
-            session.tick(30,true);
-            for (int i=0;i<4;i++) {
-                session.select(false);
-                session.tick(120,true); session.tick(0,true);
-                assertNotEquals(Rac1ShopVoicePlayback.State.CLOSED,session.voice().state());
-                float before=p.frame().seconds(); session.tick(3,true);
-                assertNotEquals(before,p.frame().seconds(),"Real adapter clock must continue after navigation");
-                session.select(true); session.tick(3,true);
-                assertNotEquals(Rac1ShopVoicePlayback.State.CLOSED,session.voice().state());
+            session.attach(animations(),data(),n -> 0);
+            assertFalse(session.tick(15,true).attempted());
+            for (boolean blaster:new boolean[]{false,true}) {
+                session.select(blaster);
+                var frame=session.tick(15,true);
+                assertEquals(10000,frame.streamId());
+                assertFalse(frame.attempted());
             }
-            session.tick(600,true);
-            assertFalse(driver.submitted.isEmpty(),"New valid voice epochs still work after returning");
+            session.select(false);
+            assertTrue(session.tick(15,true).attempted(),"Authored opening cue crosses while Bomb is selected");
+            assertEquals(1,driver.submitted.size());
+            var originalStream=driver.active.iterator().next();
+            float before=1;
+            for (boolean blaster:new boolean[]{true,false,true,false}) {
+                session.select(blaster);
+                var frame=session.tick(3,true);
+                assertEquals(10000,frame.streamId());
+                assertTrue(frame.seconds()>before);
+                before=frame.seconds();
+                assertEquals(Set.of(originalStream),driver.active);
+                assertEquals(1,driver.submitted.size());
+            }
             live.set(false); session.tick(3,true);
             assertEquals(Rac1ShopVoicePlayback.State.CLOSED,session.voice().state());
+            assertTrue(driver.active.isEmpty());
+            assertEquals(1,driver.submitted.size());
         }
     }
     @Test void nonBlasterSelectionKeepsIndependentIdleClockWithoutNewSpeech() throws Exception {
         var driver=new Rac1ShopVoicePlaybackTest.Driver();
         var voice=new Rac1ShopVoicePlayback(() -> true,Rac1ShopVoiceSound.backend(driver));
         try (var p=new Rac1ShopPresenter(animations(),data(),voice,n -> 0)) {
-            p.tick(120,true,false); p.tick(0,true,false);
+            p.tick(120,true,false); // The opening epoch was already admitted.
+            assertEquals(1,driver.submitted.size());
+            driver.active.clear();
+            p.tick(0,true,false);
             assertEquals(2,p.frame().sequence());
             float before=p.frame().seconds();
             p.tick(3,true,false);
             assertTrue(p.frame().seconds()>before);
             p.tick(600,true,false);
             assertEquals(2,p.frame().sequence());
-            assertTrue(driver.submitted.isEmpty());
+            assertEquals(1,driver.submitted.size(),"Bomb browsing must not start a new remark");
             p.tick(3,true,true);
             assertEquals(5,p.frame().sequence(),"Returning permits valid new idle speech, not opening replay");
         }

@@ -13,7 +13,6 @@ class Rac1CommerceSelectorWiringTest {
     @Test void bothOriginalScreensSelectTypedOfferAndRequireCatalogPresentation() throws Exception {
         for (var path:new String[]{"shop/Rac1ShopPreviewScreen","pda/Rac1PdaOriginalScreen"}) {
             var s=source(path);
-            assertFalse(s.contains("GLFW.GLFW_KEY_TAB"));
             assertTrue(s.contains("if (flow.activationDown(key))"));
             assertTrue(s.contains("if (switchable()) moveCatalog(direction)"));
             assertFalse(s.contains("cycleCatalog"));
@@ -36,12 +35,38 @@ class Rac1CommerceSelectorWiringTest {
         assertTrue(pda.contains("catalog.blaster() ? Rac1ShopPreviewDrawing.renderRemote(source.graphics(),presentation())"));
         assertTrue(pda.contains(":Rac1ShopPreviewDrawing.renderCatalog(source.graphics(),presentation(),true)"));
         assertFalse(pda.contains("Rac1ShopPreviewDrawing.KioskTarget"));
+        assertFalse(pda.contains("GLFW.GLFW_KEY_TAB"));
+    }
+    @Test void tabOnlyRevealsLiveOwnerBalanceInReservedFooter() throws Exception {
+        var screen=source("shop/Rac1ShopPreviewScreen");
+        var pressed=screen.substring(screen.indexOf("boolean keyPressed"),screen.indexOf("if (key==GLFW.GLFW_KEY_ESCAPE)"));
+        assertTrue(pressed.contains("if (key==GLFW.GLFW_KEY_TAB)"));
+        assertTrue(pressed.contains("boltsHeld=true"));
+        assertTrue(pressed.contains("return true;"));
+        assertFalse(pressed.contains("activate()"));
+        assertFalse(pressed.contains("moveCatalog"));
+        assertFalse(pressed.contains("send("));
+        assertTrue(screen.contains("if (key==GLFW.GLFW_KEY_TAB) { boltsHeld=false; return true; }"));
+        assertTrue(screen.contains("if (!minecraft.isWindowActive()) {\n            boltsHeld=false;"));
+        assertTrue(screen.contains("reveal ? player.getPersistentData().getLong(\"racmcBolts\"):0"));
+        assertTrue(screen.contains("footer-2*font.lineHeight-4"));
+        assertEquals("Hold Tab: show bolts",Rac1ShopPreviewScreen.boltLabel(false,42));
+        assertEquals("Bolts: 0",Rac1ShopPreviewScreen.boltLabel(true,0));
+        assertEquals("Bolts: 9223372036854775807",Rac1ShopPreviewScreen.boltLabel(true,Long.MAX_VALUE));
+        assertEquals("Bolts: 41",Rac1ShopPreviewScreen.boltLabel(true,41));
+        assertEquals(.5f,Rac1ShopPreviewScreen.boltScale(200,100));
+        assertEquals(1f,Rac1ShopPreviewScreen.boltScale(100,200));
+        var hud=source("Rac1BoltHud");
+        assertTrue(hud.contains("if (mc.screen instanceof com.github.giannigr.racmc.client.shop.Rac1ShopPreviewScreen) return;"));
     }
     @Test void supplementalCatalogCannotSubstituteBlasterProductArtOrSpeech() throws Exception {
         var draw=source("shop/Rac1ShopPreviewDrawing");
         assertTrue(draw.contains("!remote && !catalog"));
         assertTrue(draw.contains("catalog && (s==1 || s==5)"));
         assertTrue(draw.contains("ui.popup() && !catalog"));
+        assertTrue(draw.contains("if (stock==null) drawReferenceAbovePad"));
+        assertTrue(draw.contains("compose(gpu,source,offer,ui,layout,surfaces,false,false,stock)"));
+        assertTrue(draw.contains("draw(gpu,text,source,product,"));
         var screen=source("shop/Rac1ShopPreviewScreen");
         assertTrue(screen.contains("presenterSession.tick(3,minecraft.isWindowActive())"));
         assertFalse(screen.contains("error==null && catalog.blaster() && flow.mode()"));
