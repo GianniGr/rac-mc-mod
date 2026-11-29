@@ -2,16 +2,17 @@ package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.sound.Rac1AudioCatalog;
 import org.junit.jupiter.api.Test;
+import static com.github.giannigr.racmc.asset.pda.Rac1PdaRemoteAudio.Role.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-class Rac1ShopDeniedSoundTest {
+class Rac1ShopOneShotTest {
     private static Rac1AudioCatalog.Clip clip(int id,boolean repeat,int loopStart) {
         return new Rac1AudioCatalog.Clip(new byte[56],22050,new byte[32],new byte[12],new byte[40],
                 "0".repeat(64),"0".repeat(64),id,loopStart,28,repeat);
     }
     @Test void privateOneShotCancellationDoesNotCloseAnotherScenesStream() throws Exception {
-        var a=new Rac1ShopDeniedSound(clip(70,false,-1));
-        var b=new Rac1ShopDeniedSound(clip(70,false,-1));
+        var a=new Rac1ShopOneShot(clip(75,false,-1),PURCHASE);
+        var b=new Rac1ShopOneShot(clip(75,false,-1),PURCHASE);
         assertFalse(a.isLooping()); assertTrue(a.isRelative());
         var first=a.getStream(null,null,false).join();
         var second=b.getStream(null,null,false).join();
@@ -22,7 +23,9 @@ class Rac1ShopDeniedSoundTest {
         b.close();
     }
     @Test void wrongCueAndLoopingFallbackAreRefused() {
-        assertThrows(IllegalArgumentException.class,() -> new Rac1ShopDeniedSound(clip(68,false,-1)));
-        assertThrows(IllegalArgumentException.class,() -> new Rac1ShopDeniedSound(clip(70,true,0)));
+        assertThrows(IllegalArgumentException.class,() -> new Rac1ShopOneShot(clip(68,false,-1),DENIED));
+        assertThrows(IllegalArgumentException.class,() -> new Rac1ShopOneShot(clip(70,true,0),DENIED));
+        assertThrows(IllegalArgumentException.class,() -> new Rac1ShopOneShot(clip(70,false,-1),PURCHASE));
+        assertThrows(IllegalArgumentException.class,() -> new Rac1ShopOneShot(clip(75,true,0),PURCHASE));
     }
 }

@@ -22,14 +22,14 @@ class RealDiscShopDeniedCueTest {
             var profile=validator.catalog().profiles().stream().filter(p -> p.revision()==result.revision()).findFirst().orElseThrow();
             String key=Rac1DiscIdentity.key(result.revision(),profile);
             try(var lease=media.lease(path,key)) {
-                var cue=Rac1ShopDeniedCue.read(lease,Rac1LevelAssets.load(lease,1));
+                var cue=Rac1ShopKioskCues.read(lease,Rac1LevelAssets.load(lease,1));
                 assertEquals(70,cue.cueId()); assertFalse(cue.repeat()); assertEquals(-1,cue.loopStart());
                 assertEquals(514*56,cue.pcm().length); assertEquals(22050,cue.rate(),.01);
                 assertTrue(cue.gain()>0 && cue.gain()<=1);
                 System.out.println("DENIED SOURCE "+lease.discKey()+" cue="+cue.cueId()+" samples="+cue.loopEnd()
                         +" rate="+cue.rate()+" gain="+cue.gain()+" repeat="+cue.repeat()+"; no playback/dump");
                 media.invalidateLeases();
-                assertThrows(java.io.IOException.class,() -> Rac1ShopDeniedCue.read(lease,Rac1LevelAssets.load(lease,1)));
+                assertThrows(java.io.IOException.class,() -> Rac1ShopKioskCues.read(lease,Rac1LevelAssets.load(lease,1)));
             }
             assertEquals(1,media.completedAttempts());
         }

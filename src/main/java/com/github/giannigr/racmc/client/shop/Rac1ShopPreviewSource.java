@@ -6,6 +6,7 @@ import com.github.giannigr.racmc.asset.shop.*;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.disc.*;
 import com.github.giannigr.racmc.iso.*;
+import com.github.giannigr.racmc.sound.Rac1AudioCatalog;
 import com.github.giannigr.racmc.wad.WadDecoder;
 import java.nio.file.Path;
 import java.util.*;
@@ -18,11 +19,12 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
         Rac1ShopSceneLightSource light,Rac1ShopPrototypeTextIds ids,Rac1ShopText text,
         Rac1ShopPreviewOffer.Facts facts,Rac1ShopUiSource ui,Rac1ShopNormalGeometry popup,Pixels led,
         Actor product,Actor presenter,Actor ammo,Rac1ShopPresentationSource presentation,Rac1ShopVoiceData voice,
-        com.github.giannigr.racmc.sound.Rac1AudioCatalog.Clip deniedCue) {
+        Rac1AudioCatalog.Clip deniedCue,Rac1AudioCatalog.Clip purchaseCue,BombShowcase bomb) {
     public record Actor(int id,Rac1AnimatedAsset animated,Rac1ShopNormalGeometry normal,List<Pixels> textures) {
         public Actor { textures=List.copyOf(textures); }
     }
     public record Pixels(int width,int height,byte[] rgba) {}
+    record BombShowcase(Actor product,Actor ammo,List<Pixels> icons,byte[] name,float[] panel,float[] holograms) {}
     private static final org.slf4j.Logger LOGGER=org.slf4j.LoggerFactory.getLogger(Rac1ShopPreviewSource.class);
     /** Runtime fast path: only a manager-issued capability, not cache metadata, replaces repeat verification. */
     public static Rac1ShopPreviewSource load(Rac1MediaLease lease,String expectedDiscKey,Rac1AnimatedAsset mainProduct,
@@ -117,15 +119,20 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
             if (w!=256 || h!=128) throw new AssetFormatException("Preview font dimensions");
             byte[] font=raw(core,Math.addExact(fxbase,word(index,at+4)),w,h,core,Math.addExact(fxbase,word(index,at)));
             var required=new HashSet<>(ids.required()); required.addAll(ui.required()); required.addAll(Set.of(20039,20317));
+            var sprites=profileTimes.measure("hud-icons-read-decode-convert",() -> Hud.read(image,toc));
+            var blasterIcons=sprites.frames(60015,5,32,32);
+            var led=sprites.frames(59701,1,64,64).getFirst();
+            var bomb=spokenVendor ? bomb(level,overlay,pal,sprites,allText):null;
+            var cues=spokenVendor ? Rac1ShopKioskCues.optional(image,level):new Rac1ShopKioskCues.Clips(null,null);
             return new Rac1ShopPreviewSource(pal,shop,body,profileTimes.measure("normal-body",() -> Rac1ShopNormalGeometry.read(level,11)),font,
-                    List.copyOf(textures),profileTimes.measure("hud-icons-read-decode-convert",() -> icons(image,toc)),Rac1ShopSceneLightSource.read(overlay,pal,gameplay,profile.imageSha1()),
+                    List.copyOf(textures),blasterIcons,Rac1ShopSceneLightSource.read(overlay,pal,gameplay,profile.imageSha1()),
                     ids,Rac1ShopText.read(allText,0,required),Rac1ShopPreviewOffer.Facts.read(overlay,pal),ui,Rac1ShopNormalGeometry.read(level,1137),
-                    profileTimes.measure("hud-led-read-decode-convert",() -> hud(image,toc,59701,1,64,64)).getFirst(),
+                    led,
                     profileTimes.measure("product-conversion",() -> actor(level,168,mainProduct==null ? Rac1AssetExtractor.readGadgetAsset(level,168):mainProduct)),
                     profileTimes.measure("presenter-conversion",() -> actor(level,12,shop.models().salesman())),
                     profileTimes.measure("ammo-conversion",() -> actor(level,1006,null)),Rac1ShopPresentationSource.read(overlay,pal),
                       spokenVendor ? Rac1ShopVoiceData.read(image,toc,overlay,pal):null,
-                      spokenVendor ? Rac1ShopDeniedCue.optional(image,level):null);
+                      cues.denied(),cues.purchased(),bomb);
     }
     private static Rac1ShopAssets shop(Rac1DiscImage validated,Rac1DiscImage image,Rac1LevelAssets level,
                                        String sha1,Path root,Rac1ShopImportProfile profile) throws Exception {
@@ -156,36 +163,71 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
         for (int slot:entry.textureSlots()) {
             if (textures.size()==entry.textureCount()) break;
             var t=level.coreIndex().mobyTextures().get(slot&255);
+            if ((id==BombGloveArt.GLOVE_CLASS || id==BombGloveArt.AMMO_CLASS)
+                    && (entry.textureCount()!=1 || t.width()!=64 || t.height()!=64))
+                throw new AssetFormatException("Unexpected Novalis item-10 showcase texture: class "+id);
             textures.add(new Pixels(t.width(),t.height(),raw(level.coreData(),
                     Math.addExact(level.coreIndex().texturesBase(),t.pixelOffset()),t.width(),t.height(),level.gsRam(),t.paletteOffset())));
         }
         return new Actor(id,animated,Rac1ShopNormalGeometry.read(level,id),textures);
     }
-    private static List<Pixels> icons(Rac1DiscImage image,byte[] toc) throws Exception {
-        return hud(image,toc,60015,5,32,32);
+    private static BombShowcase bomb(Rac1LevelAssets level,byte[] overlay,boolean pal,Hud sprites,byte[] text) throws Exception {
+        int item=10,delta=pal ? 0x280:0;
+        int definition=(pal ? 0x179fc0:0x179f40)+item*0x4c;
+        byte[] entry=Rac1HudImporter.overlayRange(overlay,definition,0x4c);
+        int name=shortAt(entry,0),icon=shortAt(entry,0x38);
+        if (name!=20040 || shortAt(entry,0x10)!=BombGloveArt.GLOVE_CLASS || icon!=60010)
+            throw new AssetFormatException("Gadgetron item-10 definition differs from verified source");
+        byte[] ammo=Rac1HudImporter.overlayRange(overlay,0x1c9480+delta+item*0x40,36);
+        if (word(ammo,32)!=BombGloveArt.AMMO_CLASS)
+            throw new AssetFormatException("Gadgetron item-10 ammo display class mismatch");
+        float[] panel=new float[8],holograms=new float[20];
+        vectors(Rac1HudImporter.overlayRange(overlay,0x1c8d90+delta+item*0x30,32),panel,0,8);
+        vectors(ammo,holograms,0,8);
+        // Weapon placement has a 0x30 stride, independent of the 0x40 ammo table.
+        vectors(Rac1HudImporter.overlayRange(overlay,0x1c9db0+delta+item*0x30,48),holograms,8,12);
+        var glove=Rac1AssetExtractor.readGadgetAsset(level,BombGloveArt.GLOVE_CLASS);
+        if (glove.skeleton().jointCount()!=17 || Arrays.stream(glove.animations())
+                .noneMatch(clip -> clip.name().equals("sequence_1") && clip.keyCount()==1))
+            throw new AssetFormatException("Gadgetron item-10 frozen class-192 pose unavailable");
+        return new BombShowcase(actor(level,BombGloveArt.GLOVE_CLASS,glove),actor(level,BombGloveArt.AMMO_CLASS,null),
+                sprites.frames(icon,5,32,32),Rac1ShopText.read(text,0,Set.of(name)).get(name),panel,holograms);
     }
-    private static List<Pixels> hud(Rac1DiscImage image,byte[] toc,int id,int count,int width,int height) throws Exception {
-        byte[] header=sectors(image,toc,0x14f8,64*1024);
-        byte[][] banks=new byte[5][];
-        for (int i=0;i<5;i++) banks[i]=WadDecoder.decode(sectors(image,toc,0x1500+i*8,4*1024*1024),word(header,0x54+i*4));
-        // Validate all table/page references with the established reader before the raw-alpha path.
-        var decoded=new Rac1HudBankDecoder(header,banks).decode(id);
-        if (decoded.size()!=count) throw new AssetFormatException("Preview original HUD frame count");
-        int definitions=word(header,4),frames=word(header,8),palettes=word(header,12),images=word(header,16);
-        for (int at=definitions;at<frames;at+=8) if (shortAt(header,at)==id) {
-            int first=shortAt(header,at+4);
-            List<Pixels> result=new ArrayList<>();
-            for (int i=0;i<count;i++) {
-                int p=shortAt(header,frames+(first+i)*4),t=shortAt(header,frames+(first+i)*4+2);
-                int pb=bank(header,0x14,p),tb=bank(header,0x34,t);
-                int pp=word(header,palettes+p*8)&0x7fffffff,tp=word(header,images+t*8)&0x7fffffff;
-                int w=decoded.get(i).width(),h=decoded.get(i).height();
-                if (w!=width || h!=height) throw new AssetFormatException("Preview original HUD dimensions");
-                result.add(new Pixels(w,h,raw(banks[tb],tp,w,h,banks[pb],pp)));
-            }
-            return List.copyOf(result);
+    private static void vectors(byte[] source,float[] destination,int start,int count) throws Exception {
+        for (int i=0;i<count;i++) {
+            float v=Float.intBitsToFloat(word(source,i*4));
+            if (!Float.isFinite(v) || Math.abs(v)>100) throw new AssetFormatException("Invalid item-10 vendor placement");
+            destination[start+i]=v;
         }
-        throw new AssetFormatException("Preview original icons absent");
+    }
+    private record Hud(byte[] header,byte[][] banks,Rac1HudBankDecoder decoder) {
+        static Hud read(Rac1DiscImage image,byte[] toc) throws Exception {
+            byte[] header=sectors(image,toc,0x14f8,64*1024);
+            byte[][] banks=new byte[5][];
+            for (int i=0;i<5;i++)
+                banks[i]=WadDecoder.decode(sectors(image,toc,0x1500+i*8,4*1024*1024),word(header,0x54+i*4));
+            return new Hud(header,banks,new Rac1HudBankDecoder(header,banks));
+        }
+        List<Pixels> frames(int id,int count,int width,int height) throws Exception {
+            // Validate all table/page references with the established reader before the raw-alpha path.
+            var decoded=decoder.decode(id);
+            if (decoded.size()!=count) throw new AssetFormatException("Preview original HUD "+id+" frame count: "+decoded.size());
+            int definitions=word(header,4),frames=word(header,8),palettes=word(header,12),images=word(header,16);
+            for (int at=definitions;at<frames;at+=8) if (shortAt(header,at)==id) {
+                int first=shortAt(header,at+4);
+                List<Pixels> result=new ArrayList<>();
+                for (int i=0;i<count;i++) {
+                    int p=shortAt(header,frames+(first+i)*4),t=shortAt(header,frames+(first+i)*4+2);
+                    int pb=bank(header,0x14,p),tb=bank(header,0x34,t);
+                    int pp=word(header,palettes+p*8)&0x7fffffff,tp=word(header,images+t*8)&0x7fffffff;
+                    int w=decoded.get(i).width(),h=decoded.get(i).height();
+                    if (w!=width || h!=height) throw new AssetFormatException("Preview original HUD dimensions");
+                    result.add(new Pixels(w,h,raw(banks[tb],tp,w,h,banks[pb],pp)));
+                }
+                return List.copyOf(result);
+            }
+            throw new AssetFormatException("Preview original icons absent");
+        }
     }
     private static int bank(byte[] header,int ends,int page) throws Exception {
         for (int i=0;i<5;i++) if (page<word(header,ends+i*4)) return i;
