@@ -45,6 +45,17 @@ final class ShipClient {
         return ShipPilotInput.MOUSE.capture(horizontal, vertical);
     }
 
+    private static void sampleControlEvent() {
+        var mc = Minecraft.getInstance();
+        var ship = activeShip(mc);
+        updateMouseMode(ship);
+        if (ship != null) {
+            var options = mc.options;
+            ShipPilotInput.FRAMES.sampleBoost(options.keySprint, Rac1HydroHeldKeys.down(options.keySprint, true),
+                    !Rac1HydroHeldKeys.down(options.keyDown, true) && !Rac1HydroHeldKeys.down(options.keyShift, true));
+        }
+    }
+
     @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
     @SuppressWarnings("removal")
     public static final class Registration {
@@ -93,12 +104,12 @@ final class ShipClient {
 
         @SubscribeEvent
         public static void keyChanged(InputEvent.Key event) {
-            updateMouseMode(activeShip(Minecraft.getInstance()));
+            sampleControlEvent();
         }
 
         @SubscribeEvent
         public static void mouseButtonChanged(InputEvent.MouseButton.Post event) {
-            updateMouseMode(activeShip(Minecraft.getInstance()));
+            sampleControlEvent();
         }
 
         @SubscribeEvent

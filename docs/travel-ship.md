@@ -20,27 +20,32 @@ the mod. Don't use an owner's existing world for this checklist.
    hull clears the ground, press **W** to engage forward cruise; releasing W keeps cruise
    engaged. **S** takes precedence over W and brakes to a hover. After braking, losing focus,
    changing seats or hitting a flight guard, release W and press it again to resume.
-3. While forward thrust is being delivered, hold your configured **Sprint** key
-   (**Left Ctrl** by default) for forward boost. Releasing it immediately clears the boost
-   indication and sound; speed eases back toward cruise. Sprint alone cannot start cruise or
-   lift the ship. The Boost HUD label reflects delivered motion. Current playtest tuning:
+3. Tap your configured **Sprint** key (**Left Ctrl** by default) to toggle forward boost
+   during airborne cruise. Releasing Sprint leaves boost on; tap again to turn it off and
+   ease back to cruise speed. Braking, descending with Sneak, landing, a flight guard or
+   interrupted controls turn boost off. Resuming with W requires a separate fresh boost
+   press to boost again. Sprint alone cannot start cruise or lift the ship. The Boost HUD
+   label and audio reflect delivered motion. Current playtest tuning:
 
    | Movement (20 TPS) | Target or bound |
    |---|---:|
    | Cruise | 8 blocks/s (0.40/tick) |
-   | Held forward boost | 30 blocks/s (1.50/tick) |
+   | Forward boost at level pitch | 30 blocks/s (1.50/tick) |
    | Climb | 3.6 blocks/s (0.18/tick) |
    | Descend | 2.8 blocks/s (0.14/tick) |
    | Airborne A/D yaw | 70°/s (3.5°/tick) |
    | Mouse steering | Up to 6° per axis per control frame |
-   | Flight pitch | 7° nose-up or nose-down |
+   | Visible nose pitch | 7° nose-up or nose-down |
 
 4. On the pad, mouse look is native and the hull does not turn, including on the first Space
    step that lifts it off. Once airborne, mouse X steers the hull; **A/D** yaw when there is
    no horizontal mouse turn on that server tick. After engaging W, mouse Y pitches the hull
-   and aims cruise or boost up/down, using Minecraft's sensitivity and inversion. A pitched
-   stationary hover does not climb or dive. Space/Sneak override pitch-driven vertical
-   travel, and both normal and boosted flight keep the same climb and descent caps.
+   and aims cruise or boost up/down, using Minecraft's sensitivity and inversion. At full
+   mouse pitch, cruise can reach **3.6 blocks/s up** or **2.8 blocks/s down** after ramp-up,
+   with roughly **7.13 blocks/s** of horizontal speed. The motion uses a ±27° projection
+   before the vertical speed caps; the visible nose stays within ±7° to keep the existing
+   cockpit and camera envelope. A pitched stationary hover does not climb or dive.
+   Space/Sneak override pitch-driven vertical travel.
    Hold **Ship Free Look** (**Left Alt** by default; rebind under **Travel Ship** in Controls)
    to move the camera without steering either axis. Release it to resume steering from
    the same view angle, without recentering or replaying queued movement. F5 still changes
@@ -53,8 +58,10 @@ the mod. Don't use an owner's existing world for this checklist.
    with native on-foot behavior.
 6. Independently verify the controls and presentation with two clients on the same build:
    - Board holding W/Sprint/Sneak, then lift. Check that only Space lifts and W needs a
-     fresh press when clear. Release W at cruise, hold/release Sprint, and test W+S, the
-     descent chord, low terrain, a wall, a ceiling, and an unloaded border.
+     fresh press when clear. Release W during cruise; tap Sprint on and off, and check
+     that release keeps boost on. Test W+S, the descent chord, focus loss, low terrain,
+     a wall, a ceiling, and an unloaded border. Resume W while holding Sprint and check
+     that boost needs a fresh tap.
    - Move both mouse axes and press A/D while grounded and during liftoff; verify the
      hull stays pointed in the same direction until airborne input arrives. In cruise
      and boost, pitch up/down, then test stationary hover, Space/Sneak priority and
@@ -62,7 +69,7 @@ the mod. Don't use an owner's existing world for this checklist.
      F5 and remapped Free Look. Check focus/menu and Free Look for queued turns or camera jumps.
    - From pilot and near/far observer views, check hull banking and tracker motion against
      the upright collision envelope and rider eye. Check that the base engine survives
-     boost edges, boost audio stops on release or guard, and late trackers hear only
+     boost edges, boost audio stops on the second press or guard, and late trackers hear only
      current loops. Verify that each eligible tracker hears a single liftoff and touchdown.
    - Hold Sneak through touchdown, try a blocked exit, then exit with a fresh Sneak press.
      Rejoin after disconnect and check that the ship is empty and does not restore thrust.
@@ -81,9 +88,11 @@ including falling. An airborne empty hull holds its last position.
 Collision uses an upright 1.8×2.45 block envelope including the seat and a one-block loaded
 collision halo for each swept motion. No ship chunk tickets, world generation, blocks
 broken or placed by flight, portal travel, combat or additional seats are implemented.
-`travel-ship-3` control frames carry craft ID, seat session, sequence, ground token,
-button flags and signed mouse yaw/pitch deltas (hundredths of a degree per axis, ±600,
-zero if absent). Pitch is bounded on the server and does not carry between seats.
+`travel-ship-4` control frames carry craft ID, seat session, sequence, ground token,
+button flags, signed mouse yaw/pitch deltas (hundredths of a degree per axis, ±600,
+zero if absent), and a client control epoch to invalidate stale focus/menu inputs.
+The server owns boost; it accepts a press only after an accepted release in the same
+seat and control epoch and consumes the edge once. Pitch does not carry between seats.
 The server admits at most one valid frame each tick, only from the current live pilot.
 Duplicate or out-of-order frames are rejected, and a skipped frame cannot create an exit
 edge. Mouse intent is consumed once. At input age five ticks, thrust ends and velocity
@@ -153,7 +162,7 @@ visual clearance. Do not use the `.225` envelope comparison as a cockpit fit.
   moves the ship nor requests chunk tickets. It is a presentation proof window,
   not a new scene duration or a promise if the pilot changes inputs.
 - `Rac1TravelShip.engineThrust()` replicates delivered rear thrust: `OFF`, `NORMAL`
-  or `BOOST`. Boost requires fresh held Sprint, active forward propulsion, verified flight,
+  or `BOOST`. Boost requires an active server toggle, forward propulsion, verified flight,
   and unclipped movement toward the bow. Brake, descent, guards and stale input clear it.
   The renderer combines smoothed server pitch with visual bank around the cockpit.
   The hull, attached effects and rear-camera framing share that pose; the collision
@@ -161,8 +170,8 @@ visual clearance. Do not use the `.225` envelope comparison as a cockpit fit.
 - Flight controls and sounds are a **Minecraft adaptation** inspired by RaC1 fighter
   cruise, pitch-directed travel and separate engine/boost layers. [OpenRAC's Gemlik
   fighter][gemlik-flight] and [ReRAC's Pokitaru jet][pokitaru-flight] use stick-driven
-  pitch for travel and pose; class 531 uses scripted travel. The controls and limits
-  here are Minecraft tuning. Each tracking client maintains one
+  pitch for travel and pose, with held boost. Class 531 uses scripted travel. The pitch
+  gain and tap-to-toggle boost here are Minecraft controls. Each tracking client maintains one
   positional vanilla minecart engine per piloted airborne or approaching ship, plus a
   separate vanilla elytra wind layer only while `BOOST` is delivered. Stopping boost leaves
   the base engine running until touchdown or invalidated flight. Contact sounds are

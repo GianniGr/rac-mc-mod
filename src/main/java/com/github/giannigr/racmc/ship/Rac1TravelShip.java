@@ -289,12 +289,13 @@ public final class Rac1TravelShip extends Entity {
         return InteractionResult.CONSUME;
     }
 
-    boolean receive(ServerPlayer sender, int session, int sequence, int clientGround, int bits, ShipFlight.MouseTurn mouse) {
+    boolean receive(ServerPlayer sender, int session, int sequence, int clientGround, int bits,
+                    ShipFlight.MouseTurn mouse, int controlEpoch) {
         return sender.isAlive() && !sender.isSpectator() && !isRemoved()
                 && sender.level() == level() && sender.getVehicle() == this && getFirstPassenger() == sender
                 && accessPhase() == AccessPhase.PILOTING && seatSession() == session
                 && input.accept(sequence, clientGround, groundSerial(),
-                        bits, mouse, level().getGameTime());
+                        bits, mouse, controlEpoch, level().getGameTime());
     }
 
     @Override
@@ -352,6 +353,7 @@ public final class Rac1TravelShip extends Entity {
             case PILOTING -> {
                 refreshGroundSerial(level, pilot);
                 if (input.consumeExit(now, groundSerial())) {
+                    cruise.stop();
                     sampleIdleEngine(level);
                     requestExit(level, pilot);
                 } else {
@@ -359,7 +361,7 @@ public final class Rac1TravelShip extends Entity {
                         cruise.stop();
                         entityData.set(PITCH_TARGET, 0F);
                     }
-                    fly(level, input.fresh(now), input.consumeMouse(now));
+                    fly(level, input.consumeFlightFlags(now), input.consumeMouse(now));
                     refreshGroundSerial(level, pilot);
                 }
             }
@@ -391,6 +393,7 @@ public final class Rac1TravelShip extends Entity {
         if (grounded) input.clearSteering();
         boolean clear = ShipEnginePhysics.clearForCruise(level, this, hull);
         boolean cruising = cruise.update(flags, clear && !grounded);
+        if (cruise.boosted()) flags |= ShipFlight.BOOST_SELECTED;
         var step = ShipEnginePhysics.flightStep(level, this, hull, flags, mouse, getYRot(),
                 entityData.get(PITCH_TARGET), getDeltaMovement(), grounded, clear, cruising);
         if (cruising && !step.forward()) cruise.stop();

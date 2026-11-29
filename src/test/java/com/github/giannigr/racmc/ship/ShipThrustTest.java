@@ -11,7 +11,7 @@ class ShipThrustTest {
     @Test
     void cruiseAndBoostUseTheResolvedBowAxisInsteadOfCoastingOrLateralMotion() {
         var forward = new Vec3(0, 0, .3);
-        for (int flags : new int[]{ACTIVE, ACTIVE | BOOST_HELD}) {
+        for (int flags : new int[]{ACTIVE, ACTIVE | BOOST_SELECTED}) {
             var drive = step(flags, NONE, 0, 0, Vec3.ZERO, false, true, true);
             assertTrue(drive.deliveredForward(forward));
             assertFalse(drive.deliveredForward(new Vec3(.3, .1, 0)));

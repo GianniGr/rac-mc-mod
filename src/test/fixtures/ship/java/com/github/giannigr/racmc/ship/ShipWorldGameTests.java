@@ -136,7 +136,8 @@ public final class ShipWorldGameTests {
         });
         h.runAtTickTime(11, () -> frames.send(ACTIVE));
         for (int tick = 12; tick <= 15; tick++) {
-            h.runAtTickTime(tick, () -> frames.send(ACTIVE | FORWARD | BOOST_HELD));
+            int bits = ACTIVE | FORWARD | BOOST_HELD | (tick == 12 ? BOOST_PRESS : 0);
+            h.runAtTickTime(tick, () -> frames.send(bits));
         }
         h.runAtTickTime(16, () -> {
             h.assertTrue(ship.position().equals(center) && ship.engineThrust() == ShipThrust.OFF,
@@ -144,7 +145,7 @@ public final class ShipWorldGameTests {
             frames.send(ACTIVE);
         });
         for (int tick = 18; tick <= 61; tick++) {
-            int bits = ACTIVE | UP | (tick >= 27 ? FORWARD | BOOST_HELD : 0);
+            int bits = ACTIVE | UP | (tick >= 27 ? FORWARD | BOOST_HELD : 0) | (tick == 27 ? BOOST_PRESS : 0);
             h.runAtTickTime(tick, () -> frames.send(bits));
         }
         double[] measuredMax = {0, 0, 0};
@@ -163,7 +164,7 @@ public final class ShipWorldGameTests {
         });
         h.runAtTickTime(62, () -> {
             h.assertTrue(measuredMax[0] >= 1.499 && measuredMax[0] <= 1.500001,
-                    "Held boost did not reach its forward cap: " + measuredMax[0]);
+                    "Toggled boost did not reach its forward cap: " + measuredMax[0]);
             h.assertTrue(measuredMax[1] >= .179 && measuredMax[1] <= .180001
                             && observedDiagonal[0] && observedCeilingClip[0]
                             && ship.getBoundingBox().maxY <= center.y + 9.000001,
@@ -193,7 +194,8 @@ public final class ShipWorldGameTests {
             frames.send(ACTIVE);
         });
         for (int tick = 66; tick <= 69; tick++) {
-            h.runAtTickTime(tick, () -> frames.send(ACTIVE | FORWARD | BOOST_HELD));
+            int bits = ACTIVE | FORWARD | (tick == 66 ? BOOST_HELD | BOOST_PRESS : 0);
+            h.runAtTickTime(tick, () -> frames.send(bits));
         }
         h.runAtTickTime(70, () -> {
             h.assertTrue(ship.getZ() > stoppedZ[0]
@@ -272,7 +274,10 @@ public final class ShipWorldGameTests {
     @GameTest(template = "empty")
     public static void groundedSteeringWaitsForFreshAirborneInput(GameTestHelper h) {
         var level = h.getLevel();
-        var center = Vec3.atBottomCenterOf(pad(h));
+        var base = pad(h);
+        var center = Vec3.atBottomCenterOf(base);
+        for (int x = -2; x <= 2; x++) for (int z = 7; z <= 12; z++)
+            level.setBlockAndUpdate(base.offset(x, -1, z), Blocks.STONE.defaultBlockState());
         var ship = craft(level, center);
         var pilot = player(level, center.add(-2, 0, 0), "grounded-steering");
         var frames = new Frames(h, ship, pilot);
@@ -298,15 +303,32 @@ public final class ShipWorldGameTests {
             frames.send(ACTIVE | FORWARD | LEFT, 500, -600);
         });
         h.runAtTickTime(37, () -> {
-            h.assertTrue(ship.getYRot() == 5 && ship.getDeltaMovement().y > 0
+            h.assertTrue(ship.getYRot() == 5 && ship.getDeltaMovement().y > .05
                             && ship.engineThrust() == ShipThrust.NORMAL,
                     "Fresh airborne mouse input did not steer and climb during cruise");
             frames.send(ACTIVE, 0, 600);
         });
         h.runAtTickTime(38, () -> frames.send(ACTIVE, 0, 600));
         h.runAtTickTime(39, () -> {
-            h.assertTrue(ship.getDeltaMovement().y < 0 && ship.engineThrust() == ShipThrust.NORMAL,
+            h.assertTrue(ship.getDeltaMovement().y < -.02 && ship.engineThrust() == ShipThrust.NORMAL,
                     "Positive mouse pitch did not steer cruise downward");
+        });
+        for (int tick = 39; tick <= 63; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE | FORWARD));
+        }
+        h.runAtTickTime(64, () -> {
+            h.assertTrue(ship.getY() > center.y + .35 && ship.getY() < center.y + .95
+                            && ship.getDeltaMovement().equals(Vec3.ZERO) && ship.engineThrust() == ShipThrust.OFF,
+                    "A sustained pitched dive bypassed the floor-clearance guard or failed to settle");
+            frames.send(ACTIVE | SNEAK | FORWARD);
+        });
+        for (int tick = 65; tick <= 80; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE | SNEAK | FORWARD));
+        }
+        h.runAtTickTime(81, () -> {
+            h.assertTrue(Math.abs(ship.getY() - center.y) < 1e-6 && ship.engineState() == ShipEngineState.SUPPORTED
+                            && pilot.getVehicle() == ship && ship.engineThrust() == ShipThrust.OFF,
+                    "Manual Sneak failed to land or left forward thrust active after a pitched dive");
             clean(level, ship, pilot);
             h.succeed();
         });
@@ -470,7 +492,7 @@ public final class ShipWorldGameTests {
     }
 
     @GameTest(template = "empty")
-    public static void releaseAndBrakeHeldBoostRequireFreshCruisePress(GameTestHelper h) {
+    public static void toggleBoostSurvivesReleaseAndBrakeRequiresFreshCruisePress(GameTestHelper h) {
         var level = h.getLevel();
         var center = Vec3.atBottomCenterOf(pad(h)).add(0, 0, -4);
         var ship = craft(level, center);
@@ -478,38 +500,45 @@ public final class ShipWorldGameTests {
         var frames = new Frames(h, ship, pilot);
         board(h, ship, pilot);
         for (int tick = 11; tick <= 45; tick++) {
-            int flags = ACTIVE | (tick < 21 ? UP : BOOST_HELD)
-                    | (tick == 21 ? FORWARD : 0);
+            int flags = ACTIVE | (tick < 21 ? UP : 0)
+                    | (tick == 21 ? FORWARD | BOOST_HELD | BOOST_PRESS : 0)
+                    | (tick == 22 ? BOOST_HELD | BOOST_PRESS : 0);
             h.runAtTickTime(tick, () -> frames.send(flags));
         }
         h.runAtTickTime(46, () -> {
             h.assertTrue(ship.engineThrust() == ShipThrust.BOOST
                             && ship.getDeltaMovement().horizontalDistance() >= 1.499,
-                    "Cruise did not maintain held boost after W release");
-            frames.send(ACTIVE);
+                    "Cruise did not maintain toggled boost after W and Sprint were released");
+            frames.send(ACTIVE | BOOST_HELD | BOOST_PRESS);
         });
         double[] brakeSpeed = {0};
         h.runAtTickTime(47, () -> {
-            brakeSpeed[0] = ship.getDeltaMovement().horizontalDistance();
-            h.assertTrue(ship.engineThrust() == ShipThrust.NORMAL && brakeSpeed[0] > .4 && brakeSpeed[0] < 1.5,
-                    "Release did not end boost while easing to cruise");
-            frames.send(ACTIVE | FORWARD | BRAKE | BOOST_HELD);
-        });
-        h.runAtTickTime(48, () -> h.assertTrue(ship.engineThrust() == ShipThrust.OFF
-                        && Math.abs(ship.getDeltaMovement().horizontalDistance() - brakeSpeed[0] * .35) < .001,
-                "S did not win over W and Sprint"));
-        for (int tick = 48; tick <= 54; tick++) {
-            h.runAtTickTime(tick, () -> frames.send(ACTIVE | FORWARD | BOOST_HELD));
-        }
-        h.runAtTickTime(55, () -> {
-            h.assertTrue(ship.engineThrust() == ShipThrust.OFF && ship.getDeltaMovement().horizontalDistance() == 0,
-                    "Held W reengaged cruise after brake");
+            double speed = ship.getDeltaMovement().horizontalDistance();
+            h.assertTrue(ship.engineThrust() == ShipThrust.NORMAL && speed > .4 && speed < 1.5,
+                    "Second tap did not end boost while easing to cruise");
             frames.send(ACTIVE);
         });
-        h.runAtTickTime(56, () -> frames.send(ACTIVE | FORWARD));
-        h.runAtTickTime(57, () -> h.assertTrue(ship.engineThrust() == ShipThrust.NORMAL,
-                "Fresh W did not reengage normal cruise"));
-        h.runAtTickTime(63, () -> {
+        h.runAtTickTime(48, () -> frames.send(ACTIVE | BOOST_HELD | BOOST_PRESS));
+        h.runAtTickTime(49, () -> {
+            h.assertTrue(ship.engineThrust() == ShipThrust.BOOST, "Fresh press did not toggle boost back on");
+            brakeSpeed[0] = ship.getDeltaMovement().horizontalDistance();
+            frames.send(ACTIVE | FORWARD | BRAKE | BOOST_HELD);
+        });
+        h.runAtTickTime(50, () -> h.assertTrue(ship.engineThrust() == ShipThrust.OFF
+                        && Math.abs(ship.getDeltaMovement().horizontalDistance() - brakeSpeed[0] * .35) < .001,
+                "S did not win over W and Sprint"));
+        for (int tick = 50; tick <= 56; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE | FORWARD | BOOST_HELD));
+        }
+        h.runAtTickTime(57, () -> {
+            h.assertTrue(ship.engineThrust() == ShipThrust.OFF && ship.getDeltaMovement().horizontalDistance() == 0,
+                    "Held W reengaged cruise after brake");
+            frames.send(ACTIVE | BOOST_HELD);
+        });
+        h.runAtTickTime(58, () -> frames.send(ACTIVE | FORWARD | BOOST_HELD));
+        h.runAtTickTime(59, () -> h.assertTrue(ship.engineThrust() == ShipThrust.NORMAL,
+                "Fresh W did not reengage normal cruise or held Sprint restored boost"));
+        h.runAtTickTime(65, () -> {
             h.assertTrue(ship.engineThrust() == ShipThrust.OFF, "Stale input still produced forward thrust");
             clean(level, ship, pilot);
             h.succeed();
@@ -594,7 +623,7 @@ public final class ShipWorldGameTests {
             frames.send(ACTIVE);
         });
         for (int tick = 29; tick <= 40; tick++) {
-            int flags = ACTIVE | UP | (tick >= 38 ? FORWARD | BOOST_HELD : 0);
+            int flags = ACTIVE | UP | (tick >= 38 ? FORWARD | BOOST_HELD : 0) | (tick == 38 ? BOOST_PRESS : 0);
             h.runAtTickTime(tick, () -> frames.send(flags));
         }
         double[] stoppedZ = {0};
@@ -620,7 +649,8 @@ public final class ShipWorldGameTests {
             frames.send(ACTIVE | UP);
         });
         for (int tick = 45; tick <= 47; tick++) {
-            h.runAtTickTime(tick, () -> frames.send(ACTIVE | UP | FORWARD | BOOST_HELD));
+            int flags = ACTIVE | UP | FORWARD | (tick == 45 ? BOOST_HELD | BOOST_PRESS : 0);
+            h.runAtTickTime(tick, () -> frames.send(flags));
         }
         h.runAtTickTime(48, () -> {
             h.assertTrue(ship.engineThrust() == ShipThrust.BOOST && ship.getY() > point.y + 1
@@ -957,7 +987,7 @@ public final class ShipWorldGameTests {
                 ship.setDeltaMovement(Vec3.ZERO);
                 ship.fly(level, ACTIVE, MouseTurn.NONE);
                 ship.setDeltaMovement(new Vec3(BOOST_SPEED, 0, 0));
-                ship.fly(level, ACTIVE | FORWARD | BOOST_HELD, MouseTurn.NONE);
+                ship.fly(level, ACTIVE | FORWARD | BOOST_HELD | BOOST_PRESS, MouseTurn.NONE);
                 h.assertTrue(ship.position().equals(edge) && ship.getDeltaMovement().equals(Vec3.ZERO)
                         && ship.engineState() == ShipEngineState.UNVERIFIED
                         && chunks.getChunkNow(missing.x, missing.z) == null && chunks.getChunkDebugData(missing).equals(before),
@@ -1006,7 +1036,7 @@ public final class ShipWorldGameTests {
                 ship.setDeltaMovement(Vec3.ZERO);
                 ship.fly(level, ACTIVE, MouseTurn.NONE);
                 ship.setDeltaMovement(new Vec3(BOOST_SPEED, MAX_CLIMB, 0));
-                ship.fly(level, ACTIVE | FORWARD | UP | BOOST_HELD, MouseTurn.NONE);
+                ship.fly(level, ACTIVE | FORWARD | UP | BOOST_HELD | BOOST_PRESS, MouseTurn.NONE);
                 h.assertTrue(ship.position().equals(edge) && ship.getDeltaMovement().equals(Vec3.ZERO)
                                 && ship.engineState() == ShipEngineState.UNVERIFIED
                                 && chunks.getChunkNow(missing.x, missing.z) == null,

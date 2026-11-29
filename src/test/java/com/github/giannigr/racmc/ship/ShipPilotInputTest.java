@@ -21,7 +21,7 @@ class ShipPilotInputTest {
         keys.press(GLFW_KEY_LEFT_SHIFT);
         keys.press(GLFW_KEY_LEFT_CONTROL);
         keys.press(GLFW_KEY_W);
-        int gated = SNEAK | BOOST_HELD | EXIT_PRESS | RESET_CRUISE;
+        int gated = SNEAK | BOOST_PRESS | EXIT_PRESS | RESET_CRUISE;
         assertEquals(SNEAK | RESET_CRUISE, keys.flags(1, 0, true) & gated);
         assertEquals(SNEAK | RESET_CRUISE, keys.flags(1, 5, true) & gated);
         assertEquals(0, keys.flags(1, 5, false));
@@ -66,7 +66,28 @@ class ShipPilotInputTest {
         keys.press(GLFW_KEY_K);
         assertEquals(BOOST_HELD, keys.flags(1, 0, true) & BOOST_HELD);
         keys.press(GLFW_KEY_LEFT_SHIFT);
-        assertEquals(0, keys.flags(1, 0, true) & BOOST_HELD);
+        assertEquals(0, keys.flags(1, 0, true) & BOOST_PRESS);
+    }
+
+    @Test
+    void shortPhysicalTapIsSentOnceAndInterruptedOrConflictingTapIsDiscarded() {
+        var keys = new Harness();
+        keys.flags(1, 0, true);
+        keys.press(GLFW_KEY_W);
+        keys.flags(1, 0, true);
+        keys.state.sampleBoost(keys.sprint, true, true);
+        keys.state.sampleBoost(keys.sprint, true, true); // held repeat
+        keys.state.sampleBoost(keys.sprint, false, true);
+        assertEquals(BOOST_HELD | BOOST_PRESS, keys.flags(1, 0, true) & (BOOST_HELD | BOOST_PRESS));
+        assertEquals(0, keys.flags(1, 0, true) & BOOST_PRESS);
+        keys.state.sampleBoost(keys.sprint, true, true);
+        keys.state.sampleBoost(keys.sprint, false, false);
+        assertEquals(0, keys.flags(1, 0, true) & BOOST_PRESS);
+        keys.state.sampleBoost(keys.sprint, true, true);
+        keys.state.interrupt();
+        keys.press(GLFW_KEY_LEFT_CONTROL);
+        assertEquals(0, keys.flags(1, 0, true) & BOOST_PRESS);
+        assertEquals(0, keys.flags(2, 0, true) & BOOST_PRESS);
     }
 
     @Test

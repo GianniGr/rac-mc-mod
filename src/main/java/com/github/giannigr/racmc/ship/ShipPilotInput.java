@@ -60,16 +60,27 @@ public final class ShipPilotInput {
     static final class FrameState {
         private final PressLatch sneak = new PressLatch();
         private final PressLatch forward = new PressLatch();
+        private final PressLatch boost = new PressLatch();
+        private boolean pendingBoost;
         private boolean resetCruise = true;
         private int craft;
         private int seat;
         private int sequence;
         private int ground;
+        private int controlEpoch;
 
         void interrupt() {
             sneak.clear();
             forward.clear();
+            boost.clear();
+            pendingBoost = false;
             resetCruise = true;
+            controlEpoch++;
+        }
+
+        void sampleBoost(KeyMapping sprint, boolean down, boolean allowed) {
+            boolean pressed = boost.press(sprint, down);
+            pendingBoost = allowed && (pendingBoost || pressed);
         }
 
         ShipInputPayload frame(int craftId, int seatId, int groundSerial, boolean active,
@@ -86,18 +97,24 @@ public final class ShipPilotInput {
             }
             if (!active) {
                 interrupt();
-                return new ShipInputPayload(craft, seat, ++sequence, 0, 0, 0, 0);
+                return new ShipInputPayload(craft, seat, ++sequence, 0, 0, 0, 0, controlEpoch);
             }
             boolean advancing = held.test(keys.forward);
             if (forward.press(keys.forward, advancing)) resetCruise = false;
             boolean sneaking = held.test(keys.sneak);
-            boolean boosting = !sneaking && held.test(keys.boost);
+            boolean braking = held.test(keys.brake);
+            boolean boostHeld = held.test(keys.boost);
+            sampleBoost(keys.boost, boostHeld, !sneaking && !braking && !resetCruise);
+            boolean boostPress = pendingBoost;
+            pendingBoost = false;
             boolean exit = sneak.press(keys.sneak, sneaking) && ground != 0;
-            int flags = ACTIVE | (advancing ? FORWARD : 0) | bit(held, keys.brake, BRAKE)
+            int flags = ACTIVE | (advancing ? FORWARD : 0) | (braking ? BRAKE : 0)
                     | bit(held, keys.left, LEFT) | bit(held, keys.right, RIGHT) | bit(held, keys.jump, UP)
                     | (sneaking ? SNEAK : 0) | (exit ? EXIT_PRESS : 0)
-                    | (boosting ? BOOST_HELD : 0) | (resetCruise ? RESET_CRUISE : 0);
-            return new ShipInputPayload(craft, seat, ++sequence, ground, flags, mouse.yaw(), mouse.pitch());
+                    | (boostHeld || boostPress ? BOOST_HELD : 0) | (boostPress ? BOOST_PRESS : 0)
+                    | (resetCruise ? RESET_CRUISE : 0);
+            return new ShipInputPayload(craft, seat, ++sequence, ground, flags, mouse.yaw(), mouse.pitch(),
+                    controlEpoch);
         }
     }
 

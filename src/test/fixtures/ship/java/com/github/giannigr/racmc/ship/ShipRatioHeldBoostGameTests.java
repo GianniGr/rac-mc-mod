@@ -30,7 +30,7 @@ public final class ShipRatioHeldBoostGameTests {
         double[] max = {0, 0, 0};
         boolean[] stoppedAtCeiling = {false};
         for (int tick = 30; tick <= 74; tick++) {
-            int flags = ACTIVE | UP | (tick >= 50 ? FORWARD | BOOST_HELD : 0);
+            int flags = ACTIVE | UP | (tick >= 50 ? FORWARD : 0) | (tick == 50 ? BOOST_HELD | BOOST_PRESS : 0);
             h.runAtTickTime(tick, () -> {
                 var velocity = ship.getDeltaMovement();
                 max[0] = Math.max(max[0], velocity.y);

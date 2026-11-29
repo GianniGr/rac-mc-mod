@@ -7,8 +7,11 @@ import net.minecraft.world.phys.Vec3;
 final class ShipFlight {
     static final int FORWARD = 1, BRAKE = 2, LEFT = 4, RIGHT = 8, UP = 16, SNEAK = 32;
     static final int ACTIVE = 64, EXIT_PRESS = 128, BOOST_HELD = 256, RESET_CRUISE = 512;
+    static final int BOOST_PRESS = 1024;
+    static final int BOOST_SELECTED = 2048; // server-only resolved state, never accepted from the wire
     static final int MAX_MOUSE_TURN = 600; // hundredths of a degree per axis and control frame
     static final float MAX_PITCH = 7F;
+    static final double MAX_TRAVEL_PITCH = 27;
     static final double NORMAL_SPEED = .40, BOOST_SPEED = 1.50;
     static final double MAX_CLIMB = .18, MAX_DESCENT = .14;
     static final int FRESH_TICKS = 4;
@@ -25,8 +28,9 @@ final class ShipFlight {
     }
 
     static boolean valid(int flags, MouseTurn mouse) {
-        return (flags & ~1023) == 0 && (flags == 0 || (flags & ACTIVE) != 0)
+        return (flags & ~(BOOST_SELECTED - 1)) == 0 && (flags == 0 || (flags & ACTIVE) != 0)
                 && ((flags & EXIT_PRESS) == 0 || (flags & SNEAK) != 0)
+                && ((flags & BOOST_PRESS) == 0 || (flags & BOOST_HELD) != 0)
                 && Math.abs((long) mouse.yaw) <= MAX_MOUSE_TURN && Math.abs((long) mouse.pitch) <= MAX_MOUSE_TURN
                 && ((flags & ACTIVE) != 0 || mouse.equals(MouseTurn.NONE));
     }
@@ -41,12 +45,13 @@ final class ShipFlight {
                 ? Mth.clamp(pitch + mouse.pitch / 100F, -MAX_PITCH, MAX_PITCH) : 0F;
         int lift = held(flags, UP) - (grounded ? 0 : held(flags, SNEAK));
         boolean thrust = cruise && clearForCruise && !grounded && (flags & (BRAKE | SNEAK)) == 0;
-        boolean boost = thrust && (flags & BOOST_HELD) != 0;
+        boolean boost = thrust && (flags & BOOST_SELECTED) != 0;
         double heading = Math.toRadians(yaw);
         double speed = thrust ? (boost ? BOOST_SPEED : NORMAL_SPEED) : 0;
         double vertical = lift > 0 ? MAX_CLIMB : lift < 0 ? -MAX_DESCENT : 0;
         if (thrust && (flags & (UP | SNEAK)) == 0) {
-            double slope = Math.toRadians(pitch);
+            // Stronger travel authority without enlarging the tested visual/cockpit envelope.
+            double slope = Math.toRadians(pitch * MAX_TRAVEL_PITCH / MAX_PITCH);
             vertical = Math.clamp(-Math.sin(slope) * speed, -MAX_DESCENT, MAX_CLIMB);
             speed *= Math.cos(slope);
         }
@@ -75,6 +80,7 @@ final class ShipFlight {
     static final class Cruise {
         private boolean armed;
         private boolean engaged;
+        private boolean boosted;
 
         boolean update(int flags, boolean clearForCruise) {
             if ((flags & ACTIVE) == 0) {
@@ -88,12 +94,17 @@ final class ShipFlight {
                 engaged = true;
             }
             armed = !forward;
+            if (!engaged) boosted = false;
+            else if ((flags & BOOST_PRESS) != 0) boosted = !boosted;
             return engaged;
         }
+
+        boolean boosted() { return boosted; }
 
         void stop() {
             armed = false;
             engaged = false;
+            boosted = false;
         }
     }
 
@@ -101,6 +112,7 @@ final class ShipFlight {
     static final class Input {
         private long last = Long.MIN_VALUE;
         private int sequence;
+        private int controlEpoch;
         private int flags;
         private int armedGround;
         private int exitGround;
@@ -108,10 +120,20 @@ final class ShipFlight {
         private MouseTurn mouse = MouseTurn.NONE;
         private boolean cruiseReset;
 
-        boolean accept(int seq, int clientGround, int serverGround, int value, MouseTurn turn, long tick) {
+        boolean accept(int seq, int clientGround, int serverGround, int value, MouseTurn turn, int epoch, long tick) {
             if (!valid(value, turn) || tick <= last || seq <= sequence) return false;
             // A new packet can arrive before tick() samples the first stale game tick.
-            cruiseReset |= fresh(tick) == 0 || (value & ACTIVE) == 0;
+            int previous = fresh(tick);
+            boolean continuous = previous != 0 && epoch == controlEpoch;
+            cruiseReset |= !continuous || (value & ACTIVE) == 0;
+            if (!continuous || seq != sequence + 1 || (previous & BOOST_HELD) != 0
+                    || (value & (BRAKE | SNEAK | RESET_CRUISE)) != 0) {
+                value &= ~BOOST_PRESS;
+            }
+            if (!continuous) {
+                armedGround = 0;
+                exitGround = 0;
+            }
             boolean eligible = serverGround != 0 && clientGround == serverGround && (value & ACTIVE) != 0;
             if (!eligible) {
                 armedGround = 0;
@@ -121,13 +143,14 @@ final class ShipFlight {
                 armedGround = serverGround;
             } else {
                 if ((value & EXIT_PRESS) != 0 && armedGround == serverGround
-                        && seq == sequence + 1 && fresh(tick) != 0 && (flags & SNEAK) == 0) {
+                        && seq == sequence + 1 && continuous && (previous & SNEAK) == 0) {
                     exitGround = serverGround;
                     exitAt = tick;
                 }
                 armedGround = 0;
             }
             sequence = seq;
+            controlEpoch = epoch;
             flags = value;
             mouse = turn;
             last = tick;
@@ -149,6 +172,12 @@ final class ShipFlight {
             MouseTurn turn = fresh(tick) != 0 ? mouse : MouseTurn.NONE;
             mouse = MouseTurn.NONE;
             return turn;
+        }
+
+        int consumeFlightFlags(long tick) {
+            int current = fresh(tick);
+            flags &= ~BOOST_PRESS;
+            return current;
         }
 
         boolean consumeCruiseReset() {
