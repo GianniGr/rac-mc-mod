@@ -16,6 +16,8 @@ class Rac1ClankHookContractTest {
         assertTrue(config.contains("\"defaultRequire\": 1"));
         assertTrue(config.contains("ClankPlayerTravelMixin"));
         assertTrue(config.contains("ClankMovePacketMixin"));
+        assertTrue(config.contains("\"client\": [\"client.ClankThrusterPlayerRenderMixin\"]"));
+        assertEquals(1,config.split("ClankThrusterPlayerRenderMixin",-1).length-1);
         String packet=read("src/main/java/com/github/giannigr/racmc/clank/mixin/ClankMovePacketMixin.java");
         assertTrue(packet.contains("updateAwaitingTeleport()Z"));
         assertTrue(packet.contains("containsInvalidValues(DDDFF)Z"));
@@ -27,12 +29,22 @@ class Rac1ClankHookContractTest {
     @Test void commonRuntimeAndMixinsHaveNoClientImportsOrRenderRootMutation()throws Exception {
         Path common=root().resolve("src/main/java/com/github/giannigr/racmc/clank");
         try(var files=Files.walk(common)) {
-            for(Path file:files.filter(p->p.toString().endsWith(".java")).toList()) {
+            Path clientRender=common.resolve("mixin/client/ClankThrusterPlayerRenderMixin.java");
+            for(Path file:files.filter(p->p.toString().endsWith(".java")&&!p.equals(clientRender)).toList()) {
                 String code=Files.readString(file);
                 assertFalse(code.contains("import net.minecraft.client"),file.toString());
                 assertFalse(code.contains("applyModelRoot"),file.toString());
                 assertFalse(code.contains("setNoGravity("),file.toString());
             }
         }
+    }
+    @Test void thrusterScopeRunsAfterNativeSetupAndWrapsTheLayerDraw()throws Exception {
+        var render=read("src/main/java/com/github/giannigr/racmc/clank/mixin/client/ClankThrusterPlayerRenderMixin.java");
+        assertTrue(render.contains("@WrapMethod("));
+        assertTrue(render.contains("Rac1ClankThrusterRender.renderScope("));
+        assertTrue(render.contains("shift=At.Shift.AFTER"));
+        assertTrue(render.contains("EntityModel;setupAnim("));
+        assertTrue(render.contains("Rac1ClankThrusterRender.afterSetup("));
+        assertFalse(render.contains("applyModelRoot"));
     }
 }

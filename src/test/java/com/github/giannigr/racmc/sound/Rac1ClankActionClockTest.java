@@ -59,6 +59,29 @@ class Rac1ClankActionClockTest {
             assertEquals(singles,trace(module,Action.LONG_JUMP,7));
         }
     }
+    @Test void thrusterProjectionReadsActualRetimeAndStopsOnClippingOrDescent() {
+        var open=new Rac1ClankActionClock();
+        var clipped=new Rac1ClankActionClock();
+        for(int step=0;step<=6;step++) {
+            open.accepted(a(Module.THRUSTER,Action.LONG_JUMP,step,.065,false));
+            clipped.accepted(a(Module.THRUSTER,Action.LONG_JUMP,step,step==6?0:.065,false));
+            assertEquals(step,open.thrusterPose().sourceStep());
+            if(step<5) {
+                assertEquals(0,open.thrusterPose().key());
+                assertEquals(step/5f,open.thrusterPose().blend());
+            }
+        }
+        assertEquals(.25f,open.thrusterPose().key());
+        open.accepted(a(Module.THRUSTER,Action.LONG_JUMP,7,.062,false));
+        clipped.accepted(a(Module.THRUSTER,Action.LONG_JUMP,7,0,false));
+        assertNotEquals(.5f,open.thrusterPose().key(),"Retime must use accepted ascent instead of nominal .25");
+        assertNull(clipped.thrusterPose());
+        open.accepted(a(Module.THRUSTER,Action.LONG_JUMP,8,-.01,false));
+        assertNull(open.thrusterPose());
+        open=new Rac1ClankActionClock();
+        open.accepted(a(Module.HELI,Action.LONG_JUMP,0,.065,false));
+        assertNull(open.thrusterPose());
+    }
     private static List<Fired> trace(Module module,Action action,int batch) {
         var c=new Rac1ClankActionClock();var out=new ArrayList<Fired>();
         for(int start=0;start<30;start+=batch)for(int phase=start;phase<Math.min(30,start+batch);phase++) {

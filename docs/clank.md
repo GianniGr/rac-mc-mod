@@ -123,6 +123,42 @@ segments and a generic component interval clock preserve separate source keys,
 raw frame times, per-key/override rates, crossing/wrap flags and blend duration.
 Full PS2 quantization and fidgets are not implemented; visual fidelity is not certified.
 
+### Thruster long-jump body pose
+
+Thruster long uses Ratchet class-0 sequence `0x26` (38 decimal). Heli still
+uses its existing `601:15 / 607:8` long-jump presentation. Thruster keeps
+the original idle `601:1 / 608:1` playback continuous, including its first-frame
+attachment behavior. The recognizable Thruster motion comes from the player's
+body, with the pack attached once to the resulting native torso.
+
+Both exact Novalis NTSC-U v1.00 and PAL v2.00 sources have the same 14 authored
+pose keys and the matching attachment basis. The client samples the clip in
+its existing validated class-0 asset generation. Root-relative torso rotation
+and sided hip-to-foot / shoulder-to-hand directions drive the rigid native
+parts. The neck/head, native pivots and world root keep their existing aim and
+position; when carrying an item, the native arms remain in their normal item
+poses. Active Wrench posing and ship seating take precedence. The scope ends
+with the draw and restores the native parts even if a layer throws.
+
+The optional `clank-thruster-pose-1` channel sends at most the last accepted
+checkpoint per native tick to the actor and currently tracking peers with
+that channel. It pairs with the ordinary action snapshot and carries the
+accepted source key and blend as binary32 values, retaining sub-key precision
+without using the sound trigger's integer time. The client interpolates
+between consecutive receipts for at most one tick and never advances past
+the latest key. At the first uncertified descent/landing transition it returns
+to native posing; there is no inferred touchdown clip. Missing/stale data,
+changed action or level, loss of focus, or absent validated assets also give
+native posing. Existing movement, sound cues and first-frame ghost history
+are independent of this optional path.
+
+Observer acceptance still needs an authorized two-client retest: compare
+classic and slim Thruster long with Heli and the other pack actions; check
+pack attachment and ordinary held-item aim against the direct native draw.
+Start tracking mid-ascent and after descent, test a low-ceiling interruption,
+landing, refocus and a peer without the optional channel. No first-person,
+game runtime or GPU claim follows from the offline pose and codec checks.
+
 Regular textured high-LOD meshes are **not complete original rendering**.
 601/608 metal packets, dynamic eyelids/antenna glow, original material callbacks
 and procedural Thruster exhaust remain fidelity gaps. The future metadata-only
