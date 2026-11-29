@@ -80,15 +80,20 @@ First person draws the imported Glove on the configured primary side without
 the Steve arm/sleeve. It uses the worn arm's wrist orientation and keeps its
 low, off-center carry position. The third-person glove keeps its native carry
 and throw transforms. Both views seat the bomb against the palmar rim using
-the bomb mesh's directional support distance. The visual offset converges to
-zero during the forward cast; the held mesh uses the flight mesh's rest
-orientation and the unmodified world launch socket at the handoff.
+the bomb mesh's directional support distance. In first person the loaded bomb
+is fixed relative to the palm: turning the camera moves the whole hand, without
+independent motion of the bomb. Only during the forward cast does the visual
+offset converge to zero and the held mesh turn toward the flight mesh's rest
+orientation at the unmodified world launch socket.
 
-The Blaster targets the same first-person carry area, constrained by the
-physical muzzle's projection. Its grip can move along that projection within a
-bounded depth range; the two weapons' anchors need not land on the same pixel.
-The Blaster's grip-to-bore geometry, model scale and animation correction are
-preserved.
+In Minecraft the dominant first-person Blaster uses the same low, outside
+screen anchor as the Glove's neutral carry. It keeps its own depth, upright
+forward-facing fit, native hand motion, model scale and animation correction.
+Its displayed barrel can diverge from the first visible world shot: the shot
+effects follow the authoritative projectile and use the world projection.
+Matching the local cosmetic origin to the displayed muzzle would need
+coordination with the shared effects pass. World muzzle, obstruction and hit
+aim still use the existing authoritative transforms.
 
 The glove shell remains visible at zero Survival ammo. In both local views the
 held bomb needs the tracked permission and usable local ammo; remote views use
@@ -123,3 +128,7 @@ FOV/pose, handoff and two-client checks are pending.
   assign class sound 0 to empty Doom/Decoy throws; the Bomb Glove branch
   creates a bomb. Neither pin verifies a Bomb Glove equip cue.
   The original free grant also provides no evidence of a paid kiosk-sale cue.
+- [OpenRAC PAL, Blaster launch branch](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/visibomb_and_pyrocitor.c#L1191-L1217)
+  and [ReRAC, Blaster presentation and fire](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/docs/plan/hero_gameplay.md#L393-L403)
+  distinguish the original first-person camera-relative shot from the hand
+  item's joint-0 path. Neither sets the shared Minecraft carry anchor.

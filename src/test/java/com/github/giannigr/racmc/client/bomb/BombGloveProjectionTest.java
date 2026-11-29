@@ -63,7 +63,8 @@ class BombGloveProjectionTest {
                     var frame = BombGloveFirstPersonFrame.sample(lens, right, physical, motion);
                     var ball = new Extent();
                     if (motion.follow() == 0) {
-                        var bombToCamera = new Quaternionf(camera).conjugate();
+                        var bombToCamera = BombGloveFirstPersonFrame.heldBombRotation(frame.rotation(), camera,
+                                motion.toRelease());
                         var offset = BombGloveStevePose.heldOffset(BOMB, frame.rotation(),
                                 bombToCamera, 1, CLEARANCE, motion.toRelease());
                         var palm = BombGloveStevePose.vector(frame.palm()).add(offset);

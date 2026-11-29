@@ -295,9 +295,9 @@ public final class BombGloveWornDrawing {
             int light = light(player, release);
             draw(prep,poses,buffers,null,null,light,OverlayTexture.NO_OVERLAY,-1,false);
             if (drawsHeldBomb(player)) {
-                // Undo the camera-local transform for the bomb mesh itself:
-                // its rest orientation is the same one used by world flight.
-                drawHeld(poses, buffers, palm, frame.rotation(), new Quaternionf(cameraToWorld).conjugate(),
+                var bombToCamera = BombGloveFirstPersonFrame.heldBombRotation(frame.rotation(), cameraToWorld,
+                        prep.toRelease);
+                drawHeld(poses, buffers, palm, frame.rotation(), bombToCamera,
                         1, prep.clearance, prep.toRelease, light);
             }
         } finally {

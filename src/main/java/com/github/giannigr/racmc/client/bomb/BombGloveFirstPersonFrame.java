@@ -23,6 +23,15 @@ final class BombGloveFirstPersonFrame {
 
     record Frame(Vec3 palm, Quaternionf rotation) {}
 
+    static Quaternionf heldBombRotation(Quaternionf armToCamera, Quaternionf cameraToWorld, double toRelease) {
+        // Rest with the cap on the palmar side. Camera motion moves the whole
+        // hand but cannot rotate the held mesh relative to this local frame.
+        var seated = new Quaternionf(armToCamera).rotateX((float) (-Math.PI / 2));
+        if (toRelease == 0) return seated;
+        // Only the forward cast hands orientation over to the world flight basis.
+        return seated.slerp(new Quaternionf(cameraToWorld).conjugate(), (float) (toRelease * toRelease));
+    }
+
     static Frame sample(Lens lens, boolean right, Vec3 release, BombGloveStevePose.Motion motion) {
         int side = right ? 1 : -1;
         // Keep roughly the same apparent bomb and glove size at normal and wide FOV.

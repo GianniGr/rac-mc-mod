@@ -1,10 +1,12 @@
 package com.github.giannigr.racmc.client;
 
-import com.github.giannigr.racmc.item.Rac1BlasterGrip;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.HumanoidArm;
+import org.joml.Matrix4fc;
+import org.joml.Vector2f;
 
 /**
  * The place of the Blaster in the hand of the player in the first person.
@@ -50,6 +52,12 @@ public final class Rac1BlasterHand {
      */
     public static void apply(PoseStack poseStack, HumanoidArm arm, boolean using,
             float swingProgress) {
+        apply(poseStack, RenderSystem.getProjectionMatrix(), arm, using, swingProgress);
+    }
+
+    /** Uses the active hand-pass projection; the caller retains native bob and look lag. */
+    public static void apply(PoseStack poseStack, Matrix4fc projection, HumanoidArm arm, boolean using,
+                             float swingProgress) {
         float side = arm == HumanoidArm.RIGHT ? 1.0f : -1.0f;
         if (!using) {
             // The move of the arm of the game of blocks while the player swings his arm.
@@ -58,10 +66,12 @@ public final class Rac1BlasterHand {
             float f2 = -0.2f * Mth.sin(swingProgress * (float) Math.PI);
             poseStack.translate(side * f, f1, f2);
         }
-        // The place of the hand of the player, without the share of the equip of the hand.
-        poseStack.translate(side * (float) Rac1BlasterGrip.FIRST_PERSON_HAND[0],
-                (float) Rac1BlasterGrip.FIRST_PERSON_HAND[1],
-                (float) Rac1BlasterGrip.FIRST_PERSON_HAND[2]);
+        // Place the neutral grip directly in the shared screen lane. Depth
+        // leaves room for the tall receiver at the original mesh scale.
+        float depth = Math.max(1.05f, projection.m11() * .76f);
+        var grip = Rac1BlasterAim.atDepth(projection, new Vector2f(
+                (float) (side * WeaponFirstPersonFraming.SIDE), (float) WeaponFirstPersonFraming.HEIGHT), depth);
+        poseStack.translate(grip.x, grip.y, grip.z);
         if (using) {
             // The weapon is used with the hand of the player: the game of blocks does not turn the
             // arm of the player while the weapon is used.

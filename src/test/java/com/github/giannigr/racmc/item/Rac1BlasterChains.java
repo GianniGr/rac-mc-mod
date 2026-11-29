@@ -105,7 +105,8 @@ final class Rac1BlasterChains {
             boolean using) {
         PoseStack chain = new PoseStack();
         chain.setIdentity();
-        Rac1BlasterHand.apply(chain, HumanoidArm.RIGHT, using, 0.0f);
+        var handProjection = new org.joml.Matrix4f().perspective((float) Math.toRadians(70), 16 / 9f, .05f, 128);
+        Rac1BlasterHand.apply(chain, handProjection, HumanoidArm.RIGHT, using, 0.0f);
         ItemTransform transform = new ItemTransform(
                 new Vector3f((float) rotation[0], (float) rotation[1], (float) rotation[2]),
                 new Vector3f((float) translation[0], (float) translation[1], (float) translation[2]),

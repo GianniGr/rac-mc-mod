@@ -554,7 +554,7 @@ These numeric bounds are not GPU/new-head screenshots or owner natural-fit accep
 Independent T20 exact-head visual checks and B3 owner-held grip/audio gates remain.
 This is corrective pass3 of3; unresolved genuine criteria require escalation, not pass4.
 
-### Owner-directed left FP depth match
+### Historical owner-directed left FP depth match
 
 In the subsequent approved fitting wave, the reference is the unchanged right FP
 of `01085c0` (T20 WIDE FOV70 crouch capture `T20Shooter-requested-28.png`).
@@ -890,28 +890,13 @@ The weapon stands in the same place in the hand of the player while it is only h
 fired and while the trigger is released, and the animation of the shot, which is the animation
 of the mesh of the weapon, is not touched by it.
 
-The mouth of the drawn weapon and the mouth of the weapon in the world are two places of the
-world that are not the same place on the screen, and the reason is measured, not claimed. The
-game of blocks draws the weapon in the hand with the projection of the hand, which is a
-projection of seventy degrees, and it draws the world with the projection of the player, with the
-share of the sprint of the player in it. The shot of the weapon leaves the mouth of the weapon in
-the world, so the mouth of the drawn weapon cannot stand at the place of the mouth of the weapon
-in the world without a conversion between the two projections. The conversion is built in
-`Rac1BlasterAim` out of the matrices of the game of blocks themselves - the matrix of the camera
-and the matrix of the projection of the world, taken from the event of the game of blocks that is
-fired after the world is drawn (`Rac1BlasterFrame`) - and the tests of it measure that the mouth
-of the drawn weapon stands in the column of the mouth of the weapon in the world for the fields
-of view of seventy, seventy-seven and a hundred and ten degrees, and for several turns of the
-head of the player.
-
-The conversion is applied to the picture of the weapon, and it is limited in the height. The mouth
-of the weapon in the world is the mouth of the weapon of the third person, and the arm of the
-player aims with it at the height of the eyes of the player, so the mouth of the drawn weapon
-cannot be drawn at that place: the crosshair of the screen has to stay clear, and the weapon of
-the game has to stay in the lower right of the screen. The top of the weapon is therefore kept
-below the crosshair of the screen, and the move in the height stops there. The move in the width
-is not limited: the mouth of the drawn weapon stands in the column of the mouth of the weapon in
-the world, so that the shot of the weapon stands over the mouth of the drawn weapon.
+`Rac1BlasterHand` places the neutral dominant-hand grip in the shared
+[first-person carry lane](bomb-glove-gameplay.md#presentation-seam) using the
+current hand projection. The left and right layout mirrors the grip placement
+while keeping the original imported model orientation and `.55` display scale.
+The hand hook preserves native look lag, bob and swing. The world shot still
+follows the authoritative muzzle and the world projection, which can visibly
+separate it from the camera-local barrel at the start of the shot.
 
 ### Trying the weapon out
 

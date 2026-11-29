@@ -32,6 +32,61 @@ class BombGloveStevePoseTest {
     private static final BombGloveStevePose.Motion IDLE = new BombGloveStevePose.Motion(0, 0, 0);
     private static final BombGloveFirstPersonFrame.Lens LENS = new BombGloveFirstPersonFrame.Lens(.8, 1.43, 0, 0);
 
+    @Test void lookingAroundMovesTheWholeHandWithoutMovingTheBombInItsSeat() {
+        float[] vertices = {-.1f, -.02f, .03f, .11f, .04f, -.01f, 0, .08f, .05f, .02f, -.06f, -.09f};
+        float clearance = BombGloveStevePose.shellClearance(vertices);
+        var landmark = new Vector3f(.11f, .04f, -.01f);
+        var phase = new VisualPhase(Phase.WINDUP, START);
+        for (boolean right : new boolean[]{true, false}) {
+            Vec3 release = BombGlovePose.palm(Vec3.ZERO, 1.62, 0, right ? HumanoidArm.RIGHT : HumanoidArm.LEFT)
+                    .subtract(0, 1.62, 0);
+            for (var motion : new BombGloveStevePose.Motion[]{IDLE, BombGloveStevePose.motion(phase, START + 2, 0)}) {
+                var reference = BombGloveFirstPersonFrame.sample(LENS, right, release, motion);
+                var seated = BombGloveFirstPersonFrame.heldBombRotation(reference.rotation(), new Quaternionf(), 0);
+                var referencePoint = seated.transform(new Vector3f(landmark))
+                        .add(BombGloveStevePose.heldOffset(vertices, reference.rotation(), seated, 1, clearance, 0));
+                for (float yaw : new float[]{-2.8f, 0, 1.7f}) for (float pitch : new float[]{-1.2f, 0, 1.4f}) {
+                    for (float roll : new float[]{-.4f, 0, .4f}) {
+                        var camera = new Quaternionf().rotationYXZ(yaw, pitch, roll);
+                        var physical = BombGloveStevePose.cameraLocal(release, camera);
+                        var frame = BombGloveFirstPersonFrame.sample(LENS, right, physical, motion);
+                        assertEquals(reference.palm(), frame.palm());
+                        var mesh = BombGloveFirstPersonFrame.heldBombRotation(frame.rotation(), camera, 0);
+                        var point = mesh.transform(new Vector3f(landmark)).add(
+                                BombGloveStevePose.heldOffset(vertices, frame.rotation(), mesh, 1, clearance, 0));
+                        assertTrue(point.distance(referencePoint) < 1e-6f);
+                        assertTrue(mesh.transform(new Vector3f(0, 1, 0))
+                                .distance(frame.rotation().transform(new Vector3f(0, 0, -1))) < 1e-6f);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test void forwardCastJoinsTheWorldFlightPositionAndOrientationContinuously() {
+        float[] vertices = {-.1f, -.02f, .03f, .11f, .04f, -.01f, 0, .08f, .05f, .02f, -.06f, -.09f};
+        float clearance = BombGloveStevePose.shellClearance(vertices);
+        var landmark = new Vector3f(.11f, .04f, -.01f);
+        for (boolean right : new boolean[]{true, false}) {
+            Vec3 release = BombGlovePose.palm(Vec3.ZERO, 1.62, 0, right ? HumanoidArm.RIGHT : HumanoidArm.LEFT)
+                    .subtract(0, 1.62, 0);
+            var flightPoint = landmark.add(BombGloveStevePose.vector(release), new Vector3f());
+            for (var camera : new Quaternionf[]{new Quaternionf(), new Quaternionf().rotationYXZ(2.2f, .6f, -.4f),
+                    new Quaternionf().rotationYXZ(-.9f, -1.4f, .5f)}) {
+                var physical = BombGloveStevePose.cameraLocal(release, camera);
+                for (double progress : new double[]{.999, 1}) {
+                    var frame = BombGloveFirstPersonFrame.sample(LENS, right, physical,
+                            new BombGloveStevePose.Motion(0, 0, progress));
+                    var mesh = BombGloveFirstPersonFrame.heldBombRotation(frame.rotation(), camera, progress);
+                    var contact = BombGloveStevePose.heldOffset(vertices, frame.rotation(), mesh, 1, clearance, progress);
+                    var before = mesh.transform(new Vector3f(landmark)).add(contact)
+                            .add(BombGloveStevePose.vector(frame.palm()));
+                    assertTrue(camera.transform(before).distance(flightPoint) < (progress == 1 ? 1e-6 : .002));
+                }
+            }
+        }
+    }
+
     @Test void seatedBombContactsThePalmarRimAndConvergesToTheUnshiftedFlightOrigin() {
         // Asymmetric geometry detects using the frame normal directly on the mesh.
         float[] vertices = {-.1f, -.02f, .03f, .11f, .04f, -.01f, 0, .08f, .05f, .02f, -.06f, -.09f};
@@ -43,7 +98,7 @@ class BombGloveStevePoseTest {
                     new Vec3(right ? .33 : -.33, -.38, -.64), IDLE).rotation();
             for (boolean first : new boolean[]{true, false}) {
                 var arm = first ? firstArm : worldArm;
-                var mesh = first ? new Quaternionf(camera).conjugate() : new Quaternionf();
+                var mesh = first ? BombGloveFirstPersonFrame.heldBombRotation(arm, camera, 0) : new Quaternionf();
                 float armScale = first ? 1 : .9375f;
                 var seat = BombGloveStevePose.heldOffset(vertices, arm, mesh, armScale, clearance, 0);
                 var normal = arm.transform(new Vector3f(0, 2, -1).normalize());
