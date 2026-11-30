@@ -25,7 +25,7 @@ class Rac1BlasterAimTest {
         return new Matrix4f(stack.last().pose());
     }
 
-    @Test void dominantGripUsesSharedScreenPositionWithNativeForwardOrientationAndScale() throws Exception {
+    @Test void dominantGripFitsTheGloveCarryAreaWithAnUprightForwardFacingReceiver() throws Exception {
         var display = BlasterWorldHandContractTest.display();
         for (float aspect : new float[]{4 / 3f, 16 / 9f, 21 / 9f}) {
             for (int fov : new int[]{60, 70, 90, 110}) {
@@ -33,11 +33,12 @@ class Rac1BlasterAimTest {
                 for (boolean left : new boolean[]{false, true}) {
                     var held = drawChain(display, projection, new Matrix4f(), left, false, 0);
                     var grip = projection.transformProject(held.getTranslation(new Vector3f()));
-                    assertEquals(left ? -.53 : .53, grip.x, 1e-6);
-                    assertEquals(-.40, grip.y, 1e-6);
-                    assertEquals(held, drawChain(display, projection, new Matrix4f(), left, true, 0));
-                    assertTrue(held.transformDirection(new Vector3f(1, 0, 0)).distance(0, .55f, 0) < 1e-6);
-                    assertTrue(held.transformDirection(new Vector3f(0, 0, 1)).distance(0, 0, -.55f) < 1e-6);
+                    float outside = (left ? -1 : 1) * grip.x;
+                    assertTrue(outside >= .62f && outside <= .721f);
+                    assertEquals(-.67, grip.y, 1e-6);
+                    assertTrue(held.equals(drawChain(display, projection, new Matrix4f(), left, true, 0), 1e-6f));
+                    assertTrue(held.transformDirection(new Vector3f(1, 0, 0)).distance(0, .8305f, 0) < 1e-6);
+                    assertTrue(held.transformDirection(new Vector3f(0, 0, 1)).distance(0, 0, -.8305f) < 1e-6);
                     for (double x : new double[]{Rac1BlasterGrip.MESH_MIN_X, Rac1BlasterGrip.MESH_MAX_X})
                         for (double y : new double[]{Rac1BlasterGrip.MESH_MIN_Y, Rac1BlasterGrip.MESH_MAX_Y})
                             for (double z : new double[]{Rac1BlasterGrip.MESH_MIN_Z, Rac1BlasterGrip.MESH_MAX_Z}) {
@@ -45,7 +46,7 @@ class Rac1BlasterAimTest {
                                 assertTrue(corner.z < -.05);
                                 projection.transformProject(corner);
                                 assertTrue((left ? -corner.x : corner.x) > .25 && Math.abs(corner.x) < 1);
-                                assertTrue(corner.y < .025 && corner.y > -.88);
+                                 assertTrue(corner.y < -.06 && corner.y > -.96);
                             }
                 }
             }

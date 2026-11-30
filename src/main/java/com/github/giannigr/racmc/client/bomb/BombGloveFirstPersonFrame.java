@@ -35,7 +35,7 @@ final class BombGloveFirstPersonFrame {
     static Frame sample(Lens lens, boolean right, Vec3 release, BombGloveStevePose.Motion motion) {
         int side = right ? 1 : -1;
         // Keep roughly the same apparent bomb and glove size at normal and wide FOV.
-        double depth = Math.max(1.23, lens.y * (.77 - .045 * motion.back() + .04 * motion.follow()) + .16);
+        double depth = WeaponFirstPersonFraming.carryDepth(lens.y, -.045 * motion.back() + .04 * motion.follow());
         double x = side * (WeaponFirstPersonFraming.SIDE + .11 * motion.back() - .11 * motion.follow());
         double y = WeaponFirstPersonFraming.HEIGHT - .035 * motion.back() + .15 * motion.follow();
         var composed = lens.at(x, y, depth);

@@ -6,4 +6,9 @@ public final class WeaponFirstPersonFraming {
     public static final double HEIGHT = -.40;
 
     private WeaponFirstPersonFraming() {}
+
+    /** Bomb Glove carry depth, with an optional change in focal-length response during the cast. */
+    public static double carryDepth(double focalY, double castOffset) {
+        return Math.max(1.23, focalY * (.77 + castOffset) + .16);
+    }
 }

@@ -88,9 +88,11 @@ orientation at the unmodified world launch socket. Aiming across the edge of
 the low carry area during the cast now shifts the convergence timing smoothly,
 without moving that socket.
 
-In Minecraft the dominant first-person Blaster uses the same low, outside
-screen anchor as the Glove's neutral carry. It keeps its own depth, upright
-forward-facing fit, native hand motion, model scale and animation correction.
+In Minecraft the dominant first-person Blaster uses the Glove's neutral carry
+as its framing reference. The receiver extends above and inward from its
+socket, so the fitting moves the socket farther down and out and scales the
+whole viewmodel uniformly. The fit keeps the receiver upright and forward-facing,
+with native hand motion and the existing animation correction.
 Its displayed barrel can diverge from the first visible world shot: the shot
 effects follow the authoritative projectile and use the world projection.
 Matching the local cosmetic origin to the displayed muzzle would need

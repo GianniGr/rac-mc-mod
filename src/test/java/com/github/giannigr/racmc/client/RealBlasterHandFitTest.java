@@ -36,9 +36,6 @@ class RealBlasterHandFitTest {
                     for (int fov : new int[]{65, 70, 90}) {
                         var projection = new Matrix4f().perspective((float) Math.toRadians(fov), aspect, .05f, 128);
                         var chain = Rac1BlasterAimTest.drawChain(display, projection, new Matrix4f(), left, true, 0);
-                        var grip = projection.transformProject(chain.getTranslation(new Vector3f()));
-                        assertEquals(left ? -.53 : .53, grip.x, 1e-6);
-                        assertEquals(-.40, grip.y, 1e-6);
                         var bore = chain.transformPosition(new Vector3f(.2305f, -.03f, .6335f));
                         for (float blend : new float[]{0, .5f, 1}) {
                             for (int key = 0; key < 15; key++) {
@@ -50,13 +47,25 @@ class RealBlasterHandFitTest {
                                 var center = new Vector3f();
                                 for (int at : ring) center.add(positions[at], positions[at + 1], positions[at + 2]);
                                 assertTrue(draw.transformPosition(center.div(12)).distance(bore) < 1e-5f);
+                                float minX = 1, maxX = -1, minY = 1, maxY = -1;
                                 for (int at = 0; at < positions.length; at += 3) {
                                     var vertex = draw.transformPosition(new Vector3f(
                                             positions[at], positions[at + 1], positions[at + 2]));
                                     assertTrue(vertex.z < -.05f);
                                     projection.transformProject(vertex);
-                                    assertTrue((left ? -vertex.x : vertex.x) > .07f && Math.abs(vertex.x) < 1);
+                                    float outside = left ? -vertex.x : vertex.x;
+                                    assertTrue(outside > .30f && outside < 1);
                                     assertTrue(vertex.y > -1 && vertex.y < .10f);
+                                    minX = Math.min(minX, outside);
+                                    maxX = Math.max(maxX, outside);
+                                    minY = Math.min(minY, vertex.y);
+                                    maxY = Math.max(maxY, vertex.y);
+                                }
+                                if (blend == 0 && key == 0 && fov == 70 && aspect == 16 / 9f) {
+                                    assertTrue(maxX - minX > .34f && maxY - minY > .60f,
+                                            "Held receiver must not shrink back to the former .23 × .48 silhouette");
+                                    assertTrue(minX > .42f && maxX > .78f && minY < -.76f && maxY < -.14f,
+                                            "Held receiver must occupy the glove's low, outside carry area");
                                 }
                             }
                         }

@@ -34,6 +34,9 @@ public final class Rac1BlasterHand {
      */
     public static final double EQUIP_DROP = 0.6;
 
+    /** Uniform multiplier on the item's .55 scale, calibrated against the worn first-person glove. */
+    private static final float CARRY_SCALE = 1.51f;
+
     private Rac1BlasterHand() {
         throw new UnsupportedOperationException("Utility class");
     }
@@ -66,12 +69,17 @@ public final class Rac1BlasterHand {
             float f2 = -0.2f * Mth.sin(swingProgress * (float) Math.PI);
             poseStack.translate(side * f, f1, f2);
         }
-        // Place the neutral grip directly in the shared screen lane. Depth
-        // leaves room for the tall receiver at the original mesh scale.
-        float depth = Math.max(1.05f, projection.m11() * .76f);
-        var grip = Rac1BlasterAim.atDepth(projection, new Vector2f(
-                (float) (side * WeaponFirstPersonFraming.SIDE), (float) WeaponFirstPersonFraming.HEIGHT), depth);
+        // The Blaster extends up and inboard of its socket. Offset that socket from the
+        // glove's palm so the visible bodies occupy the same low, outside part of the view.
+        float aspect = projection.m11() / projection.m00();
+        float narrowInset = Math.clamp((16f / 9f - aspect) * .12f, 0f, .12f);
+        float leftInset = arm == HumanoidArm.LEFT ? .04f : 0f; // Clearance for the asymmetric firing mesh.
+        float depth = (float) WeaponFirstPersonFraming.carryDepth(projection.m11(), 0);
+        float x = (float) (side * (WeaponFirstPersonFraming.SIDE + .19 - narrowInset - leftInset));
+        float y = (float) (WeaponFirstPersonFraming.HEIGHT - .27);
+        var grip = Rac1BlasterAim.atDepth(projection, new Vector2f(x, y), depth);
         poseStack.translate(grip.x, grip.y, grip.z);
+        poseStack.scale(CARRY_SCALE, CARRY_SCALE, CARRY_SCALE);
         if (using) {
             // The weapon is used with the hand of the player: the game of blocks does not turn the
             // arm of the player while the weapon is used.
