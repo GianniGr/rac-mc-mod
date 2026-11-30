@@ -134,7 +134,7 @@ class Rac1BlasterFirstPersonTest {
         double distance = -drawn[2];
         assertTrue(distance > 0.0,
                 "The mouth of the drawn weapon is drawn behind the eye of the player");
-        assertTrue(distance <= Rac1BlasterGrip.FIRST_PERSON_MOUTH_RANGE,
+        assertTrue(distance <= 3.0, // Render depth for the Steve-scaled mesh, not a gameplay launch distance.
                 "The mouth of the drawn weapon is drawn too far away from the eye of the player");
     }
 

@@ -42,7 +42,7 @@ class BombGloveStevePoseTest {
                     .subtract(0, 1.62, 0);
             for (var motion : new BombGloveStevePose.Motion[]{IDLE, BombGloveStevePose.motion(phase, START + 2, 0)}) {
                 var reference = BombGloveFirstPersonFrame.sample(LENS, right, release, motion);
-                var seated = BombGloveFirstPersonFrame.heldBombRotation(reference.rotation(), new Quaternionf(), 0);
+                var seated = BombGloveStevePose.heldBombRotation(reference.rotation(), new Quaternionf(), 0);
                 var referencePoint = seated.transform(new Vector3f(landmark))
                         .add(BombGloveStevePose.heldOffset(vertices, reference.rotation(), seated, 1, clearance, 0));
                 for (float yaw : new float[]{-2.8f, 0, 1.7f}) for (float pitch : new float[]{-1.2f, 0, 1.4f}) {
@@ -51,7 +51,7 @@ class BombGloveStevePoseTest {
                         var physical = BombGloveStevePose.cameraLocal(release, camera);
                         var frame = BombGloveFirstPersonFrame.sample(LENS, right, physical, motion);
                         assertEquals(reference.palm(), frame.palm());
-                        var mesh = BombGloveFirstPersonFrame.heldBombRotation(frame.rotation(), camera, 0);
+                        var mesh = BombGloveStevePose.heldBombRotation(frame.rotation(), camera, 0);
                         var point = mesh.transform(new Vector3f(landmark)).add(
                                 BombGloveStevePose.heldOffset(vertices, frame.rotation(), mesh, 1, clearance, 0));
                         assertTrue(point.distance(referencePoint) < 1e-6f);
@@ -77,7 +77,7 @@ class BombGloveStevePoseTest {
                 for (double progress : new double[]{.999, 1}) {
                     var frame = BombGloveFirstPersonFrame.sample(LENS, right, physical,
                             new BombGloveStevePose.Motion(0, 0, progress));
-                    var mesh = BombGloveFirstPersonFrame.heldBombRotation(frame.rotation(), camera, progress);
+                    var mesh = BombGloveStevePose.heldBombRotation(frame.rotation(), camera, progress);
                     var contact = BombGloveStevePose.heldOffset(vertices, frame.rotation(), mesh, 1, clearance, progress);
                     var before = mesh.transform(new Vector3f(landmark)).add(contact)
                             .add(BombGloveStevePose.vector(frame.palm()));
@@ -98,7 +98,7 @@ class BombGloveStevePoseTest {
                     new Vec3(right ? .33 : -.33, -.38, -.64), IDLE).rotation();
             for (boolean first : new boolean[]{true, false}) {
                 var arm = first ? firstArm : worldArm;
-                var mesh = first ? BombGloveFirstPersonFrame.heldBombRotation(arm, camera, 0) : new Quaternionf();
+                var mesh = BombGloveStevePose.heldBombRotation(arm, first ? camera : new Quaternionf(), 0);
                 float armScale = first ? 1 : .9375f;
                 var seat = BombGloveStevePose.heldOffset(vertices, arm, mesh, armScale, clearance, 0);
                 var normal = arm.transform(new Vector3f(0, 2, -1).normalize());

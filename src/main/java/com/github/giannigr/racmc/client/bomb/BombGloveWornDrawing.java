@@ -295,9 +295,7 @@ public final class BombGloveWornDrawing {
             int light = light(player, release);
             draw(prep,poses,buffers,null,null,light,OverlayTexture.NO_OVERLAY,-1,false);
             if (drawsHeldBomb(player)) {
-                var bombToCamera = BombGloveFirstPersonFrame.heldBombRotation(frame.rotation(), cameraToWorld,
-                        prep.toRelease);
-                drawHeld(poses, buffers, palm, frame.rotation(), bombToCamera,
+                drawHeld(poses, buffers, palm, frame.rotation(), cameraToWorld,
                         1, prep.clearance, prep.toRelease, light);
             }
         } finally {
@@ -313,13 +311,14 @@ public final class BombGloveWornDrawing {
     }
 
     private static void drawHeld(PoseStack poses, MultiBufferSource buffers, Vec3 point, Quaternionf armToFrame,
-                                 Quaternionf bombToFrame, float armScale, float clearance, double toRelease, int light) {
+                                  Quaternionf frameToWorld, float armScale, float clearance, double toRelease, int light) {
         var bomb = Rac1EffectClient.bomb();
         if (bomb == null) return;
         var textures = LEASES.held.get(bomb, Rac1ImportedItemDrawing.epoch(),
                 bomb.textures().toArray(Rac1Texture[]::new)).toArray(ResourceLocation[]::new);
         poses.pushPose();
         try {
+            var bombToFrame = BombGloveStevePose.heldBombRotation(armToFrame, frameToWorld, toRelease);
             var offset = BombGloveStevePose.heldOffset(bomb.mesh().positions(), armToFrame, bombToFrame,
                     armScale, clearance, toRelease);
             poses.translate(point.x + offset.x, point.y + offset.y, point.z + offset.z);

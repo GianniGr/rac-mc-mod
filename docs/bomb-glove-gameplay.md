@@ -41,8 +41,10 @@ wave. Saving and reloading a terminal phase does not replay it.
 
 Direct contact uses native projectile damage; the wave uses native explosion
 damage attribution without instantiating a vanilla terrain `Explosion`.
-Both start at three Minecraft HP before native mitigation. Direct damage and
-wave share a per-bomb deduplication set; only accepted damage adds a modest
+Direct hits deal 8 Minecraft HP and the wave deals 3 HP before native
+mitigation. This is Minecraft balancing; the original used 2 in its own
+damage units for both. Direct damage and wave share a per-bomb
+deduplication set; only accepted damage adds a modest
 outward/upward impulse. Owner splash and direct contact are excluded. The
 original aged direct self-hit is distinct from splash and is deferred. Other
 players must pass the server's PvP and scoreboard friendly-fire checks. Mob
@@ -79,10 +81,9 @@ ordering can briefly show neither, but it cannot show both for that throw.
 First person draws the imported Glove on the configured primary side without
 the Steve arm/sleeve. It uses the worn arm's wrist orientation and keeps its
 low, off-center carry position. The third-person glove keeps its native carry
-and throw transforms. Both views seat the bomb against the palmar rim using
-the bomb mesh's directional support distance. In first person the loaded bomb
-is fixed relative to the palm: turning the camera moves the whole hand, without
-independent motion of the bomb. Only during the forward cast does the visual
+and throw transforms. Both views seat and orient the bomb against the same
+palmar rim using the bomb mesh's directional support distance. In the ready
+pose the bomb stays fixed relative to the palm. Only during the forward cast does the visual
 offset converge to zero and the held mesh turn toward the flight mesh's rest
 orientation at the unmodified world launch socket. Aiming across the edge of
 the low carry area during the cast now shifts the convergence timing smoothly,
@@ -91,13 +92,16 @@ without moving that socket.
 In Minecraft the dominant first-person Blaster uses the Glove's neutral carry
 as its framing reference. The receiver extends above and inward from its
 socket, so the fitting moves the socket farther down and out and scales the
-whole viewmodel uniformly. The fit keeps the receiver upright and forward-facing,
-with native hand motion and the existing animation correction.
-Its displayed barrel can diverge from the first visible world shot: the shot
-effects follow the authoritative projectile and use the world projection.
-Matching the local cosmetic origin to the displayed muzzle would need
-coordination with the shared effects pass. World muzzle, obstruction and hit
-aim still use the existing authoritative transforms.
+whole viewmodel uniformly at `1.875 / 1.408195999` blocks per original unit,
+using the measured neutral Steve and Ratchet heights. The fit keeps the
+receiver upright and forward-facing, with native hand motion and the
+existing animation correction.
+The local first-person shot and its short launch trail start from the barrel's
+projected position and blend into the native projectile path over four blocks.
+The correction reuses the same frame's hand projection and native item
+transforms, and leaves the original draw in place when the hand is absent or
+the visual launch is obstructed. Remote and third-person effects, the server
+launch position, obstruction, impact and hit aim remain authoritative.
 
 The glove shell remains visible at zero Survival ammo. In both local views the
 held bomb needs the tracked permission and usable local ammo; remote views use

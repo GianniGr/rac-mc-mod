@@ -55,16 +55,16 @@ class RealBlasterHandFitTest {
                                     projection.transformProject(vertex);
                                     float outside = left ? -vertex.x : vertex.x;
                                     assertTrue(outside > .30f && outside < 1);
-                                    assertTrue(vertex.y > -1 && vertex.y < .10f);
+                                    assertTrue(vertex.y > -1 && vertex.y < .11f);
                                     minX = Math.min(minX, outside);
                                     maxX = Math.max(maxX, outside);
                                     minY = Math.min(minY, vertex.y);
                                     maxY = Math.max(maxY, vertex.y);
                                 }
                                 if (blend == 0 && key == 0 && fov == 70 && aspect == 16 / 9f) {
-                                    assertTrue(maxX - minX > .34f && maxY - minY > .60f,
-                                            "Held receiver must not shrink back to the former .23 × .48 silhouette");
-                                    assertTrue(minX > .42f && maxX > .78f && minY < -.76f && maxY < -.14f,
+                                    assertTrue(maxX - minX > .37f && maxY - minY > .67f,
+                                            "Held receiver must increase on screen as well as in camera space");
+                                    assertTrue(minX > .40f && maxX > .78f && minY < -.76f && maxY < -.07f,
                                             "Held receiver must occupy the glove's low, outside carry area");
                                 }
                             }

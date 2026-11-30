@@ -32,6 +32,9 @@ config="racmc.clank-moveset.mixins.json"
 config="racmc.blaster-ammo-pickup.mixins.json"
 
 [[mixins]]
+config="racmc.blaster-visual.mixins.json"
+
+[[mixins]]
 config="racmc.bomb-glove.mixins.json"
 
 [[mixins]]

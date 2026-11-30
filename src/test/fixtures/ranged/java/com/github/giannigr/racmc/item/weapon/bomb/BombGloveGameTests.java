@@ -325,6 +325,45 @@ public final class BombGloveGameTests {
     }
 
     @GameTest(template = "empty", batch = "bomb_wave")
+    public static void threeDirectBombsKillAHealthyZombieWithoutStackingSplash(GameTestHelper h) {
+        var level = h.getLevel();
+        var owner = player(h);
+        var center = center(h, 5, 5, 5);
+        var direct = target(level, center);
+        var splash = target(level, center.add(0, 0, 1.6));
+        splash.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR).setBaseValue(0);
+        try {
+            for (int throwNumber = 1; throwNumber <= 3; throwNumber++) {
+                // Model separate hits after vanilla's normal hurt cooldown, without moving the targets.
+                direct.invulnerableTime = 0;
+                splash.invulnerableTime = 0;
+                direct.setPos(center);
+                splash.setPos(center.add(0, 0, 1.6));
+                var bomb = bomb(level, owner, center.add(-1.4, .8, 0), new Vec3(2, 0, 0));
+                try {
+                    float before = direct.getHealth();
+                    bomb.tick();
+                    float after = direct.getHealth();
+                    h.assertTrue(bomb.phase() == Rac1Bomb.Phase.BLAST && before - after > 0,
+                            "Bomb did not collide with and directly hurt the zombie");
+                    if (throwNumber < 3)
+                        h.assertTrue(before - after > 7.5f && direct.isAlive(), "Unexpected direct damage");
+                    for (int step = 0; step <= BombBallistics.WAVE_STEPS; step++) bomb.tick();
+                    h.assertTrue(direct.getHealth() == after && splash.getHealth() == 20 - 3 * throwNumber,
+                            "Direct target received splash again or splash damage changed");
+                } finally {
+                    bomb.discard();
+                }
+            }
+            h.assertTrue(!direct.isAlive(), "Three full direct impacts did not kill a healthy zombie");
+            h.succeed();
+        } finally {
+            direct.discard();
+            splash.discard();
+        }
+    }
+
+    @GameTest(template = "empty", batch = "bomb_wave")
     public static void dryContactExpandsDamagesOnceAndNeverCarvesTerrain(GameTestHelper h) {
         var level = h.getLevel();
         var owner = player(h);

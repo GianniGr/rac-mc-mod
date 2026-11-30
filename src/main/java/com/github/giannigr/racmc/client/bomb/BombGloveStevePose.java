@@ -85,6 +85,13 @@ final class BombGloveStevePose {
 
     static Vector3f vector(Vec3 p) { return new Vector3f((float) p.x, (float) p.y, (float) p.z); }
 
+    static Quaternionf heldBombRotation(Quaternionf armToFrame, Quaternionf frameToWorld, double toRelease) {
+        // Keep the cap on the palmar side in every view; roll relative to the arm only during the cast.
+        var seated = new Quaternionf(armToFrame).rotateX((float) (-Math.PI / 2));
+        if (toRelease == 0) return seated;
+        return seated.slerp(new Quaternionf(frameToWorld).conjugate(), (float) (toRelease * toRelease));
+    }
+
     static float shellClearance(float[] vertices) {
         double radiusSquared = 0;
         for (int i = 0; i + 2 < vertices.length; i += 3) {

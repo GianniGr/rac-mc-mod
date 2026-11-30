@@ -322,13 +322,20 @@ public final class Rac1EffectClient {
         if (minecraft.level == null || minecraft.player == null) return;
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         List<EffectPlaybackSession.Source> sources = new ArrayList<>();
+        List<EffectPlaybackSession.Source> localShots = new ArrayList<>();
+        long tick = minecraft.level.getGameTime();
         for (var entity : minecraft.level.entitiesForRendering()) {
             if (sources.size() >= 512) break;
             if (entity instanceof Rac1BlasterArrow arrow && arrow.visualFlying()) {
-                sources.add(source(arrow, partial));
+                var source = source(arrow, partial);
+                sources.add(source);
+                if (localShots.size() < 4 && arrow.getOwner() == minecraft.player) {
+                    var launch = session.launch(source.lifecycle());
+                    if (launch != null && tick - launch.tick() <= 5
+                            && source.position().distanceSquared(launch.origin()) < 36) localShots.add(source);
+                }
             }
         }
-        long tick = minecraft.level.getGameTime();
         var camera = Rac1EffectTriggers.point(event.getCamera().getPosition());
         health.entrySet().removeIf(entry -> {
             boolean remove = entry.getValue() < tick - 2
@@ -418,6 +425,7 @@ public final class Rac1EffectClient {
         // AFTER_PARTICLES already has the camera/frustum matrix installed in RenderSystem.
         // Vertices are camera-relative world coordinates; multiplying it here would rotate twice.
         List<EffectRuntime.Draw> draws = new ArrayList<>(session.runtime().snapshot(camera, advance.interpolation()));
+        if (!localShots.isEmpty()) BlasterMuzzleVisual.align(minecraft, event, session, localShots, draws);
         if (nanotech != null) {
             for (var controller : controllers) {
                 var base = controller.base();

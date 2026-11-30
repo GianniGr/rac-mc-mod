@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.client;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import com.github.giannigr.racmc.item.Rac1BlasterGrip;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.HumanoidArm;
 import org.joml.Matrix4fc;
@@ -34,8 +35,8 @@ public final class Rac1BlasterHand {
      */
     public static final double EQUIP_DROP = 0.6;
 
-    /** Uniform multiplier on the item's .55 scale, calibrated against the worn first-person glove. */
-    private static final float CARRY_SCALE = 1.51f;
+    /** Both assets are in source units. Compare neutral sole-to-crown heights, not hitboxes. */
+    private static final float CARRY_SCALE = (float) (1.875 / 1.408195999 / Rac1BlasterGrip.FIRST_PERSON_SCALE);
 
     private Rac1BlasterHand() {
         throw new UnsupportedOperationException("Utility class");
@@ -74,9 +75,10 @@ public final class Rac1BlasterHand {
         float aspect = projection.m11() / projection.m00();
         float narrowInset = Math.clamp((16f / 9f - aspect) * .12f, 0f, .12f);
         float leftInset = arm == HumanoidArm.LEFT ? .04f : 0f; // Clearance for the asymmetric firing mesh.
-        float depth = (float) WeaponFirstPersonFraming.carryDepth(projection.m11(), 0);
-        float x = (float) (side * (WeaponFirstPersonFraming.SIDE + .19 - narrowInset - leftInset));
-        float y = (float) (WeaponFirstPersonFraming.HEIGHT - .27);
+        // The larger receiver needs more depth to keep the entire firing cycle inside the view.
+        float depth = (float) (1.44 * WeaponFirstPersonFraming.carryDepth(projection.m11(), 0));
+        float x = (float) (side * (WeaponFirstPersonFraming.SIDE + .17 - narrowInset - leftInset));
+        float y = (float) (WeaponFirstPersonFraming.HEIGHT - .25);
         var grip = Rac1BlasterAim.atDepth(projection, new Vector2f(x, y), depth);
         poseStack.translate(grip.x, grip.y, grip.z);
         poseStack.scale(CARRY_SCALE, CARRY_SCALE, CARRY_SCALE);

@@ -40,7 +40,7 @@ class BombGloveProjectionTest {
     private static Vec3 heldCenter(BombGloveFirstPersonFrame.Lens lens, Quaternionf camera, boolean right,
                                    Vec3 physicalSocket, BombGloveStevePose.Motion motion) {
         var frame = BombGloveFirstPersonFrame.sample(lens, right, physicalSocket, motion);
-        var mesh = BombGloveFirstPersonFrame.heldBombRotation(frame.rotation(), camera, motion.toRelease());
+        var mesh = BombGloveStevePose.heldBombRotation(frame.rotation(), camera, motion.toRelease());
         var offset = BombGloveStevePose.heldOffset(BOMB, frame.rotation(), mesh, 1, CLEARANCE, motion.toRelease());
         return frame.palm().add(offset.x, offset.y, offset.z);
     }
@@ -90,7 +90,7 @@ class BombGloveProjectionTest {
                     var frame = BombGloveFirstPersonFrame.sample(lens, right, physical, motion);
                     var ball = new Extent();
                     if (motion.follow() == 0) {
-                        var bombToCamera = BombGloveFirstPersonFrame.heldBombRotation(frame.rotation(), camera,
+                        var bombToCamera = BombGloveStevePose.heldBombRotation(frame.rotation(), camera,
                                 motion.toRelease());
                         var offset = BombGloveStevePose.heldOffset(BOMB, frame.rotation(),
                                 bombToCamera, 1, CLEARANCE, motion.toRelease());

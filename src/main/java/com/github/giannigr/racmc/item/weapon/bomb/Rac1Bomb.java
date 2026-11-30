@@ -40,7 +40,8 @@ public final class Rac1Bomb extends Projectile {
             Rac1Bomb.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<CompoundTag> COMMITTED_THROW = SynchedEntityData.defineId(
             Rac1Bomb.class, EntityDataSerializers.COMPOUND_TAG);
-    private static final float DAMAGE = 3;
+    private static final float DIRECT_DAMAGE = 8;
+    private static final float SPLASH_DAMAGE = 3;
     private final Set<UUID> hit = new HashSet<>();
     private final Set<BlockPos> hitBlocks = new HashSet<>();
     private int flightTicks;
@@ -200,7 +201,7 @@ public final class Rac1Bomb extends Projectile {
         if (!mayDamage(target) || !hit.add(target.getUUID())) return;
         var owner = getOwner();
         var source = direct ? damageSources().thrown(this, owner) : damageSources().explosion(this, owner);
-        if (target.hurt(source, DAMAGE)) {
+        if (target.hurt(source, direct ? DIRECT_DAMAGE : SPLASH_DAMAGE)) {
             Vec3 horizontal = target.position().subtract(position()).multiply(1, 0, 1).normalize();
             target.push(horizontal.x * .25, .25, horizontal.z * .25);
             target.hurtMarked = true;
