@@ -143,34 +143,18 @@ FOV/pose, handoff and two-client checks are pending.
 
 ### Blaster start-of-shot presentation
 
-[OpenRAC PAL](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/visibomb_and_pyrocitor.c#L1288-L1312)
-places separate muzzle sparks and a flash at the launch point.
-[ReRAC's shot trace](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/moby_update/classes/blaster_shot.rs#L9-L26)
-distinguishes those from the class-305 head glow and trail, which follow the
-shot after an initial obstruction check. Minecraft adapts that head and
-trail to its native projectile; it does not use the original camera-relative
-trajectory.
+[OpenRAC PAL's shot spawn](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/morphoray_chicken_and_drones.c#L1229-L1249)
+creates the attached head glow and 17 trail sprites at the shot position as
+soon as it clears the launch obstruction check.
+[ReRAC's class-305 spawn](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/moby_update/classes/blaster_shot.rs#L122-L137)
+identifies the fixed-size moving head as type 26.
+[OpenRAC PAL's firing code](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/visibomb_and_pyrocitor.c#L1289-L1308)
+and [ReRAC's firing code](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hero/blaster.rs#L250-L277)
+also emit a separate short type-27 flash and sparks at the muzzle.
 
-`Rac1BlasterArrowRenderer` admits the native UUID to the effect session, and
-`Rac1EffectClient` submits the interpolated world head and trail at
-`AFTER_PARTICLES`. The class-305 head and zero-distance trail slot can share
-an anchor; the draw snapshot does not expose their projectile UUID or roles.
-Texture ID alone cannot identify the relevant draw (the head texture is
-also used for sparks). The original near cut also means the first visible
-glow need not be the first simulation tick.
-
-`GameRenderer` clears world depth and switches to the hand projection
-before the dominant hand hook and item renderer produce the actual
-animated barrel. The world effects pass therefore cannot sample that
-barrel in the same frame, and drawing an extra glow after the depth clear
-would lose world occlusion. The 4K retest observed the resulting early
-screen separation; the world shot remains unchanged.
-
-A bounded cosmetic correction needs a coordinated render seam that keeps
-valid world depth available when the actual hand muzzle is known. It
-would identify the launch draw by native projectile UUID and draw role,
-replace the early local first-person head in place, and join the existing
-effect without synthesizing a second glow. If the same-frame hand draw,
-world depth, or matching in-flight projectile cannot be validated, it
-should submit the existing world draw once. This avoids reusing a stale
-muzzle on a quick turn, weapon switch, or camera change.
+Minecraft adapts the moving head and trail to its native projectile. It
+reprojects the same UUID's glow in the regular depth-tested world pass
+using the current frame's hand transforms. The near-muzzle glow is already
+at its capped apparent size on its first visible frame; normal perspective
+takes over as it travels away. That size cap is a Minecraft viewmodel
+adaptation. The original separate discharge flash is not part of this fit.

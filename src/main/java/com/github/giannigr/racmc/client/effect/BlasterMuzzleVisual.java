@@ -29,6 +29,7 @@ import org.joml.Vector3f;
 /** Reprojects the early local shot in the ordinary world effect pass. */
 final class BlasterMuzzleVisual {
     static final double JOIN_DISTANCE = 4;
+    private static final double GLOW_REFERENCE_DEPTH = 3;
 
     private BlasterMuzzleVisual() {}
 
@@ -48,11 +49,14 @@ final class BlasterMuzzleVisual {
             var head = vec(draws.get(headIndex).position());
             if (head.distanceToSqr(origin) >= JOIN_DISTANCE * JOIN_DISTANCE) continue;
             var muzzle = frame.muzzleAt(origin);
-            if (muzzle == null || !clear(mc, frame.eye(), muzzle)
-                    || !clear(mc, muzzle, displayedHead(head, origin, muzzle))) continue;
+            if (muzzle == null || !clear(mc, frame.eye(), muzzle)) continue;
+            var visibleHead = displayedHead(head, origin, muzzle);
+            if (!clear(mc, muzzle, visibleHead)) continue;
+            double headDepth = visibleHead.subtract(frame.eye()).dot(frame.forward());
             for (int slot = 0; slot < handles.length; slot++) {
                 Integer index = indices.get(handles[slot]);
-                if (index != null) draws.set(index, place(draws.get(index), slot, head, origin, muzzle));
+                if (index != null)
+                    draws.set(index, place(draws.get(index), slot, head, origin, muzzle, headDepth));
             }
         }
     }
@@ -135,7 +139,7 @@ final class BlasterMuzzleVisual {
         return head.add(muzzle.subtract(launch).scale(1 - join(head.distanceTo(launch))));
     }
 
-    static Draw place(Draw draw, int slot, Vec3 head, Vec3 launch, Vec3 muzzle) {
+    static Draw place(Draw draw, int slot, Vec3 head, Vec3 launch, Vec3 muzzle, double headDepth) {
         double distance = head.distanceTo(launch);
         double progress = join(distance);
         if (progress == 1) return draw;
@@ -145,7 +149,11 @@ final class BlasterMuzzleVisual {
         // original class-305 trail as the head finishes merging with the world trajectory.
         var position = slot == 0 ? visibleHead
                 : muzzle.lerp(visibleHead, 1 - (slot - 1) / 16.0).lerp(old, progress);
-        float size = draw.size() * (float) Mth.lerp(progress, slot == 0 ? .18 : .28, 1);
+        // Class 305 creates its glow at launch. The first-person adjustment caps
+        // its apparent radius for close views rather than growing it over time.
+        // The sprite projection divides apparent size by depth + .5.
+        double headScale = Math.clamp((headDepth + .5) / (GLOW_REFERENCE_DEPTH + .5), 0, 1);
+        float size = draw.size() * (float) (slot == 0 ? Math.max(headScale, progress) : Mth.lerp(progress, .28, 1));
         int rgba = draw.rgba();
         if (slot != 0 && distance < .8) {
             // Do not stack all 17 bright trail samples on the stationary first frame.

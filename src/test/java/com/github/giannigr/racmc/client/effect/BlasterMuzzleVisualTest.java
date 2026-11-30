@@ -37,14 +37,30 @@ class BlasterMuzzleVisualTest {
         var draw = new EffectRuntime.Draw(23, new EffectAssetRef("0".repeat(40), 1, EffectAssetRef.Bank.PARTICLE, 32),
                 EffectRuntime.Geometry.BILLBOARD, new Point(0, 0, -2),
                 200000, new Point(0, 0, 0), 0xffffff70, EffectMaterial.ADDITIVE);
-        var head = BlasterMuzzleVisual.place(draw, 0, launch, launch, muzzle);
+        var head = BlasterMuzzleVisual.place(draw, 0, launch, launch, muzzle, .8);
         assertEquals(muzzle, BlasterMuzzleVisual.vec(head.position()));
         assertEquals(draw.handle(), head.handle());
-        assertEquals(0, BlasterMuzzleVisual.place(draw, 17, launch, launch, muzzle).rgba() & 255);
+        assertEquals(0, BlasterMuzzleVisual.place(draw, 17, launch, launch, muzzle, .8).rgba() & 255);
         var atEnd = launch.add(0, 0, -BlasterMuzzleVisual.JOIN_DISTANCE);
-        assertSame(draw, BlasterMuzzleVisual.place(draw, 0, atEnd, launch, muzzle));
-        assertSame(draw, BlasterMuzzleVisual.place(draw, 17, atEnd, launch, muzzle));
+        assertSame(draw, BlasterMuzzleVisual.place(draw, 0, atEnd, launch, muzzle, 4.8));
+        assertSame(draw, BlasterMuzzleVisual.place(draw, 17, atEnd, launch, muzzle, 4.8));
         assertTrue(BlasterMuzzleVisual.displayedHead(atEnd.add(0, 0, .001), launch, muzzle)
                 .distanceTo(atEnd.add(0, 0, .001)) < 1e-6);
+    }
+
+    @Test void projectedGlowIsAlreadyAtItsCappedSizeWhenTheShotLeavesTheBarrel() {
+        var launch = new Vec3(.25, 0, -.8);
+        var muzzle = new Vec3(.55, -.4, -.8);
+        var draw = new EffectRuntime.Draw(23, new EffectAssetRef("0".repeat(40), 1, EffectAssetRef.Bank.PARTICLE, 32),
+                EffectRuntime.Geometry.BILLBOARD, new Point(0, 0, -2),
+                200000, new Point(0, 0, 0), 0xffffff70, EffectMaterial.ADDITIVE);
+        var spawn = BlasterMuzzleVisual.place(draw, 0, launch, launch, muzzle, .8);
+        var mid = BlasterMuzzleVisual.place(draw, 0, launch.add(0, 0, -1), launch, muzzle, 1.8);
+        var beyondCap = BlasterMuzzleVisual.place(draw, 0, launch.add(0, 0, -2.2), launch, muzzle, 3);
+        assertTrue(spawn.size() > draw.size() * .36, "The moving glow should be visible at the muzzle");
+        assertEquals(beyondCap.size() / 3.5, spawn.size() / 1.3, .01);
+        assertEquals(beyondCap.size() / 3.5, mid.size() / 2.3, .01);
+        assertEquals(draw.rgba(), spawn.rgba());
+        assertEquals(draw.size(), beyondCap.size());
     }
 }
