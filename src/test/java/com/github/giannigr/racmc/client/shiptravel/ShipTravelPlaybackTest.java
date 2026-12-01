@@ -37,6 +37,7 @@ class ShipTravelPlaybackTest {
         var clock = new ShipTravelClock(50, END, new int[]{4});
         ShipTravelClock.TickListener ignore = (variant, tick) -> {};
         assertEquals(new ShipTravelClock.Frame(4, 0, 0, 1), clock.advance(0, ignore));
+        assertFalse(clock.finished(), "The initial black frame cannot acknowledge completion");
         long boundary = 0;
         for (int i = 1; i < 148; i++) {
             boundary += SECOND / 50;
@@ -46,8 +47,10 @@ class ShipTravelPlaybackTest {
         assertEquals(147, fade.tick());
         assertEquals(0, fade.fraction());
         assertEquals(.375f, fade.black(), 1e-6f);
+        assertFalse(clock.finished());
         assertEquals(new ShipTravelClock.Frame(4, 147, 0, 1),
                 clock.advance(boundary + 120_000_000L, ignore));
+        assertTrue(clock.finished());
         assertNull(clock.advance(boundary + 140_000_000L, ignore));
     }
 

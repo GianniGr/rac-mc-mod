@@ -1,7 +1,16 @@
 package com.github.giannigr.racmc.client.shiptravel;
 
+import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia;
 import com.github.giannigr.racmc.client.RacMcClient;
+import com.github.giannigr.racmc.client.novalis.NovalisRoomDisplay;
+import com.github.giannigr.racmc.client.shipmap.media.GalacticMapSound;
+import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
+import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
+import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Presentation;
+import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Stage;
+import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Status;
+import com.github.giannigr.racmc.sound.Rac1AudioCatalog;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,22 +19,37 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.ReceivingLevelScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /** Non-pausing local presentation. This screen alone owns the preparation, renderer and voices. */
-final class ShipTravelScreen extends Screen {
+@EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
+public final class ShipTravelScreen extends Screen {
     private static final Logger LOGGER = LoggerFactory.getLogger(ShipTravelScreen.class);
     private static final long LOAD_TIMEOUT = TimeUnit.SECONDS.toNanos(20);
+    private static final long HANDOFF_TIMEOUT = TimeUnit.SECONDS.toNanos(40);
+    private static final long REVEAL_NANOS = TimeUnit.MILLISECONDS.toNanos(200);
+    private static final String TRAVEL = "screen.racmc.ship_travel.";
     private final Minecraft client;
     private final ClientLevel level;
     private final ClientPacketListener connection;
@@ -33,6 +57,10 @@ final class ShipTravelScreen extends Screen {
     private final int language;
     private final ShipTravelPreview.Mode mode;
     private final int shipClass;
+    private final LocalPlayer departingPlayer;
+    private final ShipTravelProgress trip;
+    private final BooleanSupplier ownsPilot;
+    private final long acceptedAt;
     private final List<ShipTravelCue> voices = new ArrayList<>(3);
     private final Consumer<GameShuttingDownEvent> shutdownListener = this::shutdown;
 
@@ -40,6 +68,9 @@ final class ShipTravelScreen extends Screen {
     private ShipTravelMedia media;
     private ShipTravelScene scene;
     private ShipTravelClock clock;
+    private GalacticMapSound blastOff;
+    private ClientLevel target;
+    private long revealStarted;
     private long loadStarted;
     private boolean listeningForShutdown;
     private boolean closed;
@@ -47,14 +78,70 @@ final class ShipTravelScreen extends Screen {
 
     ShipTravelScreen(Minecraft client, ShipTravelLoad.Selection selection, String locale,
                      ShipTravelPreview.Mode mode, int shipClass) {
-        super(Component.literal("Novalis flight preview"));
+        this(client, selection, locale, mode, shipClass, null, null);
+    }
+
+    private ShipTravelScreen(Minecraft client, ShipTravelLoad.Selection selection, String locale,
+                             ShipTravelPreview.Mode mode, int shipClass, Status accepted,
+                             BooleanSupplier ownsPilot) {
+        super(accepted == null ? Component.literal("Novalis flight preview")
+                : Component.translatable(TRAVEL + "to_novalis"));
         this.client = client;
         this.level = client.level;
         this.connection = client.getConnection();
+        this.departingPlayer = client.player;
         this.selection = selection;
         this.language = gameLanguage(locale);
         this.mode = mode;
         this.shipClass = shipClass;
+        this.trip = accepted == null ? null : new ShipTravelProgress(accepted);
+        this.ownsPilot = ownsPilot;
+        this.acceptedAt = System.nanoTime();
+    }
+
+    public static boolean openAccepted(Minecraft client, Status accepted, ShipTravelPreparation preparation,
+                                       Rac1AudioCatalog.Clip confirmation, BooleanSupplier ownsPilot) {
+        if (accepted.stage() != Stage.ACCEPTED || accepted.failure() != Failure.NONE || confirmation == null
+                || !RacMcClient.allowsWorldEntry() || !ownsPilot.getAsBoolean()) return false;
+        var prepared = preparation.take();
+        if (prepared == null) return false;
+        var screen = new ShipTravelScreen(client, preparation.selection(), client.getLanguageManager().getSelected(),
+                ShipTravelPreview.Mode.ORDINARY, 531, accepted, ownsPilot);
+        screen.media = prepared;
+        screen.blastOff = new GalacticMapSound(confirmation);
+        client.setScreen(screen);
+        if (client.screen != screen) {
+            screen.release();
+            return false;
+        }
+        return true;
+    }
+
+    /** Called only by the common payload sink, with the packet's actual connection. */
+    public static void receive(Status status, Connection packetConnection) {
+        var client = Minecraft.getInstance();
+        if (!(client.screen instanceof ShipTravelScreen screen) || screen.trip == null
+                || screen.closed || !screen.connected() || screen.connection.getConnection() != packetConnection) return;
+        if (status.stage() == Stage.ARRIVED && !screen.inTarget()) return;
+        if (screen.trip.receive(status) && !screen.trip.arrived()) {
+            screen.notifyFlight("cancelled");
+            screen.onClose();
+        }
+    }
+
+    /** Keep black during both native loading screens. The native level-load manager still runs. */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void keepBlackAcrossHandoff(ScreenEvent.Opening event) {
+        if (event.getCurrentScreen() instanceof ShipTravelScreen screen && screen.trip != null
+                && screen.trip.finalBlack() && event.getNewScreen() instanceof ReceivingLevelScreen
+                && screen.ownsPresentation() && screen.observeTarget()) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+        if (Minecraft.getInstance().screen instanceof ShipTravelScreen screen) screen.removed();
     }
 
     static int gameLanguage(String locale) {
@@ -69,6 +156,12 @@ final class ShipTravelScreen extends Screen {
 
     @Override protected void init() {
         if (closed || loading != null || scene != null || failure != null) return;
+        if (trip != null) {
+            if (trip.finalBlack() || listeningForShutdown) return;
+            NeoForge.EVENT_BUS.addListener(GameShuttingDownEvent.class, shutdownListener);
+            listeningForShutdown = true;
+            return;
+        }
         int requestedLanguage = language;
         try {
             loadStarted = System.nanoTime();
@@ -85,15 +178,48 @@ final class ShipTravelScreen extends Screen {
         return false;
     }
 
+    @Override public boolean shouldCloseOnEsc() {
+        return trip == null || target == null;
+    }
+
+    private boolean connected() {
+        return client.getConnection() == connection && connection.getConnection().isConnected();
+    }
+
+    private boolean observeTarget() {
+        if (!connected()) return false;
+        var levelOnWire = connection.getLevel();
+        if (levelOnWire == null || !levelOnWire.dimension().equals(NovalisGoldRoom.LEVEL)) return false;
+        if (target == null) target = levelOnWire;
+        return target == levelOnWire;
+    }
+
+    private boolean inTarget() {
+        return trip.finalBlack() && client.level != level && observeTarget() && client.level == target;
+    }
+
     private boolean ownsPresentation() {
-        return !closed && client.screen == this && client.level == level
-                && client.getConnection() == connection && connection.getConnection().isConnected()
-                && client.isWindowActive() && selection.current(RacMcClient.media());
+        if (closed || client.screen != this || !connected() || !client.isWindowActive()
+                || !selection.current(RacMcClient.media())) {
+            return false;
+        }
+        if (trip == null) return client.level == level;
+        if (client.getOverlay() != null || !RacMcClient.allowsWorldEntry()) return false;
+        if (client.level != level) return inTarget();
+        // After the final black frame, the native mount update may precede the respawn packet.
+        return client.player == departingPlayer && departingPlayer.isAlive()
+                && (trip.finalBlack() || ownsPilot.getAsBoolean());
     }
 
     @Override public void tick() {
         if (!ownsPresentation()) onClose();
-        else if (loading != null && System.nanoTime() - loadStarted >= LOAD_TIMEOUT) {
+        else if (trip != null) {
+            if (System.nanoTime() - acceptedAt >= HANDOFF_TIMEOUT
+                    || (trip.arrived() && NovalisRoomDisplay.status() == NovalisRoomDisplay.Status.UNAVAILABLE)) {
+                notifyFlight("unavailable");
+                onClose();
+            }
+        } else if (loading != null && System.nanoTime() - loadStarted >= LOAD_TIMEOUT) {
             failed("The verified flight media did not finish loading.", null);
         }
     }
@@ -104,7 +230,17 @@ final class ShipTravelScreen extends Screen {
             return;
         }
         try {
-            if (loading != null) publishReady();
+            if (trip != null && trip.finalBlack()) {
+                renderHandoff(gui);
+                return;
+            }
+            if (trip != null && scene == null) {
+                installScene(media);
+                if (scene == null) return;
+                client.getSoundManager().play(blastOff);
+            } else if (loading != null) {
+                publishReady();
+            }
             if (closed) return;
             if (scene != null) {
                 var frame = clock.advance(System.nanoTime(), this::enterTick);
@@ -114,6 +250,10 @@ final class ShipTravelScreen extends Screen {
                 }
                 gui.flush();
                 scene.render(frame);
+                if (trip != null && clock.finished()) {
+                    send(trip.complete());
+                    release();
+                }
                 return;
             }
         } catch (ExecutionException unavailable) {
@@ -138,6 +278,16 @@ final class ShipTravelScreen extends Screen {
             onClose();
             return;
         }
+        installScene(result);
+        if (scene == null) return;
+        LOGGER.info("Ship travel preview {}: class {}, {} Hz, Novalis caption entry {}",
+                mode, shipClass, media.ticksPerSecond(), media.novalis().captionEntry());
+        if (media.canopyGeometry(shipClass).isEmpty()) {
+            LOGGER.info("Ship travel preview: original canopy geometry unavailable for class {}", shipClass);
+        }
+    }
+
+    private void installScene(ShipTravelMedia result) throws IOException {
         int[] order = mode == ShipTravelPreview.Mode.APPROACH_ONLY
                 ? new int[]{ShipTravelMedia.APPROACH}
                 : ShipTravelClock.ordinary(ThreadLocalRandom.current());
@@ -153,10 +303,21 @@ final class ShipTravelScreen extends Screen {
         scene = prepared;
         media = result;
         clock = timeline;
-        LOGGER.info("Ship travel preview {}: class {}, {} Hz, Novalis caption entry {}",
-                mode, shipClass, media.ticksPerSecond(), media.novalis().captionEntry());
-        if (media.canopyGeometry(shipClass).isEmpty()) {
-            LOGGER.info("Ship travel preview: original canopy geometry unavailable for class {}", shipClass);
+    }
+
+    private void renderHandoff(GuiGraphics gui) {
+        long now = System.nanoTime();
+        if (trip.arrived() && inTarget() && client.player != null && client.player.level() == target
+                && client.levelRenderer.isSectionCompiled(client.player.blockPosition())
+                && NovalisRoomDisplay.status() == NovalisRoomDisplay.Status.READY && revealStarted == 0) {
+            revealStarted = now;
+        }
+        int opacity = revealStarted == 0 ? 255
+                : Math.max(0, 255 - (int) (255 * (now - revealStarted) / REVEAL_NANOS));
+        if (opacity == 0) {
+            onClose();
+        } else {
+            gui.fill(0, 0, width, height, opacity << 24);
         }
     }
 
@@ -167,8 +328,10 @@ final class ShipTravelScreen extends Screen {
         var sound = new ShipTravelCue(cue.id(), pcm16le(cue.pcm()), cue.sampleRate(), 1);
         voices.add(sound);
         client.getSoundManager().play(sound);
-        LOGGER.info("Ship travel preview variant {} raw tick {}: cue {} at {} Hz",
-                variant, rawTick, cue.id(), cue.sampleRate());
+        if (trip == null) {
+            LOGGER.info("Ship travel preview variant {} raw tick {}: cue {} at {} Hz",
+                    variant, rawTick, cue.id(), cue.sampleRate());
+        }
     }
 
     static byte[] pcm16le(short[] samples) {
@@ -182,20 +345,41 @@ final class ShipTravelScreen extends Screen {
 
     private void failed(String reason, Throwable error) {
         // Read failures can include the user's local disc path.
-        if (error != null) LOGGER.warn("Ship travel preview failed ({})", error.getClass().getSimpleName());
+        if (error != null) LOGGER.warn("Original flight presentation failed ({})", error.getClass().getSimpleName());
+        if (trip != null) {
+            notifyFlight("unavailable");
+            onClose();
+            return;
+        }
         failure = reason;
         release();
     }
 
     @Override public void onClose() {
         removed();
-        if (client.screen == this) client.setScreen(null);
+        if (client.screen == this && (trip == null || (connected() && client.level != null && client.player != null
+                && client.isWindowActive()))) {
+            client.setScreen(null);
+        }
     }
 
     @Override public void removed() {
         if (closed) return;
         closed = true;
+        if (trip != null && client.level == level && target == null) send(trip.abort());
         release();
+    }
+
+    private void send(Presentation reply) {
+        if (reply != null && connected() && connection.hasChannel(Presentation.TYPE)) {
+            PacketDistributor.sendToServer(reply);
+        }
+    }
+
+    private void notifyFlight(String message) {
+        if (connected() && client.player != null) {
+            client.player.displayClientMessage(Component.translatable(TRAVEL + message), true);
+        }
     }
 
     private void shutdown(GameShuttingDownEvent event) {
@@ -210,6 +394,16 @@ final class ShipTravelScreen extends Screen {
         if (loading != null) {
             loading.close();
             loading = null;
+        }
+        if (blastOff != null) {
+            var cue = blastOff;
+            blastOff = null;
+            cue.close();
+            try {
+                client.getSoundManager().stop(cue);
+            } catch (RuntimeException error) {
+                LOGGER.warn("Could not stop the original confirmation sound ({})", error.getClass().getSimpleName());
+            }
         }
         for (var voice : voices) {
             voice.close();
