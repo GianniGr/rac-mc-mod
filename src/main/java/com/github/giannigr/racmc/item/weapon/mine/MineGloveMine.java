@@ -25,7 +25,6 @@ import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -122,14 +121,17 @@ public final class MineGloveMine extends Projectile {
         Vec3 stop = wet ? (miss(fluid) ? from : fluid.getLocation()) : miss(solid) ? to : solid.getLocation();
         var target = ProjectileUtil.getEntityHitResult(level, this, from, stop,
                 MineGloveCast.sweptBounds(from, stop).inflate(.3), this::flightCandidate, .15f);
+        var entityCrate = RangedCrateHits.capture(level, target);
+        var blockCrate = RangedCrateHits.capture(level, solid);
         if (target != null && !EventHooks.onProjectileImpact(this, target)) {
+            boolean unchanged = from.equals(position()) && velocity.equals(getDeltaMovement());
             setPos(target.getLocation());
             if (target.getEntity() instanceof MineGloveMine) {
                 var reverse = velocity.scale(-.4);
                 setPos(position().add(reverse.normalize().scale(.025)));
                 setDeltaMovement(reverse);
             } else {
-                finish(level, Kind.BLAST, target.getEntity(), null);
+                finish(level, Kind.BLAST, target.getEntity(), null, unchanged ? entityCrate : null);
             }
         } else if (wet) {
             setPos(stop.add(0, -.02, 0));
@@ -142,10 +144,10 @@ public final class MineGloveMine extends Projectile {
                 return;
             }
             var normal = Vec3.atLowerCornerOf(solid.getDirection().getNormal());
+            boolean unchanged = from.equals(position()) && velocity.equals(getDeltaMovement());
             setPos(stop.add(normal.scale(.025)));
-            if (RangedCrateHits.eligible(level.getBlockState(solid.getBlockPos()))
-                    || velocity.y < -.49 || normal.y <= 0) {
-                finish(level, Kind.BLAST, null, solid.getBlockPos());
+            if (blockCrate != null || velocity.y < -.49 || normal.y <= 0) {
+                finish(level, Kind.BLAST, null, solid.getBlockPos(), unchanged ? blockCrate : null);
             } else {
                 Vec3 bounced = new Vec3(.6 * velocity.x, -.3 * velocity.y, .6 * velocity.z);
                 if (bounced.lengthSqr() <= .025 * .025) {
@@ -215,8 +217,9 @@ public final class MineGloveMine extends Projectile {
         if (!MineGloveCast.loaded(level, MineGloveCast.sweptBounds(from, next))) return;
         var contact = ProjectileUtil.getEntityHitResult(level, this, from, next,
                 MineGloveCast.sweptBounds(from, next).inflate(.35), e -> proximityCandidate(level, owner, e), .35f);
+        var crate = RangedCrateHits.capture(level, contact);
         if (contact != null && !EventHooks.onProjectileImpact(this, contact)) {
-            finish(level, Kind.BLAST, contact.getEntity(), null);
+            finish(level, Kind.BLAST, contact.getEntity(), null, crate);
         } else {
             step(level, course.scale(seekSpeed));
             if (!supported(level)) releaseFromGround();
@@ -287,6 +290,11 @@ public final class MineGloveMine extends Projectile {
     private void retire(ServerLevel level) { finish(level, Kind.RETIRE, null, null); }
 
     private void finish(ServerLevel level, Kind kind, Entity direct, BlockPos block) {
+        finish(level, kind, direct, block, null);
+    }
+
+    private void finish(ServerLevel level, Kind kind, Entity direct, BlockPos block,
+                        @org.jetbrains.annotations.Nullable RangedCrateHits.Contact directCrate) {
         if (phase() == Phase.TERMINAL || isRemoved() || ownerId == null) return;
         phase(Phase.TERMINAL); // no duplicate contact even when native damage/protection callbacks re-enter
         MineGloveRoster.get(level).remove(ownerId, getUUID());
@@ -296,7 +304,7 @@ public final class MineGloveMine extends Projectile {
                 var below = position().add(0, -2, 0);
                 if (MineGloveCast.loaded(level, new AABB(position(), below))
                         && miss(clip(level, position(), below, ClipContext.Fluid.NONE))) presentation = Kind.AIR_BLAST;
-                blast(level, direct, block);
+                blast(level, direct, block, directCrate);
             }
             emit(level, presentation);
         } finally {
@@ -304,9 +312,10 @@ public final class MineGloveMine extends Projectile {
         }
     }
 
-    private record GroundCrate(BlockPos pos, BlockEntity instance) {}
+    private record GroundCrate(BlockPos pos, RangedCrateHits.Contact contact) {}
 
-    private void blast(ServerLevel level, Entity direct, BlockPos block) {
+    private void blast(ServerLevel level, Entity direct, BlockPos block,
+                       @org.jetbrains.annotations.Nullable RangedCrateHits.Contact directCrate) {
         var owner = activeOwner(level);
         if (owner == null) return;
         var area = new AABB(position(), position()).inflate(BLAST_RANGE);
@@ -314,13 +323,25 @@ public final class MineGloveMine extends Projectile {
                 && (crate(e) || e instanceof LivingEntity living && mayHit(living, owner))
                 && (e == direct || visible(level, nearest(e.getBoundingBox()), null)));
         targets.sort(Comparator.comparingInt(Entity::getId));
+        var carriers = new java.util.IdentityHashMap<Entity, RangedCrateHits.Contact>();
+        for (var target : targets) {
+            if (target instanceof FallingBlockEntity carrier) {
+                carriers.put(carrier, carrier == direct ? directCrate : RangedCrateHits.capture(level, carrier));
+            }
+        }
         var crates = new ArrayList<GroundCrate>();
+        var origin = position();
+        var motion = getDeltaMovement();
         for (var pos : BlockPos.betweenClosed(BlockPos.containing(area.minX, area.minY, area.minZ),
                 BlockPos.containing(area.maxX, area.maxY, area.maxZ))) {
-            if (!level.hasChunkAt(pos) || !RangedCrateHits.eligible(level.getBlockState(pos))) continue;
-            if (pos.equals(block) || inBlast(new AABB(pos)) && visible(level, Vec3.atCenterOf(pos), pos))
-                crates.add(new GroundCrate(pos.immutable(), level.getBlockEntity(pos)));
+            var contact = pos.equals(block) ? directCrate : RangedCrateHits.capture(level, pos);
+            if (contact != null && (pos.equals(block) || inBlast(new AABB(pos)))
+                    && visible(level, Vec3.atCenterOf(pos), pos)) {
+                crates.add(new GroundCrate(pos.immutable(), contact));
+            }
         }
+        java.util.function.BooleanSupplier current = () -> !isRemoved() && activeOwner(level) == owner
+                && origin.equals(position()) && motion.equals(getDeltaMovement());
         for (var e : targets) {
             if (isRemoved() || activeOwner(level) != owner) return;
             if (e.isRemoved() || e.level() != level || e != direct
@@ -332,20 +353,17 @@ public final class MineGloveMine extends Projectile {
                     living.push(push.x, .25, push.z);
                     living.hurtMarked = true;
                 }
-            } else if (e instanceof FallingBlockEntity carrier && crate(e)) {
-                if (RangedCrateHits.ordinary(carrier.getBlockState()))
-                    RangedCrateHits.airborneOrdinary(owner, level, carrier, () -> !isRemoved() && activeOwner(level) == owner);
-                else RangedCrateHits.airborne(this, carrier);
+            } else {
+                var contact = carriers.get(e);
+                if (contact != null) contact.commit(owner, RangedCrateHits.Fuse.SHORT,
+                        () -> current.getAsBoolean() && (e == direct || inBlast(e.getBoundingBox()))
+                                && visible(level, nearest(e.getBoundingBox()), null));
             }
         }
         for (var crate : crates) {
-            if (isRemoved() || activeOwner(level) != owner) return;
-            if (crate.instance() == level.getBlockEntity(crate.pos())
-                    && (crate.pos().equals(block) || visible(level, Vec3.atCenterOf(crate.pos()), crate.pos()))) {
-                if (RangedCrateHits.ordinary(level.getBlockState(crate.pos())))
-                    RangedCrateHits.groundedOrdinary(owner, level, crate.pos(), () -> !isRemoved() && activeOwner(level) == owner);
-                else RangedCrateHits.grounded(this, crate.pos());
-            }
+            if (!current.getAsBoolean()) return;
+            crate.contact().commit(owner, RangedCrateHits.Fuse.SHORT,
+                    () -> current.getAsBoolean() && visible(level, Vec3.atCenterOf(crate.pos()), crate.pos()));
         }
     }
 

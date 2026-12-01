@@ -76,8 +76,7 @@ public final class TeslaClawUse {
         return true;
     }
 
-    public static void advance(ServerPlayer player, ItemStack stack, Item ammo,
-                               TeslaClawItem.OrdinaryCrateHit groundedHit, TeslaClawItem.AirborneCrateHit airborneHit) {
+    public static void advance(ServerPlayer player, ItemStack stack, Item ammo) {
         Equipped current = PLAYERS.get(player);
         if (current == null || !current.pulling) return;
         if (current.stack != stack || !current.using(player)) {
@@ -104,10 +103,14 @@ public final class TeslaClawUse {
             // Guard before the native damage event, including when a receiver refuses the hit.
             current.clock.guardTarget();
             target.hurt(player.damageSources().playerAttack(player), CONTACT_HP);
-        } else if (paidWake && contact.block() != null && RangedCrateHits.ordinary(current.level.getBlockState(contact.block()))) {
-            groundedHit.hit(player, current.level, contact.block());
-        } else if (paidWake && contact.carrier() != null && RangedCrateHits.ordinary(contact.carrier().getBlockState())) {
-            airborneHit.hit(player, current.level, contact.carrier());
+        } else if (paidWake && contact.blocked()) {
+            var crate = contact.block() != null ? RangedCrateHits.capture(current.level, contact.block())
+                    : RangedCrateHits.capture(current.level, contact.carrier());
+            if (crate != null) {
+                crate.commit(player, RangedCrateHits.Fuse.SHORT, () -> current.using(player)
+                        && PLAYERS.get(player) == current
+                        && contact.equals(TeslaClawAim.resolve(player, current.target, current.clock.reach())));
+            }
         }
         if (!current.using(player) || PLAYERS.get(player) != current) {
             stopBeam(player, current);

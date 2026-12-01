@@ -87,7 +87,7 @@ public final class SuckCannonShot extends Projectile {
         }
         Vec3 from = position(), velocity = getDeltaMovement();
         if (tickCount >= MAX_TICKS || from.distanceToSqr(owner.position()) > 60 * 60 || velocity.lengthSqr() < .0009) {
-            finish(owner, from, null);
+            finish(owner, from, null, from);
             return;
         }
         velocity = home(level, owner, from, velocity);
@@ -101,7 +101,7 @@ public final class SuckCannonShot extends Projectile {
         Vec3 end = solid ? wall.getLocation() : to;
         var hit = firstContact(level, owner, from, end);
         if (hit != null && (!solid || hit.getLocation().distanceToSqr(from) < end.distanceToSqr(from))) {
-            finish(owner, hit.getLocation(), hit);
+            finish(owner, hit.getLocation(), hit, to);
             return;
         }
         if (solid) {
@@ -116,7 +116,7 @@ public final class SuckCannonShot extends Projectile {
                 setPos(end.add(0, .01, 0));
                 setDeltaMovement(velocity.multiply(.82, -.42, .82));
             } else {
-                finish(owner, end, wall);
+                finish(owner, end, wall, to);
             }
             return;
         }
@@ -169,25 +169,39 @@ public final class SuckCannonShot extends Projectile {
                 && SuckCannonAim.canDamage(owner, living);
     }
 
-    private void finish(ServerPlayer owner, Vec3 at, HitResult hit) {
+    private void finish(ServerPlayer owner, Vec3 at, HitResult hit, Vec3 end) {
         terminal = true;
+        var level = owner.serverLevel();
+        var crate = RangedCrateHits.capture(level, hit);
+        var from = position();
+        var motion = getDeltaMovement();
         if (hit != null && (EventHooks.onProjectileImpact(this, hit) || activeOwner() != owner || isRemoved())) {
             discard();
             return;
         }
-        var level = owner.serverLevel();
-        if (hit instanceof BlockHitResult block) {
-            RangedCrateHits.groundedOrdinary(owner, level, block.getBlockPos(), () -> activeOwner() == owner);
+        if (crate != null) {
+            crate.commit(owner, RangedCrateHits.Fuse.IMPACT, () -> activeOwner() == owner
+                    && from.equals(position()) && motion.equals(getDeltaMovement())
+                    && sameContact(level, owner, hit, from, end));
         } else if (hit instanceof EntityHitResult direct && direct.getEntity().level() == level
                 && direct.getEntity().getBoundingBox().inflate(.081).contains(at)) {
-            if (direct.getEntity() instanceof FallingBlockEntity carrier) {
-                RangedCrateHits.airborneOrdinary(owner, level, carrier, () -> activeOwner() == owner);
-            } else if (direct.getEntity() instanceof LivingEntity target && SuckCannonAim.canDamage(owner, target)) {
+            if (direct.getEntity() instanceof LivingEntity target && SuckCannonAim.canDamage(owner, target)) {
                 target.hurt(damageSources().thrown(this, owner), DAMAGE);
             }
         }
         if (activeOwner() == owner) SuckCannonNetwork.send(owner, Kind.IMPACT, at);
         discard();
+    }
+
+    private boolean sameContact(ServerLevel level, ServerPlayer owner, HitResult original, Vec3 from, Vec3 end) {
+        var wall = SuckCannonAim.clip(level, this, from, end);
+        if (wall == null) return false;
+        boolean solid = wall.getType() == HitResult.Type.BLOCK;
+        var stop = solid ? wall.getLocation() : end;
+        var first = firstContact(level, owner, from, stop);
+        var current = first != null && (!solid || first.getLocation().distanceToSqr(from) < stop.distanceToSqr(from))
+                ? first : wall;
+        return RangedCrateHits.sameHit(original, current);
     }
 
     private ServerPlayer activeOwner() {

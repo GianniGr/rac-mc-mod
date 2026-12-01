@@ -44,6 +44,7 @@ public final class DroneSwarm {
             return false;
         Vec3 start = deploymentPoint(owner);
         if (!DroneGeometry.clear(level, owner, owner.getEyePosition(), start)) return false;
+        var crate = DroneCrateContact.aimed(owner);
 
         var joined = new ArrayList<DroneEntity>(DroneGeometry.CAPACITY);
         swarm.launching = true;
@@ -70,6 +71,7 @@ public final class DroneSwarm {
                 swarm.slots[drone.slot()] = drone;
                 drone.commit();
             }
+            if (crate != null && !joined.isEmpty()) joined.getFirst().aimCrate(crate);
             committed = true;
             owner.getCooldowns().addCooldown(held.getItem(), 8);
             DroneCue.send(owner, DroneCue.Kind.DEPLOY, start);

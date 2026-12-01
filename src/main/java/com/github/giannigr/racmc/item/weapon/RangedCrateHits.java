@@ -6,9 +6,11 @@ import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
 import com.github.giannigr.racmc.block.Rac1ExplosiveFuse;
 import com.github.giannigr.racmc.block.Rac1FallingExplosive;
 import com.github.giannigr.racmc.block.RacMcBlocks;
+import com.github.giannigr.racmc.item.weapon.bomb.Rac1Bomb;
 import com.github.giannigr.racmc.item.weapon.devastator.Rac1DevastatorMissile;
 import com.github.giannigr.racmc.loot.Rac1CrateRewards;
 import java.util.HashSet;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
@@ -35,9 +37,9 @@ import org.jetbrains.annotations.Nullable;
  * Owner must be online/alive in this dimension. Launch payment is not refunded on impact veto.
  */
 public final class RangedCrateHits {
-    private record OrdinaryContact(UUID owner, UUID reward) {}
-    private record ContactTick(long tick, Set<OrdinaryContact> attempted) {}
-    private static final WeakHashMap<ServerLevel, ContactTick> ordinaryContacts = new WeakHashMap<>();
+    private record Attempt(UUID owner, UUID reward) {}
+    private record ContactTick(long tick, Set<Attempt> attempted) {}
+    private static final WeakHashMap<ServerLevel, ContactTick> contacts = new WeakHashMap<>();
 
     private RangedCrateHits() {}
 
@@ -74,15 +76,15 @@ public final class RangedCrateHits {
                 && mayContact(player, level, pos);
     }
 
-    private static synchronized boolean firstOrdinaryContact(ServerPlayer player, ServerLevel level, UUID rewardId) {
-        var current = ordinaryContacts.get(level);
+    private static synchronized boolean firstContact(ServerPlayer player, ServerLevel level, UUID rewardId) {
+        var current = contacts.get(level);
         long tick = level.getGameTime();
         if (current == null || current.tick() != tick) {
             current = new ContactTick(tick, new HashSet<>());
-            ordinaryContacts.put(level, current);
+            contacts.put(level, current);
         }
         // A veto for one player must not consume another player's permitted contact.
-        return current.attempted().add(new OrdinaryContact(player.getUUID(), rewardId));
+        return current.attempted().add(new Attempt(player.getUUID(), rewardId));
     }
 
     /** Caller supplies a contact already selected by an accepted, paid server-side attack. */
@@ -99,7 +101,7 @@ public final class RangedCrateHits {
                 || crate.isRemoved() || crate.rewardConsumed()) return false;
         crate.initializeReward();
         var id = crate.rewardId();
-        if (id == null || !firstOrdinaryContact(owner, level, id)
+        if (id == null || !firstContact(owner, level, id)
                 || NeoForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, owner)).isCanceled()) return false;
         if (!activeOwner(owner, level, pos) || level.getBlockState(pos) != state
                 || level.getBlockEntity(pos) != crate || crate.isRemoved() || crate.rewardConsumed()
@@ -125,7 +127,7 @@ public final class RangedCrateHits {
                 || data.getBoolean("BoltRewardConsumed")) return false;
         var id = data.getUUID("BoltRewardId");
         var position = carrier.position();
-        if (!firstOrdinaryContact(owner, level, id)
+        if (!firstContact(owner, level, id)
                 || NeoForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, owner)).isCanceled()) return false;
         if (!activeOwner(owner, level, pos) || carrier.isRemoved() || carrier.level() != level
                 || carrier.getBlockState() != state || carrier.blockData != data || !position.equals(carrier.position())
@@ -137,6 +139,156 @@ public final class RangedCrateHits {
 
     public static boolean redCrate(BlockState state) {
         return state.is(RacMcBlocks.crate(Rac1Crates.EXPLOSIVE).get());
+    }
+
+    public enum Fuse {
+        SHORT, IMPACT
+    }
+
+    /** Captures the selected incarnation before a projectile, damage, or other external callback. */
+    public static @Nullable Contact capture(ServerLevel level, @Nullable HitResult hit) {
+        if (hit instanceof BlockHitResult block && hit.getType() == HitResult.Type.BLOCK)
+            return capture(level, block.getBlockPos());
+        if (hit instanceof EntityHitResult direct && direct.getEntity() instanceof FallingBlockEntity carrier)
+            return capture(level, carrier);
+        return null;
+    }
+
+    /** Match a repeat geometric sample to the original direct collision, including its endpoint. */
+    public static boolean sameHit(HitResult original, @Nullable HitResult next) {
+        if (next == null || original.getType() != next.getType()
+                || !original.getLocation().equals(next.getLocation())) return false;
+        if (original instanceof BlockHitResult block && next instanceof BlockHitResult other)
+            return block.getBlockPos().equals(other.getBlockPos()) && block.getDirection() == other.getDirection();
+        return original instanceof EntityHitResult direct && next instanceof EntityHitResult other
+                && direct.getEntity() == other.getEntity();
+    }
+
+    public static @Nullable Contact capture(ServerLevel level, BlockPos pos) {
+        if (!level.hasChunkAt(pos)) return null;
+        var state = level.getBlockState(pos);
+        if (!eligible(state) || !(level.getBlockEntity(pos) instanceof Rac1CrateBlockEntity crate)
+                || crate.isRemoved() || crate.rewardConsumed()) return null;
+        return new Contact(level, pos.immutable(), state, crate, null, null, crate.rewardId(), null);
+    }
+
+    public static @Nullable Contact capture(ServerLevel level, FallingBlockEntity carrier) {
+        var state = carrier.getBlockState();
+        var data = carrier.blockData;
+        if (carrier.isRemoved() || carrier.level() != level || level.getEntity(carrier.getUUID()) != carrier
+                || !eligible(state) || data == null || !data.hasUUID("BoltRewardId")
+                || data.getBoolean("BoltRewardConsumed")) return null;
+        return new Contact(level, carrier.blockPosition(), state, null, carrier, data,
+                data.getUUID("BoltRewardId"), carrier.position());
+    }
+
+    /** Only callers with an admitted attack and its geometry may commit a captured contact. */
+    public static final class Contact {
+        private final ServerLevel level;
+        private final BlockPos pos;
+        private final BlockState state;
+        private final @Nullable Rac1CrateBlockEntity crate;
+        private final @Nullable FallingBlockEntity carrier;
+        private final @Nullable CompoundTag data;
+        private final @Nullable Vec3 position;
+        private final @Nullable UUID rewardId;
+
+        private Contact(ServerLevel level, BlockPos pos, BlockState state, @Nullable Rac1CrateBlockEntity crate,
+                        @Nullable FallingBlockEntity carrier, @Nullable CompoundTag data, @Nullable UUID rewardId,
+                        @Nullable Vec3 position) {
+            this.level = level;
+            this.pos = pos;
+            this.state = state;
+            this.crate = crate;
+            this.carrier = carrier;
+            this.data = data;
+            this.rewardId = rewardId;
+            this.position = position;
+        }
+
+        public boolean stillCurrent() {
+            return sameIncarnation(rewardId);
+        }
+
+        private boolean sameIncarnation(@Nullable UUID id) {
+            if (!level.hasChunkAt(pos)) return false;
+            if (crate != null) {
+                return level.getBlockState(pos) == state && level.getBlockEntity(pos) == crate
+                        && !crate.isRemoved() && !crate.rewardConsumed() && Objects.equals(id, crate.rewardId());
+            }
+            return !carrier.isRemoved() && carrier.level() == level && level.getEntity(carrier.getUUID()) == carrier
+                    && carrier.getBlockState() == state && carrier.position().equals(position)
+                    && carrier.blockData == data && data.hasUUID("BoltRewardId")
+                    && Objects.equals(id, data.getUUID("BoltRewardId")) && !data.getBoolean("BoltRewardConsumed");
+        }
+
+        /** Ordinary crates use the existing protected reward path; red crates only accept a fuse change. */
+        public boolean commit(ServerPlayer owner, Fuse fuse, BooleanSupplier current) {
+            if (!activeOwner(owner, level, pos) || !current.getAsBoolean() || !stillCurrent()) return false;
+            if (ordinary(state)) {
+                return crate != null ? groundedOrdinary(owner, level, pos, current)
+                        : airborneOrdinary(owner, level, carrier, current);
+            }
+            if (!allowMutation(owner, current, true)) return false;
+            boolean impact = fuse == Fuse.IMPACT;
+            return crate != null ? weaponHit(level, owner, crate, impact)
+                    : weaponHit(level, owner, carrier, data, impact);
+        }
+
+        /** Bomb Glove owns its fuse exclusively; ordinary rewards still use the same path. */
+        public boolean commitBomb(Rac1Bomb bomb, BooleanSupplier current) {
+            var owner = bomb.acceptedOwner();
+            if (owner == null) return false;
+            BooleanSupplier accepted = () -> bomb.acceptedOwner() == owner && current.getAsBoolean();
+            if (ordinary(state)) return commit(owner, Fuse.SHORT, accepted);
+            if (!allowMutation(owner, accepted, true)) return false;
+            if (crate != null) {
+                if (!crate.fuse.armFromBomb(owner.getUUID(), level.getGameTime())) return false;
+                crate.sync();
+            } else if (carrier instanceof Rac1FallingExplosive explosive) {
+                return explosive.armFromBomb(owner.getUUID());
+            } else {
+                var legacy = new Rac1ExplosiveFuse();
+                legacy.load(data);
+                if (!legacy.armFromBomb(owner.getUUID(), level.getGameTime())) return false;
+                legacy.save(data);
+            }
+            return true;
+        }
+
+        /** The blast adapter applies this to its captured crate candidates, including the emitter. */
+        public boolean allowBlastMutation(ServerPlayer owner, BooleanSupplier current) {
+            return allowMutation(owner, current, false);
+        }
+
+        private boolean allowMutation(ServerPlayer owner, BooleanSupplier current, boolean direct) {
+            if (!activeOwner(owner, level, pos) || !current.getAsBoolean() || !stillCurrent()) return false;
+            if (crate != null) crate.initializeReward();
+            UUID id = crate != null ? crate.rewardId() : rewardId;
+            return id != null && (!direct || firstContact(owner, level, id))
+                    && !NeoForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, owner)).isCanceled()
+                    && activeOwner(owner, level, pos) && current.getAsBoolean() && sameIncarnation(id);
+        }
+    }
+
+    private static boolean weaponHit(ServerLevel level, ServerPlayer player, Rac1CrateBlockEntity crate,
+                                     boolean impact) {
+        if (!crate.fuse.weaponHit(player.getUUID(), impact, () -> 5 + level.random.nextInt(11), level.getGameTime()))
+            return false;
+        crate.sync();
+        return true;
+    }
+
+    private static boolean weaponHit(ServerLevel level, ServerPlayer player, FallingBlockEntity carrier,
+                                     CompoundTag data, boolean impact) {
+        if (carrier instanceof Rac1FallingExplosive explosive) return explosive.weaponHit(player.getUUID(), impact);
+        // Legacy vanilla carrier: the next migration or landing owns transfer of this overlay.
+        var fuse = new Rac1ExplosiveFuse();
+        fuse.load(data);
+        if (!fuse.weaponHit(player.getUUID(), impact, () -> 5 + level.random.nextInt(11), level.getGameTime()))
+            return false;
+        fuse.save(data);
+        return true;
     }
 
     /** Captures only the directly contacted red incarnation, before the projectile impact hook. */
@@ -192,7 +344,7 @@ public final class RangedCrateHits {
         public boolean arm() {
             if (!authorized()) return false;
             if (NeoForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, player)).isCanceled()) return false;
-            return authorized() && target.arm(level);
+            return authorized() && target.arm(level, player);
         }
 
         private boolean authorized() {
@@ -202,7 +354,7 @@ public final class RangedCrateHits {
 
     private interface RedCrate {
         boolean stillCurrent(ServerLevel level, BlockPos pos, BlockState state, Vec3 point);
-        boolean arm(ServerLevel level);
+        boolean arm(ServerLevel level, ServerPlayer owner);
     }
 
     private record GroundedRed(Rac1CrateBlockEntity crate, UUID rewardId) implements RedCrate {
@@ -211,10 +363,8 @@ public final class RangedCrateHits {
                     && rewardId.equals(crate.rewardId()) && !crate.rewardConsumed();
         }
 
-        @Override public boolean arm(ServerLevel level) {
-            if (!crate.fuse.devastatorHit(() -> 5 + level.random.nextInt(11), level.getGameTime())) return false;
-            crate.sync();
-            return true;
+        @Override public boolean arm(ServerLevel level, ServerPlayer owner) {
+            return weaponHit(level, owner, crate, true);
         }
     }
 
@@ -230,14 +380,8 @@ public final class RangedCrateHits {
                         && !data.getBoolean("BoltRewardConsumed"));
         }
 
-        @Override public boolean arm(ServerLevel level) {
-            if (carrier instanceof Rac1FallingExplosive explosive) return explosive.devastatorHit();
-            // Migrate on the usual carrier tick or let vanilla transfer the same overlay on landing.
-            var fuse = new Rac1ExplosiveFuse();
-            fuse.load(data);
-            if (!fuse.devastatorHit(() -> 5 + level.random.nextInt(11), level.getGameTime())) return false;
-            fuse.save(data);
-            return true;
+        @Override public boolean arm(ServerLevel level, ServerPlayer owner) {
+            return weaponHit(level, owner, carrier, data, true);
         }
     }
 
@@ -267,7 +411,7 @@ public final class RangedCrateHits {
                 crate.sync();
                 return true;
             }
-            crate.blasterHit();
+            weaponHit(level, player, crate, false);
             return true; // contact handled, NEVER contact removal or reward
         }
         Rac1CrateRewards.destroy(level, pos, state, projectile);
@@ -312,16 +456,7 @@ public final class RangedCrateHits {
                 fuse.save(data);
                 return true;
             }
-            if (carrier instanceof com.github.giannigr.racmc.block.Rac1FallingExplosive explosive) {
-                explosive.blasterHit();
-            } else {
-                // A baseline carrier may be hit before its next Pre tick migration. Persist
-                // the fuse in its existing overlay; the migration owns transfer and loads it.
-                var fuse = new com.github.giannigr.racmc.block.Rac1ExplosiveFuse();
-                fuse.load(data);
-                if (fuse.blasterHit(() -> 5 + player.serverLevel().random.nextInt(11),
-                        player.serverLevel().getGameTime())) fuse.save(data);
-            }
+            weaponHit(player.serverLevel(), player, carrier, data, false);
             return true;
         }
         Rac1CrateRewards.destroy(player.serverLevel(), carrier, projectile);

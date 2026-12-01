@@ -1,8 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.taunter;
 
 import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
-import com.github.giannigr.racmc.block.Rac1ExplosiveFuse;
-import com.github.giannigr.racmc.block.Rac1FallingExplosive;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -32,8 +30,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.event.level.BlockEvent;
 
 /** Loaded, directional RaC contacts and short leases over native monster targets. */
 final class TaunterContacts {
@@ -83,6 +79,8 @@ final class TaunterContacts {
                 mob -> eligible(mob, owner) && cone.admits(mob.position(), MOB_RANGE));
         mobs.sort(Comparator.<Monster>comparingDouble(owner::distanceToSqr).thenComparingInt(Monster::getId));
         var crate = chooseCrate(owner, level, cone);
+        var captured = crate == null ? null : crate.grounded != null ? RangedCrateHits.capture(level, crate.pos())
+                : RangedCrateHits.capture(level, crate.airborne);
         int admitted = 0;
         for (var mob : mobs) {
             if (!current.getAsBoolean()) return;
@@ -93,8 +91,10 @@ final class TaunterContacts {
                 lure(level, mob, owner, stack, mode, current);
             }
         }
-        if (crate != null && current.getAsBoolean()) {
-            hitCrate(owner, level, crate, () -> current.getAsBoolean()
+        if (captured != null) {
+            captured.commit(owner, RangedCrateHits.Fuse.SHORT, () -> current.getAsBoolean()
+                    && cone.eye.equals(owner.getEyePosition())
+                    && cone.facing.equals(Vec3.directionFromRotation(0, owner.getYRot()))
                     && cone.admits(crate.point, CRATE_RANGE)
                     && visible(owner, level, cone.eye, crate.point, crate.grounded == null ? null : crate.pos()));
         }
@@ -203,69 +203,4 @@ final class TaunterContacts {
         return hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(endpoint);
     }
 
-    private static void hitCrate(ServerPlayer owner, ServerLevel level, Crate crate, BooleanSupplier current) {
-        var pos = crate.pos();
-        if (!current.getAsBoolean() || !level.hasChunkAt(pos)) return;
-        if (crate.grounded != null) {
-            if (level.getBlockEntity(pos) != crate.grounded) return;
-            if (RangedCrateHits.ordinary(crate.grounded.getBlockState())) {
-                RangedCrateHits.groundedOrdinary(owner, level, pos, current);
-            } else {
-                armGrounded(owner, level, crate.grounded, current);
-            }
-        } else if (crate.point.equals(crate.airborne.getBoundingBox().getCenter())) {
-            if (RangedCrateHits.ordinary(crate.airborne.getBlockState())) {
-                RangedCrateHits.airborneOrdinary(owner, level, crate.airborne, current);
-            } else {
-                armAirborne(owner, level, crate.airborne, current);
-            }
-        }
-    }
-
-    private static boolean mayArm(ServerPlayer owner, ServerLevel level, BlockPos pos, BooleanSupplier current) {
-        return current.getAsBoolean() && TaunterUse.canUse(owner, level)
-                && level.getServer().getPlayerList().getPlayer(owner.getUUID()) == owner
-                && level.hasChunkAt(pos) && !level.isOutsideBuildHeight(pos)
-                && level.getWorldBorder().isWithinBounds(pos) && level.mayInteract(owner, pos)
-                && !owner.blockActionRestricted(level, pos, owner.gameMode.getGameModeForPlayer());
-    }
-
-    private static void armGrounded(ServerPlayer owner, ServerLevel level, Rac1CrateBlockEntity crate,
-                                    BooleanSupplier current) {
-        var pos = crate.getBlockPos();
-        var state = crate.getBlockState();
-        if (!RangedCrateHits.eligible(state) || RangedCrateHits.ordinary(state) || crate.isRemoved()
-                || crate.rewardConsumed() || !mayArm(owner, level, pos, current)) return;
-        crate.initializeReward();
-        var id = crate.rewardId();
-        if (id == null || NeoForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, owner)).isCanceled()) return;
-        if (mayArm(owner, level, pos, current) && level.getBlockEntity(pos) == crate
-                && !crate.isRemoved() && !crate.rewardConsumed() && id.equals(crate.rewardId())
-                && level.getBlockState(pos) == state) crate.blasterHit();
-    }
-
-    private static void armAirborne(ServerPlayer owner, ServerLevel level, FallingBlockEntity carrier,
-                                    BooleanSupplier current) {
-        var pos = carrier.blockPosition();
-        var point = carrier.position();
-        var state = carrier.getBlockState();
-        var data = carrier.blockData;
-        if (!RangedCrateHits.eligible(state) || RangedCrateHits.ordinary(state) || carrier.isRemoved()
-                || carrier.level() != level || data == null || !data.hasUUID("BoltRewardId")
-                || data.getBoolean("BoltRewardConsumed") || !mayArm(owner, level, pos, current)) return;
-        var id = data.getUUID("BoltRewardId");
-        if (NeoForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, owner)).isCanceled()
-                || !mayArm(owner, level, pos, current) || carrier.isRemoved() || carrier.level() != level
-                || !point.equals(carrier.position()) || carrier.getBlockState() != state || carrier.blockData != data
-                || !data.hasUUID("BoltRewardId") || !id.equals(data.getUUID("BoltRewardId"))
-                || data.getBoolean("BoltRewardConsumed")) return;
-        if (carrier instanceof Rac1FallingExplosive explosive) {
-            explosive.blasterHit();
-        } else {
-            // A legacy falling crate may still be waiting for the normal carrier migration.
-            var fuse = new Rac1ExplosiveFuse();
-            fuse.load(data);
-            if (fuse.blasterHit(() -> 5 + level.random.nextInt(11), level.getGameTime())) fuse.save(data);
-        }
-    }
 }

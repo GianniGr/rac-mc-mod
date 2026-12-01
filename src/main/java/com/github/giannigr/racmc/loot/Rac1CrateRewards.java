@@ -15,37 +15,37 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class Rac1CrateRewards {
     private Rac1CrateRewards() {}
 
-    public static void destroy(ServerLevel level, BlockPos pos, BlockState expectedState,
-                               @Nullable Entity cause) {
+    public static boolean destroy(ServerLevel level, BlockPos pos, BlockState expectedState,
+                                  @Nullable Entity cause) {
         if (level.getBlockState(pos) != expectedState
                 || !(expectedState.getBlock() instanceof Rac1CrateBlock)
-                || !(level.getBlockEntity(pos) instanceof Rac1CrateBlockEntity crate)) return;
+                || !(level.getBlockEntity(pos) instanceof Rac1CrateBlockEntity crate)) return false;
         crate.initializeReward();
-        if (!crate.consumeReward()) return; // guard before any reentrant neighbor callbacks
+        if (!crate.consumeReward()) return false; // guard before any reentrant neighbor callbacks
         var id = crate.rewardId();
         int base = crate.rewardBase();
         if (!level.removeBlock(pos, false)) {
             crate.restoreReward();
-            return;
+            return false;
         }
         // Spawn admission/retries and collection are owned by a single saved ledger.
-        award(level, pos, net.minecraft.world.phys.Vec3.atBottomCenterOf(pos), id, base,
-                ((Rac1CrateBlock) expectedState.getBlock()).definition().classNumber(), cause);
-        sound(level, net.minecraft.world.phys.Vec3.atCenterOf(pos),
-                ((Rac1CrateBlock) expectedState.getBlock()).definition().classNumber());
+        int kind = ((Rac1CrateBlock) expectedState.getBlock()).definition().classNumber();
+        if (!award(level, pos, net.minecraft.world.phys.Vec3.atBottomCenterOf(pos), id, base, kind, cause))
+            return false;
+        sound(level, net.minecraft.world.phys.Vec3.atCenterOf(pos), kind);
         com.github.giannigr.racmc.effect.Rac1EffectTriggers.crateBreak(level, id,
-                new net.minecraft.world.phys.Vec3(pos.getX() + .5, pos.getY(), pos.getZ() + .5),
-                ((Rac1CrateBlock) expectedState.getBlock()).definition().classNumber());
+                net.minecraft.world.phys.Vec3.atBottomCenterOf(pos), kind);
+        return true;
     }
 
     /** Same placement incarnation and ledger as grounded destruction; never pays on transfer. */
-    public static void destroy(ServerLevel level,
+    public static boolean destroy(ServerLevel level,
             net.minecraft.world.entity.item.FallingBlockEntity falling, @Nullable Entity cause) {
         if (falling.level() != level || falling.isRemoved()
-                || !(falling.getBlockState().getBlock() instanceof Rac1CrateBlock block)) return;
+                || !(falling.getBlockState().getBlock() instanceof Rac1CrateBlock block)) return false;
         var data = falling.blockData;
         if (data == null) data = falling.blockData = new net.minecraft.nbt.CompoundTag();
-        if (data.getBoolean("BoltRewardConsumed")) return;
+        if (data.getBoolean("BoltRewardConsumed")) return false;
         if (!data.hasUUID("BoltRewardId")) {
             data.putUUID("BoltRewardId", java.util.UUID.randomUUID());
             data.putInt("BoltRewardBase", Rac1BoltPayout.selectBase(block.definition().classNumber(),
@@ -55,17 +55,19 @@ public final class Rac1CrateRewards {
         var id = data.getUUID("BoltRewardId");
         int base = Math.max(0, data.getInt("BoltRewardBase"));
         falling.discard();
-        award(level, falling.blockPosition(), falling.position(), id, base, block.definition().classNumber(), cause);
+        if (!award(level, falling.blockPosition(), falling.position(), id, base, block.definition().classNumber(), cause))
+            return false;
         sound(level, falling.position(), block.definition().classNumber());
         com.github.giannigr.racmc.effect.Rac1EffectTriggers.crateBreak(level, id, falling.position(),
                 block.definition().classNumber());
+        return true;
     }
 
-    private static void award(ServerLevel level, BlockPos pos, net.minecraft.world.phys.Vec3 position,
+    private static boolean award(ServerLevel level, BlockPos pos, net.minecraft.world.phys.Vec3 position,
                               java.util.UUID id, int base, int classId, @Nullable Entity cause) {
         if (classId == 501) {
-            Rac1NanotechLedger.get(level).release(id, level, position);
-            return; // one cluster, never a bolt reward (including zero-value currency tombstones)
+            // One cluster, never a bolt reward (including zero-value currency tombstones).
+            return Rac1NanotechLedger.get(level).release(id, level, position);
         }
         boolean first = Rac1BoltLedger.get(level).rewardOnce(id, level, pos,
                 Rac1BoltPayout.roll(base, new java.util.Random(level.random.nextLong())));
@@ -78,7 +80,7 @@ public final class Rac1CrateRewards {
             if (!BlasterAmmoCratePolicy.fitsNativeStack(bundleUnits, maxStackSize)) {
                 RacMcMod.LOGGER.error("Unsupported ammo crate payout at {}: {} with bundle size {} cannot fit both possible payouts in a stack of max {}",
                         pos, stock.ammoId(), bundleUnits, maxStackSize);
-                return;
+                return true; // The destruction still owns its break presentation.
             }
             // Vanilla pickup; no shop cap, direct inventory grant, or retry after a spawn veto.
             int units = BlasterAmmoCratePolicy.unitsForRoll(roll, bundleUnits);
@@ -86,6 +88,7 @@ public final class Rac1CrateRewards {
             drop.setDefaultPickUpDelay();
             level.addFreshEntity(drop);
         }
+        return first;
     }
 
     private static void sound(ServerLevel level, net.minecraft.world.phys.Vec3 position, int classId) {

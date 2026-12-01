@@ -9,7 +9,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
@@ -30,6 +29,8 @@ public final class RynoMissile extends Projectile {
     private LivingEntity target;
     private RynoBallistics.Flight flight;
     private RynoAim.Launch launch;
+    private RangedCrateHits.Contact launchCrate;
+    private Vec3 launchEye;
     private Vec3 previousAim;
     private int sourceAge;
     private long lastFlightTick;
@@ -54,6 +55,8 @@ public final class RynoMissile extends Projectile {
         setOwner(owner);
         entityData.set(BARREL, barrel);
         launch = start;
+        launchEye = owner.getEyePosition();
+        launchCrate = RangedCrateHits.capture(owner.serverLevel(), start.obstruction());
         var random = level().random;
         flight = new RynoBallistics.Flight(start.muzzle(), start.bearing(), (2 * random.nextDouble() - 1) * Math.PI,
                 (2 * random.nextDouble() - 1) * Math.PI, (2 * random.nextDouble() - 1) * .00967,
@@ -73,8 +76,17 @@ public final class RynoMissile extends Projectile {
         lastFlightTick = level.getGameTime();
         entityData.set(LAUNCHED, lastFlightTick);
         RynoPayload.flight(RynoPayload.Kind.LAUNCH, level, shooter, this, position(), launch.bearing(), Vec3.ZERO);
-        if (launch.obstruction() != null) impact(level, launch.obstruction(), launch.bearing());
+        if (launch.obstruction() != null) {
+            var obstruction = launch.obstruction();
+            impact(level, obstruction, launch.bearing(), launchCrate, () ->
+                    launchEye.equals(shooter.getEyePosition())
+                    && RynoAim.loaded(level, launchEye, launch.muzzle())
+                    && RangedCrateHits.sameHit(obstruction,
+                            RynoAim.contact(level, shooter, launchEye, launch.muzzle(), false)));
+        }
         launch = null;
+        launchCrate = null;
+        launchEye = null;
     }
 
     @Override public void tick() {
@@ -144,7 +156,10 @@ public final class RynoMissile extends Projectile {
             if (heading.lengthSqr() < .9) heading = flight.heading();
             var contact = RynoAim.contact(level, this, from, to, true);
             if (contact.getType() != HitResult.Type.MISS) {
-                impact(level, contact, heading);
+                var endpoint = to;
+                impact(level, contact, heading, RangedCrateHits.capture(level, contact),
+                        () -> RynoAim.loaded(level, from, endpoint) && RangedCrateHits.sameHit(contact,
+                                RynoAim.contact(level, this, from, endpoint, true)));
                 return;
             }
             setPos(to);
@@ -179,12 +194,12 @@ public final class RynoMissile extends Projectile {
         setXRot((float) Math.toDegrees(RynoBallistics.pitch(heading)));
     }
 
-    private void impact(ServerLevel level, HitResult contact, Vec3 direction) {
+    private void impact(ServerLevel level, HitResult contact, Vec3 direction,
+                        @Nullable RangedCrateHits.Contact crate, java.util.function.BooleanSupplier visible) {
         terminal = true;
         Vec3 before = position();
         Vec3 motion = getDeltaMovement();
         var block = contact instanceof BlockHitResult hit ? hit : null;
-        var existingCrate = block == null ? null : level.getBlockEntity(block.getBlockPos());
         var entity = contact instanceof EntityHitResult hit ? hit.getEntity() : null;
         try {
             if (EventHooks.onProjectileImpact(this, contact) || !validOwner(level) || isRemoved()
@@ -196,12 +211,9 @@ public final class RynoMissile extends Projectile {
             if (entity instanceof LivingEntity living && mayStrike(living)
                     && living.getBoundingBox().inflate(1e-6).contains(point)) {
                 living.hurt(damageSources().thrown(this, shooter), RynoBallistics.DAMAGE);
-            } else if (entity instanceof FallingBlockEntity crate && !crate.isRemoved() && crate.level() == level
-                    && crate.getBoundingBox().inflate(1e-6).contains(point)) {
-                RangedCrateHits.airborneOrdinary(shooter, level, crate, () -> currentContact(level, point));
-            } else if (existingCrate != null && level.hasChunkAt(block.getBlockPos())
-                    && level.getBlockEntity(block.getBlockPos()) == existingCrate) {
-                RangedCrateHits.groundedOrdinary(shooter, level, block.getBlockPos(), () -> currentContact(level, point));
+            } else if (crate != null) {
+                crate.commit(shooter, RangedCrateHits.Fuse.IMPACT,
+                        () -> currentContact(level, point) && visible.getAsBoolean());
             }
             if (currentContact(level, point)) {
                 RynoPayload.flight(RynoPayload.Kind.IMPACT, level, shooter, this, point, direction, normal);
