@@ -4,6 +4,7 @@ import static com.github.giannigr.racmc.asset.novalis.NovalisRoomArt.*;
 
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.novalis.NovalisRoomArt;
+import com.github.giannigr.racmc.asset.novalis.NovalisRoomFog;
 import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.platform.NativeImage;
@@ -20,7 +21,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.server.packs.resources.ResourceManager;
@@ -42,8 +42,10 @@ final class NovalisRoomRender implements AutoCloseable {
     private final List<Batch> opaque = new ArrayList<>();
     private final List<Batch> blended = new ArrayList<>();
     private final AABB bounds;
+    private final NovalisRoomFog fog;
 
     NovalisRoomRender(NovalisRoomArt art) {
+        fog = art.fog();
         try {
             art.textures().forEach((key, chain) -> textures.put(key, new RoomTexture(chain)));
             textures.put(null, new RoomTexture(List.of(new Rac1Texture(1, 1, new byte[] {-1, -1, -1, -1}))));
@@ -104,6 +106,7 @@ final class NovalisRoomRender implements AutoCloseable {
             // by the normalized vertex bytes in the vanilla position/texture/color shader.
             float gsModulation = 255f / 128;
             RenderSystem.setShaderColor(gsModulation, gsModulation, gsModulation, 1);
+            NovalisRoomFogShader.setFog(fog, (float) BLOCKS_PER_SOURCE_UNIT);
             for (Batch batch : opaque) {
                 batch.draw(event, eye, staging);
             }
@@ -249,7 +252,7 @@ final class NovalisRoomRender implements AutoCloseable {
         static RenderType of(RoomTexture texture, Material state) {
             return create("novalis_gold_room", DefaultVertexFormat.POSITION_TEX_COLOR, VertexFormat.Mode.TRIANGLES,
                     32768, false, false, CompositeState.builder()
-                            .setShaderState(new ShaderStateShard(GameRenderer::getPositionTexColorShader))
+                            .setShaderState(new ShaderStateShard(NovalisRoomFogShader::program))
                             .setTextureState(new EmptyTextureStateShard(() -> texture.bind(state), () -> {}))
                             .setCullState(NO_CULL)
                             .setTransparencyState(state.blend() ? TRANSLUCENT_TRANSPARENCY : NO_TRANSPARENCY)

@@ -71,6 +71,25 @@ class NovalisRoomImporterTest {
     }
 
     @Test
+    void fogProfileReadsDisplayColorAndSourceDistances() throws Exception {
+        var gameplay = NovalisRoomMedia.view(new byte[64]);
+        int settings = 16;
+        gameplay.putInt(0, settings);
+        gameplay.putInt(settings + 0x0c, 12);
+        gameplay.putInt(settings + 0x10, 34);
+        gameplay.putInt(settings + 0x14, 56);
+        gameplay.putFloat(settings + 0x18, 12 * 1024);
+        gameplay.putFloat(settings + 0x1c, 19.5f * 1024);
+        gameplay.putFloat(settings + 0x20, 200);
+        gameplay.putFloat(settings + 0x24, 50);
+        assertEquals(new NovalisRoomFog(0x0c2238, 12, 19.5f, 200, 50), NovalisRoomFog.read(gameplay));
+        gameplay.putFloat(settings + 0x1c, 12 * 1024);
+        assertThrows(AssetFormatException.class, () -> NovalisRoomFog.read(gameplay));
+        gameplay.putInt(0, 41);
+        assertThrows(AssetFormatException.class, () -> NovalisRoomFog.read(gameplay));
+    }
+
+    @Test
     void ntscRoomFromVerifiedLease() throws Exception {
         String pointer = System.getenv("RACMC_NOVALIS_NTSC_PROPERTIES");
         assumeTrue(pointer != null, "Approved NTSC pointer not supplied");
@@ -115,6 +134,7 @@ class NovalisRoomImporterTest {
             try (var lease = media.lease(media.configuredPath().orElseThrow(), key)) {
                 assertEquals(revision, lease.revision());
                 var art = NovalisRoomImporter.load(lease);
+                assertEquals(new NovalisRoomFog(0x697fb4, 0, 240, 255, 102), art.fog());
                 assertEquals(1528, art.terrain().size());
                 assertEquals(List.of(8, 96, 128, 528, 768), componentSizes(art.terrain()));
                 assertEquals(23, art.props().size());

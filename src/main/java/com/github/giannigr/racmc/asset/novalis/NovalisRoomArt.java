@@ -6,7 +6,7 @@ import java.util.Map;
 
 /** Private in-memory scene in original Z-up world units. The client supplies the room transform. */
 public record NovalisRoomArt(List<Triangle> terrain, List<Prop> props,
-                             Map<TextureKey, List<Rac1Texture>> textures, Pad pad) {
+                             Map<TextureKey, List<Rac1Texture>> textures, Pad pad, NovalisRoomFog fog) {
     public NovalisRoomArt {
         terrain = List.copyOf(terrain);
         props = List.copyOf(props);

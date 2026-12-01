@@ -14,6 +14,7 @@ public final class NovalisRoomImporter {
             throws IOException, AssetFormatException, DiscFormatException, WadFormatException {
         lease.checkValid();
         var media = NovalisRoomMedia.read(lease);
+        var fog = NovalisRoomFog.read(media.gameplay());
         var lights = new NovalisRoomLights(media);
         var placements = NovalisRoomProps.placements(media.gameplay());
         var pad = NovalisRoomProps.pad(media.gameplay(), placements);
@@ -24,6 +25,6 @@ public final class NovalisRoomImporter {
         }
         var props = NovalisRoomProps.read(media, placements, lights, textures);
         lease.checkValid();
-        return new NovalisRoomArt(terrain, props, textures.textures(), pad);
+        return new NovalisRoomArt(terrain, props, textures.textures(), pad, fog);
     }
 }
