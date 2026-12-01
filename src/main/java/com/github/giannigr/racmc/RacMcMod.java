@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.block.RacMcBlocks;
 import com.github.giannigr.racmc.item.RacMcCreativeTabs;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import com.github.giannigr.racmc.item.RacMcItems;
+import com.github.giannigr.racmc.item.weapon.tesla.TeslaClawNetwork;
 import com.github.giannigr.racmc.worldgen.StructureSupplies;
 import com.mojang.logging.LogUtils;
 import net.neoforged.bus.api.IEventBus;
@@ -45,6 +46,7 @@ public class RacMcMod {
                 modContainer.getModInfo().getVersion().toString());
         // The items of the mod are registered with the event bus of the mod.
         RacMcItems.register(modEventBus);
+        modEventBus.addListener(TeslaClawNetwork::register);
         com.github.giannigr.racmc.shop.Rac1StarterClaim.register(modEventBus);
         // The blocks of the mod are registered with the same bus.
         RacMcBlocks.register(modEventBus);

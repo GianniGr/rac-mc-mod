@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.Rac1CrateDefinition;
 import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.block.RacMcBlocks;
+import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -46,6 +47,13 @@ public final class RacMcItems {
             ITEMS.registerItem("bomb_glove", BombGloveItem::new, new Item.Properties().stacksTo(1));
     public static final DeferredItem<Item> BOMB_GLOVE_AMMO =
             ITEMS.registerItem("bomb_glove_ammo", Item::new, new Item.Properties().stacksTo(64));
+
+    public static final DeferredItem<Item> TESLA_CLAW_AMMO =
+            ITEMS.registerItem("tesla_claw_ammo", Item::new, new Item.Properties().stacksTo(64));
+    public static final DeferredItem<TeslaClawItem> TESLA_CLAW =
+            ITEMS.registerItem("tesla_claw", props -> new TeslaClawItem(props, TESLA_CLAW_AMMO,
+                    RangedCrateHits::groundedOrdinary, RangedCrateHits::airborneOrdinary),
+                    new Item.Properties().stacksTo(1));
 
     public static final DeferredItem<Rac1WrenchItem> OMNIWRENCH =
             ITEMS.registerItem("omniwrench", Rac1WrenchItem::new, new Item.Properties());

@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.client.shop;
 import com.github.giannigr.racmc.asset.*;
 import com.github.giannigr.racmc.asset.hud.*;
 import com.github.giannigr.racmc.asset.shop.*;
+import com.github.giannigr.racmc.asset.tesla.TeslaClawArt;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.disc.*;
 import com.github.giannigr.racmc.iso.*;
@@ -131,8 +132,10 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
             var led=sprites.frames(59701,1,64,64).getFirst();
             var showcases=Map.of(
                     Rac1ShopOffer.BOMB_AMMO,bomb(level,overlay,pal,sprites,allText),
-                    Rac1ShopOffer.PYROCITOR,arsenal(Rac1ShopOffer.PYROCITOR,16,176,214,level,overlay,pal,sprites,allText),
-                    Rac1ShopOffer.TESLA_CLAW,arsenal(Rac1ShopOffer.TESLA_CLAW,19,177,213,level,overlay,pal,sprites,allText));
+                    Rac1ShopOffer.PYROCITOR,arsenal(Rac1ShopOffer.PYROCITOR,16,214,level,overlay,pal,sprites,allText,
+                            Rac1AssetExtractor.readGadgetAsset(level,176)),
+                    Rac1ShopOffer.TESLA_CLAW,arsenal(Rac1ShopOffer.TESLA_CLAW,19,TeslaClawArt.AMMO_CLASS,
+                            level,overlay,pal,sprites,allText,TeslaClawArt.held(level)));
             var cues=spokenVendor ? Rac1ShopKioskCues.optional(image,level):new Rac1ShopKioskCues.Clips(null,null,null);
             return new Rac1ShopPreviewSource(pal,shop,body,profileTimes.measure("normal-body",() -> Rac1ShopNormalGeometry.read(level,11)),font,
                     List.copyOf(textures),blasterIcons,Rac1ShopSceneLightSource.read(overlay,pal,gameplay,profile.imageSha1()),
@@ -204,8 +207,9 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
                 sprites.frames(icon,5,32,32),Rac1ShopText.read(text,0,Set.of(name)).get(name),panel,holograms);
     }
 
-    private static Showcase arsenal(Rac1ShopOffer offer,int item,int weaponClass,int ammoClass,
-                                     Rac1LevelAssets level,byte[] overlay,boolean pal,Hud sprites,byte[] text) throws Exception {
+    private static Showcase arsenal(Rac1ShopOffer offer,int item,int ammoClass,Rac1LevelAssets level,byte[] overlay,
+                                     boolean pal,Hud sprites,byte[] text,Rac1AnimatedAsset weapon) throws Exception {
+        int weaponClass=weapon.classNumber();
         int delta=pal ? 0x280:0;
         var entry=Rac1HudImporter.overlayRange(overlay,(pal ? 0x179fc0:0x179f40)+item*0x4c,0x4c);
         var price=Rac1HudImporter.overlayRange(overlay,0x1c4530+delta+item*24,24);
@@ -222,7 +226,6 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
         vectors(Rac1HudImporter.overlayRange(overlay,0x1c8d90+delta+item*0x30,32),panel,0,8);
         vectors(ammo,holograms,0,8);
         vectors(Rac1HudImporter.overlayRange(overlay,0x1c9db0+delta+item*0x30,48),holograms,8,12);
-        var weapon=Rac1AssetExtractor.readGadgetAsset(level,weaponClass);
         if (Arrays.stream(weapon.animations()).noneMatch(clip -> clip.name().equals("sequence_1") && clip.keyCount()==1))
             throw new AssetFormatException("Missing original Gadgetron pose for item "+item);
         return new Showcase(actor(level,weaponClass,weapon),actor(level,ammoClass,null),

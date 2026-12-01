@@ -11,8 +11,11 @@ import com.github.giannigr.racmc.client.render.Rac1FallingBlockRenderer;
 import com.github.giannigr.racmc.client.render.Rac1VendorRenderer;
 import com.github.giannigr.racmc.client.render.Rac1VendorItemRenderer;
 import com.github.giannigr.racmc.client.render.Rac1VendorDrawing;
+import com.github.giannigr.racmc.client.tesla.TeslaClawClient;
+import com.github.giannigr.racmc.client.tesla.TeslaClawRendering;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import com.github.giannigr.racmc.item.RacMcItems;
+import com.github.giannigr.racmc.item.weapon.tesla.TeslaClawNetwork;
 import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -105,6 +108,8 @@ public final class RacMcClientRegistration {
      */
     @SubscribeEvent
     public static void onRegisterClientExtensions(RegisterClientExtensionsEvent event) {
+        TeslaClawNetwork.installClient(TeslaClawClient::accept);
+        TeslaClawRendering.register(event);
         event.registerItem(new IClientItemExtensions() {
             private com.github.giannigr.racmc.client.render.BlasterAmmoItemRenderer ammo;
 
