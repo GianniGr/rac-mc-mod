@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.asset.pda.*;
 import com.github.giannigr.racmc.client.pda.*;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.iso.*;
+import com.github.giannigr.racmc.shop.Rac1ShopOffer;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
@@ -34,6 +35,12 @@ class RealDiscPdaOriginalGraphicsTest {
                 assertNull(source.voice()); assertNull(source.deniedCue());
                 assertEquals(11,source.body().classNumber());
                 assertEquals(5,source.icons().size());
+                assertEquals(192,source.pdaBomb().product().id());
+                assertEquals(32,source.pdaBomb().ammoIcon().width());
+                assertEquals(32,source.pdaBomb().ammoIcon().height());
+                assertEquals("b1ed432d5039d02adaf0b7af38a94423cf47cad64329745463393a819aa3fbaa",
+                        hash(source.pdaBomb().ammoIcon().rgba()),"Verified item-10 bank 60010/frame 2");
+                assertArrayEquals(new float[]{0,0,2.8f,0,.5f,-.05f,-.02f,.06f},source.pdaBomb().panel());
                 assertNotNull(source.shop().graphics().fonts().get("small"));
                 for (int id:source.ui().required()) assertTrue(source.text().get(id).length>0);
                 var oldFailure=assertThrows(IllegalArgumentException.class,() ->
@@ -45,6 +52,7 @@ class RealDiscPdaOriginalGraphicsTest {
                 assertEquals(74,remote.audio().clips().get(Rac1PdaRemoteAudio.Role.CLOSED).cueId());
                 System.out.println("PDA ORIGINAL GRAPHICS "+lease.revision()+" class11/source remote, original small font/60015 icons/regional strings; no speech");
                 if ("1".equals(System.getenv("RACMC_TEST_SHOP_C1_GPU"))) try (var hidden=new Rac1ShopOrderedGpuTest.Hidden()) {
+                    productionAmmoRow(source);
                     productionPanels(remote);
                     var warm=Rac1PdaOriginalSource.load(lease,key,source.product().animated(),temp.resolve("local-cache"));
                     productionPanels(warm);
@@ -113,6 +121,43 @@ class RealDiscPdaOriginalGraphicsTest {
             }
         }
     }
+    private static void productionAmmoRow(Rac1ShopPreviewSource source) {
+        var offers=List.of(Rac1ShopOffer.BLASTER,Rac1ShopOffer.BOMB_AMMO);
+        var browse=Rac1ShopPreviewDrawing.Presentation.browse();
+        int monitor=Rac1PdaAmmoRow.MONITOR;
+        var single=Rac1ShopPreviewDrawing.monitor(source,monitor,1);
+        var pair=Rac1ShopPreviewDrawing.monitor(source,monitor,2);
+        assertTrue(single.width()>=64 && single.height()>=58);
+        assertTrue(pair.width()>=120 && pair.height()>=58 && pair.width()>single.width());
+        var left=Rac1ShopPreviewDrawing.renderRemote(source,browse,new Rac1PdaAmmoRow(offers,0));
+        var right=Rac1ShopPreviewDrawing.renderRemote(source,browse,new Rac1PdaAmmoRow(offers,1));
+        assertTrue(changedPixels(left,right,pair,8,2,56,56)>0,"Blaster cell loses focus");
+        assertTrue(changedPixels(left,right,pair,64,2,56,56)>0,"Bomb Glove cell gains focus");
+        var panel=Rac1ShopPreviewDrawing.monitor(source,1,2);
+        assertTrue(changedPixels(left,right,panel,0,0,(int)panel.width(),(int)panel.height())>100,
+                "The selected source product and price change in monitor 1");
+        var bombOnly=new Rac1PdaAmmoRow(List.of(Rac1ShopOffer.BOMB_AMMO),0);
+        var bomb=Rac1ShopPreviewDrawing.renderRemote(source,browse,bombOnly);
+        var review=Rac1ShopPreviewDrawing.renderRemote(source,
+                new Rac1ShopPreviewDrawing.Presentation(Rac1ShopClientFlow.Mode.CONFIRM,7,175),bombOnly);
+        var popup=Rac1ShopPreviewDrawing.popup(source);
+        assertTrue(changedPixels(bomb,review,popup,0,0,(int)popup.width(),(int)popup.height())>100,
+                "The original quantity popup presents the selected Bomb quote");
+        assertEquals(0,changedPixels(bomb,review,single,8,2,56,56),"The single ammo cell persists during review");
+    }
+
+    private static int changedPixels(Rac1ShopOrderedGpu.Readback before,Rac1ShopOrderedGpu.Readback after,
+                                     Rac1ShopLayout.Rectangle rect,int offsetX,int offsetY,int width,int height) {
+        byte[] left=before.rgba(),right=after.rgba();
+        int x0=(int)Math.ceil(rect.x())+offsetX,y0=(int)Math.ceil(rect.y())+offsetY;
+        int changes=0;
+        for (int y=y0;y<y0+height;y++) for (int x=x0;x<x0+width;x++) {
+            int i=(y*before.width()+x)*4;
+            if (!Arrays.equals(left,i,i+4,right,i,i+4)) changes++;
+        }
+        return changes;
+    }
+
     private static void productionPanels(Rac1PdaOriginalSource source) {
         var ids=source.graphics().shop().sceneTables().tickerIds();
         for (int i=0;i<ids.length;i++) {

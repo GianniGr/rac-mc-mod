@@ -16,7 +16,10 @@ class Rac1PdaOriginalWiringTest {
         assertFalse(screen.contains("Button.builder"));
         assertFalse(screen.contains("SoundEvents"));
         assertTrue(screen.contains("source.graphics().voice()!=null"));
-        assertTrue(screen.contains("Rac1ShopPreviewDrawing.renderRemote"));
+        assertTrue(screen.contains("Rac1ShopPreviewDrawing.renderRemote(source.graphics(),presentation(),commerce.row())"));
+        assertFalse(screen.contains("Rac1ShopPreviewDrawing.renderCatalog"));
+        assertTrue(screen.contains("Rac1PdaOfferFooter.draw"));
+        assertTrue(screen.contains("commerce.row().offers().size()"));
         assertTrue(screen.contains("Original PDA presentation unavailable"));
     }
     @Test void privateContextAndIndividualCancellationDoNotPauseOrHideTheWorld() throws Exception {

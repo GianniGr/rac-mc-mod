@@ -31,6 +31,26 @@ public final class Rac1ShopNormalGeometry {
             throw new AssetFormatException("Invalid shop normal geometry",failure);
         }
     }
+    /** Separately verified class-192 remote panel geometry; no wider kiosk class admission. */
+    static Rac1ShopNormalGeometry readPdaBombGlove(Rac1LevelAssets level) throws AssetFormatException {
+        int id=BombGloveArt.GLOVE_CLASS;
+        if (level.level()!=1 || level.coreIndex().mobyClass(id)==null)
+            throw new AssetFormatException("Missing Novalis PDA glove source");
+        try {
+            var reader=MobyClassReader.of(level.gadgetClass(id));
+            var metadata=reader.readMaterialMetadata();
+            var normal=metadata.packets().stream().filter(p -> !p.metal()).flatMap(p -> p.materials().stream()).toList();
+            var metal=metadata.packets().stream().filter(MobyClassReader.PacketMetadata::metal).toList();
+            var environment=metal.stream().flatMap(p -> p.materials().stream()).toList();
+            // Same verified class-192 normal/chrome bindings as the kiosk; only normal packets reach this compositor.
+            if (reader.jointCount()!=17 || !normal.equals(List.of(new MobyClassReader.PacketMaterial(0,0x40000ff27L,0)))
+                    || metal.size()!=2 || !environment.equals(List.of(new MobyClassReader.PacketMaterial(-2,0x40000ff27L,0))))
+                throw new AssetFormatException("Unexpected Novalis PDA glove pose or material binding");
+            return new Rac1ShopNormalGeometry(id,reader.jointCount(),reader.scale(),reader.readMesh(),metadata);
+        } catch (DiscFormatException | com.github.giannigr.racmc.wad.WadFormatException | IllegalArgumentException failure) {
+            throw new AssetFormatException("Invalid PDA glove normal geometry",failure);
+        }
+    }
     private Rac1ShopNormalGeometry(int id,int joints,float scale,MobyClassReader.Mesh mesh,
                                   MobyClassReader.ClassMaterialMetadata metadata) {
         if (joints<1 || joints>111 || !Float.isFinite(scale) || scale<=0 || mesh.vertexCount()>32768)
