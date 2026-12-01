@@ -172,12 +172,14 @@ public final class VisibombGameTests {
     @GameTest(template = "empty", batch = "visibomb_detonation", timeoutTicks = 48)
     public static void anArmedSecondPressClosesTheMatchingLease(GameTestHelper h) {
         var owner = player(h, 4, 3);
+        owner.setXRot(-80); // Keep the entire fixture flight in the owner's ticking column.
         launch(h, owner);
         var missile = single(h, owner);
         for (int tick = 2; tick < 23; tick++) h.runAfterDelay(tick, () ->
                 VisibombServer.control(owner, new Control(missile.getUUID(), 0, 0, 0)));
         h.runAfterDelay(23, () -> {
-            h.assertTrue(missile.armed() && missile.flight().camera, "Lease survives only while real controls arrive");
+            h.assertTrue(missile.armed() && missile.flight().camera, "Lease must remain active through arming; removed="
+                    + missile.isRemoved() + ", entity ticks=" + missile.tickCount);
             VisibombServer.control(owner, new Control(missile.getUUID(), 0, 0, 0));
             VisibombServer.control(owner, new Control(missile.getUUID(), 0, 0, VisibombNetwork.DETONATE));
             h.assertTrue(missile.flight().detonate, "An armed press is preserved behind a same-tick steer sample");
