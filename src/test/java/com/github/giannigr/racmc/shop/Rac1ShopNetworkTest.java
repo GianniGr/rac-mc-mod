@@ -68,4 +68,31 @@ class Rac1ShopNetworkTest {
         assertThrows(IllegalArgumentException.class,() -> new Rac1ShopNetwork.Reply(token,1,
                 new Rac1ShopPurchases.Result(Rac1ShopPurchases.Status.QUOTED,bad,false)));
     }
+
+    @Test void appendedDevastatorWireIdKeepsLegacyOrdinalsAndChannelPrices() {
+        assertEquals(0,Rac1ShopOffer.BLASTER.ordinal());
+        assertEquals(1,Rac1ShopOffer.BOMB_AMMO.ordinal());
+        assertEquals(2,Rac1ShopOffer.BOMB_STARTER.ordinal());
+        var offer=Rac1ShopOffer.DEVASTATOR;
+        assertEquals(3,offer.ordinal());
+        var token=UUID.randomUUID();
+        var command=new Rac1ShopNetwork.Command(token,1,Rac1ShopNetwork.Action.QUOTE,2,null,offer);
+        assertEquals(command,roundtrip(Rac1ShopNetwork.Command.CODEC,command));
+        var remoteCommand=new Rac1PdaNetwork.Command(command);
+        assertEquals(remoteCommand,roundtrip(Rac1PdaNetwork.Command.CODEC,remoteCommand));
+        var id=UUID.randomUUID();
+        var weapon=new Rac1ShopPurchases.Quote(id,Rac1ShopDelivery.Kind.WEAPON,1,10000,9,1,200,offer);
+        var kioskAmmo=new Rac1ShopPurchases.Quote(id,Rac1ShopDelivery.Kind.AMMO,2,100,18,2,200,offer);
+        var pdaAmmo=new Rac1ShopPurchases.Quote(id,Rac1ShopDelivery.Kind.AMMO,2,200,18,2,200,offer);
+        for (var quote:List.of(weapon,kioskAmmo)) {
+            var result=new Rac1ShopPurchases.Result(Rac1ShopPurchases.Status.QUOTED,quote,false);
+            var reply=new Rac1ShopNetwork.Reply(token,1,result);
+            assertEquals(reply,roundtrip(Rac1ShopNetwork.Reply.CODEC,reply));
+            assertThrows(IllegalArgumentException.class,() -> new Rac1PdaNetwork.Reply(token,1,result));
+        }
+        var result=new Rac1ShopPurchases.Result(Rac1ShopPurchases.Status.QUOTED,pdaAmmo,false);
+        var reply=new Rac1PdaNetwork.Reply(token,1,result);
+        assertEquals(reply,roundtrip(Rac1PdaNetwork.Reply.CODEC,reply));
+        assertThrows(IllegalArgumentException.class,() -> new Rac1ShopNetwork.Reply(token,1,result));
+    }
 }

@@ -5,9 +5,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
 
-import static com.github.giannigr.racmc.shop.Rac1ShopOffer.BLASTER;
-import static com.github.giannigr.racmc.shop.Rac1ShopOffer.BOMB_AMMO;
-
 /** Snapshot shared by the PDA's visible row, selected preview and purchase intent. */
 public record Rac1PdaAmmoRow(List<Rac1ShopOffer> offers, int selection) {
     public static final Rac1PdaAmmoRow EMPTY = new Rac1PdaAmmoRow(List.of(), -1);
@@ -27,9 +24,10 @@ public record Rac1PdaAmmoRow(List<Rac1ShopOffer> offers, int selection) {
     }
 
     Rac1PdaAmmoRow refresh(Predicate<Rac1ShopOffer> available) {
-        var owned = new ArrayList<Rac1ShopOffer>(2);
-        if (available.test(BLASTER)) owned.add(BLASTER);
-        if (available.test(BOMB_AMMO)) owned.add(BOMB_AMMO);
+        var owned = new ArrayList<Rac1ShopOffer>();
+        for (var offer : Rac1ShopOffer.values()) {
+            if (offer.permitted(true) && available.test(offer)) owned.add(offer);
+        }
         if (offers.equals(owned)) return this;
         if (owned.isEmpty()) return EMPTY;
         int kept = selected() == null ? -1 : owned.indexOf(selected());

@@ -2,15 +2,23 @@ package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.shop.*;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /** Actual kiosk screen's offer/quantity adapter. Quote facts alone authorize a review. */
 public final class Rac1ShopScreenCommerce {
     private final Rac1ShopClientFlow flow;
     private final Rac1CommerceSelection catalog;
     private final Rac1ShopQuantity quantity=new Rac1ShopQuantity();
+    public Rac1ShopScreenCommerce(UUID token) {
+        this(token,offer -> offer==Rac1ShopOffer.BLASTER
+                || offer.stock().weapon().isPresent() && offer.stock().ammo().isPresent());
+    }
     public Rac1ShopScreenCommerce(UUID token,boolean bombRegistered) {
+        this(token,offer -> offer==Rac1ShopOffer.BLASTER || bombRegistered && offer==Rac1ShopOffer.BOMB_AMMO);
+    }
+    Rac1ShopScreenCommerce(UUID token,Predicate<Rac1ShopOffer> available) {
         flow=new Rac1ShopClientFlow(token);
-        catalog=new Rac1CommerceSelection(false,bombRegistered);
+        catalog=new Rac1CommerceSelection(false,available);
     }
     public Rac1ShopClientFlow flow() { return flow; }
     public Rac1CommerceSelection catalog() { return catalog; }

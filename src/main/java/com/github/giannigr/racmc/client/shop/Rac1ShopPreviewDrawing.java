@@ -74,10 +74,15 @@ public final class Rac1ShopPreviewDrawing {
             // No source/world snapshot and no RGB chroma-key/background replacement.
             gpu.clear(scene,new Rgba(0,0,0,0),false,0,0);
             // Source above-pad model is distinct from the weapon shown inside the item panel.
-            var holo=Rac1ShopHologram.placement(source,offer);
-            var hologram=offer.ammo() ? source.ammo():source.product();
-             if (!remote && !catalog) Rac1ShopActorDrawing.draw(gpu,scene,source,hologram,offer.ammo() ? 0:Rac1ShopActorDrawing.initial(hologram),
-                     0,holo.rotation(),holo.position(),false);
+            var devastator=offer.stock()==Rac1ShopOffer.DEVASTATOR;
+            if (!remote && !catalog && (!devastator || source.devastator()!=null)) {
+                var holo=Rac1ShopHologram.placement(source,offer);
+                var hologram=devastator
+                        ? (offer.ammo() ? source.devastator().art().ammo():source.devastator().art().launcher())
+                        : (offer.ammo() ? source.ammo():source.product());
+                Rac1ShopActorDrawing.draw(gpu,scene,source,hologram,offer.ammo() ? 0:Rac1ShopActorDrawing.initial(hologram),
+                        0,holo.rotation(),holo.position(),false);
+            }
             var images=new ArrayList<Rac1ShopOrderedGpu.Image>();
             for (var p:source.textures()) images.add(gpu.image(p.width(),p.height(),p.rgba(),new Sampler(Filter.LINEAR,Address.REPEAT)));
             float[] record=source.light().vendorLightRecord(),directions=new float[9],colors=new float[12];
@@ -110,13 +115,18 @@ public final class Rac1ShopPreviewDrawing {
                 if (w<=0 || h<=0) throw new IllegalArgumentException("Preview source monitor extent");
                 gpu.clear(text,new Rgba(0,0,0,0),true,0,255);
                 if (row!=null && s==Rac1PdaAmmoRow.MONITOR) {
-                    drawRemoteRow(gpu,text,source,row);
+                    drawRemoteRow(gpu,text,source,row,w,h);
                 } else if (row!=null && s==1) {
                     drawRemoteProduct(gpu,text,source,atlas,row.selected());
                 } else if (row!=null && s==3 && row.selected()==null) {
                     // There is no Buy action without an available ammo offer.
                 } else if (catalog && (s==1 || s==5)) {
                     // No guessed original Bomb model, icon, name, panel pose or starter offer.
+                } else if (devastator && s==1) {
+                    drawDevastator(gpu,text,source,atlas,offer.ammo(),remote);
+                } else if (devastator && s==5) {
+                    if (source.devastator()!=null)
+                        drawIcon(gpu,text,source.devastator().icons().get(offer.iconFrame()),12);
                 } else if (s==1) {
                     var placement=source.shop().sceneTables().blasterPanel();
                     drawProduct(gpu,text,source,atlas,source.product(),placement,source.text().get(20039),
@@ -178,22 +188,32 @@ public final class Rac1ShopPreviewDrawing {
             return gpu.readOverlay(scene);
     }
     private static void drawRemoteRow(Rac1ShopOrderedGpu gpu,Rac1ShopOrderedGpu.Surface text,
-                                      Rac1ShopPreviewSource source,Rac1PdaAmmoRow row) {
+                                      Rac1ShopPreviewSource source,Rac1PdaAmmoRow row,double width,double height) {
+        double scale=row.offers().size()<3 ? 1:Math.min(1,Math.min(width/(8+56*row.offers().size()),height/58));
         for (int i=0;i<row.offers().size();i++) {
             var cell=row.cell(i);
             if (cell.selected()) {
-                int x=cell.frameX();
-                quad(gpu,text,null,null,x,2,56,56,0,0,0,0,new Rgba(128,128,64,128),false);
-                quad(gpu,text,null,null,x+2,4,52,52,0,0,0,0,new Rgba(0,0,0,128),false);
+                double x=cell.frameX()*scale;
+                quad(gpu,text,null,null,x,2*scale,56*scale,56*scale,0,0,0,0,new Rgba(128,128,64,128),false);
+                quad(gpu,text,null,null,x+2*scale,4*scale,52*scale,52*scale,0,0,0,0,new Rgba(0,0,0,128),false);
             }
-            var pixels=cell.offer()==Rac1ShopOffer.BLASTER ? source.icons().get(2):source.pdaBomb().ammoIcon();
-            drawIcon(gpu,text,pixels,cell.iconX());
+            var pixels=switch (cell.offer()) {
+                case BLASTER -> source.icons().get(2);
+                case BOMB_AMMO -> source.pdaBomb().ammoIcon();
+                case DEVASTATOR -> source.devastator()==null ? null:source.devastator().icons().get(2);
+                case BOMB_STARTER -> throw new IllegalStateException("Retired offer");
+            };
+            if (pixels!=null) drawIcon(gpu,text,pixels,cell.iconX(),scale);
         }
     }
     private static void drawIcon(Rac1ShopOrderedGpu gpu,Rac1ShopOrderedGpu.Surface text,
                                  Rac1ShopPreviewSource.Pixels pixels,int x) {
+        drawIcon(gpu,text,pixels,x,1);
+    }
+    private static void drawIcon(Rac1ShopOrderedGpu gpu,Rac1ShopOrderedGpu.Surface text,
+                                 Rac1ShopPreviewSource.Pixels pixels,int x,double scale) {
         try (var icon=gpu.image(pixels.width(),pixels.height(),pixels.rgba(),new Sampler(Filter.LINEAR,Address.CLAMP))) {
-            quad(gpu,text,icon,null,x,6,48,48,0,0,1,1,new Rgba(128,128,128,128),false);
+            quad(gpu,text,icon,null,x*scale,6*scale,48*scale,48*scale,0,0,1,1,new Rgba(128,128,128,128),false);
         }
     }
     private static void drawRemoteProduct(Rac1ShopOrderedGpu gpu,Rac1ShopOrderedGpu.Surface text,
@@ -203,11 +223,22 @@ public final class Rac1ShopPreviewDrawing {
         if (offer==Rac1ShopOffer.BLASTER) {
             drawProduct(gpu,text,source,atlas,source.product(),source.shop().sceneTables().blasterPanel(),
                     source.text().get(20039),true,stock.unitPrice(false),stock.unitPrice(true));
-        } else {
+        } else if (offer==Rac1ShopOffer.BOMB_AMMO) {
             var bomb=source.pdaBomb();
             drawProduct(gpu,text,source,atlas,bomb.product(),bomb.panel(),bomb.name(),
                     true,stock.unitPrice(false),stock.unitPrice(true));
+        } else if (offer==Rac1ShopOffer.DEVASTATOR) {
+            drawDevastator(gpu,text,source,atlas,true,true);
         }
+    }
+    private static void drawDevastator(Rac1ShopOrderedGpu gpu,Rac1ShopOrderedGpu.Surface text,
+                                       Rac1ShopPreviewSource source,Rac1ShopOrderedGpu.Image atlas,boolean ammo,boolean remote) {
+        var product=source.devastator();
+        if (product==null) return;
+        var stock=Rac1ShopOffer.DEVASTATOR.stock();
+        var offer=new Rac1ShopPreviewOffer(Rac1ShopOffer.DEVASTATOR,ammo);
+        drawProduct(gpu,text,source,atlas,product.art().launcher(),product.art().panel(),product.name(),
+                ammo,offer.displayedPrice(source.facts()),remote ? stock.unitPrice(true):0);
     }
     private static void drawProduct(Rac1ShopOrderedGpu gpu,Rac1ShopOrderedGpu.Surface target,Rac1ShopPreviewSource source,
                                    Rac1ShopOrderedGpu.Image atlas,Rac1ShopPreviewSource.Actor actor,float[] placement,
@@ -256,7 +287,7 @@ public final class Rac1ShopPreviewDrawing {
             } catch (RuntimeException | Error failure) { gpu.close(); throw failure; }
         }
         public Rac1ShopOrderedGpu.Readback frame(int quantity,long total) {
-            if (quantity<1 || quantity>200 || total!=quantity) throw new IllegalArgumentException("Original unit ammo price required");
+            if (quantity<1 || quantity>200 || total<1) throw new IllegalArgumentException("Invalid ammo quote preview");
             gpu.beginFrame(0); gpu.clear(target,new Rgba(0,0,0,0),true,0,255);
             quantityText(gpu,target,atlas,source,rect,quantity,total);
             return gpu.readOverlay(target);

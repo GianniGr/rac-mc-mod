@@ -63,7 +63,8 @@ class Rac1PdaOriginalWiringTest {
         assertTrue(shared.contains("cacheRoot,false)"));
         var drawing=source("client/shop/Rac1ShopPreviewDrawing");
         assertTrue(drawing.contains("ui,optimized,false)"));
-        assertTrue(drawing.contains("if (!remote && !catalog) Rac1ShopActorDrawing.draw"));
+        assertTrue(drawing.contains("if (!remote && !catalog &&"));
+        assertTrue(drawing.contains("source.devastator().art().ammo()"));
     }
     @Test void actualScreenUsesTheTestedConstructionBeforeOpenAndTickerUsesCompleteSceneText() throws Exception {
         var screen=source("client/pda/Rac1PdaOriginalScreen");

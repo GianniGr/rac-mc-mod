@@ -29,4 +29,20 @@ class Rac1AmmoCrateRoutingTest {
         assertEquals(4,one);
         assertEquals(1,two);
     }
+
+    @Test void devastatorRoutesLikeAnyOrdinaryStockWithoutChangingThePayoutDraw() {
+        assertTrue(DEVASTATOR.ordinaryCrateAmmo());
+        assertEquals(2,DEVASTATOR.pickupUnits());
+        var blaster=new Rac1AmmoCrateRouting.Stock(BLASTER,200);
+        var bomb=new Rac1AmmoCrateRouting.Stock(BOMB_GLOVE,40);
+        var low=new Rac1AmmoCrateRouting.Stock(DEVASTATOR,19);
+        var full=new Rac1AmmoCrateRouting.Stock(DEVASTATOR,20);
+        assertEquals(DEVASTATOR,Rac1AmmoCrateRouting.choose(List.of(blaster,bomb,low),bound -> fail("Unexpected RNG")));
+        assertEquals(DEVASTATOR,Rac1AmmoCrateRouting.choose(List.of(blaster,bomb,full),bound -> {
+            assertEquals(3,bound);
+            return 2;
+        }));
+        assertEquals(4,BlasterAmmoCratePolicy.pickups(0)*DEVASTATOR.pickupUnits());
+        assertEquals(2,BlasterAmmoCratePolicy.pickups(1)*DEVASTATOR.pickupUnits());
+    }
 }

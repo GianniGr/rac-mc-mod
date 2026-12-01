@@ -22,9 +22,8 @@ final class Rac1PdaOfferFooter {
         if (selected == null) return List.of("No owned weapons with PDA ammo", "Esc: close");
 
         var stock = selected.stock();
-        String name = selected == Rac1ShopOffer.BLASTER ? "Blaster" : "Bomb Glove";
         var lines = new ArrayList<String>();
-        lines.add(name + " ammo: " + stock.unitPrice(true) + " bolts/round; cap " + stock.cap());
+        lines.add(selected.label() + " ammo: " + stock.unitPrice(true) + " bolts/round; cap " + stock.cap());
         var flow = commerce.flow();
         Quote quote = flow.quote();
         if (quote != null && quote.offer() == selected) {
@@ -47,11 +46,12 @@ final class Rac1PdaOfferFooter {
 
     static int height(Font font, int width, Rac1PdaScreenCommerce commerce, List<FormattedCharSequence> lines) {
         int count = lines.size();
-        // Text may wrap differently for the other offer. Reserve both browse layouts so focus never moves the row.
-        if (commerce.flow().mode() == Rac1PdaClientFlow.Mode.BROWSE && commerce.row().offers().size() > 1) {
-            var other = commerce.row().cell(1 - commerce.row().selection()).offer();
-            int otherCount = text(commerce, other).stream().mapToInt(line -> wrap(font, width, line).size()).sum();
-            count = Math.max(count, otherCount);
+        // Reserve the largest browse footer so changing focus doesn't move the row.
+        if (commerce.flow().mode() == Rac1PdaClientFlow.Mode.BROWSE) {
+            for (var offer : commerce.row().offers()) {
+                int offerCount = text(commerce, offer).stream().mapToInt(line -> wrap(font, width, line).size()).sum();
+                count = Math.max(count, offerCount);
+            }
         }
         return count * font.lineHeight + 8;
     }

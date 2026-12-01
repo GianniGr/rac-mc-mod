@@ -41,6 +41,17 @@ class RealDiscPdaOriginalGraphicsTest {
                 assertEquals("b1ed432d5039d02adaf0b7af38a94423cf47cad64329745463393a819aa3fbaa",
                         hash(source.pdaBomb().ammoIcon().rgba()),"Verified item-10 bank 60010/frame 2");
                 assertArrayEquals(new float[]{0,0,2.8f,0,.5f,-.05f,-.02f,.06f},source.pdaBomb().panel());
+                var dev=source.devastator();
+                assertNotNull(dev,"Verified Novalis fixtures must load their own Devastator art");
+                assertEquals(157,dev.art().launcher().id());
+                assertEquals(204,dev.art().ammo().id());
+                assertEquals(1,Rac1ShopActorDrawing.initial(dev.art().launcher()));
+                assertTrue(dev.name().length>0);
+                assertEquals(5,dev.icons().size());
+                assertNotEquals(hash(dev.icons().get(0).rgba()),hash(dev.icons().get(2).rgba()));
+                var thirdRow=Rac1ShopPreviewDrawing.monitor(source,Rac1PdaAmmoRow.MONITOR,3);
+                var secondRow=Rac1ShopPreviewDrawing.monitor(source,Rac1PdaAmmoRow.MONITOR,2);
+                assertTrue(thirdRow.width()>secondRow.width());
                 assertNotNull(source.shop().graphics().fonts().get("small"));
                 for (int id:source.ui().required()) assertTrue(source.text().get(id).length>0);
                 var oldFailure=assertThrows(IllegalArgumentException.class,() ->
@@ -108,6 +119,15 @@ class RealDiscPdaOriginalGraphicsTest {
                     var weaponConfirm=Rac1ShopPreviewDrawing.render(kiosk,weapon,
                             new Rac1ShopPreviewDrawing.Presentation(Rac1ShopClientFlow.Mode.CONFIRM,1,2500));
                     var ammoFrame=Rac1ShopPreviewDrawing.render(kiosk,new Rac1ShopPreviewOffer(true));
+                    var devWeapon=new Rac1ShopPreviewOffer(Rac1ShopOffer.DEVASTATOR,false);
+                    var devAmmo=new Rac1ShopPreviewOffer(Rac1ShopOffer.DEVASTATOR,true);
+                    assertEquals(10_000,devWeapon.displayedPrice(kiosk.facts()));
+                    assertEquals(50,devAmmo.displayedPrice(kiosk.facts()));
+                    var devWeaponFrame=Rac1ShopPreviewDrawing.render(kiosk,devWeapon);
+                    var devAmmoFrame=Rac1ShopPreviewDrawing.render(kiosk,devAmmo);
+                    assertFalse(Arrays.equals(weaponFrame.rgba(),devWeaponFrame.rgba()));
+                    assertFalse(Arrays.equals(ammoFrame.rgba(),devAmmoFrame.rgba()));
+                    assertFalse(Arrays.equals(devWeaponFrame.rgba(),devAmmoFrame.rgba()));
                     var maxed=Rac1ShopPreviewDrawing.render(kiosk,new Rac1ShopPreviewOffer(true),
                             new Rac1ShopPreviewDrawing.Presentation(Rac1ShopClientFlow.Mode.MAXED,1,0));
                     assertFalse(Arrays.equals(weaponFrame.rgba(),ammoFrame.rgba()));
@@ -144,6 +164,19 @@ class RealDiscPdaOriginalGraphicsTest {
         assertTrue(changedPixels(bomb,review,popup,0,0,(int)popup.width(),(int)popup.height())>100,
                 "The original quantity popup presents the selected Bomb quote");
         assertEquals(0,changedPixels(bomb,review,single,8,2,56,56),"The single ammo cell persists during review");
+
+        var all=List.of(Rac1ShopOffer.BLASTER,Rac1ShopOffer.BOMB_AMMO,Rac1ShopOffer.DEVASTATOR);
+        var thirdRow=new Rac1PdaAmmoRow(all,2);
+        var previous=Rac1ShopPreviewDrawing.renderRemote(source,browse,new Rac1PdaAmmoRow(all,1));
+        var selected=Rac1ShopPreviewDrawing.renderRemote(source,browse,thirdRow);
+        var thirdReview=Rac1ShopPreviewDrawing.renderRemote(source,
+                new Rac1ShopPreviewDrawing.Presentation(Rac1ShopClientFlow.Mode.CONFIRM,2,200),thirdRow);
+        var triple=Rac1ShopPreviewDrawing.monitor(source,monitor,all.size());
+        double scale=Math.min(1,Math.min(triple.width()/176,triple.height()/58));
+        assertTrue(changedPixels(previous,selected,triple,(int)Math.ceil(120*scale),2,
+                (int)Math.floor(54*scale),(int)Math.floor(53*scale))>0,"Devastator gains focus in the third cell");
+        assertEquals(0,changedPixels(selected,thirdReview,triple,(int)Math.ceil(120*scale),2,
+                (int)Math.floor(54*scale),(int)Math.floor(53*scale)),"The third cell persists during review");
     }
 
     private static int changedPixels(Rac1ShopOrderedGpu.Readback before,Rac1ShopOrderedGpu.Readback after,

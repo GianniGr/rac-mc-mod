@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.asset.*;
 import com.github.giannigr.racmc.asset.hud.*;
 import com.github.giannigr.racmc.asset.shop.*;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
+import com.github.giannigr.racmc.client.devastator.Rac1DevastatorShopArt;
 import com.github.giannigr.racmc.disc.*;
 import com.github.giannigr.racmc.iso.*;
 import com.github.giannigr.racmc.wad.WadDecoder;
@@ -18,13 +19,14 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
         Rac1ShopSceneLightSource light,Rac1ShopPrototypeTextIds ids,Rac1ShopText text,
         Rac1ShopPreviewOffer.Facts facts,Rac1ShopUiSource ui,Rac1ShopNormalGeometry popup,Pixels led,
         Actor product,Actor presenter,Actor ammo,Rac1ShopPresentationSource presentation,Rac1ShopVoiceData voice,
-        com.github.giannigr.racmc.sound.Rac1AudioCatalog.Clip deniedCue,PdaProduct pdaBomb) {
+        com.github.giannigr.racmc.sound.Rac1AudioCatalog.Clip deniedCue,PdaProduct pdaBomb,DevastatorProduct devastator) {
     public record Actor(int id,Rac1AnimatedAsset animated,Rac1ShopNormalGeometry normal,List<Pixels> textures) {
         public Actor { textures=List.copyOf(textures); }
     }
     public record Pixels(int width,int height,byte[] rgba) {}
     /** Verified Novalis item-10 product panel and ammo icon; no above-pad model or kiosk cues. */
     public record PdaProduct(Actor product,Pixels ammoIcon,byte[] name,float[] panel) {}
+    public record DevastatorProduct(Rac1DevastatorShopArt art,List<Pixels> icons,byte[] name) {}
     public Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1AnimatedAsset body,Rac1ShopNormalGeometry normal,
             byte[] font,List<Pixels> textures,List<Pixels> icons,Rac1ShopSceneLightSource light,
             Rac1ShopPrototypeTextIds ids,Rac1ShopText text,Rac1ShopPreviewOffer.Facts facts,Rac1ShopUiSource ui,
@@ -32,7 +34,7 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
             Rac1ShopPresentationSource presentation,Rac1ShopVoiceData voice,
             com.github.giannigr.racmc.sound.Rac1AudioCatalog.Clip deniedCue) {
         this(pal,shop,body,normal,font,textures,icons,light,ids,text,facts,ui,popup,led,product,presenter,ammo,
-                presentation,voice,deniedCue,null);
+                presentation,voice,deniedCue,null,null);
     }
     private static final org.slf4j.Logger LOGGER=org.slf4j.LoggerFactory.getLogger(Rac1ShopPreviewSource.class);
     /** Runtime fast path: only a manager-issued capability, not cache metadata, replaces repeat verification. */
@@ -128,20 +130,21 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
             if (w!=256 || h!=128) throw new AssetFormatException("Preview font dimensions");
             byte[] font=raw(core,Math.addExact(fxbase,word(index,at+4)),w,h,core,Math.addExact(fxbase,word(index,at)));
             var required=new HashSet<>(ids.required()); required.addAll(ui.required()); required.addAll(Set.of(20039,20317));
-            Hud pdaHud=spokenVendor ? null:Hud.read(image,toc);
-            var pdaBomb=spokenVendor ? null:pdaBomb(level,overlay,pal,pdaHud,allText);
+            var hud=profileTimes.measure("hud-banks-read-decode",() -> Hud.read(image,toc));
+            var pdaBomb=spokenVendor ? null:pdaBomb(level,overlay,pal,hud,allText);
+            var devastator=devastator(level,overlay,pal,hud,allText);
             return new Rac1ShopPreviewSource(pal,shop,body,profileTimes.measure("normal-body",() -> Rac1ShopNormalGeometry.read(level,11)),font,
                     List.copyOf(textures),profileTimes.measure("hud-icons-read-decode-convert",
-                            () -> pdaHud==null ? icons(image,toc):pdaHud.frames(60015,5,32,32)),
+                            () -> hud.frames(60015,5,32,32)),
                     Rac1ShopSceneLightSource.read(overlay,pal,gameplay,profile.imageSha1()),
                     ids,Rac1ShopText.read(allText,0,required),Rac1ShopPreviewOffer.Facts.read(overlay,pal),ui,Rac1ShopNormalGeometry.read(level,1137),
                     profileTimes.measure("hud-led-read-decode-convert",
-                            () -> pdaHud==null ? hud(image,toc,59701,1,64,64):pdaHud.frames(59701,1,64,64)).getFirst(),
+                            () -> hud.frames(59701,1,64,64)).getFirst(),
                     profileTimes.measure("product-conversion",() -> actor(level,168,mainProduct==null ? Rac1AssetExtractor.readGadgetAsset(level,168):mainProduct)),
                     profileTimes.measure("presenter-conversion",() -> actor(level,12,shop.models().salesman())),
                     profileTimes.measure("ammo-conversion",() -> actor(level,1006,null)),Rac1ShopPresentationSource.read(overlay,pal),
                       spokenVendor ? Rac1ShopVoiceData.read(image,toc,overlay,pal):null,
-                      spokenVendor ? Rac1ShopDeniedCue.optional(image,level):null,pdaBomb);
+                      spokenVendor ? Rac1ShopDeniedCue.optional(image,level):null,pdaBomb,devastator);
     }
     private static Rac1ShopAssets shop(Rac1DiscImage validated,Rac1DiscImage image,Rac1LevelAssets level,
                                        String sha1,Path root,Rac1ShopImportProfile profile) throws Exception {
@@ -168,7 +171,8 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
     private static Actor actor(Rac1LevelAssets level,int id,Rac1AnimatedAsset animated) throws Exception {
         return actor(level,id,animated,Rac1ShopNormalGeometry.read(level,id));
     }
-    private static Actor actor(Rac1LevelAssets level,int id,Rac1AnimatedAsset animated,Rac1ShopNormalGeometry normal)
+    /** Reuses the shop's raw GS texture alpha with an explicitly admitted actor geometry path. */
+    public static Actor actor(Rac1LevelAssets level,int id,Rac1AnimatedAsset animated,Rac1ShopNormalGeometry normal)
             throws Exception {
         if (animated!=null && animated.classNumber()!=id) throw new AssetFormatException("Shop actor/main cache identity mismatch");
         var entry=level.coreIndex().mobyClass(id);
@@ -207,11 +211,15 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
         return new PdaProduct(product,sprites.frames(icon,5,32,32).get(2),
                 Rac1ShopText.read(text,0,Set.of(name)).get(name),panel);
     }
-    private static List<Pixels> icons(Rac1DiscImage image,byte[] toc) throws Exception {
-        return hud(image,toc,60015,5,32,32);
-    }
-    private static List<Pixels> hud(Rac1DiscImage image,byte[] toc,int id,int count,int width,int height) throws Exception {
-        return Hud.read(image,toc).frames(id,count,width,height);
+    private static DevastatorProduct devastator(Rac1LevelAssets level,byte[] overlay,boolean pal,Hud sprites,byte[] text) {
+        try {
+            var art=Rac1DevastatorShopArt.read(level,overlay,pal);
+            return new DevastatorProduct(art,sprites.frames(60011,5,32,32),
+                    Rac1ShopText.read(text,0,Set.of(art.nameId())).get(art.nameId()));
+        } catch (Exception unavailable) {
+            LOGGER.warn("Devastator shop art unavailable; retaining the verified vendor shell",unavailable);
+            return null;
+        }
     }
     private record Hud(byte[] header,byte[][] banks) {
         static Hud read(Rac1DiscImage image,byte[] toc) throws Exception {

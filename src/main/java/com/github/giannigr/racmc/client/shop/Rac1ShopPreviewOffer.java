@@ -2,12 +2,20 @@ package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.hud.Rac1HudImporter;
+import com.github.giannigr.racmc.shop.Rac1ShopOffer;
 import java.nio.*;
+import java.util.Objects;
 
 /** Read-only offer facts. No bundle, arrow cap, starting grant, debit or entitlement policy. */
-public record Rac1ShopPreviewOffer(boolean ammo) {
+public record Rac1ShopPreviewOffer(Rac1ShopOffer stock, boolean ammo) {
+    public Rac1ShopPreviewOffer(boolean ammo) { this(Rac1ShopOffer.BLASTER,ammo); }
+    public Rac1ShopPreviewOffer { Objects.requireNonNull(stock); }
+    public boolean nativeProduct() { return stock==Rac1ShopOffer.BLASTER || stock==Rac1ShopOffer.DEVASTATOR; }
     public int iconFrame() { return ammo ? 2:0; }
-    public int displayedPrice(Facts facts) { return ammo ? facts.ammoUnitPrice():facts.weaponPrice(); }
+    public int displayedPrice(Facts facts) {
+        if (stock!=Rac1ShopOffer.BLASTER) return ammo ? stock.stock().unitPrice(false):stock.stock().weaponPrice();
+        return ammo ? facts.ammoUnitPrice():facts.weaponPrice();
+    }
     /** A local offer snapshot never authorizes spending; only a server-issued quote can do so. */
     public boolean purchaseEnabled() { return false; }
     public record Facts(int weaponPrice,int ammoUnitPrice,int pickup,int originalCap,int initialField) {

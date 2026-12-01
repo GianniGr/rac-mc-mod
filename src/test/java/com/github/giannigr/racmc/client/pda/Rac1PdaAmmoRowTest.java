@@ -12,6 +12,7 @@ import org.lwjgl.glfw.GLFW;
 
 import static com.github.giannigr.racmc.shop.Rac1ShopOffer.BLASTER;
 import static com.github.giannigr.racmc.shop.Rac1ShopOffer.BOMB_AMMO;
+import static com.github.giannigr.racmc.shop.Rac1ShopOffer.DEVASTATOR;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Rac1PdaAmmoRowTest {
@@ -53,7 +54,7 @@ class Rac1PdaAmmoRowTest {
     }
 
     @Test void zeroAndEachSingleOfferHaveNoPhantomCellAndRetainFocusByOfferOnRefresh() {
-        for (var offer : List.of(BLASTER, BOMB_AMMO)) {
+        for (var offer : List.of(BLASTER, BOMB_AMMO, DEVASTATOR)) {
             var owned = EnumSet.noneOf(Rac1ShopOffer.class);
             var ui = commerce(owned);
             assertEquals(Rac1PdaAmmoRow.EMPTY, ui.row());
@@ -73,6 +74,44 @@ class Rac1PdaAmmoRowTest {
             assertTrue(ui.refresh());
             assertEquals(Rac1PdaAmmoRow.EMPTY, ui.row());
         }
+    }
+
+    @Test void thirdCellStaysInTheSameRowAndOnlyItsExactQuoteAndReceiptCanAdvance() {
+        var owned = EnumSet.of(BLASTER, BOMB_AMMO, DEVASTATOR);
+        var ui = commerce(owned);
+        assertTrue(ui.move(1));
+        assertTrue(ui.move(1));
+        assertFalse(ui.move(1));
+        var row = ui.row();
+        assertEquals(List.of(BLASTER, BOMB_AMMO, DEVASTATOR), row.offers());
+        assertCell(row, 0, BLASTER, 12, 8, false);
+        assertCell(row, 1, BOMB_AMMO, 68, 64, false);
+        assertCell(row, 2, DEVASTATOR, 124, 120, true);
+        assertEquals("Devastator ammo: 100 bolts/round; cap 20",
+                Rac1PdaOfferFooter.text(ui, row.selected()).getFirst());
+        var request = ui.request().intent();
+        assertEquals(DEVASTATOR, request.offer());
+        assertFalse(ui.receive(reply(ui, request.sequence(), quote(BOMB_AMMO, 1))));
+        assertTrue(ui.receive(reply(ui, request.sequence(), quote(DEVASTATOR, 1))));
+        var updated = ui.adjust(1, 200).intent();
+        assertEquals(DEVASTATOR, updated.offer());
+        assertEquals(2, updated.quantity());
+        var accepted = quote(DEVASTATOR, 2);
+        assertTrue(ui.receive(reply(ui, updated.sequence(), accepted)));
+        assertSame(row, ui.row());
+        assertNull(ui.confirm());
+        ui.flow().presented(accepted.id());
+        var confirmation = ui.confirm().intent();
+        assertEquals(accepted.id(), confirmation.quote());
+        assertFalse(ui.move(-1));
+        var receipt = new Rac1PdaNetwork.Reply(ui.flow().token(), confirmation.sequence(),
+                new Rac1ShopPurchases.Result(Rac1ShopPurchases.Status.PURCHASED, accepted, false));
+        assertTrue(ui.receive(receipt));
+        assertFalse(ui.receive(receipt));
+        assertEquals(accepted, ui.flow().lastPurchase());
+        assertSame(row, ui.row());
+        assertTrue(ui.move(-1));
+        assertFalse(Rac1PdaOfferFooter.text(ui, BOMB_AMMO).stream().anyMatch(line -> line.startsWith("Server receipt")));
     }
 
     @Test void quoteRequoteAndYesStayBoundToTheRenderedSelectionWhilePending() {

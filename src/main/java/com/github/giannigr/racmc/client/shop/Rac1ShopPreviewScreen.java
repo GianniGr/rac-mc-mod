@@ -2,7 +2,6 @@ package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.block.Rac1VendorBlockEntity;
 import com.github.giannigr.racmc.client.RacMcClient;
-import com.github.giannigr.racmc.item.RacMcItems;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphics;
@@ -60,8 +59,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
         this.vendor=vendor; this.path=path; this.cache=cache; this.discKey=discKey;
         this.mediaGeneration=RacMcClient.media().generation();
         this.clickNanos=clickNanos;
-        var bomb=com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy.BOMB_GLOVE;
-        commerce=new Rac1ShopScreenCommerce(token,bomb.weapon().isPresent() && bomb.ammo().isPresent());
+        commerce=new Rac1ShopScreenCommerce(token);
         flow=commerce.flow(); catalog=commerce.catalog(); quantity=commerce.quantity();
         // Owner-accepted provisional clock; all sound stays owned by this private screen.
         this.presenterSession=new Rac1ShopPresenterSession(() -> minecraft!=null && minecraft.screen==this
@@ -215,11 +213,13 @@ public final class Rac1ShopPreviewScreen extends Screen {
                 error="Menu panel draw failed. Esc closes; pending purchases remain server-authoritative.";
                 voice.cancel();
             }
-            boolean has=false;
             var inventory=minecraft.player.getInventory();
-            for (int i=0;i<inventory.getContainerSize();i++) if (inventory.getItem(i).is(RacMcItems.BLASTER.get())) { has=true; break; }
+            var selected=catalog.offer();
             var q=flow.quote();
-            var next=new Rac1ShopPreviewOffer(q!=null ? q.kind()==Rac1ShopDelivery.Kind.AMMO:has);
+            boolean ammo=q!=null ? q.kind()==Rac1ShopDelivery.Kind.AMMO
+                    :quantity.active() || selected.stock().weapon()
+                            .filter(item -> Rac1ShopDelivery.offer(inventory,item)==Rac1ShopDelivery.Kind.AMMO).isPresent();
+            var next=new Rac1ShopPreviewOffer(selected,ammo);
             if (!next.equals(offer) || dirty) {
                 var uiMode=quantity.active() && flow.mode()==Rac1ShopClientFlow.Mode.WAIT_QUOTE
                         ? Rac1ShopClientFlow.Mode.CONFIRM:flow.mode();
@@ -228,7 +228,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
                 try {
                     if (!next.equals(offer) || !ui.equals(drawnUi)) {
                         long compositionProfile=Rac1ShopFrameProfile.begin();
-                        var composed=catalog.blaster() ? Rac1ShopPreviewDrawing.render(source,next,ui)
+                        var composed=next.nativeProduct() ? Rac1ShopPreviewDrawing.render(source,next,ui)
                                 :Rac1ShopPreviewDrawing.renderCatalog(source,ui,false);
                         Rac1ShopFrameProfile.end(Rac1ShopFrameProfile.Stage.COMPOSITION,compositionProfile);
                         upload(composed);
@@ -242,10 +242,11 @@ public final class Rac1ShopPreviewScreen extends Screen {
                     error="Menu draw failed. Esc closes; check inventory/balance for any pending purchase."; voice.cancel(); releaseTexture();
                 }
             }
-            if (catalog.blaster() && quantity.active() && drawnQuantity!=quantity.desired() && error==null) {
+            if (next.nativeProduct() && quantity.active() && drawnQuantity!=quantity.desired() && error==null) {
                 try {
                     if (quantityTarget==null) quantityTarget=new Rac1ShopPreviewDrawing.QuantityTarget(source);
-                    var nextQuantity=uploadImage(quantityTarget.frame(quantity.desired(),quantity.desired()),"racmc_shop_quantity");
+                    var total=(long)quantity.desired()*selected.stock().unitPrice(false);
+                    var nextQuantity=uploadImage(quantityTarget.frame(quantity.desired(),total),"racmc_shop_quantity");
                     if (quantityTexture!=null) minecraft.getTextureManager().release(quantityTexture);
                     quantityTexture=nextQuantity; drawnQuantity=quantity.desired();
                 } catch (RuntimeException failure) {
@@ -253,8 +254,8 @@ public final class Rac1ShopPreviewScreen extends Screen {
                     error="Quantity draw failed. Esc closes; no predicted purchase."; voice.cancel();
                 }
             }
-            textureQuote=flow.mode()==Rac1ShopClientFlow.Mode.CONFIRM && q!=null && quantity.matches(q)
-                    && (!catalog.blaster() || !quantity.active() || drawnQuantity==q.quantity()) && error==null ? q.id():null;
+            textureQuote=flow.mode()==Rac1ShopClientFlow.Mode.CONFIRM && q!=null && q.offer()==selected && quantity.matches(q)
+                    && (!next.nativeProduct() || !quantity.active() || drawnQuantity==q.quantity()) && error==null ? q.id():null;
         }
     }
     private void activate() {
@@ -407,7 +408,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
                         (int)(rect.width()*scale),(int)(rect.height()*scale),0,0,
                         Math.min(512,(int)Math.ceil(rect.width())),Math.min(128,(int)Math.ceil(rect.height())),512,128);
             }
-            if (catalog.blaster() && quantity.active() && quantityTexture!=null && drawnUi!=null && drawnUi.popup()) {
+            if (offer.nativeProduct() && quantity.active() && quantityTexture!=null && drawnUi!=null && drawnUi.popup()) {
                 var rect=Rac1ShopPreviewDrawing.popup(source);
                 graphics.blit(quantityTexture,(width-w)/2+(int)(rect.x()*scale),(height-footer-h)/2+(int)(rect.y()*scale),
                         (int)(rect.width()*scale),(int)(rect.height()*scale),0,0,

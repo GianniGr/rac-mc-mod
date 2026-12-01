@@ -67,4 +67,27 @@ class Rac1CommerceSelectionTest {
         quantity.accept(quote(Rac1ShopOffer.BOMB_AMMO,5,39,1,5),1000);
         assertEquals(1,quantity.desired(),"Inventory drift clamps against40, not200");
     }
+
+    @Test void kioskThirdStockIsSelectedAndReviewedAsItsOwnNativeOffer() {
+        var ui=new Rac1ShopScreenCommerce(UUID.randomUUID(),offer -> true);
+        var dev=Rac1ShopOffer.DEVASTATOR;
+        assertEquals(List.of(Rac1ShopOffer.BLASTER,Rac1ShopOffer.BOMB_AMMO,dev),ui.catalog().rows());
+        assertTrue(ui.move(1));
+        assertTrue(ui.move(1));
+        assertFalse(ui.move(1));
+        assertEquals(dev,ui.request().offer());
+        assertFalse(ui.move(-1));
+        assertTrue(new Rac1ShopPreviewOffer(dev,false).nativeProduct());
+        assertTrue(new Rac1ShopPreviewOffer(dev,true).nativeProduct());
+        assertNotEquals(new Rac1ShopPreviewOffer(dev,true),new Rac1ShopPreviewOffer(true));
+        assertFalse(new Rac1ShopPreviewOffer(Rac1ShopOffer.BOMB_AMMO,true).nativeProduct());
+        var weapon=new Rac1ShopPurchases.Quote(UUID.randomUUID(),Rac1ShopDelivery.Kind.WEAPON,1,10000,9,1,200,dev);
+        assertTrue(ui.catalog().details(weapon).contains("Devastator x1 + 1 rounds (top up to 10)"));
+        var q=quote(dev,1,18,1,50);
+        var result=new Rac1ShopPurchases.Result(Rac1ShopPurchases.Status.QUOTED,q,false);
+        assertTrue(ui.receive(new Rac1ShopNetwork.Reply(ui.flow().token(),1,result),100));
+        assertTrue(ui.adjust(1));
+        assertEquals(dev,ui.requote(1).offer());
+        assertNull(ui.flow().confirm());
+    }
 }
