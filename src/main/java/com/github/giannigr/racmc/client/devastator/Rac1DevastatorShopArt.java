@@ -31,7 +31,7 @@ public record Rac1DevastatorShopArt(Rac1ShopPreviewSource.Actor launcher, Rac1Sh
         var ammo = row(overlay, 0x1c9480 + (pal ? 0x280 : 0), 0x40);
         int launcherId = Rac1DevastatorModels.LAUNCHER, ammoId = Rac1DevastatorModels.AMMO_PICKUP;
         int name = item.getShort(0);
-        if (name <= 0 || item.getInt(0x10) != launcherId || item.getShort(0x38) != ICON
+        if (name <= 0 || item.getInt(0x10) != launcherId || Short.toUnsignedInt(item.getShort(0x38)) != ICON
                 || item.getShort(0x3a) != ammoId || ammo.getInt(0x20) != ammoId)
             throw new AssetFormatException("Unexpected Gadgetron Devastator item or actor identity");
         var launcher = Rac1ShopPreviewSource.actor(level, launcherId, Rac1DevastatorModels.readLauncher(level),
