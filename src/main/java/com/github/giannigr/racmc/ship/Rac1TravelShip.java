@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.ship;
 
 import java.util.List;
+import java.util.function.Predicate;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -40,6 +41,9 @@ public final class Rac1TravelShip extends Entity {
     public record AccessSnapshot(AccessPhase phase, long startTick, int serial,
                                  Vec3 boardingLocal, Vec3 seatLocal, Vec3 exitLocal) {}
 
+    /** Server-only departure identity. Returning to the same pose after flight does not renew an offer. */
+    public record RoutePose(Vec3 position, float yaw, long motionEpoch, int groundSerial) {}
+
     private static final int ACCESS_TICKS = 8;
     private static final EntityDataAccessor<Byte> PHASE =
             SynchedEntityData.defineId(Rac1TravelShip.class, EntityDataSerializers.BYTE);
@@ -71,6 +75,7 @@ public final class Rac1TravelShip extends Entity {
     private long engineBeatSerial;
     private int groundCounter;
     private boolean wasAirborne;
+    private long motionEpoch;
     private ServerPlayer mounting;
     private Vec3 checkedExit;
     private Vec3 dismountOverride;
@@ -292,11 +297,48 @@ public final class Rac1TravelShip extends Entity {
     }
 
     boolean receive(ServerPlayer sender, int session, int sequence, int clientGround, int bits) {
-        return sender.isAlive() && !sender.isSpectator() && !isRemoved()
-                && sender.level() == level() && sender.getVehicle() == this && getFirstPassenger() == sender
-                && accessPhase() == AccessPhase.PILOTING && seatSession() == session
+        return isLivePilot(sender) && seatSession() == session
                 && input.accept(sequence, clientGround, groundSerial(),
                         bits, level().getGameTime());
+    }
+
+    private boolean isLivePilot(ServerPlayer pilot) {
+        return pilot.isAlive() && !pilot.isSpectator() && !isRemoved() && pilot.level() == level()
+                && pilot.getVehicle() == this && getFirstPassenger() == pilot && accessPhase() == AccessPhase.PILOTING;
+    }
+
+    public boolean isRoutePilot(ServerPlayer pilot) {
+        return isLivePilot(pilot) && !pilot.isRemoved() && !pilot.isSleeping() && !pilot.isVehicle()
+                && !pilot.getAbilities().flying && level().dimension().equals(Level.OVERWORLD);
+    }
+
+    public @Nullable RoutePose routePose(ServerPlayer pilot) {
+        if (!isRoutePilot(pilot) || !(level() instanceof ServerLevel source) || groundSerial() == 0
+                || !getDeltaMovement().equals(Vec3.ZERO)
+                || ShipEnginePhysics.contact(source, this, getBoundingBox()) != ShipEngineState.SUPPORTED) {
+            return null;
+        }
+        return new RoutePose(position(), getYRot(), motionEpoch, groundSerial());
+    }
+
+    public @Nullable Vec3 findRouteBerth(ServerPlayer pilot, Predicate<Vec3> eligible) {
+        return findExit(pilot.serverLevel(), pilot, eligible);
+    }
+
+    public boolean isRouteBerth(ServerPlayer pilot, Vec3 berth) {
+        return clearExit(pilot.serverLevel(), pilot, berth);
+    }
+
+    /** The standing destination must still be free of other craft, blockers and hazards on return. */
+    public static boolean clearRouteBerth(ServerLevel level, ServerPlayer pilot, Vec3 berth) {
+        AABB stand = pilot.getDimensions(Pose.STANDING).makeBoundingBox(berth);
+        if (!ShipSpace.clearExit(level, pilot, berth, berth)
+                || !ShipHullCollision.appendPlayerShapes(level, pilot, stand, List.of()).isEmpty()
+                || !level.getEntitiesOfClass(Rac1TravelShip.class, stand,
+                        ship -> !ship.hasRefitCockpit() && !ship.isRemoved()).isEmpty()) return false;
+        // The walking collision query excludes a pilot's current ship. The saved stand must also work on foot.
+        return !(pilot.getVehicle() instanceof Rac1TravelShip ship && ship.level() == level && ship.hasRefitCockpit())
+                || ship.onFootHull().stream().noneMatch(stand.deflate(1e-7)::intersects);
     }
 
     @Override
@@ -469,8 +511,12 @@ public final class Rac1TravelShip extends Entity {
     }
 
     private Vec3 findExit(ServerLevel level, ServerPlayer pilot) {
+        return findExit(level, pilot, ignored -> true);
+    }
+
+    private Vec3 findExit(ServerLevel level, ServerPlayer pilot, Predicate<Vec3> eligible) {
         if (routedCockpit()) {
-            var side = findSideExit(level, pilot);
+            var side = findSideExit(level, pilot, eligible);
             if (side != null) return side;
         }
         var facing = getDirection();
@@ -480,20 +526,20 @@ public final class Rac1TravelShip extends Entity {
         for (var direction : new net.minecraft.core.Direction[]{right, right.getOpposite(), facing.getOpposite(), facing}) {
             for (double drop : new double[]{0, .5, 1}) {
                 Vec3 candidate = position().add(direction.getStepX() * distance, -drop, direction.getStepZ() * distance);
-                if (clearExit(level, pilot, candidate)) return candidate;
+                if (eligible.test(candidate) && clearExit(level, pilot, candidate)) return candidate;
             }
         }
         return null;
     }
 
-    private @Nullable Vec3 findSideExit(ServerLevel level, ServerPlayer pilot) {
+    private @Nullable Vec3 findSideExit(ServerLevel level, ServerPlayer pilot, Predicate<Vec3> eligible) {
         double lateral = ShipSideAccess.exitSide(getYRot(), pilot.getDimensions(Pose.STANDING).width());
         int first = preferredExitSide != 0 ? preferredExitSide : 1;
         for (int side : new int[]{first, -first}) {
             for (double longitudinal : new double[]{0, -.45, .45}) {
                 for (double drop : new double[]{0, .5, 1}) {
                     Vec3 stand = localToWorld(new Vec3(side * lateral, -drop, cockpit.seatLocal().z + longitudinal));
-                    if (clearExit(level, pilot, stand)) return stand;
+                    if (eligible.test(stand) && clearExit(level, pilot, stand)) return stand;
                 }
             }
         }
@@ -785,6 +831,16 @@ public final class Rac1TravelShip extends Entity {
     @Override public boolean ignoreExplosion(net.minecraft.world.level.Explosion explosion) { return true; }
     @Override public void move(MoverType type, Vec3 velocity) {
         if (type == MoverType.SELF && !level().isClientSide) super.move(type, velocity);
+    }
+    @Override public void setPos(double x, double y, double z) {
+        Vec3 before = position();
+        super.setPos(x, y, z);
+        if (!level().isClientSide && !position().equals(before)) motionEpoch++;
+    }
+    @Override public void setYRot(float yaw) {
+        float before = getYRot();
+        super.setYRot(yaw);
+        if (!level().isClientSide && getYRot() != before) motionEpoch++;
     }
     @Override protected void readAdditionalSaveData(CompoundTag tag) {
         // Identity/position/yaw are native chunk state; do not continue saved momentum or access.

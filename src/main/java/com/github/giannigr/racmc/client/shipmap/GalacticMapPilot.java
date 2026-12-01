@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.shipmap;
 
 import com.github.giannigr.racmc.ship.Rac1TravelShip;
+import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Seat;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -28,5 +29,9 @@ record GalacticMapPilot(ClientPacketListener connection, ClientLevel level, Loca
         return other != null && connection == other.connection && level == other.level && player == other.player
                 && ship == other.ship && entityId == other.entityId && uuid.equals(other.uuid)
                 && session == other.session;
+    }
+
+    Seat seat() {
+        return new Seat(entityId, uuid, session);
     }
 }

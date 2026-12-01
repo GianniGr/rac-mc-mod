@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.client.shipmap.media;
 import com.github.giannigr.racmc.asset.shipmap.GalacticMapAudio;
 import com.github.giannigr.racmc.asset.shipmap.GalacticMapImporter;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
+import com.github.giannigr.racmc.sound.Rac1AudioCatalog;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Objects;
@@ -90,6 +91,11 @@ public final class GalacticMapPresentation implements AutoCloseable {
 
     public List<Destination> destinations() {
         return state() == State.READY ? destinations : List.of();
+    }
+
+    /** The accepted flight owns playback of this clip after the map releases its browse sounds. */
+    public Rac1AudioCatalog.Clip blastOffClip() {
+        return state() == State.READY ? audio.clips().get(GalacticMapAudio.Cue.BLAST_OFF) : null;
     }
 
     /** Signals the actual Screen opening. The cue waits for that Screen's first presented frame. */

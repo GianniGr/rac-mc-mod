@@ -8,16 +8,17 @@ import com.github.giannigr.racmc.sound.Rac1AudioCatalog;
 import com.github.giannigr.racmc.sound.Rac1SoundBank;
 import com.github.giannigr.racmc.sound.Rac1SoundMap;
 import java.io.IOException;
+import java.util.EnumMap;
 import java.util.Map;
 
-/** Novalis class 0x472's browse one-shots. Cue and grain IDs verify the remap, rather than select it. */
+/** Novalis class 0x472's menu one-shots. Cue and grain IDs verify the remap, rather than select it. */
 public record GalacticMapAudio(Map<Cue, Rac1AudioCatalog.Clip> clips) {
     public GalacticMapAudio {
         clips = Map.copyOf(clips);
     }
 
     public enum Cue {
-        OPEN(3, 275, 585, 17248), CURSOR(1, 273, 583, 1708);
+        OPEN(3, 275, 585, 17248), CURSOR(1, 273, 583, 1708), BLAST_OFF(0, 272, 582, 2996);
 
         private final int slot;
         private final int bankCue;
@@ -38,9 +39,15 @@ public record GalacticMapAudio(Map<Cue, Rac1AudioCatalog.Clip> clips) {
         if (entry == null) throw new IOException("Missing original Galactic Map sound class");
         byte[] moby = level.classBlob(entry.offset());
         var bank = new Rac1SoundBank(container.soundBank(lease));
-        return new GalacticMapAudio(Map.of(
-                Cue.OPEN, clip(level, moby, bank, Cue.OPEN),
-                Cue.CURSOR, clip(level, moby, bank, Cue.CURSOR)));
+        var clips = new EnumMap<Cue, Rac1AudioCatalog.Clip>(Cue.class);
+        clips.put(Cue.OPEN, clip(level, moby, bank, Cue.OPEN));
+        clips.put(Cue.CURSOR, clip(level, moby, bank, Cue.CURSOR));
+        try {
+            clips.put(Cue.BLAST_OFF, clip(level, moby, bank, Cue.BLAST_OFF));
+        } catch (IOException unavailable) {
+            // A missing confirmation cue must not take away the original browse presentation.
+        }
+        return new GalacticMapAudio(clips);
     }
 
     private static Rac1AudioCatalog.Clip clip(Rac1LevelAssets level, byte[] moby, Rac1SoundBank bank, Cue cue)
