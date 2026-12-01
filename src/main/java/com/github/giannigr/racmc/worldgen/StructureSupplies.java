@@ -47,8 +47,8 @@ import net.neoforged.neoforge.registries.NeoForgeRegistries;
 
 /** Bridges generated structure starts to one server-thread decision in their owning chunk. */
 public final class StructureSupplies {
-    private static final TagKey<Structure> ELIGIBLE = tag("structure_supplies");
-    private static final TagKey<Structure> VILLAGES = tag("structure_supplies_villages");
+    static final TagKey<Structure> ELIGIBLE = tag("structure_supplies");
+    static final TagKey<Structure> VILLAGES = tag("structure_supplies_villages");
     private static final TagKey<Structure> AQUATIC = tag("structure_supplies_aquatic");
     private static final TagKey<Structure> NEAR_SURFACE = tag("structure_supplies_near_surface");
     private static final int CHUNKS_PER_TICK = 8;
@@ -76,6 +76,7 @@ public final class StructureSupplies {
     private StructureSupplies() {}
 
     public static void register(IEventBus modBus) {
+        NaturalGoldBolts.register(ATTACHMENTS);
         ATTACHMENTS.register(modBus);
         NeoForge.EVENT_BUS.addListener(StructureSupplies::chunkLoaded);
         NeoForge.EVENT_BUS.addListener(StructureSupplies::chunkUnloaded);
@@ -85,6 +86,7 @@ public final class StructureSupplies {
 
     /** Generation hook: metadata on the task's own protochunk only; no block or level writes. */
     public static void structureStartsGenerated(ServerLevel level, ChunkAccess chunk) {
+        NaturalGoldBolts.structureStartsGenerated(level, chunk);
         if (level.dimension() != Level.OVERWORLD || !chunk.getPersistedStatus().isBefore(ChunkStatus.STRUCTURE_STARTS)
                 || chunk.isUpgrading() || chunk.getAllStarts().isEmpty()
                 || !level.getServer().getWorldData().worldGenOptions().generateStructures()) {
@@ -109,7 +111,8 @@ public final class StructureSupplies {
     private static void chunkLoaded(ChunkEvent.Load event) {
         // This event runs before FULL promotion completes. Queue, never query the level here.
         if (event.getLevel() instanceof ServerLevel level && level.dimension() == Level.OVERWORLD
-                && event.getChunk() instanceof LevelChunk chunk && chunk.hasData(PENDING.get())) {
+                && event.getChunk() instanceof LevelChunk chunk
+                && (chunk.hasData(PENDING.get()) || NaturalGoldBolts.hasPending(chunk))) {
             QUEUED.computeIfAbsent(level, unused -> new LinkedHashMap<>()).put(chunk.getPos(), chunk);
         }
     }
@@ -149,7 +152,10 @@ public final class StructureSupplies {
 
     private static void place(ServerLevel level, LevelChunk chunk) {
         var jobs = chunk.getExistingDataOrNull(PENDING.get());
-        if (jobs == null) return;
+        if (jobs == null) {
+            NaturalGoldBolts.place(level, chunk, unused -> false);
+            return;
+        }
         var terrain = new LocalTerrain(chunk);
         var vendors = new ArrayList<Slot>();
         var blocks = new ArrayList<Placement>();
@@ -200,6 +206,7 @@ public final class StructureSupplies {
                 RacMcMod.LOGGER.warn("Could not write natural structure supply at {} in chunk {}", pos, chunk.getPos());
             }
         }
+        NaturalGoldBolts.place(level, chunk, packing::reservedForSupplies);
     }
 
     private static void planGroup(StructureCratePacking packing, CrateJob job,

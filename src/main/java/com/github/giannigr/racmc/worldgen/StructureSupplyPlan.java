@@ -33,12 +33,7 @@ final class StructureSupplyPlan {
     record Draw(boolean vendor, List<List<Crate>> groups, List<Crate> bonus) {}
 
     static Draw draw(long seed, String structure, int chunkX, int chunkZ, boolean village) {
-        long key = 0xcbf29ce484222325L;
-        for (int i = 0; i < structure.length(); i++) {
-            key = (key ^ structure.charAt(i)) * 0x100000001b3L;
-        }
-        key ^= mix(seed);
-        key ^= mix((long) chunkX << 32 | Integer.toUnsignedLong(chunkZ));
+        long key = seededKey(seed, structure, chunkX, chunkZ);
         var vendor = new SplittableRandom(mix(key ^ 0x76656e646f725f31L));
         var supplies = new SplittableRandom(mix(key ^ 0x6372617465735f31L));
         var bonus = new SplittableRandom(mix(key ^ 0x626f6e75735f3031L));
@@ -51,6 +46,14 @@ final class StructureSupplyPlan {
         List<Crate> extra = bonus.nextInt(100) < BONUS_PERCENT
                 ? crates(bonus, bonus.nextInt(MIN_BONUS, MAX_BONUS + 1), true) : List.of();
         return new Draw(placeVendor, List.copyOf(groups), extra);
+    }
+
+    static long seededKey(long seed, String key, int chunkX, int chunkZ) {
+        long hash = 0xcbf29ce484222325L;
+        for (int i = 0; i < key.length(); i++) {
+            hash = (hash ^ key.charAt(i)) * 0x100000001b3L;
+        }
+        return hash ^ mix(seed) ^ mix((long) chunkX << 32 | Integer.toUnsignedLong(chunkZ));
     }
 
     private static List<Crate> crates(SplittableRandom random, int count, boolean bonus) {

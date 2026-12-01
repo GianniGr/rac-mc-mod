@@ -136,4 +136,8 @@ final class StructureCratePacking {
         occupied.add(slot.pos());
         clearance.addAll(slot.clearance());
     }
+
+    boolean reservedForSupplies(Cell pos) {
+        return occupied.contains(pos) || clearance.contains(pos) || groupBuffer.contains(pos);
+    }
 }
