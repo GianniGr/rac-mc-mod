@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.actions;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -123,6 +124,7 @@ public final class WrenchActions {
 
     static boolean valid(ServerPlayer player) {
         return !player.isSpectator() && !player.isSleeping() && !player.isPassenger()
+                && !Rac1GoldBoltStage.blocks(player)
                 && !player.isUsingItem()
                 && (player.getPose() == net.minecraft.world.entity.Pose.STANDING
                         || player.getPose() == net.minecraft.world.entity.Pose.CROUCHING)
@@ -414,6 +416,10 @@ public final class WrenchActions {
             if (sampler != null) sampler.forget(player.getUUID());
             if (player instanceof ServerPlayer server) broadcast(server, session);
         }
+    }
+
+    public static void cancelForGoldBolt(ServerPlayer player) {
+        if (busy(player)) cancel(player);
     }
 
     public static ActionVector vector(Vec3 vector) {

@@ -15,9 +15,7 @@ public final class GoldBoltClientSync {
     private static Supplier<? extends Player> localPlayer = () -> null;
     private static BiConsumer<Player, PickupFeedback> pickups = (player, packet) -> {};
     private static BiConsumer<Player, StageEnded> endings = (player, packet) -> {};
-    private static Player actor;
-    private static Level level;
-    private static long count = -1;
+    private static final Recipient recipient = new Recipient();
 
     private GoldBoltClientSync() {}
 
@@ -33,40 +31,64 @@ public final class GoldBoltClientSync {
     /** Empty until the server supplies a total for the current player/world. */
     public static OptionalLong count() {
         refreshContext();
-        return count < 0 ? OptionalLong.empty() : OptionalLong.of(count);
+        return recipient.count();
     }
 
     public static void clear() {
-        actor = null;
-        level = null;
-        count = -1;
+        recipient.context(null, null, null);
     }
 
     static void snapshot(Player receiver, CountSnapshot packet) {
-        if (matches(receiver, packet.dimension()) && packet.count() >= count) count = packet.count();
+        refreshContext();
+        recipient.snapshot(receiver, packet);
     }
 
     static void pickup(Player receiver, PickupFeedback packet) {
-        if (!matches(receiver, packet.dimension()) || packet.count() <= count) return;
-        count = packet.count();
-        pickups.accept(receiver, packet);
+        refreshContext();
+        if (recipient.pickup(receiver, packet)) pickups.accept(receiver, packet);
     }
 
     static void ended(Player receiver, StageEnded packet) {
-        if (matches(receiver, packet.dimension())) endings.accept(receiver, packet);
-    }
-
-    private static boolean matches(Player receiver, ResourceLocation dimension) {
         refreshContext();
-        return receiver == actor && level != null && level.dimension().location().equals(dimension);
+        if (recipient.matches(receiver, packet.dimension())) endings.accept(receiver, packet);
     }
 
     private static void refreshContext() {
         Player current = localPlayer.get();
         Level currentLevel = current == null ? null : current.level();
-        if (actor == current && level == currentLevel) return;
-        actor = current;
-        level = currentLevel;
-        count = -1;
+        recipient.context(current, currentLevel, currentLevel == null ? null : currentLevel.dimension().location());
+    }
+
+    static final class Recipient {
+        private Object actor;
+        private Object world;
+        private ResourceLocation dimension;
+        private long count = -1;
+
+        void context(Object actor, Object world, ResourceLocation dimension) {
+            if (this.actor == actor && this.world == world) return;
+            this.actor = actor;
+            this.world = world;
+            this.dimension = dimension;
+            count = -1;
+        }
+
+        OptionalLong count() {
+            return count < 0 ? OptionalLong.empty() : OptionalLong.of(count);
+        }
+
+        boolean matches(Object receiver, ResourceLocation dimension) {
+            return receiver == actor && world != null && dimension.equals(this.dimension);
+        }
+
+        void snapshot(Object receiver, CountSnapshot packet) {
+            if (matches(receiver, packet.dimension()) && packet.revision() >= count) count = packet.count();
+        }
+
+        boolean pickup(Object receiver, PickupFeedback packet) {
+            if (!matches(receiver, packet.dimension()) || packet.revision() <= count) return false;
+            count = packet.count();
+            return true;
+        }
     }
 }

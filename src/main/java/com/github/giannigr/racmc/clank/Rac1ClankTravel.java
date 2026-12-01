@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.clank;
 
+import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import java.util.function.Predicate;
 import net.minecraft.world.entity.player.Player;
 
@@ -11,6 +12,6 @@ public final class Rac1ClankTravel {
     public static boolean replace(Player player) {
         return player.level().isClientSide() ? prediction.test(player)
                 : player instanceof net.minecraft.server.level.ServerPlayer server
-                && Rac1ClankRuntime.ownsTravel(server);
+                && (Rac1GoldBoltStage.blocks(server) || Rac1ClankRuntime.ownsTravel(server));
     }
 }

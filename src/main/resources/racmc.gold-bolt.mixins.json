@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.github.giannigr.racmc.gold.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["GoldBoltGameModeMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

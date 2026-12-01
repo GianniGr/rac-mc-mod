@@ -1,7 +1,7 @@
 package com.github.giannigr.racmc.gold;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import java.util.ArrayList;
+import com.github.giannigr.racmc.RacMcMod;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.BiConsumer;
@@ -25,10 +25,6 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 public final class Rac1GoldBoltNetwork {
     public static final String VERSION = "2";
     public static final int STAGE_TICKS = 133;
-    private static final int BATCH = 256;
-    private static BiConsumer<Player, Snapshot> snapshots = (player, packet) -> {};
-    private static BiConsumer<Player, Acquired> pickups = (player, packet) -> {};
-
     private Rac1GoldBoltNetwork() {}
 
     public record CountSnapshot(long count, ResourceLocation dimension) implements CustomPacketPayload {
@@ -125,74 +121,67 @@ public final class Rac1GoldBoltNetwork {
         @Override public Type<StageEnded> type() { return TYPE; }
     }
 
-    public record Snapshot(List<UUID> owned, boolean complete) implements CustomPacketPayload {
-        private static final Type<Snapshot> TYPE = new Type<>(id("gold_bolt_ownership"));
-        private static final StreamCodec<RegistryFriendlyByteBuf, Snapshot> CODEC = StreamCodec.ofMember(
-                (packet, buf) -> {
-                    buf.writeCollection(packet.owned, (out, id) -> out.writeUUID(id));
-                    buf.writeBoolean(packet.complete);
-                }, buf -> new Snapshot(buf.readCollection(
-                        RegistryFriendlyByteBuf.limitValue(ArrayList::new, BATCH), in -> in.readUUID()),
-                        buf.readBoolean()));
-
-        @Override public Type<Snapshot> type() { return TYPE; }
-    }
-
-    public record Acquired(UUID id, ResourceLocation dimension, BlockPos pos) implements CustomPacketPayload {
-        private static final Type<Acquired> TYPE = new Type<>(
-                Rac1GoldBoltNetwork.id("gold_bolt_acquired"));
-        private static final StreamCodec<RegistryFriendlyByteBuf, Acquired> CODEC = StreamCodec.ofMember(
-                (packet, buf) -> {
-                    buf.writeUUID(packet.id);
-                    buf.writeResourceLocation(packet.dimension);
-                    buf.writeBlockPos(packet.pos);
-                }, buf -> new Acquired(buf.readUUID(), buf.readResourceLocation(), buf.readBlockPos()));
-
-        @Override public Type<Acquired> type() { return TYPE; }
-    }
-
-    public static void installClient(BiConsumer<Player, Snapshot> ownership, BiConsumer<Player, Acquired> events) {
-        snapshots = ownership;
-        pickups = events;
-    }
+    // Compile-only seams for the #65 client until the independently owned P72 consumer lands.
+    // Nothing registers or sends these shapes on v2.
+    @Deprecated public record Snapshot(List<UUID> owned, boolean complete) {}
+    @Deprecated public record Acquired(UUID id, ResourceLocation dimension, BlockPos pos) {}
+    @Deprecated public static void installClient(BiConsumer<Player, Snapshot> ownership,
+                                                 BiConsumer<Player, Acquired> pickups) {}
 
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
         var current = event.registrar(VERSION);
-        current.playToClient(CountSnapshot.TYPE, CountSnapshot.CODEC, (packet, context) ->
-                GoldBoltClientSync.snapshot(context.player(), packet));
-        current.playToClient(PickupFeedback.TYPE, PickupFeedback.CODEC, (packet, context) ->
-                GoldBoltClientSync.pickup(context.player(), packet));
-        current.playToClient(StageEnded.TYPE, StageEnded.CODEC, (packet, context) ->
-                GoldBoltClientSync.ended(context.player(), packet));
-
-        var registrar = event.registrar("1");
-        registrar.playToClient(Snapshot.TYPE, Snapshot.CODEC, (packet, context) ->
-                snapshots.accept(context.player(), packet));
-        registrar.playToClient(Acquired.TYPE, Acquired.CODEC, (packet, context) ->
-                pickups.accept(context.player(), packet));
+        current.playToClient(CountSnapshot.TYPE, CountSnapshot.CODEC, (packet, context) -> {
+            if (context.connection().isConnected()) GoldBoltClientSync.snapshot(context.player(), packet);
+        });
+        current.playToClient(PickupFeedback.TYPE, PickupFeedback.CODEC, (packet, context) -> {
+            if (context.connection().isConnected()) GoldBoltClientSync.pickup(context.player(), packet);
+        });
+        current.playToClient(StageEnded.TYPE, StageEnded.CODEC, (packet, context) -> {
+            if (context.connection().isConnected()) GoldBoltClientSync.ended(context.player(), packet);
+        });
     }
 
-    static void acquired(ServerPlayer player, UUID id, BlockPos pos) {
-        PacketDistributor.sendToPlayer(player, new Acquired(id, player.level().dimension().location(), pos));
+    static void pickup(ServerPlayer player, long count, ResourceLocation dimension, @Nullable StagedPickup stage) {
+        send(player, new PickupFeedback(count, dimension, stage));
     }
 
-    private static void sendSnapshot(PlayerEvent.PlayerLoggedInEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        var iterator = Rac1GoldBoltProgress.get(player.serverLevel()).ownedBy(player.getUUID()).iterator();
-        do {
-            var ids = new ArrayList<UUID>(BATCH);
-            while (ids.size() < BATCH && iterator.hasNext()) ids.add(iterator.next());
-            PacketDistributor.sendToPlayer(player, new Snapshot(List.copyOf(ids), !iterator.hasNext()));
-        } while (iterator.hasNext());
+    static void ended(ServerPlayer player, StagedPickup stage) {
+        send(player, new StageEnded(stage.token(), stage.dimension()));
+    }
+
+    private static void sendSnapshot(PlayerEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            long count = Rac1GoldBoltProgress.get(player.serverLevel()).count(player.getUUID());
+            send(player, new CountSnapshot(count, player.level().dimension().location()));
+        }
+    }
+
+    private static void send(ServerPlayer player, CustomPacketPayload payload) {
+        try {
+            PacketDistributor.sendToPlayer(player, payload);
+        } catch (RuntimeException failure) {
+            RacMcMod.LOGGER.error("Could not send Gold Bolt payload {} to {}", payload.type().id(),
+                    player.getUUID(), failure);
+        }
     }
 
     @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
-    public static final class Login {
-        private Login() {}
+    public static final class Sync {
+        private Sync() {}
 
         @SubscribeEvent
         public static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
+            sendSnapshot(event);
+        }
+
+        @SubscribeEvent
+        public static void onChangeDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+            sendSnapshot(event);
+        }
+
+        @SubscribeEvent
+        public static void onRespawn(PlayerEvent.PlayerRespawnEvent event) {
             sendSnapshot(event);
         }
     }
