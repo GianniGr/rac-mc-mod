@@ -1,7 +1,7 @@
 package com.github.giannigr.racmc.ship;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.client.clank.Rac1HydroHeldKeys;
+import com.github.giannigr.racmc.client.shipmap.GalacticMapControls;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -28,6 +28,7 @@ final class ShipClient {
     public static final class Registration {
         @SubscribeEvent public static void keys(RegisterKeyMappingsEvent event) {
             event.register(BOOST);
+            GalacticMapControls.register(event);
         }
         @SubscribeEvent public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
             event.registerEntityRenderer(Rac1Ships.SHIP.get(), TravelShipPlaceholderRenderer::new);
@@ -66,24 +67,28 @@ final class ShipClient {
 
         @SubscribeEvent
         public static void interruptInMenu(ScreenEvent.Opening event) {
-            if (ShipPilotInput.isSeated(Minecraft.getInstance())) ShipPilotInput.interrupt();
+            if (ShipPilotInput.isSeated(Minecraft.getInstance())) {
+                ShipPilotInput.interrupt();
+                GalacticMapControls.interruptOpening();
+            }
         }
 
         @SubscribeEvent
         public static void tick(ClientTickEvent.Post event) {
             var mc = Minecraft.getInstance();
+            GalacticMapControls.tick(mc, BOOST);
             if (mc.player == null || mc.getConnection() == null
                     || !(mc.player.getVehicle() instanceof Rac1TravelShip ship) || ship.seatSession() == 0) {
                 ShipPilotInput.interrupt();
                 return;
             }
             var options = mc.options;
-            boolean active = mc.isWindowActive() && mc.screen == null
+            boolean active = mc.isWindowActive() && mc.screen == null && !GalacticMapControls.awaitingFlightResume()
                     && ship.accessPhase() == Rac1TravelShip.AccessPhase.PILOTING;
             var keys = new ShipPilotInput.Keys(options.keyUp, options.keyDown, options.keyLeft,
                     options.keyRight, options.keyJump, options.keyShift, BOOST);
             PacketDistributor.sendToServer(ShipPilotInput.FRAMES.frame(ship.getId(), ship.seatSession(),
-                    ship.groundSerial(), active, keys, key -> Rac1HydroHeldKeys.down(key, true)));
+                    ship.groundSerial(), active, keys, GalacticMapControls::flightControlDown));
         }
 
         @SubscribeEvent
