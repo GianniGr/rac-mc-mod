@@ -67,7 +67,9 @@ planet progression. Prices and amounts are retail:
 
 Both named Creative entries use the imported item classes. The carried item
 is a different class from the [Gadgetron monitor and weapon hologram][shop]:
-both vendor weapon contexts use **479**, and the ammo hologram uses **1447**.
+both source vendor weapon contexts use **479**, and the source ammo
+hologram uses **1447**. The placed Minecraft kiosk's existing shared
+render path displays the monitor actor and does not add above-pad art.
 Item 24's icon is **60024**, four 32×32 frames on both discs. The standalone item emblem comes from frame
 **3** in the [equipped weapon HUD][hud]; shop and PDA keep the weapon and
 ammo selection contexts (frames **0** and **2**). The ammunition item
@@ -117,6 +119,8 @@ retail models and checks the indexed held silhouette at 60°, 70°, and
 90° for 4:3, 16:9 and 21:9 with both hands, equip and deployment
 poses. Its opt-in private pointers are `RACMC_DRONE_NTSC_PROPERTIES`
 and `RACMC_DRONE_PAL_POINTER`.
+On the integrated catalog, `RACMC_DRONE_TEST_WIRING=1` also enables
+`RealDiscDroneShopTest` to decode both regional monitor and HUD bindings.
 
 The native fixture runs with the integrated registry/economy wiring:
 

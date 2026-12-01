@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-class RealDiscDroneTest {
+public class RealDiscDroneTest {
     private static final Pattern ISO_PATH = Pattern.compile("(?i)[a-z]:[\\\\/][^\\r\\n]*?\\.iso\\b");
 
     @Test void ntsc() { check("RACMC_DRONE_NTSC_PROPERTIES", false); }
@@ -87,7 +87,7 @@ class RealDiscDroneTest {
         }
     }
 
-    private static Path readPointer(Path path, boolean pal) throws Exception {
+    public static Path readPointer(Path path, boolean pal) throws Exception {
         if (!pal) {
             var config = Rac1MediaConfig.read(path);
             if (config == null || !config.revision().equals("NTSC-U v1.00")) throw new IllegalStateException();

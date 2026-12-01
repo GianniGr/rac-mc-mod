@@ -22,6 +22,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
@@ -38,6 +39,7 @@ public final class DroneDeviceGameTests {
     @GameTest(template = "empty", batch = "drone_deployment", timeoutTicks = 650)
     public static void oneRoundFillsVacantSlotsAndDronesExpire(GameTestHelper h) {
         var owner = owner(h, "drone-deploy");
+        tickPlayer(h, owner, 635);
         var proposed = new AtomicInteger();
         Consumer<EntityJoinLevelEvent> veto = event -> {
             if (event.getEntity() instanceof DroneEntity drone && drone.getOwner() == owner
@@ -55,8 +57,10 @@ public final class DroneDeviceGameTests {
         h.runAtTickTime(10, () -> {
             h.assertTrue(!use(owner) && count(owner) == 2, "Full swarm consumed a round");
             drones(owner).getFirst().discard();
-            h.assertTrue(use(owner) && count(owner) == 1 && drones(owner).size() == 6,
-                    "One paid refill fills only the vacant slot");
+            boolean refilled = use(owner);
+            h.assertTrue(refilled && count(owner) == 1 && drones(owner).size() == 6,
+                    "One paid refill fills only the vacant slot (refilled=" + refilled + ", ammo="
+                            + count(owner) + ", active=" + drones(owner).size() + ")");
             owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STICK));
         });
         h.runAtTickTime(20, () -> h.assertTrue(drones(owner).size() == 6
@@ -71,6 +75,7 @@ public final class DroneDeviceGameTests {
     @GameTest(template = "empty", batch = "drone_contact", timeoutTicks = 95)
     public static void wallsAndNativeVetoBlockGuardHits(GameTestHelper h) {
         var owner = owner(h, "drone-guard");
+        tickPlayer(h, owner, 63);
         var level = h.getLevel();
         var enemy = h.spawnWithNoFreeWill(EntityType.ZOMBIE, new BlockPos(5, 2, 7));
         var sheep = h.spawnWithNoFreeWill(EntityType.SHEEP, new BlockPos(4, 2, 5));
@@ -91,7 +96,8 @@ public final class DroneDeviceGameTests {
             for (int x = 3; x <= 7; x++) for (int y = 2; y <= 4; y++) h.setBlock(new BlockPos(x, y, 6), Blocks.AIR);
         });
         h.runAtTickTime(33, () -> {
-            h.assertTrue(vetoes.get() > 0 && enemy.getHealth() == health, "Native impact veto did not protect");
+            h.assertTrue(vetoes.get() > 0 && enemy.getHealth() == health,
+                    "Native impact veto did not protect (attempts=" + vetoes.get() + ", health=" + enemy.getHealth() + ")");
             NeoForge.EVENT_BUS.unregister(veto);
         });
         h.runAtTickTime(58, () -> {
@@ -103,6 +109,36 @@ public final class DroneDeviceGameTests {
         });
         h.runAtTickTime(63, () -> {
             h.assertTrue(drones(owner).isEmpty(), "Guard followed a discontinuous owner teleport");
+            finish(h, owner);
+        });
+    }
+
+    @GameTest(template = "empty", batch = "drone_intercept", timeoutTicks = 50)
+    public static void movingHostileProjectileIsInterceptedThroughNativeContact(GameTestHelper h) {
+        var owner = owner(h, "drone-intercept");
+        tickPlayer(h, owner, 35);
+        var shooter = h.spawnWithNoFreeWill(EntityType.SKELETON, new BlockPos(5, 2, 10));
+        var arrow = EntityType.ARROW.create(h.getLevel());
+        var allowed = new AtomicInteger();
+        Consumer<ProjectileImpactEvent> contact = event -> {
+            if (event.getProjectile() instanceof DroneEntity drone && drone.getOwner() == owner
+                    && event.getRayTraceResult() instanceof EntityHitResult hit && hit.getEntity() == arrow)
+                allowed.incrementAndGet();
+        };
+        NeoForge.EVENT_BUS.addListener(contact);
+        h.assertTrue(use(owner), "Intercept fixture could not deploy");
+        h.runAtTickTime(10, () -> {
+            var start = owner.getEyePosition().add(0, -.26, 4.5);
+            arrow.setPos(start);
+            arrow.setOwner(shooter);
+            arrow.setNoGravity(true);
+            arrow.setDeltaMovement(0, 0, -.38);
+            h.assertTrue(h.getLevel().addFreshEntity(arrow), "Fixture could not add an incoming arrow");
+        });
+        h.runAtTickTime(31, () -> {
+            NeoForge.EVENT_BUS.unregister(contact);
+            h.assertTrue(allowed.get() == 1 && arrow.isRemoved(), "A single native intercept should remove the arrow");
+            h.assertTrue(count(owner) == 2, "Intercept consumed an extra round");
             finish(h, owner);
         });
     }
@@ -149,6 +185,11 @@ public final class DroneDeviceGameTests {
         owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(item("drone_device")));
         owner.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(item("drone_device_ammo"), 3));
         return owner;
+    }
+
+    private static void tickPlayer(GameTestHelper h, ServerPlayer player, int lastTick) {
+        // EmbeddedChannel has no ServerConnectionListener tick. Advance the normal Player tick explicitly.
+        for (int tick = 1; tick <= lastTick; tick++) h.runAtTickTime(tick, player::doTick);
     }
 
     private static net.minecraft.world.item.Item item(String key) {
