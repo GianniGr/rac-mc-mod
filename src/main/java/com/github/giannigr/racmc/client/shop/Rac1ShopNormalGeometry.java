@@ -51,6 +51,34 @@ public final class Rac1ShopNormalGeometry {
             throw new AssetFormatException("Invalid PDA glove normal geometry",failure);
         }
     }
+
+    /** Novalis item-11 actors: gadget 157 and the separate rigid class 204 ammo model. */
+    public static Rac1ShopNormalGeometry readDevastator(Rac1LevelAssets level, int id)
+            throws AssetFormatException {
+        if (level.level() != 1 || (id != 157 && id != 204))
+            throw new AssetFormatException("Unsupported Devastator shop normal identity");
+        try {
+            var matches = level.coreIndex().mobyClasses().stream()
+                    .filter(entry -> entry.classNumber() == id).toList();
+            if (matches.size() != 1)
+                throw new AssetFormatException("Missing or duplicate Devastator shop class");
+            var entry = matches.getFirst();
+            var reader = MobyClassReader.of(id == 157
+                    ? level.gadgetClass(id) : level.classBlob(entry.offset()));
+            if (reader.jointCount() != (id == 157 ? 23 : 0))
+                throw new AssetFormatException("Unexpected Devastator shop rig");
+            var metadata = reader.readMaterialMetadata();
+            for (var packet : metadata.packets()) {
+                if (!packet.metal() && packet.materials().stream().anyMatch(material -> material.clamp() != 0))
+                    throw new AssetFormatException("Unsupported Devastator normal material address");
+            }
+            return new Rac1ShopNormalGeometry(id, Math.max(1, reader.jointCount()), reader.scale(),
+                    reader.readMesh(), metadata);
+        } catch (DiscFormatException | com.github.giannigr.racmc.wad.WadFormatException | IllegalArgumentException failure) {
+            throw new AssetFormatException("Invalid Devastator shop normal geometry", failure);
+        }
+    }
+
     private Rac1ShopNormalGeometry(int id,int joints,float scale,MobyClassReader.Mesh mesh,
                                   MobyClassReader.ClassMaterialMetadata metadata) {
         if (joints<1 || joints>111 || !Float.isFinite(scale) || scale<=0 || mesh.vertexCount()>32768)
