@@ -71,7 +71,10 @@ spine, neck and legs. It fits those landmarks to rigid classic and slim parts,
 with bounded stance offsets and planted sole heights. Native sleeves, pants
 and armor follow the model; hand items ease out and back in. In first person
 the arms use the same world pose, where visible from the player's current
-view. The camera, view rotation and perspective stay under normal control.
+view. A visible ceremony temporarily switches first person to front-facing
+third person and leaves an existing third-person perspective unchanged.
+Manually changing perspective opts out; first person is restored only if the
+ceremony still owns the switch.
 
 The hero track ends at **5.60 seconds** and the bolt at about **5.63 seconds**,
 skipping both synthetic wraps. A native spark and **Gold Bolt Acquired**
