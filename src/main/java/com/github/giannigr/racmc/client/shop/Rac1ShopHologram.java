@@ -11,11 +11,11 @@ public final class Rac1ShopHologram {
         if (offer.stock()==Rac1ShopOffer.DEVASTATOR) {
             var art=source.devastator().art();
             var placement=offer.ammo() ? art.ammoHolo():art.weaponHolo();
-            return placement(placement,0,offer.ammo());
+            return offer.ammo() ? placement(placement,0,-1):placement(placement,4,0);
         }
         float[] h=source.shop().sceneTables().blasterHolograms();
         boolean ammo=offer.ammo();
-        var transform=placement(h,ammo ? 0:12,ammo);
+        var transform=placement(h,ammo ? 0:12,ammo ? -1:8);
         float[] rotation=transform.rotation(),position=transform.position();
         if (!ammo) {
             var actor=source.product();
@@ -36,11 +36,11 @@ public final class Rac1ShopHologram {
         }
         return new Transform(rotation,position);
     }
-    private static Transform placement(float[] record,int offset,boolean ammo) {
+    private static Transform placement(float[] record,int offset,int postOffset) {
         float[] rotation={record[offset],record[offset+1],0}; // First source spin frame.
         float[] position={-1+record[offset+4],.05f+record[offset+5],1.3f+record[offset+6]};
-        if (!ammo) {
-            var shift=Rac1ShopActorDrawing.rotate(rotation,record[offset+8],record[offset+9],record[offset+10]);
+        if (postOffset>=0) {
+            var shift=Rac1ShopActorDrawing.rotate(rotation,record[postOffset],record[postOffset+1],record[postOffset+2]);
             for (int i=0;i<3;i++) position[i]+=shift[i];
         }
         return new Transform(rotation,position);
