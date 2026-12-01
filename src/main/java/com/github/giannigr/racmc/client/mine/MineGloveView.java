@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.asset.Rac1AnimatedAsset;
 import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 import java.util.function.BiPredicate;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Quaternionf;
@@ -11,9 +12,10 @@ import org.joml.Vector3f;
 
 /** Source class-190 grip, separate hand-camera and wearable player-model fits. */
 public final class MineGloveView {
-    public static final float FP_SCALE = 1.10f;
-    public static final float WIDE_SCALE = .75f;
-    public static final float SLIM_SCALE = .63f;
+    private static final float FP_SCALE = 1.10f;
+    private static final float OUTER_EDGE = 1.12f;
+    private static final float CUFF_X = .017f;
+    private static final float CUFF_Y = .019f;
     private static final float RETICLE_MARGIN = .135f;
     private static final Vector3f HELD_OFFSET = new Vector3f(0, -.02f, .09f);
 
@@ -39,10 +41,15 @@ public final class MineGloveView {
         float follow = (float) Math.sin(Math.PI * smooth(recovery));
         float screenSide = .46f + .065f * load - .065f * cast - .06f * follow;
         float screenY = -.49f - .082f * load + .14f * cast + .16f * follow - .14f * smooth(equip);
-        var rotation = new Quaternionf()
-                .rotateY((float) Math.PI + side * (.24f + .18f * load - .12f * cast))
-                .rotateX(.13f - .28f * load + .1f * cast - .22f * follow)
-                .rotateZ(side * (.12f + .25f * load - .12f * cast));
+        // Joint 0 is the wrist, 2 the palm and 3–14 the forward fingers
+        // (+Z). They curl toward -Y; expose their +Y back to the wearer.
+        var fingers = new Vector3f(-side * (.72f + .13f * load - .14f * cast),
+                .18f + .18f * cast + .15f * follow, -.70f - .10f * cast).normalize();
+        var back = new Vector3f(0, .90f, .52f);
+        back.fma(-back.dot(fingers), fingers).normalize();
+        var across = new Vector3f(back).cross(fingers);
+        var rotation = new Matrix3f().setColumn(0, across).setColumn(1, back).setColumn(2, fingers)
+                .getNormalizedRotation(new Quaternionf()).rotateZ(side * (-.04f + .20f * load - .10f * cast));
         float depth = .68f + .15f * load - .10f * cast;
         var vertex = new Vector3f();
         for (int i = 0; i < positions.length; i += 3) {
@@ -50,8 +57,9 @@ public final class MineGloveView {
                     .mul(side * FP_SCALE, FP_SCALE, FP_SCALE).rotate(rotation);
             float outward = side * vertex.x * focalX;
             depth = Math.max(depth, vertex.z + .16f);
-            depth = Math.max(depth, (outward + 1.03f * vertex.z) / (1.03f - screenSide));
-            depth = Math.max(depth, (RETICLE_MARGIN * vertex.z - outward) / (screenSide - RETICLE_MARGIN));
+            // The outside of the cuff may leave the frame while the dorsal panel and fingers stay readable.
+            depth = Math.max(depth, (outward + OUTER_EDGE * vertex.z) / (OUTER_EDGE - screenSide));
+            depth = Math.max(depth, (-RETICLE_MARGIN * vertex.z - outward) / (screenSide - RETICLE_MARGIN));
             depth = Math.max(depth, (-focalY * vertex.y + 1.22f * vertex.z) / (1.22f + screenY));
             depth = Math.max(depth, (focalY * vertex.y + .85f * vertex.z) / (.85f - screenY));
         }
@@ -61,14 +69,26 @@ public final class MineGloveView {
 
     public static Matrix4f palm(boolean left, boolean slim) {
         float side = left ? -1 : 1;
-        float scale = slim ? SLIM_SCALE : WIDE_SCALE;
-        // The native layer starts at arm Y 10/16, with its axes rotated. Re-seat
-        // the cuff at arm Y 4/16 (standard) or 5/16 (slim) and center on the skin.
-        // Preserve the class outline along the arm; leave depth room for its sleeve.
-        // PlayerModel.translateToHand already moves a slim socket by half a pixel.
+        var scale = shellScale(slim);
+        // In the native arm frame: +Z of the source remains distal (+Y),
+        // +Y shows the shell's back (+Z), and the thumb mirrors to the other palm.
+        // Scale about the actual cuff section at arm Y 4/16 or 5/16.
         return new Matrix4f().translate(0, -.125f, slim ? .3125f : .375f)
-                .rotateY((float) Math.PI).scale(side * scale, 1.18f, scale)
-                .translate(-.0768f, -.0167f, 0);
+                .rotateX((float) Math.PI).scale(side * scale.x, scale.y, scale.z)
+                .translate(-CUFF_X, -CUFF_Y, 0);
+    }
+
+    static Matrix4f loadedMine(Grip grip, boolean slim) {
+        var scale = shellScale(slim);
+        float previousPalm = slim ? .63f : .75f;
+        // Use the rotated retail palm socket without enlarging the carried mine.
+        return new Matrix4f().translation(grip.origin())
+                .scale(previousPalm / scale.x, 1.18f / scale.y, previousPalm / scale.z)
+                .rotate(grip.mineRotation()).scale(.5f);
+    }
+
+    private static Vector3f shellScale(boolean slim) {
+        return slim ? new Vector3f(.98f, 1.17f, .92f) : new Vector3f(1.13f, 1.22f, 1.01f);
     }
 
     static float smooth(float input) {

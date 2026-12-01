@@ -45,6 +45,7 @@ public final class RealDiscMineGloveTest {
             var overlay = image.readBytes(base + header.getInt(0), size);
             if (WadDecoder.isWad(overlay)) overlay = WadDecoder.decode(overlay, -1);
             var item = view(Rac1HudImporter.overlayRange(overlay, (pal ? 0x179fc0 : 0x179f40) + 17 * 0x4c, 0x4c));
+            assertEquals(6, item.getInt(0xc), "Worn Mine Glove uses Ratchet's forearm attachment");
             assertEquals(190, item.getInt(0x10));
             assertEquals(60017, Short.toUnsignedInt(item.getShort(0x38)));
             assertEquals(225, Short.toUnsignedInt(item.getShort(0x3a)));

@@ -10,9 +10,9 @@ import org.joml.Vector3f;
 
 /** Separate camera and native palm fits. The product keeps its source aspect ratio in both. */
 public final class DecoyGloveView {
-    static final float PALM_SCALE = .85f;
-    static final float SLIM_PALM_SCALE = .79f;
-    static final float FIRST_SCALE = .85f;
+    static final float PALM_SCALE = 1.01f;
+    static final float SLIM_PALM_SCALE = .93f;
+    static final float FIRST_SCALE = 1.09f;
     static final float HELD_SCALE = .5f;
 
     record Sample(float[] vertices, float[] normals, Vector3f seat) {}
@@ -77,10 +77,12 @@ public final class DecoyGloveView {
         float y = -.47f - .04f * cast.draw + .10f * cast.follow;
         var rotation = upright(180 - side * (19 + 10 * cast.draw), -8 - 13 * cast.release);
         var vertex = new Vector3f();
+        // Keep the accepted close-range profile as the camera-space palm converges on flight.
+        float scale = FIRST_SCALE + (.85f - FIRST_SCALE) * cast.release;
         float depth = Math.max(.85f, fy * 1.08f) - .08f * cast.release;
         for (int i = 0; i < glove.vertices.length; i += 3) {
             vertex.set(glove.vertices[i], glove.vertices[i + 1], glove.vertices[i + 2])
-                    .sub(glove.seat).mul(FIRST_SCALE).rotate(rotation);
+                    .sub(glove.seat).mul(scale).rotate(rotation);
             float outward = side * fx * vertex.x;
             // Keep the entire glove beyond ±.13, below the center line, and in front of the near plane.
             depth = Math.max(depth, vertex.z + .16f);
@@ -90,7 +92,7 @@ public final class DecoyGloveView {
             depth = Math.max(depth, (-fy * vertex.y + 1.08f * vertex.z) / (1.08f + y));
         }
         return new Matrix4f().translation((side * x + lens.m20()) * depth / fx,
-                (y + lens.m21()) * depth / fy, -depth).rotate(rotation).scale(FIRST_SCALE)
+                (y + lens.m21()) * depth / fy, -depth).rotate(rotation).scale(scale)
                 .translate(-glove.seat.x, -glove.seat.y, -glove.seat.z);
     }
 
@@ -98,11 +100,13 @@ public final class DecoyGloveView {
         // ItemInHandLayer handles the half-pixel Slim wrist offset. A Steve
         // shell needs only a small outward seating at the actual rendered joint.
         float side = left ? -1 : 1;
-        float scale = slim ? SLIM_PALM_SCALE : PALM_SCALE;
+        float scale = palmScale(slim);
         // After the vanilla hand-layer rotations, source +Z runs from the
         // wrist toward the fingers and the shell's +Y faces the dorsal side.
         return new Matrix4f().translation(side * (slim ? .018f : .024f), .02f, .02f)
                 .rotateX((float) Math.PI).scale(scale)
                 .translate(-glove.seat.x, -glove.seat.y, -glove.seat.z);
     }
+
+    static float palmScale(boolean slim) { return slim ? SLIM_PALM_SCALE : PALM_SCALE; }
 }

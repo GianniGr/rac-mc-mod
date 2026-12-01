@@ -44,7 +44,7 @@ public final class DoomItemDrawing extends BlockEntityWithoutLevelRenderer {
     }
 
     static GloveSkinCuff.Profile cuffProfile(boolean slim) {
-        return new GloveSkinCuff.Profile(3.9f, 0, .8f, slim ? .50f : .40f, .35f);
+        return new GloveSkinCuff.Profile(3.9f, 0, .85f, slim ? .56f : .48f, .40f);
     }
 
     private DoomItemDrawing(boolean ammo) {
@@ -125,6 +125,7 @@ public final class DoomItemDrawing extends BlockEntityWithoutLevelRenderer {
                 || display == ItemDisplayContext.FIRST_PERSON_LEFT_HAND;
         Player wearer = first ? Minecraft.getInstance().player
                 : third && Rac1BlasterClient.current() instanceof Player p ? p : null;
+        boolean slim = wearer instanceof AbstractClientPlayer avatar && avatar.getSkin().model() == PlayerSkin.Model.SLIM;
         boolean activeHand = wearer != null && (wearer.getMainArm() == HumanoidArm.LEFT) == left;
         int side = left ? 0 : 1;
         float partial = first ? PARTIAL[side] : wearer == null ? 0 : Rac1BlasterClient.renderPartial(wearer);
@@ -141,7 +142,6 @@ public final class DoomItemDrawing extends BlockEntityWithoutLevelRenderer {
                 socket = DoomGloveView.socket(media.glove(), 0, at);
             }
         } else if (third) {
-            boolean slim = wearer instanceof AbstractClientPlayer avatar && avatar.getSkin().model() == PlayerSkin.Model.SLIM;
             poses.mulPose(DoomGloveView.inPalm(left, slim));
         } else {
             Rac1ImportedItemDrawing.fitGui(poses, idle.positions());
@@ -152,7 +152,7 @@ public final class DoomItemDrawing extends BlockEntityWithoutLevelRenderer {
         if (activeHand && DoomClient.showsCanister(wearer, partial)) {
             poses.translate(socket.x, socket.y, socket.z);
             if (first) DoomClient.captureHand(wearer, poses.last().pose(), RenderSystem.getProjectionMatrix());
-            DoomEntityDrawing.canister(media, poses, buffers, light, .5f);
+            DoomEntityDrawing.canister(media, poses, buffers, light, DoomGloveView.carriedCanisterScale(first, slim));
         }
     }
 

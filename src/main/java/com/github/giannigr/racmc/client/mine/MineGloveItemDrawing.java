@@ -12,6 +12,7 @@ import com.github.giannigr.racmc.item.weapon.mine.MineGloveItem;
 import com.github.giannigr.racmc.item.weapon.mine.MineGloveStock;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
+import java.util.Arrays;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
@@ -36,7 +37,8 @@ public final class MineGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
     private static final Rac1ItemTextureLease<ResourceLocation> AMMO = Rac1ImportedItemDrawing.textures("mine_glove_ammo");
     private static MineGloveArt.Media sampled;
     private static Sample neutral;
-    private static float equip;
+    private static final float[] EQUIP = new float[2];
+    private static final float[] PARTIAL = new float[2];
     private final boolean ammo;
 
     record Sample(float[] vertices, float[] normals, MineGloveView.Grip grip) {}
@@ -46,8 +48,7 @@ public final class MineGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
     }
 
     static GloveSkinCuff.Profile cuffProfile(boolean slim) {
-        // In arm pixels, at the narrow opening of the existing class-190 palm fit.
-        return new GloveSkinCuff.Profile(slim ? 5.13f : 4.13f, -.34f, .05f, slim ? .48f : .40f, .50f);
+        return new GloveSkinCuff.Profile(slim ? 5.13f : 4.13f, 0, 0, slim ? .76f : .70f, .62f);
     }
 
     private MineGloveItemDrawing(boolean ammo) {
@@ -74,7 +75,9 @@ public final class MineGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
                                                                ItemStack stack, float partial, float equipProgress,
                                                                float swing) {
                 if (ammo) return false;
-                equip = equipProgress;
+                int side = arm == HumanoidArm.LEFT ? 0 : 1;
+                EQUIP[side] = equipProgress;
+                PARTIAL[side] = partial;
                 return true; // Keep native view bob, replace the generic hand dip with the fitted transition.
             }
         }, item));
@@ -85,6 +88,8 @@ public final class MineGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
         AMMO.clear();
         sampled = null;
         neutral = null;
+        Arrays.fill(EQUIP, 0);
+        Arrays.fill(PARTIAL, 0);
     }
 
     @Override public void renderByItem(ItemStack stack, ItemDisplayContext display, PoseStack poses,
@@ -112,23 +117,22 @@ public final class MineGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
                     || display == ItemDisplayContext.THIRD_PERSON_LEFT_HAND;
             if (display.firstPerson()) {
                 var player = Minecraft.getInstance().player;
-                float partial = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
-                var fitted = firstPerson(media, RenderSystem.getProjectionMatrix(), player, left, equip, partial);
+                int side = left ? 0 : 1;
+                var fitted = firstPerson(media, RenderSystem.getProjectionMatrix(), player, left, EQUIP[side], PARTIAL[side]);
                 if (fitted == null) return;
                 poses.mulPose(fitted);
             } else if (display == ItemDisplayContext.THIRD_PERSON_LEFT_HAND
                     || display == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND) {
                 var actor = Rac1BlasterClient.current() instanceof AbstractClientPlayer player ? player : null;
-                poses.mulPose(MineGloveView.palm(left, actor != null && actor.getSkin().model() == PlayerSkin.Model.SLIM));
+                boolean slim = actor != null && actor.getSkin().model() == PlayerSkin.Model.SLIM;
+                poses.mulPose(MineGloveView.palm(left, slim));
                 if (actor != null && actor.getMainArm() == (left ? HumanoidArm.LEFT : HumanoidArm.RIGHT)
                         && actor.getMainHandItem().getItem() instanceof MineGloveItem) {
                     var grip = sample.grip();
                     MineGloveClient.palm(actor, poses.last().pose().transformPosition(new Vector3f(grip.origin())));
                     if (MineGloveClient.loaded(actor)) {
                         poses.pushPose();
-                        poses.translate(grip.origin().x, grip.origin().y, grip.origin().z);
-                        poses.mulPose(grip.mineRotation());
-                        poses.scale(.5f, .5f, .5f);
+                        poses.mulPose(MineGloveView.loadedMine(grip, slim));
                         MineGloveMineRenderer.mesh(media, 0, 0, poses, buffers, light);
                         poses.popPose();
                     }

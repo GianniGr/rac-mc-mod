@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.mine;
 
+import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 import com.github.giannigr.racmc.asset.mine.MineGloveArt;
 import com.github.giannigr.racmc.client.glove.GloveCuffContactEvidence;
 import net.minecraft.world.phys.Vec3;
@@ -22,6 +23,13 @@ public final class MineGloveProjectionTest {
         assertEquals(-.048335, grip.y, .000003);
         assertEquals(.248438, grip.z, .000003);
         var art = media.glove();
+        var rig = Rac1AnimationEvaluator.evaluateChain(art.skeleton(), art.animations()[1], 0);
+        assertEquals(0, rig[14], .00001f);
+        assertTrue(rig[2 * 16 + 14] > .16f, "Retail palm is distal to its cuff");
+        for (int finger : new int[]{5, 8, 11, 14}) {
+            assertTrue(rig[finger * 16 + 14] > .37f && rig[finger * 16 + 13] < -.10f,
+                    "Retail fingertips extend on +Z and curl toward -Y");
+        }
         var landmark = sample.grip().mineRotation().transform(new Vector3f(1, 0, 0));
         assertEquals(1, landmark.x, .000001);
         double smallest = 1, largest = 0;
@@ -31,6 +39,10 @@ public final class MineGloveProjectionTest {
                 var projection = new Matrix4f().perspective((float) Math.toRadians(fov), aspect, .05f, 100);
                 var hand = MineGloveView.hand(projection, left, motion[0], motion[1], motion[2], sample.vertices(), grip);
                 assertNotNull(hand);
+                var forward = hand.transformDirection(new Vector3f(0, 0, 1));
+                assertTrue(side * forward.x < -.45f && forward.z < -.48f);
+                assertTrue(hand.transformDirection(new Vector3f(0, 1, 0)).z > .22f,
+                        "The nail side must face the player instead of disappearing edge-on");
                 var socket = hand.transformPosition(new Vector3f(grip));
                 var center = projection.transformProject(new Vector3f(socket));
                 assertTrue(side * center.x > .25f && center.y < -.15f && center.y > -.8f);
@@ -45,16 +57,19 @@ public final class MineGloveProjectionTest {
                 }
                 double coverage = coverage(points, art.mesh().indices());
                 assertTrue(coverage > .018 && coverage < .34, "Unreadable hand silhouette: " + coverage);
+                if (fov == 70 && aspect == 16f / 9 && motion == MOTIONS[0]) {
+                    assertEquals(.11155, coverage, .006, "The corrected idle glove should match the accepted apparent size");
+                }
                 smallest = Math.min(smallest, coverage);
                 largest = Math.max(largest, coverage);
             }
         }
-        verifyPalm(sample.vertices(), art.mesh().indices());
+        verifyPalm(sample.grip(), sample.vertices(), art.mesh().indices());
         System.out.printf("Mine Glove indexed silhouette across both hands/FOV/aspects/motion: %.2f–%.2f%%%n",
                 smallest * 100, largest * 100);
     }
 
-    private static void verifyPalm(float[] vertices, int[] indices) {
+    private static void verifyPalm(MineGloveView.Grip grip, float[] vertices, int[] indices) {
         for (boolean left : new boolean[]{true, false}) for (boolean slim : new boolean[]{true, false}) {
             int side = left ? -1 : 1;
             // Same arm and item-layer axes as the renderer, with no inherited model scale.
@@ -62,12 +77,26 @@ public final class MineGloveProjectionTest {
                     .rotateX((float) (-Math.PI / 2)).rotateY((float) Math.PI)
                     .translate(side / 16f, .125f, -.625f);
             var mounted = layer.mul(MineGloveView.palm(left, slim));
-            var tip = mounted.transformPosition(new Vector3f(.0768f, .0167f, .55855f));
-            var cuff = mounted.transformPosition(new Vector3f(.0768f, .0167f, 0));
+            var tip = mounted.transformPosition(new Vector3f(.017f, .019f, .45288f));
+            var cuff = mounted.transformPosition(new Vector3f(.017f, .019f, 0));
             assertEquals(-side * (slim ? .03125 : .0625), cuff.x, .00001);
             assertEquals(slim ? .3125 : .25, cuff.y, .00001);
             assertEquals(0, cuff.z, .00001);
-            assertTrue(tip.y > .625f && tip.y < .69f, "Wearable fit does not cover the native palm");
+            assertTrue(tip.y > .68f && tip.y < .75f, "Wearable fit does not cover the native palm");
+            assertTrue(mounted.transformDirection(new Vector3f(0, 1, 0)).z > 1,
+                    "The authored back of the hand must face the dorsal side");
+            assertTrue(side * mounted.transformDirection(new Vector3f(1, 0, 0)).x < 0,
+                    "Thumb must face inward on either hand");
+            var carry = new Matrix4f(mounted).mul(MineGloveView.loadedMine(grip, slim));
+            assertTrue(carry.getTranslation(new Vector3f()).distance(
+                    mounted.transformPosition(new Vector3f(grip.origin()))) < .00001f,
+                    "Rendered mine and throw handoff share the rotated palm");
+            float oldScale = slim ? .63f : .75f;
+            var oldProp = new Matrix4f().scale(oldScale, 1.18f, oldScale).rotate(grip.mineRotation()).scale(.5f);
+            for (var axis : new Vector3f[]{new Vector3f(1, 0, 0), new Vector3f(0, 1, 0), new Vector3f(0, 0, 1)}) {
+                assertEquals(oldProp.transformDirection(new Vector3f(axis)).length(),
+                        carry.transformDirection(axis).length(), .00001f, "Held mine keeps its own dimensions");
+            }
             assertTrue(vertices.length > 2000);
             GloveCuffContactEvidence.verify(vertices, indices, MineGloveView.palm(left, slim),
                     MineGloveItemDrawing.cuffProfile(slim), left, slim, "Mine Glove");

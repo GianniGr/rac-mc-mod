@@ -60,6 +60,7 @@ public class DecoyGloveViewTest {
                     var cast = DecoyGloveView.cast(age);
                     var tilted = new Matrix4f(palm).translate(glove.seat()).rotateX(DecoyGloveRendering.palmPitch(cast))
                             .translate(-glove.seat().x, -glove.seat().y, -glove.seat().z);
+                    assertEquals(0, tilted.transformPosition(new Vector3f(glove.seat())).distance(seat), .00001);
                     GloveCuffContactEvidence.verify(glove.vertices(), media.glove().mesh().indices(), tilted,
                             DecoyGloveRendering.cuffProfile(slim, cast), left, slim, "Decoy Glove age " + age);
                 }
@@ -87,6 +88,9 @@ public class DecoyGloveViewTest {
                         assertTrue((maxX - minX) * (maxY - minY) > .05f, "Glove became unreadably small");
                         if (age <= 4.8f) {
                             var seat = fit.transformPosition(new Vector3f(glove.seat()));
+                            if (age == 0) {
+                                assertEquals(.54f * side, projection.transformProject(new Vector3f(seat)).x, .00001);
+                            }
                             for (int i = 0; i < decoy.vertices().length; i += 3) {
                                 v.set(decoy.vertices()[i], decoy.vertices()[i + 1], decoy.vertices()[i + 2])
                                         .mul(DecoyGloveView.HELD_SCALE).add(seat);
@@ -95,6 +99,10 @@ public class DecoyGloveViewTest {
                             }
                         }
                     }
+                    var release = DecoyGloveView.cast(BombGlovePose.WINDUP_TICKS - 1);
+                    var releaseFit = DecoyGloveView.firstPerson(projection, left, glove, release);
+                    assertEquals(.85f, releaseFit.getScale(new Vector3f()).x, .00001,
+                            "Keep the original close-range shell size at the world-palm join");
                 }
             }
         }
