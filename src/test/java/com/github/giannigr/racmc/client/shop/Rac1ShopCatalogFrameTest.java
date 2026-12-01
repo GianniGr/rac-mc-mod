@@ -37,6 +37,41 @@ class Rac1ShopCatalogFrameTest {
         assertFalse(single.move(1));
     }
 
+    @Test void thirdCellStaysInTheSameStripAcrossQuoteAndReceipt() {
+        var shop=new Rac1ShopScreenCommerce(UUID.randomUUID(),key -> true);
+        assertTrue(shop.move(1));
+        assertTrue(shop.move(1));
+        assertFalse(shop.move(1));
+        var before=shop.frame(key -> key==BOMB_AMMO,1);
+        assertEquals(List.of(BLASTER,BOMB_AMMO,DEVASTATOR),before.rows().stream().map(Rac1ShopCatalogFrame.Row::stock).toList());
+        assertEquals(List.of(0,2,0),before.rows().stream().map(Rac1ShopCatalogFrame.Row::iconFrame).toList());
+        assertEquals(120,before.frameX());
+        assertEquals(10_000,before.selected().price());
+        var strip=new Rac1ShopLayout.Rectangle(0,0,158,58);
+        assertEquals(158,(before.frameX()+56)*before.cellScale(strip),1e-8);
+
+        var weapon=quote(DEVASTATOR,WEAPON);
+        var buy=confirm(shop,weapon);
+        assertFalse(shop.move(-1));
+        assertEquals(before,shop.frame(key -> key!=BLASTER,2),"The reviewed offer remains the weapon until receipt");
+        var cues=new AtomicInteger();
+        assertTrue(receive(shop,buy,PURCHASED,weapon,false,3,cues::incrementAndGet));
+        assertFalse(receive(shop,buy,PURCHASED,weapon,true,4,cues::incrementAndGet));
+        assertEquals(1,cues.get());
+        var after=shop.frame(key -> key==BOMB_AMMO,5);
+        assertEquals(before.rows().subList(0,2),after.rows().subList(0,2));
+        assertEquals(before.frameX(),after.frameX());
+        assertEquals(DEVASTATOR,after.selected().stock());
+        assertEquals(2,after.selected().iconFrame());
+        assertEquals(50,after.selected().price());
+        var refill=shop.request();
+        assertEquals(DEVASTATOR,refill.offer());
+        assertFalse(receive(shop,refill,QUOTED,quote(BOMB_AMMO,AMMO),false,6,cues::incrementAndGet));
+        assertTrue(receive(shop,refill,QUOTED,quote(DEVASTATOR,AMMO),false,6,cues::incrementAndGet));
+        assertTrue(shop.adjust(1));
+        assertEquals(DEVASTATOR,shop.requote(7).offer());
+    }
+
     @Test void weaponReceiptBridgesEitherInventorySyncOrderingAndKeepsSelectedStock() {
         for (boolean inventoryFirst:new boolean[]{false,true}) {
             var shop=new Rac1ShopScreenCommerce(UUID.randomUUID(),true);
@@ -102,10 +137,11 @@ class Rac1ShopCatalogFrameTest {
         assertFalse(shop.frame(key -> false,58).selected().ammo());
     }
 
-    @Test void onlyFirstMatchingFreshAcceptedPurchaseEmitsCueForBothStocksAndKinds() {
-        for (var stock:List.of(BLASTER,BOMB_AMMO)) for (var kind:Rac1ShopDelivery.Kind.values()) {
-            var shop=new Rac1ShopScreenCommerce(UUID.randomUUID(),true);
-            if (stock==BOMB_AMMO) assertTrue(shop.move(1));
+    @Test void onlyFirstMatchingFreshAcceptedPurchaseEmitsCueForEachStockAndKind() {
+        var stocks=List.of(BLASTER,BOMB_AMMO,DEVASTATOR);
+        for (var stock:stocks) for (var kind:Rac1ShopDelivery.Kind.values()) {
+            var shop=new Rac1ShopScreenCommerce(UUID.randomUUID(),key -> true);
+            for (int step=0;step<stocks.indexOf(stock);step++) assertTrue(shop.move(1));
             var quote=quote(stock,kind);
             var requests=new AtomicInteger();
             Runnable cue=() -> {

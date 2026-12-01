@@ -6,7 +6,8 @@ import com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy;
 public enum Rac1ShopOffer {
     BLASTER(Rac1AmmoPolicy.BLASTER),
     BOMB_AMMO(Rac1AmmoPolicy.BOMB_GLOVE),
-    BOMB_STARTER(Rac1AmmoPolicy.BOMB_GLOVE);
+    BOMB_STARTER(Rac1AmmoPolicy.BOMB_GLOVE),
+    DEVASTATOR(Rac1AmmoPolicy.DEVASTATOR);
 
     private final Rac1AmmoPolicy stock;
     Rac1ShopOffer(Rac1AmmoPolicy stock) { this.stock = stock; }

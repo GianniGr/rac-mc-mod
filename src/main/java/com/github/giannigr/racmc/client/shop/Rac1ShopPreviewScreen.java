@@ -66,8 +66,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
         this.facing=facing;
         this.mediaGeneration=RacMcClient.media().generation();
         this.clickNanos=clickNanos;
-        var bomb=com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy.BOMB_GLOVE;
-        commerce=new Rac1ShopScreenCommerce(token,bomb.weapon().isPresent() && bomb.ammo().isPresent());
+        commerce=new Rac1ShopScreenCommerce(token);
         flow=commerce.flow(); catalog=commerce.catalog(); quantity=commerce.quantity();
         // Owner-accepted provisional clock; all sound stays owned by this private screen.
         this.presenterSession=new Rac1ShopPresenterSession(() -> minecraft!=null && minecraft.screen==this
@@ -193,7 +192,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
                 if (ticker==null) {
                     long panelsProfile=Rac1ShopFrameProfile.begin();
                     gpuPreparationNanos=System.nanoTime();
-                    scene=new Rac1ShopPreviewDrawing.KioskTarget(source,catalog.rows().size());
+                    scene=new Rac1ShopPreviewDrawing.KioskTarget(source,catalog.rows());
                     var random=new java.util.SplittableRandom(flow.token().getLeastSignificantBits());
                     ticker=new Rac1ShopTicker(source.shop().sceneTables().led(),source.shop().text(),
                             source.shop().sceneTables().tickerIds(),random::nextInt);
@@ -273,7 +272,8 @@ public final class Rac1ShopPreviewScreen extends Screen {
                     error="Quantity draw failed. Esc closes; no predicted purchase."; voice.cancel();
                 }
             }
-            textureQuote=flow.mode()==Rac1ShopClientFlow.Mode.CONFIRM && q!=null && quantity.matches(q)
+            textureQuote=flow.mode()==Rac1ShopClientFlow.Mode.CONFIRM && q!=null && q.offer()==next.selected().stock()
+                    && quantity.matches(q)
                     && (!quantity.active() || drawnQuantity==q.quantity()) && error==null ? q.id():null;
         }
     }
@@ -460,11 +460,12 @@ public final class Rac1ShopPreviewScreen extends Screen {
     private void renderStockPulse(GuiGraphics graphics,int sceneX,int sceneY,double scaleX,double scaleY) {
         // Draw only the two-pixel edge at the same projected monitor-5 pixels as the icon RTT.
         var strip=scene.monitor(5);
-        double x=strip.x()+drawnCatalog.frameX(),y=strip.y();
-        int left=sceneX+(int)(x*scaleX),right=sceneX+(int)((x+56)*scaleX);
-        int insetLeft=sceneX+(int)((x+2)*scaleX),insetRight=sceneX+(int)((x+54)*scaleX);
-        int top=sceneY+(int)((y+2)*scaleY),bottom=sceneY+(int)((y+58)*scaleY);
-        int insetTop=sceneY+(int)((y+4)*scaleY),insetBottom=sceneY+(int)((y+56)*scaleY);
+        double cellScale=drawnCatalog.cellScale(strip);
+        double x=strip.x()+drawnCatalog.frameX()*cellScale,y=strip.y();
+        int left=sceneX+(int)(x*scaleX),right=sceneX+(int)((x+56*cellScale)*scaleX);
+        int insetLeft=sceneX+(int)((x+2*cellScale)*scaleX),insetRight=sceneX+(int)((x+54*cellScale)*scaleX);
+        int top=sceneY+(int)((y+2*cellScale)*scaleY),bottom=sceneY+(int)((y+58*cellScale)*scaleY);
+        int insetTop=sceneY+(int)((y+4*cellScale)*scaleY),insetBottom=sceneY+(int)((y+56*cellScale)*scaleY);
         int color=Rac1ShopCatalogFrame.frameColor(presenterFrames);
         graphics.fill(left,top,right,insetTop,color);
         graphics.fill(left,insetBottom,right,bottom,color);

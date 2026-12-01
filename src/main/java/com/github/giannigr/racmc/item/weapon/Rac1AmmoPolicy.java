@@ -10,7 +10,8 @@ import net.minecraft.world.item.Item;
 /** Bounded stock catalog. Shop caps are not limits on firing, pickup or item storage. */
 public enum Rac1AmmoPolicy {
     BLASTER("blaster", "blaster_ammo", 25, 200, 1, 10, 2500, 100),
-    BOMB_GLOVE("bomb_glove", "bomb_glove_ammo", 3, 40, 5, 25, 1000, 10);
+    BOMB_GLOVE("bomb_glove", "bomb_glove_ammo", 3, 40, 5, 25, 1000, 10),
+    DEVASTATOR("devastator", "devastator_ammo", 2, 20, 50, 100, 10_000, 10);
 
     public static final int MAX_ORDER = 200;
     private final ResourceLocation weaponId, ammoId;

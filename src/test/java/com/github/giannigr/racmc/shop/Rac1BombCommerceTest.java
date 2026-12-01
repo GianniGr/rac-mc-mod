@@ -118,4 +118,35 @@ class Rac1BombCommerceTest {
         assertEquals(40,a.bombs()); assertEquals(64,a.inventory.getItem(2).getCount());
         assertEquals(5,a.balance);
     }
+
+    @Test void devastatorStockStagesExactWeaponFloorAndOwnedKioskRefill() {
+        assertEquals(0,BLASTER.ordinal());
+        assertEquals(1,BOMB_AMMO.ordinal());
+        assertEquals(2,BOMB_STARTER.ordinal());
+        assertEquals(3,DEVASTATOR.ordinal());
+        assertEquals("racmc:devastator",DEVASTATOR.stock().weaponId().toString());
+        assertEquals("racmc:devastator_ammo",DEVASTATOR.stock().ammoId().toString());
+        for (int initial:new int[]{0,9,10,19}) {
+            var a=new Account();
+            var k=new Kiosk(a);
+            a.balance=10_050;
+            a.inventory.setItem(40,new ItemStack(Items.EGG,initial));
+            var weapon=k.quote(1,DEVASTATOR,1).quote();
+            assertEquals(DEVASTATOR,weapon.offer());
+            assertEquals(WEAPON,weapon.kind());
+            assertEquals(10_000,weapon.price());
+            assertEquals(Math.max(0,10-initial),weapon.deliveredAmmo());
+            assertEquals(PURCHASED,k.buy(2,weapon.id()).status());
+            assertEquals(Math.max(initial,10),a.bombs());
+            assertEquals(50,a.balance);
+            var ammo=k.quote(3,DEVASTATOR,1).quote();
+            assertEquals(AMMO,ammo.kind());
+            assertEquals(50,ammo.price());
+            assertEquals(PURCHASED,k.buy(4,ammo.id()).status());
+            assertTrue(k.buy(4,ammo.id()).replay());
+            assertEquals(Math.max(initial,10)+1,a.bombs());
+            assertEquals(0,a.balance);
+            if (initial==19) assertEquals(STOCK_CAP,k.quote(5,DEVASTATOR,1).status());
+        }
+    }
 }

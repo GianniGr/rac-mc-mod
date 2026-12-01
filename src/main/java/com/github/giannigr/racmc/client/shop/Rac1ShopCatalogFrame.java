@@ -12,12 +12,20 @@ record Rac1ShopCatalogFrame(List<Row> rows, int selection) {
 
     Rac1ShopCatalogFrame {
         rows=List.copyOf(rows);
-        if (rows.size()>2) throw new IllegalArgumentException("Unsupported kiosk stock count");
+        if (rows.size()>3 || rows.stream().anyMatch(row -> !row.stock().permitted(false))
+                || rows.stream().map(Row::stock).distinct().count()!=rows.size())
+            throw new IllegalArgumentException("Invalid kiosk stock");
         java.util.Objects.checkIndex(selection,rows.size());
     }
 
     Row selected() { return rows.get(selection); }
-    int frameX() { return 8+56*selection; }
+    int frameX() { return frameX(selection); }
+    static int frameX(int slot) { return 8+56*slot; }
+
+    double cellScale(Rac1ShopLayout.Rectangle strip) {
+        if (rows.size()<3) return 1; // Preserve #51's original one- and two-offer pixel positions.
+        return Math.min(1,Math.min(strip.width()/frameX(rows.size()),strip.height()/58));
+    }
 
     static int frameColor(long tick) {
         int intensity=64+Math.max(0,((int)tick&15)*4-32);

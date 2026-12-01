@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.asset.*;
 import com.github.giannigr.racmc.asset.hud.*;
 import com.github.giannigr.racmc.asset.shop.*;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
+import com.github.giannigr.racmc.client.devastator.Rac1DevastatorShopArt;
 import com.github.giannigr.racmc.disc.*;
 import com.github.giannigr.racmc.iso.*;
 import com.github.giannigr.racmc.sound.Rac1AudioCatalog;
@@ -19,12 +20,14 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
         Rac1ShopSceneLightSource light,Rac1ShopPrototypeTextIds ids,Rac1ShopText text,
         Rac1ShopPreviewOffer.Facts facts,Rac1ShopUiSource ui,Rac1ShopNormalGeometry popup,Pixels led,
         Actor product,Actor presenter,Actor ammo,Rac1ShopPresentationSource presentation,Rac1ShopVoiceData voice,
-        Rac1AudioCatalog.Clip cursorCue,Rac1AudioCatalog.Clip deniedCue,Rac1AudioCatalog.Clip purchaseCue,BombShowcase bomb) {
+        Rac1AudioCatalog.Clip cursorCue,Rac1AudioCatalog.Clip deniedCue,Rac1AudioCatalog.Clip purchaseCue,
+        BombShowcase bomb,DevastatorShowcase devastator) {
     public record Actor(int id,Rac1AnimatedAsset animated,Rac1ShopNormalGeometry normal,List<Pixels> textures) {
         public Actor { textures=List.copyOf(textures); }
     }
     public record Pixels(int width,int height,byte[] rgba) {}
     record BombShowcase(Actor product,Actor ammo,List<Pixels> icons,byte[] name,float[] panel,float[] holograms) {}
+    record DevastatorShowcase(Rac1DevastatorShopArt art,List<Pixels> icons,byte[] name) {}
     private static final org.slf4j.Logger LOGGER=org.slf4j.LoggerFactory.getLogger(Rac1ShopPreviewSource.class);
     /** Runtime fast path: only a manager-issued capability, not cache metadata, replaces repeat verification. */
     public static Rac1ShopPreviewSource load(Rac1MediaLease lease,String expectedDiscKey,Rac1AnimatedAsset mainProduct,
@@ -123,6 +126,7 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
             var blasterIcons=sprites.frames(60015,5,32,32);
             var led=sprites.frames(59701,1,64,64).getFirst();
             var bomb=spokenVendor ? bomb(level,overlay,pal,sprites,allText):null;
+            var devastator=spokenVendor ? devastator(level,overlay,pal,sprites,allText):null;
             var cues=spokenVendor ? Rac1ShopKioskCues.optional(image,level):new Rac1ShopKioskCues.Clips(null,null,null);
             return new Rac1ShopPreviewSource(pal,shop,body,profileTimes.measure("normal-body",() -> Rac1ShopNormalGeometry.read(level,11)),font,
                     List.copyOf(textures),blasterIcons,Rac1ShopSceneLightSource.read(overlay,pal,gameplay,profile.imageSha1()),
@@ -132,7 +136,7 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
                     profileTimes.measure("presenter-conversion",() -> actor(level,12,shop.models().salesman())),
                     profileTimes.measure("ammo-conversion",() -> actor(level,1006,null)),Rac1ShopPresentationSource.read(overlay,pal),
                       spokenVendor ? Rac1ShopVoiceData.read(image,toc,overlay,pal):null,
-                      cues.cursor(),cues.denied(),cues.purchased(),bomb);
+                      cues.cursor(),cues.denied(),cues.purchased(),bomb,devastator);
     }
     private static Rac1ShopAssets shop(Rac1DiscImage validated,Rac1DiscImage image,Rac1LevelAssets level,
                                        String sha1,Path root,Rac1ShopImportProfile profile) throws Exception {
@@ -157,6 +161,11 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
         return imported;
     }
     private static Actor actor(Rac1LevelAssets level,int id,Rac1AnimatedAsset animated) throws Exception {
+        return actor(level,id,animated,Rac1ShopNormalGeometry.read(level,id));
+    }
+    /** Shares the verified kiosk texture path with the Devastator art producer. */
+    public static Actor actor(Rac1LevelAssets level,int id,Rac1AnimatedAsset animated,Rac1ShopNormalGeometry normal)
+            throws Exception {
         if (animated!=null && animated.classNumber()!=id) throw new AssetFormatException("Shop actor/main cache identity mismatch");
         var entry=level.coreIndex().mobyClass(id);
         List<Pixels> textures=new ArrayList<>();
@@ -169,7 +178,13 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
             textures.add(new Pixels(t.width(),t.height(),raw(level.coreData(),
                     Math.addExact(level.coreIndex().texturesBase(),t.pixelOffset()),t.width(),t.height(),level.gsRam(),t.paletteOffset())));
         }
-        return new Actor(id,animated,Rac1ShopNormalGeometry.read(level,id),textures);
+        return new Actor(id,animated,normal,textures);
+    }
+    private static DevastatorShowcase devastator(Rac1LevelAssets level,byte[] overlay,boolean pal,Hud sprites,byte[] text)
+            throws Exception {
+        var art=Rac1DevastatorShopArt.read(level,overlay,pal);
+        return new DevastatorShowcase(art,sprites.frames(Rac1DevastatorShopArt.ICON,5,32,32),
+                Rac1ShopText.read(text,0,Set.of(art.nameId())).get(art.nameId()));
     }
     private static BombShowcase bomb(Rac1LevelAssets level,byte[] overlay,boolean pal,Hud sprites,byte[] text) throws Exception {
         int item=10,delta=pal ? 0x280:0;
