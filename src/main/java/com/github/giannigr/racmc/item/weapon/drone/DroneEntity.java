@@ -160,7 +160,8 @@ public final class DroneEntity extends Projectile {
         Vec3 movement = target == null
                 ? DroneGeometry.limited(DroneGeometry.orbit(receiver.position(), now, slot)
                         .subtract(from).scale(.65), DroneGeometry.ORBIT_SPEED)
-                : DroneGeometry.chase(from, DroneTargets.aim(target), target.getDeltaMovement());
+                : DroneGeometry.chase(from, DroneTargets.aim(target), target.getDeltaMovement(),
+                        target instanceof Projectile ? 1 : 3.1);
         moveSafely(level, movement);
         tryContact(level, from, position());
     }
@@ -205,13 +206,15 @@ public final class DroneEntity extends Projectile {
                 best = from.distanceToSqr(point);
             }
         }
-        if (hit == null || !eligibleTarget(level, nearest) || !DroneGeometry.clear(level, this, from, hit)) return;
+        if (hit == null || !eligibleTarget(level, nearest) || !DroneGeometry.clear(level, this, from, hit)
+                || !DroneGeometry.clear(level, this, DroneTargets.aim(nearest), hit)) return;
         // Seal the single contact before the NeoForge and vanilla receiver callbacks.
         target = nearest;
         fade(level);
         Vec3 at = hit;
         if (EventHooks.onProjectileImpact(this, new EntityHitResult(nearest, at)) || !activeOwner(level)
-                || !eligibleTarget(level, nearest) || contact(from, to, nearest) == null) return;
+                || !eligibleTarget(level, nearest) || contact(from, to, nearest) == null
+                || !DroneGeometry.clear(level, this, from, at)) return;
         if (nearest instanceof LivingEntity living) {
             living.hurt(damageSources().thrown(this, receiver), CONTACT_HP);
         } else if (nearest instanceof Projectile incoming) {
@@ -221,6 +224,8 @@ public final class DroneEntity extends Projectile {
     }
 
     private static Vec3 contact(Vec3 from, Vec3 to, Entity other) {
+        if (other instanceof Projectile)
+            return DroneGeometry.movingContact(from, to, other.getBoundingBox(), other.getDeltaMovement());
         return DroneGeometry.contact(from, to, other.getBoundingBox(), DroneGeometry.CONTACT_RADIUS);
     }
 

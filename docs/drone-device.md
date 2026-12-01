@@ -40,7 +40,8 @@ vanilla arrows, spectral arrows, fireballs, small fireballs, shulker
 bullets and wither skulls actually travelling toward the owner from an
 eligible attacker. The query admits at most 48 candidates; no more than
 one new lock is assigned per owner tick. Terrain, falling blocks and
-unloaded boundaries constrain both pursuit and swept contact. A drone
+unloaded boundaries constrain both pursuit and swept contact. Projectile
+intercepts sweep the drone and the incoming projectile in the same step. A drone
 spends itself on one contact. After the native projectile impact event,
 living receivers take at most **7.5 pre-mitigation HP** (`1 × 5 × 1.5`)
 via vanilla attributed thrown damage; shield, invulnerability, PvP

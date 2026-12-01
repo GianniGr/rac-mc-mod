@@ -32,8 +32,8 @@ final class DroneGeometry {
         return length > maximum ? movement.scale(maximum / length) : movement;
     }
 
-    static Vec3 chase(Vec3 start, Vec3 aim, Vec3 motion) {
-        return limited(aim.add(limited(motion.scale(3.1), .9)).subtract(start).scale(.48), ATTACK_SPEED);
+    static Vec3 chase(Vec3 start, Vec3 aim, Vec3 motion, double leadTicks) {
+        return limited(aim.add(limited(motion.scale(leadTicks), .9)).subtract(start).scale(.48), ATTACK_SPEED);
     }
 
     static boolean within(Vec3 feet, Vec3 target, double radius) {
@@ -43,6 +43,15 @@ final class DroneGeometry {
     static Vec3 contact(Vec3 from, Vec3 to, AABB bounds, double radius) {
         var expanded = bounds.inflate(radius);
         return expanded.contains(from) ? from : expanded.clip(from, to).orElse(null);
+    }
+
+    /** Sweep both participants in their relative frame, then resolve the drone's world contact. */
+    static Vec3 movingContact(Vec3 from, Vec3 to, AABB receiver, Vec3 motion) {
+        var relativeEnd = to.subtract(limited(motion, 1.5));
+        var hit = contact(from, relativeEnd, receiver, CONTACT_RADIUS);
+        if (hit == null || hit.equals(from)) return hit;
+        double progress = from.distanceTo(hit) / from.distanceTo(relativeEnd);
+        return from.lerp(to, progress);
     }
 
     static boolean loaded(ServerLevel level, AABB area) {

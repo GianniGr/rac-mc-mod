@@ -147,7 +147,8 @@ public final class DroneDeviceGameTests {
         });
         h.runAtTickTime(31, () -> {
             NeoForge.EVENT_BUS.unregister(contact);
-            h.assertTrue(allowed.get() == 1 && arrow.isRemoved(), "A single native intercept should remove the arrow");
+            h.assertTrue(allowed.get() == 1 && arrow.isRemoved(), "A single native intercept should remove the arrow"
+                    + " (contacts=" + allowed.get() + ", removed=" + arrow.isRemoved() + ")");
             h.assertTrue(count(owner) == 2, "Intercept consumed an extra round");
             finish(h, owner);
         });

@@ -22,9 +22,22 @@ class DroneGeometryTest {
                 assertTrue(point.y > feet.y && point.y < feet.y + 1.5);
             }
         }
-        var step = DroneGeometry.chase(feet, new Vec3(32, 18, 72), new Vec3(200, 300, 400));
+        var step = DroneGeometry.chase(feet, new Vec3(32, 18, 72), new Vec3(200, 300, 400), 3.1);
         assertEquals(DroneGeometry.ATTACK_SPEED, step.length(), 1e-8);
         assertEquals(7.5f, DroneEntity.CONTACT_HP);
+    }
+
+    @Test void crossingProjectileNeedsRelativeMotionAndCannotBeHitFromBeyondTheStep() {
+        var from = new Vec3(-.4, .5, .5);
+        var to = new Vec3(.4, .5, .5);
+        var projectile = new AABB(-.05, .45, 1.05, .05, .55, 1.15);
+        assertNull(DroneGeometry.contact(from, to, projectile, DroneGeometry.CONTACT_RADIUS));
+        var intercepted = DroneGeometry.movingContact(from, to, projectile, new Vec3(0, 0, -1.2));
+        assertNotNull(intercepted);
+        assertEquals(.5, intercepted.z, 1e-8);
+        assertTrue(intercepted.x > -.25 && intercepted.x < .25);
+        assertNull(DroneGeometry.movingContact(from, to, projectile, new Vec3(0, 0, 1.2)));
+        assertNull(DroneGeometry.movingContact(from, to, projectile.move(0, 0, 3), new Vec3(0, 0, -10)));
     }
 
     @Test void contactIsBoundedToContinuousSegmentAndRadius() {
