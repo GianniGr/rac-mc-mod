@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.decoy.DecoyGloveArt;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
+import com.github.giannigr.racmc.client.bomb.GloveSkinCuff;
 import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
@@ -55,6 +56,23 @@ public final class DecoyGloveRendering extends BlockEntityWithoutLevelRenderer {
     private static LivingEntity rendered;
     private static Matrix4f entityFrame;
     private final boolean ammo;
+
+    public static GloveSkinCuff.Profile skinCuff(AbstractClientPlayer player, boolean left, boolean slim,
+                                                float partial) {
+        if (rendered != player || Rac1BlasterClient.current() != player || DecoyMedia.get() == null) return null;
+        var cast = cast(player, (player.getMainArm() == HumanoidArm.LEFT) == left, partial);
+        return cuffProfile(slim, cast);
+    }
+
+    static GloveSkinCuff.Profile cuffProfile(boolean slim, DecoyGloveView.Cast cast) {
+        // The modeled cuff rotates around the visible payload seat during the cast.
+        return new GloveSkinCuff.Profile(6.32f, -.40f, .30f + 3.36f * (float) Math.sin(palmPitch(cast)),
+                slim ? .52f : .44f, .39f);
+    }
+
+    static float palmPitch(DecoyGloveView.Cast cast) {
+        return -.35f * cast.draw() + .30f * cast.follow();
+    }
 
     private DecoyGloveRendering(boolean ammo) {
         super(Minecraft.getInstance().getBlockEntityRenderDispatcher(), Minecraft.getInstance().getEntityModels());
@@ -126,7 +144,7 @@ public final class DecoyGloveRendering extends BlockEntityWithoutLevelRenderer {
         float partial = Rac1BlasterClient.renderPartial(player);
         var cast = cast(player, dominant, partial);
         var palm = DecoyGloveView.palm(sample, left, slim);
-        palm.translate(sample.seat()).rotateX(-.35f * cast.draw() + .30f * cast.follow()).translate(
+        palm.translate(sample.seat()).rotateX(palmPitch(cast)).translate(
                 -sample.seat().x, -sample.seat().y, -sample.seat().z);
         var nativeSeat = new Matrix4f(poses.last().pose()).mul(palm).transformPosition(new Vector3f(sample.seat()));
         poses.pushPose();

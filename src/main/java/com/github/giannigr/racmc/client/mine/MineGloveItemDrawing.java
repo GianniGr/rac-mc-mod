@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.mine.MineGloveArt;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
+import com.github.giannigr.racmc.client.bomb.GloveSkinCuff;
 import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
@@ -44,6 +45,15 @@ public final class MineGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
     private final boolean ammo;
 
     record Sample(float[] vertices, float[] normals, MineGloveView.Grip grip) {}
+
+    public static GloveSkinCuff.Profile skinCuff(boolean slim) {
+        return MineGloveMedia.get() == null ? null : cuffProfile(slim);
+    }
+
+    static GloveSkinCuff.Profile cuffProfile(boolean slim) {
+        // In arm pixels, at the narrow opening of the existing class-190 palm fit.
+        return new GloveSkinCuff.Profile(slim ? 5.13f : 4.13f, -.34f, .05f, slim ? .48f : .40f, .50f);
+    }
 
     private MineGloveItemDrawing(boolean ammo) {
         super(Minecraft.getInstance().getBlockEntityRenderDispatcher(), Minecraft.getInstance().getEntityModels());

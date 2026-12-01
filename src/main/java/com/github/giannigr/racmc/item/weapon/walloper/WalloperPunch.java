@@ -33,10 +33,10 @@ public final class WalloperPunch {
         final int slot;
         final int started;
         final Vec3 aim;
+        final WalloperLunge lunge;
         final Set<UUID> entities = new HashSet<>();
         final Set<BlockPos> blocks = new HashSet<>();
         boolean heardImpact;
-        boolean lunged;
         boolean accepted;
         int bursts;
 
@@ -46,6 +46,7 @@ public final class WalloperPunch {
             slot = player.getInventory().selected;
             started = level.getServer().getTickCount();
             aim = player.getLookAngle();
+            lunge = new WalloperLunge(aim);
         }
 
         boolean current(ServerPlayer player) {
@@ -112,23 +113,7 @@ public final class WalloperPunch {
             return;
         }
         if (age < FIRST_CONTACT_TICK || age > LAST_CONTACT_TICK) return;
-        var horizontal = new Vec3(punch.aim.x, 0, punch.aim.z);
-        if (age <= 5 && player.onGround() && horizontal.lengthSqr() > .04) {
-            var velocity = horizontal.normalize().scale(age == FIRST_CONTACT_TICK ? .35 : .65);
-            if (WalloperContacts.canLunge(player, velocity)) {
-                player.setDeltaMovement(velocity.x, player.getDeltaMovement().y, velocity.z);
-                player.hurtMarked = true;
-                punch.lunged = true;
-            }
-        } else if (age == 6 && punch.lunged) {
-            var velocity = player.getDeltaMovement();
-            var coast = new Vec3(velocity.x, 0, velocity.z);
-            if (coast.dot(horizontal) > .18 && WalloperContacts.canLunge(player, coast.normalize().scale(.18))) {
-                var brake = coast.normalize().scale(.18);
-                player.setDeltaMovement(brake.x, velocity.y, brake.z);
-                player.hurtMarked = true;
-            }
-        }
+        punch.lunge.sample(player, age - FIRST_CONTACT_TICK);
         WalloperContacts.deliver(player, punch.aim, punch.entities, punch.blocks,
                 () -> punch.current(player), (point, living) -> punch.impact(player, point, living));
     }
@@ -136,6 +121,7 @@ public final class WalloperPunch {
     private static void stop(ServerPlayer player) {
         var punch = ACTIVE.remove(player);
         if (punch != null && player.level() == punch.level && !player.hasDisconnected()) {
+            punch.lunge.stop(player);
             WalloperSignal.send(player, WalloperSignal.Kind.STOP, punch.aim, player.position());
         }
     }

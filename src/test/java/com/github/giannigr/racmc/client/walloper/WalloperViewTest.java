@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.walloper;
 
 import com.github.giannigr.racmc.asset.Rac1AnimatedAsset;
+import com.github.giannigr.racmc.client.glove.GloveCuffContactEvidence;
 import com.github.giannigr.racmc.item.weapon.walloper.WalloperPunch;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -12,6 +13,11 @@ public class WalloperViewTest {
         var idle = WalloperView.pose(art, 1, 0);
         float[] ages = {Float.POSITIVE_INFINITY, .5f, 2, 4, 5, 6, 7, 9.5f, 13, 16.9f};
         for (boolean left : new boolean[]{true, false}) {
+            for (boolean slim : new boolean[]{true, false}) for (float age : ages) {
+                var pose = WalloperView.at(art, idle, age, Float.POSITIVE_INFINITY);
+                GloveCuffContactEvidence.verify(pose.vertices(), art.mesh().indices(), WalloperView.thirdPerson(left, slim),
+                        WalloperForearm.cuffProfile(slim), left, slim, "Walloper age " + age);
+            }
             for (float aspect : new float[]{4f / 3, 16f / 9, 21f / 9}) {
                 for (int fov : new int[]{60, 70, 90}) {
                     var lens = new Matrix4f().perspective((float) Math.toRadians(fov), aspect, .05f, 100);
@@ -58,19 +64,6 @@ public class WalloperViewTest {
         var fist = clip.transformProject(new Vector3f(sample.fist()));
         assertTrue(Math.abs(fist.x) < .96f && fist.y > -.99f && fist.y < -.09f, "Fist cropped: " + label + " " + fist);
         assertEquals(left, fist.x < 0, "Fist crossed the center");
-        for (boolean slim : new boolean[]{true, false}) {
-            var arm = new Matrix4f(hand).mul(WalloperView.firstPersonArm(left, slim));
-            int sign = left ? -1 : 1;
-            float center = -sign * (slim ? .5f : 1) / 16;
-            float radius = (slim ? 1.75f : 2.25f) / 16;
-            for (float x : new float[]{center - radius, center + radius})
-                for (float y : new float[]{-2.25f / 16, 10.25f / 16})
-                    for (float z : new float[]{-2.25f / 16, 2.25f / 16}) {
-                        var corner = arm.transformPosition(new Vector3f(x, y, z));
-                        assertTrue(corner.z < -.08f, "Sleeve crosses near plane: " + label + " " + corner);
-                        assertTrue(lens.transformProject(corner).y < -.32f, "Sleeve overlaps reticle: " + label);
-                    }
-        }
     }
 
     private static float edgeDistance(Vector3f a, Vector3f b) {

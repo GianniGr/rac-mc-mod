@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.decoy;
 
 import com.github.giannigr.racmc.asset.decoy.DecoyGloveArt;
 import com.github.giannigr.racmc.client.Rac1ImportedItemPose;
+import com.github.giannigr.racmc.client.glove.GloveCuffContactEvidence;
 import com.github.giannigr.racmc.item.weapon.bomb.BombGlovePose;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -29,7 +30,19 @@ public class DecoyGloveViewTest {
         assertEquals(.01877f, glove.seat().x, .0001f);
         assertEquals(-.1661f, glove.seat().y, .0001f);
         assertEquals(.3135f, glove.seat().z, .0001f);
-        assertTrue(Rac1ImportedItemPose.bounds(open.vertices())[4] > 1.5f);
+        float[] deployedBounds = Rac1ImportedItemPose.bounds(open.vertices());
+        float sourceStature = deployedBounds[4] - deployedBounds[1];
+        assertEquals(1.56843f, sourceStature, .0001f);
+        assertEquals(1.11379, sourceStature / 1.408196092, .0001);
+        assertEquals(.64f, DecoyRenderer.deployedHeight(DecoyRenderer.WORLD_SCALE, 0), .00001);
+        float heightScale = DecoyRenderer.deployedHeight(DecoyRenderer.WORLD_SCALE, 1);
+        assertEquals(1.16064f, heightScale * sourceStature, .0001);
+        float sole = DecoyRenderer.sole(open.vertices());
+        var deployed = new Matrix4f().translate(0, -sole * heightScale, 0)
+                .scale(DecoyRenderer.WORLD_SCALE, heightScale, DecoyRenderer.WORLD_SCALE);
+        assertEquals(0, deployed.transformPosition(new Vector3f(0, sole, 0)).y, .00001);
+        assertEquals(.64f, deployed.transformDirection(new Vector3f(1, 0, 0)).x, .00001);
+        assertEquals(.64f, deployed.transformDirection(new Vector3f(0, 0, 1)).z, .00001);
         for (boolean left : new boolean[]{false, true}) {
             int side = left ? -1 : 1;
             for (boolean slim : new boolean[]{false, true}) {
@@ -43,6 +56,13 @@ public class DecoyGloveViewTest {
                 assertEquals(1, nativeArm.transformDirection(new Vector3f(0, 1, 0)).normalize().z, .00001);
                 assertEquals(slim ? DecoyGloveView.SLIM_PALM_SCALE : DecoyGloveView.PALM_SCALE,
                         palm.getScale(new Vector3f()).z, .00001);
+                for (float age : new float[]{0, 2.7f, 4.8f, 8}) {
+                    var cast = DecoyGloveView.cast(age);
+                    var tilted = new Matrix4f(palm).translate(glove.seat()).rotateX(DecoyGloveRendering.palmPitch(cast))
+                            .translate(-glove.seat().x, -glove.seat().y, -glove.seat().z);
+                    GloveCuffContactEvidence.verify(glove.vertices(), media.glove().mesh().indices(), tilted,
+                            DecoyGloveRendering.cuffProfile(slim, cast), left, slim, "Decoy Glove age " + age);
+                }
             }
             for (int fov : new int[]{60, 70, 90}) {
                 for (float aspect : new float[]{4f / 3, 16f / 9, 21f / 9}) {

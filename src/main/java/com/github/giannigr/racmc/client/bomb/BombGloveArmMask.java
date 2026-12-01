@@ -56,6 +56,11 @@ final class BombGloveArmMask {
     }
 
     static Optional<UpperArm> prepare(ModelPart part, ArmFit fit, boolean sleeve, float cuffY, boolean view) {
+        return prepare(part, fit, sleeve, cuffY, view, null);
+    }
+
+    static Optional<UpperArm> prepare(ModelPart part, ArmFit fit, boolean sleeve, float cuffY,
+                                      boolean view, GloveSkinCuff.Profile profile) {
         if (!part.visible || part.skipDraw) return Optional.of(new UpperArm(List.of()));
         var parts = part.getAllParts().limit(2).toList();
         if (parts.size() != 1) return Optional.empty();
@@ -81,9 +86,31 @@ final class BombGloveArmMask {
             }
             var faceAboveCuff = BombGloveCuff.upperFace(face.vertices(), cuffY);
             if (view) faceAboveCuff = BombGloveCuff.distalFace(faceAboveCuff, cuffY - 1.75f);
-            if (!faceAboveCuff.isEmpty()) clipped.add(new Face(faceAboveCuff, face.nx(), face.ny(), face.nz()));
+            if (faceAboveCuff.isEmpty()) continue;
+            if (profile == null) {
+                clipped.add(new Face(faceAboveCuff, face.nx(), face.ny(), face.nz()));
+            } else {
+                float wristStart = cuffY - 2;
+                var forearm = BombGloveCuff.upperFace(faceAboveCuff, wristStart);
+                if (!forearm.isEmpty()) clipped.add(new Face(forearm, face.nx(), face.ny(), face.nz()));
+                var wrist = BombGloveCuff.distalFace(faceAboveCuff, wristStart);
+                if (!wrist.isEmpty()) {
+                    var sewn = wrist.stream().map(v -> v.y() == cuffY ? profile.seat(v, fit.centerX()) : v).toList();
+                    var normal = normal(sewn);
+                    if (normal.dot(face.nx(), face.ny(), face.nz()) < 0) normal.negate();
+                    clipped.add(new Face(sewn, normal.x, normal.y, normal.z));
+                }
+            }
         }
         return Optional.of(new UpperArm(List.copyOf(clipped)));
+    }
+
+    private static Vector3f normal(List<Vertex> face) {
+        var a = face.get(0);
+        var b = face.get(1);
+        var c = face.get(2);
+        return new Vector3f(b.x() - a.x(), b.y() - a.y(), b.z() - a.z())
+                .cross(c.x() - a.x(), c.y() - a.y(), c.z() - a.z()).normalize();
     }
 
     private static final class CubeFaces implements VertexConsumer {

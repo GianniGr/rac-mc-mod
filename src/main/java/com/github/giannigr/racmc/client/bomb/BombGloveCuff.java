@@ -46,8 +46,15 @@ final class BombGloveCuff {
      * Caller must use only the selected vanilla arm and sleeve, never an armor part.
      */
     static List<Vertex> upperFace(List<Vertex> face, float cuffY) {
-        if (!Float.isFinite(cuffY) || cuffY <= -2 || cuffY >= 10 || face.size() != 4) {
+        if (cuffY <= -2 || cuffY >= 10) {
             throw new IllegalArgumentException("Expected a cuboid quad and a cuff inside the base arm");
+        }
+        return clipUpperFace(face, cuffY);
+    }
+
+    private static List<Vertex> clipUpperFace(List<Vertex> face, float cuffY) {
+        if (!Float.isFinite(cuffY) || face.size() != 4) {
+            throw new IllegalArgumentException("Expected a cuboid quad and a finite cuff");
         }
         float low = Float.POSITIVE_INFINITY;
         float high = Float.NEGATIVE_INFINITY;
@@ -81,7 +88,7 @@ final class BombGloveCuff {
     static List<Vertex> distalFace(List<Vertex> face, float proximalY) {
         if (face.isEmpty()) return face;
         // Reflect Y only for clipping; reflect back before emitting so winding is unchanged.
-        return upperFace(face.stream().map(BombGloveCuff::reflectY).toList(), -proximalY)
+        return clipUpperFace(face.stream().map(BombGloveCuff::reflectY).toList(), -proximalY)
                 .stream().map(BombGloveCuff::reflectY).toList();
     }
 

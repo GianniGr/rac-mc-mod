@@ -112,13 +112,23 @@ public final class DoomEntityDrawing {
             if (sample.positions().length == 0) return;
             poses.pushPose();
             try {
-                poses.mulPose(Axis.YP.rotationDegrees(180 - Mth.rotLerp(partial, entity.yBodyRotO, entity.yBodyRot)));
+                float steering = Mth.rotLerp(partial, entity.yRotO, entity.getYRot());
+                poses.mulPose(Axis.YP.rotationDegrees(travelRotation(
+                        entity.getX() - entity.xo, entity.getZ() - entity.zo, steering)));
                 Rac1MeshRenderer.render(poses, buffers, art.mesh(), sample.positions(), sample.normals(),
                         BOT.get(media, Rac1ImportedItemDrawing.epoch(), art.textures()).toArray(ResourceLocation[]::new),
                         light, false);
             } finally {
                 poses.popPose();
             }
+        }
+
+        static float travelRotation(double dx, double dz, float steering) {
+            // Class 186 walks and hops along original +X at zero yaw. The importer
+            // leaves +X intact; vanilla yaw zero travels along +Z. Use the same
+            // displacement the renderer interpolates, including turns and jumps.
+            if (dx * dx + dz * dz > 1e-5) steering = (float) Math.toDegrees(Math.atan2(-dx, dz));
+            return -90 - steering;
         }
 
         @Override public ResourceLocation getTextureLocation(DoomBot entity) {

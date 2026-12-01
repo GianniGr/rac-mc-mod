@@ -56,6 +56,24 @@ class BombGloveArmMaskTest {
         }
     }
 
+    @Test void wearingOtherGlovesTapersOnlyTheDistalStripAndPreservesUvAndCulling() {
+        var cuff = new GloveSkinCuff.Profile(6, .2f, .4f, .5f, .35f);
+        for (var fit : ArmFit.values()) for (boolean sleeve : new boolean[]{false, true}) {
+            var part = part(fit, sleeve);
+            var ordinary = BombGloveArmMask.prepare(part, fit, sleeve, 6).orElseThrow().faces();
+            var tapered = BombGloveArmMask.prepare(part, fit, sleeve, 6, false, cuff).orElseThrow().faces();
+            var endpoints = tapered.stream().flatMap(face -> face.vertices().stream()).filter(v -> v.y() == 6).toList();
+            var expected = ordinary.stream().flatMap(face -> face.vertices().stream()).filter(v -> v.y() == 6)
+                    .map(v -> cuff.seat(v, fit.centerX())).toList();
+            assertEquals(expected, endpoints);
+            assertEquals(9, tapered.size(), "Four joined side strips and the original shoulder cap");
+            assertEquals(1, tapered.stream().filter(f -> Math.abs(f.ny()) == 1).count());
+            assertTrue(tapered.stream().flatMap(f -> f.vertices().stream()).allMatch(v -> v.y() <= 6));
+            assertFalse(part.skipDraw);
+            assertTrue(part.visible);
+        }
+    }
+
     private static ModelPart part(ArmFit fit, boolean sleeve) {
         float grow = sleeve ? .25f : 0;
         var cube = new ModelPart.Cube(40, 16, fit.minX, -2, -2, fit.width, 12, 4,
