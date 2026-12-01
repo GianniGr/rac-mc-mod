@@ -8,6 +8,7 @@ import com.github.giannigr.racmc.block.Rac1FallingExplosive;
 import com.github.giannigr.racmc.block.RacMcBlocks;
 import com.github.giannigr.racmc.effect.EffectTriggeredEvent;
 import com.github.giannigr.racmc.item.RacMcItems;
+import com.github.giannigr.racmc.item.weapon.doom.DoomBot;
 import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonMagazine;
 import com.github.giannigr.racmc.loot.Rac1CrateRewards;
 import com.github.giannigr.racmc.loot.Rac1NanotechLedger;
@@ -84,6 +85,16 @@ public final class ArsenalCrateGameTests {
     @GameTest(template = "empty", timeoutTicks = 55)
     public static void dronePhysicallyInterceptsFallingRed(GameTestHelper h) throws Exception {
         exercise(h, RacMcItems.DRONE_DEVICE.get(), RacMcItems.DRONE_DEVICE_AMMO.get(), Rac1Crates.EXPLOSIVE, true, false, 1);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 55)
+    public static void paidThrownDecoyHitsGroundedBolts(GameTestHelper h) throws Exception {
+        exercise(h, RacMcItems.DECOY_GLOVE.get(), RacMcItems.DECOY_GLOVE_AMMO.get(), Rac1Crates.BOLT, false, false, 0);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 55)
+    public static void paidThrownDecoyArmsFallingRed(GameTestHelper h) throws Exception {
+        exercise(h, RacMcItems.DECOY_GLOVE.get(), RacMcItems.DECOY_GLOVE_AMMO.get(), Rac1Crates.EXPLOSIVE, true, false, 1);
     }
 
     @GameTest(template = "empty", timeoutTicks = 55)
@@ -186,6 +197,62 @@ public final class ArsenalCrateGameTests {
         });
     }
 
+    @GameTest(template = "empty", timeoutTicks = 95)
+    public static void paidDoomCanisterDeploysAnAgentThatContactsFallingRed(GameTestHelper h) {
+        var level = h.getLevel();
+        var base = h.absolutePos(new BlockPos(4, 4, 4));
+        for (var pos : BlockPos.betweenClosed(base.offset(-2, -1, -2), base.offset(4, -1, 6))) {
+            level.setBlock(pos, Blocks.STONE.defaultBlockState(), 3);
+        }
+        var fixture = new Owner(level, GameType.SURVIVAL);
+        var owner = fixture.player;
+        var feet = Vec3.atBottomCenterOf(base);
+        owner.setPos(feet);
+        owner.setNoGravity(true);
+        owner.setYRot(0);
+        owner.setXRot(0);
+        var held = new ItemStack(RacMcItems.GLOVE_OF_DOOM.get());
+        owner.setItemInHand(InteractionHand.MAIN_HAND, held);
+        owner.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(RacMcItems.GLOVE_OF_DOOM_AMMO.get()));
+        var falling = new Rac1FallingExplosive[1];
+        var sawShort = new boolean[1];
+        for (int tick = 1; tick <= 75; tick++) {
+            int now = tick;
+            h.runAtTickTime(tick, () -> {
+                if (now == 9) held.use(level, owner, InteractionHand.MAIN_HAND);
+                owner.doTick();
+                if (falling[0] == null) {
+                    var agents = level.getEntitiesOfClass(DoomBot.class, new AABB(base).inflate(9));
+                    if (!agents.isEmpty()) {
+                        // Put a falling receiver in the path of a normally deployed and moving agent.
+                        var agent = agents.getFirst();
+                        var at = agent.position().add(.65, 0, 0);
+                        var staging = BlockPos.containing(at).above(2);
+                        var crate = place(level, staging, Rac1Crates.EXPLOSIVE);
+                        Rac1FallingExplosive.fall(level, staging, crate.getBlockState());
+                        falling[0] = level.getEntitiesOfClass(Rac1FallingExplosive.class, new AABB(staging)).getFirst();
+                        falling[0].setPos(at);
+                        falling[0].setNoGravity(true);
+                    }
+                } else {
+                    var remaining = falling[0].fuse.remaining();
+                    if (remaining >= 2 && remaining <= 5 && owner.getUUID().equals(falling[0].fuse.weaponOwner()))
+                        sawShort[0] = true;
+                }
+                if (now == 75) {
+                    try {
+                        h.assertTrue(sawShort[0] && falling[0] != null && falling[0].isRemoved(),
+                                "The native deployed agent did not arm a visible red crate with its short fuse");
+                        h.assertTrue(owner.getOffhandItem().isEmpty(), "Deploying one canister did not spend one round");
+                        h.succeed();
+                    } finally {
+                        fixture.close();
+                    }
+                }
+            });
+        }
+    }
+
     private static void exercise(GameTestHelper h, Item weapon, Item ammo, Rac1CrateDefinition definition,
                                  boolean falling, boolean restricted, int redFuseMinimum) throws Exception {
         var level = h.getLevel();
@@ -219,7 +286,7 @@ public final class ArsenalCrateGameTests {
         owner.setPos(feet);
         owner.setNoGravity(true);
         owner.setYRot(0);
-        owner.setXRot(0);
+        owner.setXRot(weapon == RacMcItems.DECOY_GLOVE.get() ? 10 : 0);
         var held = new ItemStack(weapon);
         owner.setItemInHand(InteractionHand.MAIN_HAND, held);
         if (ammo != null) owner.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(ammo, 1));

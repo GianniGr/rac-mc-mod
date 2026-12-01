@@ -296,6 +296,9 @@ public final class VisibombGameTests {
         var connection = new Connection(PacketFlow.SERVERBOUND);
         new EmbeddedChannel(connection);
         var channels = new HashMap<ResourceLocation, NetworkChannel>();
+        channel(channels, ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "gold_bolt_count"),
+                com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.VERSION);
+        channel(channels, com.github.giannigr.racmc.block.Rac1CrateKnockbackPayload.TYPE.id(), "1");
         channel(channels, com.github.giannigr.racmc.loot.Rac1BoltNetwork.Balance.TYPE.id(), "1");
         channel(channels, com.github.giannigr.racmc.gear.Rac1BeltNetwork.Snapshot.TYPE.id(), "belt-1");
         channel(channels, com.github.giannigr.racmc.gear.Rac1GearNetwork.Snapshot.TYPE.id(),
