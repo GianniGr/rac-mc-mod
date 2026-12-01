@@ -37,6 +37,8 @@ record DecoyCrateContact(AABB box, Vec3 motion, RangedCrateHits.Contact crate) {
                 if (distance < closest) {
                     closest = distance;
                     target = RangedCrateHits.capture(level, pos);
+                } else if (target != null && distance == closest && !RangedCrateHits.eligible(state)) {
+                    target = null; // Opaque boundary ties never grant a new crate contact.
                 }
             }
         }
@@ -45,6 +47,8 @@ record DecoyCrateContact(AABB box, Vec3 motion, RangedCrateHits.Contact crate) {
             if (distance < closest) {
                 closest = distance;
                 target = RangedCrateHits.capture(level, carrier);
+            } else if (target != null && distance == closest && !RangedCrateHits.eligible(carrier.getBlockState())) {
+                target = null;
             }
         }
         return target;

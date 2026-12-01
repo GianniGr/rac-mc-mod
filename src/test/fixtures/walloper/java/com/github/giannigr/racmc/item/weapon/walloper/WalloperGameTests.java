@@ -224,12 +224,22 @@ public final class WalloperGameTests {
                         contacts(owner);
                         h.assertTrue(red.fuse.remaining() == Rac1ExplosiveFuse.IDLE, "Protected red crate armed");
                     } finally { NeoForge.EVENT_BUS.unregister(veto); }
+                    // A vetoed red hit cannot be replayed as a new contact in that same loaded tick.
                     contacts(owner);
-                    h.assertTrue(level.getBlockEntity(pos) == red && !red.rewardConsumed()
-                            && red.fuse.remaining() == 1 && !red.fuse.tick(level.getGameTime()),
-                            "Red crate removed, paid, or did not enter the one-tick native fuse");
-                    h.succeed();
-                } finally { forget(owner); }
+                    h.assertTrue(red.fuse.remaining() == Rac1ExplosiveFuse.IDLE, "Same-tick replay bypassed the veto");
+                    h.runAtTickTime(3, () -> {
+                        try {
+                            contacts(owner);
+                            h.assertTrue(level.getBlockEntity(pos) == red && !red.rewardConsumed()
+                                    && red.fuse.remaining() == 1 && !red.fuse.tick(level.getGameTime()),
+                                    "Red crate removed, paid, or did not enter the one-tick native fuse");
+                            h.succeed();
+                        } finally { forget(owner); }
+                    });
+                } catch (RuntimeException | AssertionError failure) {
+                    forget(owner);
+                    throw failure;
+                }
             });
         } catch (RuntimeException | AssertionError failure) {
             forget(owner);
