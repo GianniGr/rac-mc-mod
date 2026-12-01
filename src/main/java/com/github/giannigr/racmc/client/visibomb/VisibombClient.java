@@ -59,6 +59,7 @@ public final class VisibombClient {
         boolean matches(Minecraft mc) {
             return mc.player == player && mc.level == world && player.getInventory().selected == slot
                     && player.getMainHandItem() == stack && !stack.isEmpty() && usable(mc, player)
+                    && mc.getConnection() != null && mc.getConnection().hasChannel(Control.TYPE)
                     && mc.gameMode.getPlayerMode() == mode && player.getAbilities().instabuild == creative;
         }
     }
@@ -69,10 +70,10 @@ public final class VisibombClient {
         final long arriveBy;
         final long resourceEpoch;
         final long mediaGeneration;
+        final VisibombMouseInput mouse = new VisibombMouseInput();
         VisibombMissile missile;
         CameraType previousType;
         Vec3 anchor;
-        float yaw, pitch;
         boolean wasUseDown;
 
         View(Intent intent, int entityId, long now, boolean wasUseDown) {
@@ -151,7 +152,16 @@ public final class VisibombClient {
         return draw == Long.MIN_VALUE ? Float.POSITIVE_INFINITY : (now - draw + partial) / 20;
     }
 
-    static boolean following() { return view != null && view.missile != null; }
+    public static boolean following() {
+        var mc = Minecraft.getInstance();
+        return view != null && view.missile != null && valid(mc, view) && ownsView(mc, view);
+    }
+
+    public static boolean steerWithMouse(LocalPlayer local, double turnX, double turnY) {
+        if (!following() || view.intent.player() != local) return false;
+        view.mouse.add(turnX, turnY);
+        return true;
+    }
 
     static double distanceFraction() {
         return following() ? Math.min(1, view.missile.distanceTo(player) / VisibombMotion.RANGE) : 0;
@@ -175,8 +185,6 @@ public final class VisibombClient {
         view.missile = missile;
         view.previousType = mc.options.getCameraType();
         view.anchor = player.position();
-        view.yaw = player.getYRot();
-        view.pitch = player.getXRot();
         mc.options.setCameraType(CameraType.FIRST_PERSON);
         mc.setCameraEntity(missile);
     }
@@ -189,30 +197,28 @@ public final class VisibombClient {
     private static void validate(Minecraft mc) {
         align(mc);
         if (view == null) return;
-        if (!lease.live(now) || !view.intent.matches(mc) || mc.options.keyShift.isDown()
-                || view.mediaGeneration != RacMcClient.media().generation()
-                || view.resourceEpoch != Rac1ImportedItemDrawing.epoch()) {
+        if (!valid(mc, view)) {
             close(mc, true);
             return;
         }
         if (view.missile == null) {
             if (now > view.arriveBy || mc.getCameraEntity() != player) close(mc, true);
             else bind(mc);
-        } else if (mc.getCameraEntity() != view.missile || mc.options.getCameraType() != CameraType.FIRST_PERSON
-                || world.getEntity(view.entityId) != view.missile || view.missile.isRemoved() || !withinView(view.missile)
-                || player.distanceToSqr(view.anchor) > 4) {
+        } else if (!ownsView(mc, view)) {
             close(mc, true);
-        } else {
-            holdViewAngles(view);
         }
     }
 
-    private static void holdViewAngles(View view) {
-        var local = view.intent.player();
-        local.setYRot(view.yaw);
-        local.setXRot(view.pitch);
-        local.yRotO = view.yaw;
-        local.xRotO = view.pitch;
+    private static boolean valid(Minecraft mc, View current) {
+        return lease.live(now) && current.intent.matches(mc) && !mc.options.keyShift.isDown()
+                && current.mediaGeneration == RacMcClient.media().generation()
+                && current.resourceEpoch == Rac1ImportedItemDrawing.epoch();
+    }
+
+    private static boolean ownsView(Minecraft mc, View current) {
+        return mc.getCameraEntity() == current.missile && mc.options.getCameraType() == CameraType.FIRST_PERSON
+                && world.getEntity(current.entityId) == current.missile && !current.missile.isRemoved()
+                && withinView(current.missile) && player.distanceToSqr(current.anchor) <= 4;
     }
 
     private static void align(Minecraft mc) {
@@ -234,11 +240,7 @@ public final class VisibombClient {
         view = null;
         if (closing != null) {
             boolean ownsCamera = closing.missile != null && mc.getCameraEntity() == closing.missile;
-            if (ownsCamera) {
-                if (mc.player == closing.intent.player() && mc.level == closing.intent.world()
-                        && mc.player.distanceToSqr(closing.anchor) <= 4) holdViewAngles(closing);
-                mc.setCameraEntity(mc.player);
-            }
+            if (ownsCamera) mc.setCameraEntity(mc.player);
             if (closing.previousType != null && mc.options.getCameraType() == CameraType.FIRST_PERSON
                     && (ownsCamera || mc.getCameraEntity() == mc.player))
                 mc.options.setCameraType(closing.previousType);
@@ -249,9 +251,9 @@ public final class VisibombClient {
         lease.close();
     }
 
-    private static void send(Minecraft mc, int turn, int climb, int actions) {
+    private static void send(Minecraft mc, int yawDelta, int pitchDelta, int actions) {
         if (mc.getConnection() != null && mc.getConnection().hasChannel(Control.TYPE)) {
-            PacketDistributor.sendToServer(new Control(lease.token(), turn, climb, actions));
+            PacketDistributor.sendToServer(new Control(lease.token(), yawDelta, pitchDelta, actions));
         }
     }
 
@@ -264,17 +266,14 @@ public final class VisibombClient {
         if (view != null) {
             boolean pressed = keys.keyUse.isDown() && !view.wasUseDown;
             view.wasUseDown = keys.keyUse.isDown();
-            send(mc, axis(keys.keyRight.isDown(), keys.keyLeft.isDown()), axis(keys.keyUp.isDown(), keys.keyDown.isDown()),
+            var steer = view.mouse.drain();
+            send(mc, steer.yaw(), steer.pitch(),
                     (keys.keyJump.isDown() ? VisibombNetwork.BOOST : 0) | (pressed ? VisibombNetwork.DETONATE : 0));
         }
         if (intent != null && (now > intent.until() || !intent.matches(mc))) intent = null;
         LAUNCHES.values().removeIf(launch -> now - launch.tick() > 19);
         BLASTS.values().removeIf(tick -> now - tick > 24);
         VisibombEffects.tick(mc);
-    }
-
-    private static int axis(boolean positive, boolean negative) {
-        return (positive ? 1 : 0) - (negative ? 1 : 0);
     }
 
     @SubscribeEvent public static void render(RenderFrameEvent.Pre event) { validate(Minecraft.getInstance()); }
@@ -317,6 +316,7 @@ public final class VisibombClient {
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void movement(MovementInputUpdateEvent event) {
+        if (view != null) validate(Minecraft.getInstance());
         if (view == null || event.getEntity() != view.intent.player()) return;
         var input = event.getInput();
         input.forwardImpulse = input.leftImpulse = 0;
@@ -325,6 +325,7 @@ public final class VisibombClient {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void interaction(InputEvent.InteractionKeyMappingTriggered event) {
+        if (view != null) validate(Minecraft.getInstance());
         if (view == null && !(useUntilUp && event.isUseItem())) return;
         event.setCanceled(true);
         event.setSwingHand(false);

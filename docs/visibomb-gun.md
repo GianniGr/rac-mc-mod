@@ -3,7 +3,7 @@
 The base weapon is `racmc:visibomb_gun` (**Visibomb Gun**, one per stack).
 It takes `racmc:visibomb_ammo` (**Visibomb Ammo**, stacks of 64). Press **Use Item**
 with the weapon in the main hand while standing on solid ground. Once the missile
-view opens, steer with the configured movement keys, hold Jump to boost, press
+view opens, steer with the mouse, hold Jump to boost, press
 Use Item again after one second to detonate, or press Sneak to cancel. Release
 the initial Use press before trying to detonate. Creative does not spend ammo.
 
@@ -36,13 +36,24 @@ offer is **10**, separate from the retail item number.
   after payment. A proposed entity is silent and invisible until committed;
   a committed flight stays paid if a later protection or invalidation stops it.
 - The server owns the missile's origin, course, collision, damage and life.
-  Control packets carry the active missile UUID, turn/climb in `[-1, 1]`, and
-  boost, detonate or cancel flags. They are scoped to the current player
-  incarnation, level, hand, slot and exact stack. Only the first steering
-  sample per server tick applies. Boost moves toward 1.7 blocks/tick from a
-  1.2-block/tick cruise, with a speed ramp. Turn is eased to at most 2.1 degrees
-  per tick per axis; pitch is limited to ±89.9°. There is no client position,
-  entity target, hit, damage, or elapsed-time input.
+  The optional `racmc:visibomb_mouse_control` channel carries the active missile
+  UUID, signed yaw and pitch deltas in 1/16° units (`−120…120` per axis), and
+  boost, detonate or cancel flags. Both peers must support the new control
+  channel to launch; observer frames keep their existing format. Controls are
+  scoped to the current player incarnation, level, hand, slot and exact stack.
+  Only the first steering sample per server tick applies. Boost moves toward
+  1.7 blocks/tick from a 1.2-block/tick cruise, with the existing ramp.
+  Steering responds directly up to 7.5° per tick per axis; pitch is limited to
+  ±89.9°. There is no client position, target, hit, damage, or elapsed-time input.
+- Mouse steering and the faster turn are Minecraft adaptations. OpenRAC's PAL
+  update and ReRAC's NTSC trace use a stick eased by 10% per source count with
+  a 0.7° turn factor. Here, processed mouse deltas follow Minecraft's sensitivity,
+  invert Y, and optional smooth camera. Smoothing history is cleared when input
+  switches between the player and missile. Frames accumulate into one sample
+  per client tick; only sub-unit motion carries forward. A neutral sample keeps the
+  current heading and pitch. Sustained maximum flat turn takes 12 server ticks
+  for 90°; the measured steady-speed turn diameters are 18.35 blocks at cruise
+  and 25.99 at boost (the launch ramp starts at rest).
 - The source 3,000-count maximum and 60-count arming/rearm time map to 1,000
   and 20 server ticks. Minecraft also limits flight to a 48-block launch radius,
   loaded entity-ticking chunks, build height and world border. Missiles are
@@ -67,9 +78,11 @@ offer is **10**, separate from the retail item number.
   and a five-tick arrival window bounds the initial wait for entity tracking.
   Pending views never attach to a replacement entity. The server does not
   change the player's camera, location, dimension or chunk tickets. The
-  client restores its prior camera type when it still owns the view and
-  respects camera changes initiated elsewhere. The original post-impact
-  orbit is replaced by immediate restoration.
+  client suppresses both first-person arms and their held items only while a
+  valid lease owns the missile camera. It restores normal mouse look and hand
+  rendering when that lease ends, restores the prior camera type when still
+  owned, and respects camera changes initiated elsewhere. The original
+  post-impact orbit is replaced by immediate restoration.
 
 ## Original local presentation
 
