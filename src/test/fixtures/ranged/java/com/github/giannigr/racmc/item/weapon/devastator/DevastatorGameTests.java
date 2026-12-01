@@ -51,7 +51,20 @@ public final class DevastatorGameTests {
         player.setItemInHand(InteractionHand.OFF_HAND, wrongAmmo);
         var events = new ArrayList<DevastatorActionEvent>();
         var activeUse = new ArrayList<Boolean>();
-        var observer = observe(player, events);
+        var acceptedAtLaunch = new ArrayList<Boolean>();
+        Consumer<DevastatorActionEvent> observer = event -> {
+            if (!event.ownerId().equals(player.getUUID())) return;
+            events.add(event);
+            if (event.kind() == Kind.LAUNCH
+                    && event.level().getEntity(event.missileId()) instanceof Rac1DevastatorMissile missile) {
+                var trackingCopy = new Rac1DevastatorMissile(RacMcEntities.DEVASTATOR_MISSILE.get(), event.level());
+                var snapshot = missile.getEntityData().getNonDefaultValues();
+                boolean pending = !trackingCopy.isAccepted();
+                if (snapshot != null) trackingCopy.getEntityData().assignValues(snapshot);
+                acceptedAtLaunch.add(pending && missile.isAccepted() && trackingCopy.isAccepted()
+                        && player.getInventory().getItem(10).isEmpty());
+            }
+        };
         NeoForge.EVENT_BUS.addListener(observer);
         activeUse.add(use(player, InteractionHand.OFF_HAND));
         activeUse.add(use(player, InteractionHand.MAIN_HAND));
@@ -87,6 +100,8 @@ public final class DevastatorGameTests {
                 h.assertTrue(starts.size() == 2 && first.size() == 2 && second.size() == 2
                                 && dry.size() == 1 && shots.size() == 2,
                         "Expected two equip sequences, one dry attempt, a paid launch and a Creative launch");
+                h.assertTrue(acceptedAtLaunch.equals(List.of(true, true)),
+                        "LAUNCH must follow payment and publish accepted tracking data");
                 for (int equip = 0; equip < starts.size(); equip++) {
                     checkCue(h, starts.get(equip), first.get(equip), 1);
                     checkCue(h, starts.get(equip), second.get(equip), 6);
@@ -117,11 +132,13 @@ public final class DevastatorGameTests {
         use(player, InteractionHand.MAIN_HAND);
         var wall = BlockPos.containing(DevastatorFlight.muzzle(player));
         var proposed = new ArrayList<Rac1DevastatorMissile>();
+        var acceptedAtInsertion = new ArrayList<Boolean>();
         var events = new ArrayList<DevastatorActionEvent>();
         var observer = observe(player, events);
         Consumer<EntityJoinLevelEvent> swap = event -> {
             if (event.getEntity() instanceof Rac1DevastatorMissile missile && missile.getOwner() == player) {
                 proposed.add(missile);
+                acceptedAtInsertion.add(missile.isAccepted());
                 player.setItemInHand(InteractionHand.MAIN_HAND, player.getMainHandItem().copy());
             }
         };
@@ -147,6 +164,8 @@ public final class DevastatorGameTests {
                                 && player.getOffhandItem().is(RacMcItems.DEVASTATOR_AMMO.get())
                                 && player.getOffhandItem().getCount() == 1,
                         "Insertion-time replacement did not refund exactly one round and suppress launch");
+                h.assertTrue(acceptedAtInsertion.equals(List.of(false)) && !proposed.getFirst().isAccepted(),
+                        "The rejected missile was accepted during insertion or rollback");
                 h.succeed();
             } finally {
                 NeoForge.EVENT_BUS.unregister(swap);
