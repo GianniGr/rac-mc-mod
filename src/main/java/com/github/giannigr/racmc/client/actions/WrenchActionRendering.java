@@ -108,6 +108,7 @@ public final class WrenchActionRendering {
         if (event.getHand() != InteractionHand.MAIN_HAND) return true; // Both arms drawn below.
         boolean slim = WrenchActionClient.slim(player);
         PlayerModel<AbstractClientPlayer> model = handModel(slim);
+        model.rightArm.yScale = model.leftArm.yScale = 1;
         apply(model.rightArm, pose.rightArm());
         apply(model.leftArm, pose.leftArm());
         model.rightSleeve.copyFrom(model.rightArm);
@@ -160,22 +161,25 @@ public final class WrenchActionRendering {
             return false;
         var draw = WrenchGroundRendering.pose(player, event.getPartialTick());
         if (draw == null || draw.weight() == 0) return false;
-        var pose = WrenchGroundRendering.firstPersonBody(draw, player.getYRot());
+        var held = WrenchGroundRendering.firstPerson(draw, player.getYRot());
+        var pose = held.body();
         var model = handModel(draw.slim());
         apply(model.rightArm, pose.right());
         apply(model.leftArm, pose.left());
+        model.rightArm.yScale = draw.left() ? 1 : held.armLength();
+        model.leftArm.yScale = draw.left() ? held.armLength() : 1;
         model.rightSleeve.copyFrom(model.rightArm);
         model.leftSleeve.copyFrom(model.leftArm);
-        var socket = WrenchGroundRendering.firstPersonSocket(pose, draw.left(), draw.slim());
+        var socket = held.socket();
         var content = RacMcClient.assets().content().orElse(null);
-        var mesh = Rac1WrenchItemRenderer.groundedMesh(content == null ? null : content.wrench(),
-                WrenchGroundRendering.mesh(player, event.getPartialTick()));
+        var mesh = Rac1WrenchItemRenderer.fitGrounded(content == null ? null : content.wrench(),
+                WrenchGroundRendering.mesh(player, event.getPartialTick()), held.head(), draw.weight()).sample();
         var window = Minecraft.getInstance().getWindow();
         float aspect = (float) window.getWidth() / Math.max(1, window.getHeight());
         var poses = event.getPoseStack();
         poses.pushPose();
         try {
-            poses.mulPose(WrenchGroundRendering.fitFirstPerson(draw, pose, socket, mesh.positions(),
+            poses.mulPose(WrenchGroundRendering.fitFirstPerson(draw, held, mesh.positions(),
                     event.getEquipProgress(), aspect));
             poses.pushPose();
             try {

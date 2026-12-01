@@ -2,8 +2,10 @@ package com.github.giannigr.racmc.client.actions;
 
 import com.github.giannigr.racmc.actions.ActionRotation;
 import com.github.giannigr.racmc.actions.ActionVector;
+import com.github.giannigr.racmc.actions.SteveWrenchPose;
 import com.github.giannigr.racmc.actions.WrenchActionPresentation;
 import com.github.giannigr.racmc.actions.WrenchActionGeometry;
+import com.github.giannigr.racmc.actions.WrenchGroundArc;
 import com.github.giannigr.racmc.actions.WrenchGroundSwing;
 import com.github.giannigr.racmc.actions.WrenchOriginalClock;
 import com.github.giannigr.racmc.actions.WrenchSteveRig;
@@ -17,7 +19,9 @@ import java.util.Map;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
@@ -106,13 +110,16 @@ public final class WrenchGroundRendering {
         var current = sample(swing, frame.age(), left, slim);
         var weights = weight(frame, false);
         float yaw = state.yaw();
+        var arc = WrenchGroundArc.sample(swing, frame.age(), left, Vec3.ZERO, yaw);
         if (weights.outgoing > 0) {
             var before = sample(swing.previous(), state.outgoingAge(), left, slim);
             float blend = weights.current / weights.total();
             current = interpolate(before, current, blend);
+            arc = WrenchGroundArc.sample(swing.previous(), state.outgoingAge(), left, Vec3.ZERO,
+                    state.outgoingYaw()).lerp(arc, blend);
             yaw = net.minecraft.util.Mth.rotLerp(blend, state.outgoingYaw(), yaw);
         }
-        return new Draw(current, weights.total(), yaw, left, slim);
+        return new Draw(current, weights.total(), yaw, left, slim, arc);
     }
 
     Mesh mesh(WrenchGroundClient.Frame frame) {
@@ -173,7 +180,7 @@ public final class WrenchGroundRendering {
         return blendTransform(base, fitted, draw.weight).scale(.70F + .03F * draw.weight);
     }
 
-    static Matrix4f fitFirstPerson(Draw draw, Body body, Matrix4f socket, float[] mesh,
+    static Matrix4f fitFirstPerson(Draw draw, FirstPerson held, float[] mesh,
             float equip, float aspect) {
         var camera = firstPersonFrame(draw, equip);
         if (draw.weight == 0) return camera;
@@ -181,18 +188,17 @@ public final class WrenchGroundRendering {
         // sleeves in camera space, reserving room for vanilla view bob and camera lag.
         float rise = .81F * (float) Math.tan(Math.toRadians(35));
         float run = rise * Math.max(.25F, aspect);
-        var item = new Matrix4f(camera).mul(socket).scale(WrenchActionGeometry.STEVE_MESH_SCALE);
+        var item = new Matrix4f(camera).mul(held.socket).scale(WrenchActionGeometry.STEVE_MESH_SCALE);
         var point = new Vector3f();
         float depth = 0;
         for (int vertex = 0; vertex < mesh.length; vertex += 3) {
             item.transformPosition(mesh[vertex], mesh[vertex + 1], mesh[vertex + 2], point);
             depth = Math.max(depth, requiredDepth(point, run, rise));
         }
-        var root = new Matrix4f(camera).mul(body.root);
-        depth = Math.max(depth, Math.max(sleeveDepth(root, body.right, run, rise),
-                sleeveDepth(root, body.left, run, rise)));
-        // Ease the framing correction in/out with the native held hand. It does not move the
-        // camera or the grip relative to the arm, even during the very long source mesh keys.
+        var root = new Matrix4f(camera).mul(held.body.root);
+        depth = Math.max(depth, Math.max(sleeveDepth(root, held.body.right, draw.left ? 1 : held.armLength, run, rise),
+                sleeveDepth(root, held.body.left, draw.left ? held.armLength : 1, run, rise)));
+        // Ease the framing correction in/out without moving the camera or the grip on the arm.
         return camera.m32(camera.m32() - depth * smooth(draw.weight / .25));
     }
 
@@ -200,8 +206,8 @@ public final class WrenchGroundRendering {
         return point.z + Math.max(.10F, Math.max(Math.abs(point.x) / run, Math.abs(point.y) / rise));
     }
 
-    private static float sleeveDepth(Matrix4f root, Part arm, float run, float rise) {
-        var transform = new Matrix4f(root).mul(WrenchSteveRig.modelPart(arm, 0));
+    private static float sleeveDepth(Matrix4f root, Part arm, float length, float run, float rise) {
+        var transform = new Matrix4f(root).mul(WrenchSteveRig.modelPart(arm, 0)).scale(1, length, 1);
         var point = new Vector3f();
         float depth = 0;
         // Slim and default arm cubes and their outer player-skin layers.
@@ -215,17 +221,74 @@ public final class WrenchGroundRendering {
         return depth;
     }
 
-    static Body firstPersonBody(Draw draw, float cameraYaw) {
+    static FirstPerson firstPerson(Draw draw, float cameraYaw) {
+        var world = WrenchSteveRig.world(0, 0, 0, draw.yaw);
+        var grip = alignGrip(interpolate(REST, draw.body, draw.weight), world, draw);
+        var pose = grip.body;
+        var socket = firstPersonSocket(pose, draw.left, draw.slim, grip.armLength);
+        // The fit uses the same authored tip before the whole viewmodel follows the camera.
+        var head = new Matrix4f(world).mul(socket).scale(WrenchActionGeometry.STEVE_MESH_SCALE)
+                .invert().transformPosition(point(draw.arc.head()));
         float relativeYaw = net.minecraft.util.Mth.wrapDegrees(draw.yaw - cameraYaw);
         var facing = new Matrix4f().rotateY((float) Math.toRadians(Math.clamp(relativeYaw, -30, 30))
                 * draw.weight);
-        var pose = interpolate(REST, draw.body, draw.weight);
-        return new Body(facing.mul(pose.root), pose.right, pose.left, pose.wrist);
+        var body = new Body(new Matrix4f(facing).mul(pose.root), pose.right, pose.left, pose.wrist);
+        return new FirstPerson(body, facing.mul(socket), head, grip.armLength);
     }
 
     static Matrix4f firstPersonSocket(Body body, boolean left, boolean slim) {
-        return WrenchSteveRig.nativeSocket(body.root, left ? body.left : body.right, left, slim)
-                .rotate(body.wrist);
+        return firstPersonSocket(body, left, slim, 1);
+    }
+
+    static Matrix4f firstPersonSocket(Body body, boolean left, boolean slim, float length) {
+        float slimOffset = slim ? (left ? -.5F : .5F) : 0;
+        var arm = WrenchSteveRig.modelPart(left ? body.left : body.right, slimOffset).scale(1, length, 1);
+        return new Matrix4f(body.root).mul(SteveWrenchPose.socket(arm, left))
+                .mul(WrenchSteveRig.itemDisplay()).mul(wristAdjustment(body.wrist, length));
+    }
+
+    static Matrix4f wristAdjustment(Quaternionf wrist, float armLength) {
+        // The native arm's Y maps to the wrench display's Z. Undo length scaling after
+        // translating to the actual palm so only the limb and sleeve are stretched.
+        return new Matrix4f().scale(1, 1, 1 / armLength).rotate(wrist);
+    }
+
+    static GripPose alignGrip(Body pose, Matrix4fc world, Draw draw) {
+        if (draw.weight == 0) return new GripPose(pose, 1);
+        var arm = draw.left ? pose.left : pose.right;
+        float slimOffset = draw.slim ? (draw.left ? -.5F : .5F) : 0;
+        var part = WrenchSteveRig.modelPart(arm, slimOffset);
+        var target = new Matrix4f(world).mul(pose.root).invert().transformPosition(point(draw.arc.hand()))
+                .sub(part.getTranslation(new Vector3f()));
+        if (!target.isFinite() || target.lengthSquared() < 1e-6F) return new GripPose(pose, 1);
+        // Keep the pivot, width and roll of the native arm. A bounded length-only
+        // correction approximates Ratchet's bent elbow on Steve's single rigid cuboid.
+        var palm = SteveWrenchPose.socket(new Matrix4f(), draw.left).getTranslation(new Vector3f());
+        float desiredLength = (float) Math.sqrt(Math.max(0,
+                target.lengthSquared() - palm.x * palm.x - palm.z * palm.z)) / Math.abs(palm.y);
+        float length = 1 + (Math.clamp(desiredLength, .70F, 1.18F) - 1) * draw.weight;
+        palm.y *= length;
+        var aim = new Quaternionf().rotationTo(part.transformDirection(palm).normalize(), target.normalize());
+        var aimed = new Quaternionf().slerp(aim, draw.weight)
+                .mul(new Quaternionf().rotationZYX(arm.zRot(), arm.yRot(), arm.xRot()));
+        var rotation = new Matrix4f().rotate(aimed);
+        float pitch = (float) Math.asin(Math.clamp(-rotation.m02(), -1, 1));
+        float roll;
+        float yaw;
+        if (Math.abs(rotation.m02()) < .999999F) {
+            roll = (float) Math.atan2(rotation.m12(), rotation.m22());
+            yaw = (float) Math.atan2(rotation.m01(), rotation.m00());
+        } else {
+            roll = (float) Math.atan2(-rotation.m21(), rotation.m11());
+            yaw = 0;
+        }
+        var aligned = new Part(arm.x(), arm.y(), arm.z(), roll, pitch, yaw);
+        return new GripPose(new Body(pose.root, draw.left ? pose.right : aligned,
+                draw.left ? aligned : pose.left, pose.wrist), length);
+    }
+
+    static Vector3f point(ActionVector point) {
+        return new Vector3f((float) point.x(), (float) point.y(), (float) point.z());
     }
 
     private static Body interpolate(Body from, Body to, float weight) {
@@ -285,7 +348,9 @@ public final class WrenchGroundRendering {
     }
 
     record Body(Matrix4f root, Part right, Part left, Quaternionf wrist) {}
-    record Draw(Body body, float weight, float yaw, boolean left, boolean slim) {}
+    record Draw(Body body, float weight, float yaw, boolean left, boolean slim, WrenchGroundArc arc) {}
+    record GripPose(Body body, float armLength) {}
+    record FirstPerson(Body body, Matrix4f socket, Vector3f head, float armLength) {}
 
     public record MeshFrame(int sequence, double seconds) {
         static final MeshFrame HELD = new MeshFrame(1, 0);

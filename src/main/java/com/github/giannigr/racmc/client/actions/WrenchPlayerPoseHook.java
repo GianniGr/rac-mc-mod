@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.actions;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.actions.WrenchActionPresentation;
+import com.github.giannigr.racmc.actions.WrenchSteveRig;
 import com.github.giannigr.racmc.client.gold.Rac1GoldBoltPlayerRendering;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -18,6 +19,10 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderHandEvent;
 import net.neoforged.neoforge.client.event.RenderPlayerEvent;
+import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 /**
  * Scoped native-Steve pose hooks. Original channel calibration is supplied, not guessed here.
@@ -42,9 +47,9 @@ public final class WrenchPlayerPoseHook {
         return scope == null ? 0 : scope.partialTick;
     }
 
-    public static org.joml.Matrix4f groundWrist() {
+    public static GroundItem groundItem() {
         Scope scope = SCOPES.peek();
-        return scope == null ? null : scope.groundWrist;
+        return scope == null ? null : scope.groundItem;
     }
 
     public static void install(PoseSource poses, HandRenderer hands) {
@@ -97,28 +102,42 @@ public final class WrenchPlayerPoseHook {
     private static void applyGround(Scope scope) {
         var draw = WrenchGroundRendering.pose(scope.player, scope.partialTick);
         if (draw == null) return;
-        var model = scope.model;
-        var body = draw.body();
-        double weight = draw.weight();
-        Part.blend(Part.from(model.rightArm), Part.from(body.right()), weight).apply(model.rightArm);
-        Part.blend(Part.from(model.leftArm), Part.from(body.left()), weight).apply(model.leftArm);
-        model.rightSleeve.copyFrom(model.rightArm);
-        model.leftSleeve.copyFrom(model.leftArm);
         float nativeYaw = net.minecraft.util.Mth.rotLerp(scope.partialTick, scope.player.yBodyRotO,
                 scope.player.yBodyRot);
+        scope.ground = applyGround(scope.model, draw, nativeYaw, scope.player.getScale(), scope.player.isCrouching());
+        scope.root = scope.ground.root;
+    }
+
+    static GroundPlacement applyGround(PlayerModel<?> model, WrenchGroundRendering.Draw draw,
+            float nativeYaw, float scale, boolean crouching) {
+        var source = draw.body();
+        float weight = draw.weight();
         float yaw = (float) Math.toRadians(net.minecraft.util.Mth.wrapDegrees(draw.yaw() - nativeYaw) * weight);
-        scope.root = new org.joml.Matrix4f().rotateY(yaw).mul(WrenchGroundRendering.blendTransform(
-                new org.joml.Matrix4f(), body.root(), draw.weight()));
-        scope.groundWrist = new org.joml.Matrix4f().rotate(new org.joml.Quaternionf()
-                .slerp(body.wrist(), draw.weight()));
+        var root = new Matrix4f().rotateY(yaw).mul(WrenchGroundRendering.blendTransform(
+                new Matrix4f(), source.root(), weight));
+        var wrist = new Quaternionf().slerp(source.wrist(), weight);
+        var nativeFrame = WrenchSteveRig.world(0, 0, 0, nativeYaw, scale, crouching);
+        var grip = WrenchGroundRendering.alignGrip(new WrenchGroundRendering.Body(root,
+                Part.blend(Part.from(model.rightArm), Part.from(source.right()), weight).rigPart(),
+                Part.blend(Part.from(model.leftArm), Part.from(source.left()), weight).rigPart(), wrist),
+                nativeFrame, draw);
+        var body = grip.body();
+        Part.from(body.right()).apply(model.rightArm);
+        Part.from(body.left()).apply(model.leftArm);
+        (draw.left() ? model.leftArm : model.rightArm).yScale *= grip.armLength();
+        model.rightSleeve.copyFrom(model.rightArm);
+        model.leftSleeve.copyFrom(model.leftArm);
         model.head.yRot -= yaw;
         model.hat.copyFrom(model.head);
+        var head = nativeFrame.invert().transformPosition(WrenchGroundRendering.point(draw.arc().head()));
+        return new GroundPlacement(root, WrenchGroundRendering.wristAdjustment(wrist, grip.armLength()), head, weight);
     }
 
     /** Inside the native pushed model frame, before body AND all layers. */
     public static void applyModelRoot(LivingEntity entity, com.mojang.blaze3d.vertex.PoseStack poses) {
         Scope scope = SCOPES.peek();
         if (scope == null || scope.player != entity || scope.root == null || scope.rootApplied) return;
+        if (scope.ground != null) scope.groundItem = scope.ground.item(poses.last().pose());
         poses.mulPose(scope.root);
         scope.rootApplied = true;
     }
@@ -180,6 +199,10 @@ public final class WrenchPlayerPoseHook {
             return new Part(part.x(), part.y(), part.z(), part.xRot(), part.yRot(), part.zRot());
         }
 
+        private WrenchSteveRig.Part rigPart() {
+            return new WrenchSteveRig.Part(x, y, z, xRot, yRot, zRot);
+        }
+
         private static Part blend(Part from, Part to, double weight) {
             float t = (float) Math.clamp(weight, 0, 1);
             if (t == 0) return from;
@@ -193,6 +216,14 @@ public final class WrenchPlayerPoseHook {
     }
 
     public record Pose(org.joml.Matrix4f root, Part rightArm, Part leftArm, float headYawCorrection) {}
+
+    record GroundPlacement(Matrix4f root, Matrix4f wrist, Vector3f head, float weight) {
+        GroundItem item(Matrix4fc renderFrame) {
+            return new GroundItem(wrist, renderFrame.transformPosition(head, new Vector3f()), weight);
+        }
+    }
+
+    public record GroundItem(Matrix4f wrist, Vector3f renderHead, float weight) {}
 
     @FunctionalInterface
     public interface PoseSource {
@@ -211,7 +242,8 @@ public final class WrenchPlayerPoseHook {
         final float partialTick;
         final WrenchModelPoseSnapshot saved;
         org.joml.Matrix4f root;
-        org.joml.Matrix4f groundWrist;
+        GroundPlacement ground;
+        GroundItem groundItem;
         boolean rootApplied;
 
         Scope(PlayerModel<?> model, Player player, float partialTick, WrenchModelPoseSnapshot saved) {

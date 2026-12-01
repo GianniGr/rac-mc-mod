@@ -45,7 +45,7 @@ public enum WrenchGroundSwing {
                 && pressAge >= 0 && pressAge < history;
     }
 
-    double contactProgress(int age) {
-        return Math.clamp((double) (age - first) / (last - first), 0, 1);
+    double contactProgress(double age) {
+        return Math.clamp((age - first) / (last - first), 0, 1);
     }
 }

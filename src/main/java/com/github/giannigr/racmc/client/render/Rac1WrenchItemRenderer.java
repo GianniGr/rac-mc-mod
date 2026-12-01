@@ -18,6 +18,8 @@ import com.github.giannigr.racmc.client.actions.WrenchGroundRendering;
 import com.github.giannigr.racmc.actions.WrenchActionPresentation;
 import net.minecraft.world.entity.HumanoidArm;
 import com.github.giannigr.racmc.actions.WrenchActionGeometry;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
 
 /** One accepted action snapshot drives held and detached imported sequence sampling. */
 public final class Rac1WrenchItemRenderer extends BlockEntityWithoutLevelRenderer {
@@ -44,9 +46,9 @@ public final class Rac1WrenchItemRenderer extends BlockEntityWithoutLevelRendere
             float partial = WrenchPlayerPoseHook.actorPartialTick();
             var view = WrenchActionClient.presentation(actor, partial);
             if (view.phase() == WrenchActionPresentation.Phase.NORMAL) {
-                var wrist = WrenchPlayerPoseHook.groundWrist();
-                if (wrist != null) {
-                    drawGrounded(context, poses, buffers, light, WrenchGroundRendering.mesh(actor, partial), wrist);
+                var item = WrenchPlayerPoseHook.groundItem();
+                if (item != null) {
+                    drawGrounded(context, poses, buffers, light, WrenchGroundRendering.mesh(actor, partial), item);
                 } else {
                     renderSequence(context, poses, buffers, light, 1, 0);
                 }
@@ -95,15 +97,44 @@ public final class Rac1WrenchItemRenderer extends BlockEntityWithoutLevelRendere
     }
 
     private void drawGrounded(ItemDisplayContext context, PoseStack poses, MultiBufferSource buffers, int light,
-            WrenchGroundRendering.Mesh mesh, org.joml.Matrix4f adjustment) {
+            WrenchGroundRendering.Mesh mesh, WrenchPlayerPoseHook.GroundItem item) {
         var content = RacMcClient.assets().content().orElse(null);
         if (content == null || content.wrench() == null) {
             textures.clear();
             return;
         }
-        var sample = groundedMesh(content.wrench(), mesh);
-        submit(content, context, poses, buffers, light, context != ItemDisplayContext.NONE, adjustment, sample);
+        if (!(buffers instanceof MultiBufferSource.BufferSource source)) return;
+        poses.pushPose();
+        try {
+            var sample = placeGroundedThirdPerson(content.wrench(), mesh, poses, context, item).sample();
+            if (sample.positions().length == 0) return;
+            var asset = content.wrench();
+            var locations = textures.get(content, Rac1ImportedItemDrawing.epoch(), asset.textures());
+            Rac1MeshRenderer.render(poses, source, asset.mesh(), sample.positions(), sample.normals(),
+                    locations.toArray(ResourceLocation[]::new), light);
+        } finally {
+            poses.popPose();
+        }
     }
+
+    /** Final third-person submission transform, including the native item display/cube and wrist. */
+    public static GroundedGeometry placeGroundedThirdPerson(Rac1AnimatedAsset asset,
+            WrenchGroundRendering.Mesh mesh, PoseStack poses, ItemDisplayContext context,
+            WrenchPlayerPoseHook.GroundItem item) {
+        Rac1ImportedItemDrawing.restoreSocketOrigin(poses);
+        applyItemSocket(poses, context, item.wrist());
+        var head = new Matrix4f(poses.last().pose()).invert()
+                .transformPosition(item.renderHead(), new Vector3f());
+        return fitGrounded(asset, mesh, head, item.weight());
+    }
+
+    /** Fit in the unscaled local mesh frame (the draw socket supplies the scale once). */
+    public static GroundedGeometry fitGrounded(Rac1AnimatedAsset asset, WrenchGroundRendering.Mesh mesh,
+            Vector3f head, float weight) {
+        return WrenchGroundMesh.fit(asset, mesh, head, weight);
+    }
+
+    public record GroundedGeometry(Rac1ImportedItemPose.Sample sample, Vector3f head) {}
 
     public static Rac1ImportedItemPose.Sample groundedMesh(Rac1AnimatedAsset asset, WrenchGroundRendering.Mesh mesh) {
         if (mesh.currentWeight() == 1) {

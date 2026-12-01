@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.actions;
 
+import static com.github.giannigr.racmc.actions.WrenchGroundArc.TIP_RADIUS;
+
 import com.github.giannigr.racmc.item.Rac1WrenchBlockPolicy;
 import com.github.giannigr.racmc.item.Rac1WrenchEvents;
 import java.util.ArrayList;
@@ -9,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
@@ -20,7 +23,6 @@ import net.minecraft.world.phys.Vec3;
 
 /** Authored Steve-relative contacts. All offsets are Minecraft blocks, not sampled retail joints. */
 final class WrenchGroundContacts {
-    private static final double TIP_RADIUS = 0.24;
     private static final int MAX_CANDIDATES = 64;
     private static final int MAX_RECEIVERS = 24;
     private static final int MAX_BLOCKS = 16;
@@ -31,8 +33,8 @@ final class WrenchGroundContacts {
             long sourceUpdate) {
         var previous = pose(attack, from, attack.age - 1);
         var current = pose(attack, to, attack.age);
-        var segments = WrenchContact.sweep(previous.hand, previous.head, current.hand, current.head);
-        Vec3 tip = WrenchActions.vec(current.head);
+        var segments = WrenchContact.sweep(previous.hand(), previous.head(), current.hand(), current.head());
+        Vec3 tip = WrenchActions.vec(current.head());
         AABB search = new AABB(from, to).inflate(2.4);
         if (!loaded(owner, search.minX, search.minZ, search.maxX, search.maxZ)) return;
         var candidates = new ArrayList<LivingEntity>();
@@ -58,22 +60,22 @@ final class WrenchGroundContacts {
             if (first != null) contacts.putIfAbsent(first, segment);
             else if (collision.getType() == HitResult.Type.BLOCK) blocks.putIfAbsent(collision.getBlockPos(), segment);
         }
-        boolean openTip = clear(owner, WrenchActions.vec(current.hand), tip);
+        boolean openTip = clear(owner, WrenchActions.vec(current.hand()), tip);
         if (openTip) {
             for (var candidate : candidates) {
                 if (!contacts.containsKey(candidate)
-                        && WrenchContact.sphereIntersects(current.head, TIP_RADIUS,
+                        && WrenchContact.sphereIntersects(current.head(), TIP_RADIUS,
                                 box(candidate.getBoundingBox()))) {
                     contacts.put(candidate, null);
                 }
             }
             var nearby = new LinkedHashSet<BlockPos>();
-            WrenchSlamBlocks.sphere(current.head, TIP_RADIUS, nearby);
+            WrenchSlamBlocks.sphere(current.head(), TIP_RADIUS, nearby);
             for (BlockPos pos : nearby) {
                 if (!loaded(owner, tip, Vec3.atCenterOf(pos))) continue;
                 var hit = clip(owner, tip, Vec3.atCenterOf(pos));
                 if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos)) {
-                    blocks.putIfAbsent(pos, new WrenchContact.Segment(current.head,
+                    blocks.putIfAbsent(pos, new WrenchContact.Segment(current.head(),
                             WrenchActions.vector(Vec3.atCenterOf(pos))));
                 }
             }
@@ -114,7 +116,7 @@ final class WrenchGroundContacts {
     }
 
     private static boolean canHit(ServerPlayer owner, WrenchGroundAttack attack, LivingEntity target,
-            WrenchContact.Segment segment, Pose pose) {
+            WrenchContact.Segment segment, WrenchGroundArc pose) {
         if (target.level() != attack.level || !target.isAlive() || target.isSpectator()
                 || !target.isAttackable() || !owner.canInteractWithEntity(target, 0)
                 || !owner.canAttack(target) || (target instanceof Player other && !owner.canHarmPlayer(other))
@@ -125,9 +127,9 @@ final class WrenchGroundContacts {
         AABB bounds = target.getBoundingBox();
         Vec3 point;
         if (segment == null) {
-            Vec3 tip = WrenchActions.vec(pose.head);
-            if (!WrenchContact.sphereIntersects(pose.head, TIP_RADIUS, box(bounds))
-                    || !clear(owner, WrenchActions.vec(pose.hand), tip)) return false;
+            Vec3 tip = WrenchActions.vec(pose.head());
+            if (!WrenchContact.sphereIntersects(pose.head(), TIP_RADIUS, box(bounds))
+                    || !clear(owner, WrenchActions.vec(pose.hand()), tip)) return false;
             point = new Vec3(Math.clamp(tip.x, bounds.minX, bounds.maxX),
                     Math.clamp(tip.y, bounds.minY, bounds.maxY),
                     Math.clamp(tip.z, bounds.minZ, bounds.maxZ));
@@ -144,7 +146,7 @@ final class WrenchGroundContacts {
     }
 
     private static BlockHitResult crateHit(ServerPlayer owner, WrenchGroundAttack attack,
-            WrenchSlamBlocks.Candidate candidate, WrenchContact.Segment path, Pose pose) {
+            WrenchSlamBlocks.Candidate candidate, WrenchContact.Segment path, WrenchGroundArc pose) {
         var level = owner.serverLevel();
         var pos = candidate.pos();
         Vec3 center = Vec3.atCenterOf(pos);
@@ -162,7 +164,7 @@ final class WrenchGroundContacts {
         var from = WrenchActions.vec(path.from());
         var to = WrenchActions.vec(path.to());
         if (!loaded(owner, from, to)
-                || path.from().equals(pose.head) && !clear(owner, WrenchActions.vec(pose.hand), from)) return null;
+                || path.from().equals(pose.head()) && !clear(owner, WrenchActions.vec(pose.hand()), from)) return null;
         var collision = clip(owner, from, to);
         if (collision.getType() != HitResult.Type.BLOCK || !collision.getBlockPos().equals(pos)) return null;
         var hit = clip(owner, eye, center);
@@ -173,20 +175,8 @@ final class WrenchGroundContacts {
         return point.subtract(base).dot(Vec3.directionFromRotation(0, yaw)) >= 0;
     }
 
-    private static Pose pose(WrenchGroundAttack attack, Vec3 base, int age) {
-        double progress = attack.swing.contactProgress(age);
-        double side = attack.arm == net.minecraft.world.entity.HumanoidArm.RIGHT ? 1 : -1;
-        double turn = attack.swing == WrenchGroundSwing.B ? -side : side;
-        Vec3 forward = Vec3.directionFromRotation(0, attack.yaw);
-        Vec3 right = Vec3.directionFromRotation(0, attack.yaw + 90);
-        Vec3 hand = base.add(forward.scale(0.35)).add(right.scale(side * 0.28))
-                .add(0, attack.swing == WrenchGroundSwing.C ? 1.26 - progress * 0.46 : .97, 0);
-        Vec3 heading = Vec3.directionFromRotation(0, attack.yaw + (float) (turn * (65 - 130 * progress)));
-        double reach = 1.36 + 0.22 * Math.sin(Math.PI * progress);
-        Vec3 head = base.add(heading.scale(reach)).add(0,
-                attack.swing == WrenchGroundSwing.C ? 1.48 - 0.74 * progress
-                        : 1.07 + turn * (progress - 0.5) * 0.20, 0);
-        return new Pose(WrenchActions.vector(hand), WrenchActions.vector(head));
+    private static WrenchGroundArc pose(WrenchGroundAttack attack, Vec3 base, int age) {
+        return WrenchGroundArc.sample(attack.swing, age, attack.arm == HumanoidArm.LEFT, base, attack.yaw);
     }
 
     private static boolean loaded(ServerPlayer owner, Vec3 from, Vec3 to) {
@@ -227,5 +217,4 @@ final class WrenchGroundContacts {
                 new ActionVector(bounds.maxX, bounds.maxY, bounds.maxZ));
     }
 
-    private record Pose(ActionVector hand, ActionVector head) {}
 }

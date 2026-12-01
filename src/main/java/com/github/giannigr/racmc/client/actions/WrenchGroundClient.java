@@ -16,6 +16,7 @@ import net.minecraft.world.item.ItemStack;
 final class WrenchGroundClient {
     private static final Map<UUID, View> STATES = new HashMap<>();
     private static ClientLevel world;
+    private static long presentationTick;
 
     private WrenchGroundClient() {}
 
@@ -26,7 +27,10 @@ final class WrenchGroundClient {
     }
 
     static void receive(WrenchGroundNetwork.Snapshot snapshot) {
-        var level = Minecraft.getInstance().level;
+        receive(Minecraft.getInstance().level, snapshot);
+    }
+
+    static void receive(ClientLevel level, WrenchGroundNetwork.Snapshot snapshot) {
         setWorld(level);
         if (level == null || !level.dimension().location().equals(snapshot.dimension())
                 || !timely(level, snapshot)
@@ -41,11 +45,13 @@ final class WrenchGroundClient {
         if (world == level) return;
         STATES.clear();
         world = level;
+        presentationTick = 0;
     }
 
     static void tick(ClientLevel level) {
         setWorld(level);
         if (level == null) return;
+        presentationTick++;
         STATES.entrySet().removeIf(entry -> {
             var state = entry.getValue();
             if (level.getEntity(state.snapshot.entityId()) != state.player
@@ -68,13 +74,19 @@ final class WrenchGroundClient {
                 || !timely(world, state.snapshot)) return null;
         var snapshot = state.snapshot;
         double age = snapshot.age();
-        // Interpolate across the actual tick boundary; a late tracker starts at current age.
         if (state.previous != null && state.previous.action() == snapshot.action()
                 && state.previous.tick() + 1 == snapshot.tick()) {
-            age -= WrenchGroundSwing.UPDATES_PER_TICK * (1 - Math.clamp(partialTick, 0, 1));
-            if (age < 0 && state.previous.swing() != snapshot.swing()) {
-                snapshot = state.previous;
-                age = state.snapshot.outgoingAge() + age + 1;
+            // Network tasks can run before the next client tick. Hold the predecessor
+            // until that tick is reached, then interpolate only during that tick.
+            if (presentationTick < state.presentationTick) {
+                return new Frame(state.previous, state.previous.age());
+            }
+            if (presentationTick == state.presentationTick) {
+                age -= WrenchGroundSwing.UPDATES_PER_TICK * (1 - Math.clamp(partialTick, 0, 1));
+                if (age < 0 && state.previous.swing() != snapshot.swing()) {
+                    snapshot = state.previous;
+                    age = state.snapshot.outgoingAge() + age + 1;
+                }
             }
         }
         return new Frame(snapshot, Math.max(0, age));
@@ -88,6 +100,7 @@ final class WrenchGroundClient {
         final WrenchGroundNetwork.Snapshot snapshot;
         final WrenchGroundNetwork.Snapshot previous;
         final Player player;
+        final long presentationTick = WrenchGroundClient.presentationTick + 1;
         ItemStack stack;
         ItemStack original;
         int slot;
