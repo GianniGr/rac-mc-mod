@@ -8,7 +8,8 @@ import static com.github.giannigr.racmc.effect.EffectSignal.Point;
  * Caller owns authoritative anchors and calls clear on world/catalog replacement. */
 public final class EffectRuntime {
     public enum Program { DUST13, SPARK27, SMOKE23_END, FLASH112, OWNER_SPRITE, TRAIL62, OWNER_MESH, FLASH1192 }
-    public enum Geometry { BILLBOARD, MESH }
+    /** SOURCE_EULER_MESH carries source-order angles for an already basis-converted mesh. */
+    public enum Geometry { BILLBOARD, MESH, SOURCE_EULER_MESH }
     public record Spawn(UUID owner, EffectAssetRef asset, Geometry geometry, Program program,
                         Point position, Point velocity, float size, float growth, Point rotation,
                         float spin, int originalColour, int lifetime, int fadeIn,
@@ -20,7 +21,7 @@ public final class EffectRuntime {
                     || rotation == null || !Float.isFinite(spin) || Math.abs(spin) > 10
                     || lifetime < 1 || lifetime > 600 || fadeIn < 0
                     || (program == Program.TRAIL62 ? fadeIn < 1 || fadeIn > 127 : fadeIn >= lifetime)
-                    || (geometry == Geometry.MESH) != (asset.bank() == EffectAssetRef.Bank.MOBY)
+                    || (geometry != Geometry.BILLBOARD) != (asset.bank() == EffectAssetRef.Bank.MOBY)
                     || Math.abs(velocity.x()) > 16 || Math.abs(velocity.y()) > 16
                     || Math.abs(velocity.z()) > 16)
                 throw new IllegalArgumentException("Invalid effect spawn");

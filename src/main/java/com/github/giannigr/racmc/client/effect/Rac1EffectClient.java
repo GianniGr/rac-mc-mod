@@ -10,6 +10,7 @@ import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.bomb.BombGloveFlightRenderer;
 import com.github.giannigr.racmc.client.bomb.BombGloveItemDrawing;
 import com.github.giannigr.racmc.client.bomb.BombGloveWornDrawing;
+import com.github.giannigr.racmc.client.render.Rac1BlockDebris;
 import com.github.giannigr.racmc.disc.Rac1LevelAssets;
 import com.github.giannigr.racmc.effect.*;
 import com.github.giannigr.racmc.iso.*;
@@ -19,6 +20,7 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -62,6 +64,7 @@ public final class Rac1EffectClient {
     private static long requestGeneration;
     private static EffectGpuCatalog catalog;
     private static EffectPlaybackSession session;
+    private static final EffectEventGate ammoBreakGate = new EffectEventGate();
     private static Object world;
     private static boolean installed;
     private static boolean failed;
@@ -101,6 +104,10 @@ public final class Rac1EffectClient {
             health.clear();
             nanoStep = -1;
             world = minecraft.level;
+            // Keep the ammo lifecycle gate across media reloads so switching between
+            // original and fallback graphics cannot play the same accepted break twice.
+            ammoBreakGate.beginWorld(minecraft.level == null ? null
+                    : minecraft.level.dimension().location().toString(), 0);
             if (session != null) {
                 if (minecraft.level == null) session.clear();
                 else session.beginWorld(minecraft.level.dimension().location().toString(), generation);
@@ -130,6 +137,11 @@ public final class Rac1EffectClient {
                 session.bombFlashReady(cpu.meshes().stream()
                         .anyMatch(mesh -> mesh.source().sourceId() == BombGloveDryVisuals.FLASH_CLASS));
                 if (cpu.blast() != null) session.blastTables(cpu.blast());
+                var dust = Rac1BlastVisuals.crateDustTexture(cpu.sha1(), cpu.definitions());
+                if (dust != null && catalog.type(dust, EffectMaterial.ADDITIVE) != null
+                        && hasShard(cpu.sha1(), Rac1ProceduralEffects.CRATE_SHARD)
+                        && hasShard(cpu.sha1(), Rac1ProceduralEffects.CRATE_CHIP))
+                    session.ammoBreakDust(dust);
                 if (minecraft.level != null)
                     session.beginWorld(minecraft.level.dimension().location().toString(), generation);
                 RacMcMod.LOGGER.info("Optional original effects ready: level1 local catalog generation {}.", generation);
@@ -159,7 +171,8 @@ public final class Rac1EffectClient {
                 }
             }
             List<EffectMeshAsset> meshes = new ArrayList<>();
-            for (int id : new int[]{112, 348, 349, 357, 358, 363, 364})
+            for (int id : new int[]{112, 348, 349, Rac1ProceduralEffects.CRATE_SHARD,
+                    Rac1ProceduralEffects.CRATE_CHIP, 363, 364})
                 meshes.add(Rac1EffectMeshImporter.read(assets, sha1, id));
             var bombFlash = optionalBombArt(BombGloveDryVisuals.FLASH_CLASS, () -> verifiedBombFlash(assets, sha1));
             if (bombFlash != null) meshes.add(bombFlash);
@@ -259,6 +272,25 @@ public final class Rac1EffectClient {
 
     public enum ShipArt { FLAME, GLASS, EXHAUST }
 
+    private static boolean hasShard(String sha1, int classId) {
+        var ref = new EffectAssetRef(sha1, 1, EffectAssetRef.Bank.MOBY, classId);
+        var mesh = catalog.mesh(ref);
+        return mesh != null && mesh.mesh().triangleCount() > 0 && !catalog.meshTextures(ref).isEmpty();
+    }
+
+    /** A negotiated client uses the confirmed signal for either original art or local fallback. */
+    public static boolean hasConfirmedAmmoBreaks(ClientLevel level) {
+        var minecraft = Minecraft.getInstance();
+        var connection = minecraft.getConnection();
+        return level == minecraft.level && level == world && minecraft.player != null
+                && connection != null && connection.hasChannel(Rac1EffectNetwork.AmmoBreakPacket.TYPE);
+    }
+
+    private static boolean ammoBreakReady() {
+        return currentMedia() && !RacMcClient.media().isChecking()
+                && catalog != null && session != null && session.ammoBreakReady();
+    }
+
     /** Borrow ready level-01 materials only. This neither initiates I/O nor owns a texture. */
     public static net.minecraft.client.renderer.RenderType shipMaterial(ShipArt art) {
         var media = RacMcClient.media();
@@ -284,10 +316,20 @@ public final class Rac1EffectClient {
     }
     private static void receive(EffectSignal signal) {
         var minecraft = Minecraft.getInstance();
-        if (session == null || minecraft.level == null || minecraft.player == null) return;
+        if (minecraft.level == null || minecraft.player == null) return;
         // Exact currently loaded dimension is the client whitelist. No cross-world replay queue.
         if (!minecraft.level.dimension().location().toString().equals(signal.dimension())) return;
-        session.receive(signal, minecraft.level.getGameTime(),
+        long tick = minecraft.level.getGameTime();
+        if (signal.semantic() == EffectSignal.Semantic.CRATE_BREAK_AMMO) {
+            if (!hasConfirmedAmmoBreaks(minecraft.level) || tick - signal.serverTick() > 5
+                    || !ammoBreakGate.accept(signal, tick, 0)) return;
+            if (!ammoBreakReady()) {
+                Rac1BlockDebris.addConfirmedAmmoEffects(minecraft.level, signal.anchor(), minecraft.particleEngine);
+                return;
+            }
+        }
+        if (session == null) return;
+        session.receive(signal, tick,
                 Rac1EffectTriggers.point(minecraft.gameRenderer.getMainCamera().getPosition()));
     }
     public static boolean ownsProjectile(Rac1BlasterArrow arrow) {
