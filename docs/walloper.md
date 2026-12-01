@@ -43,9 +43,14 @@ at ±50°. Contact is attributed to Ratchet with damage 3, flags `0x30000`,
 and a push of 2 forward and 1.3 up. The original targets via a wider melee
 aim search and emits Ratchet after-images during the lunge.
 
-Minecraft samples on ticks **4–7** at 20 TPS, has **17 ticks** of recovery,
-and applies a short forward impulse on ticks 4 and 5 when the swept native
-body has collision clearance and ground support. The server captures aim
+Minecraft samples on ticks **4–7** at 20 TPS and has **17 ticks** of recovery.
+The lunge uses target forward speeds of **.55, .90, .28, 0 blocks/tick**
+across that window. The .90 peak converts the source's 18 units/s; the
+shorter ramp and brake are Minecraft tick and movement adaptations. The
+server checks swept body clearance and support in short steps before
+issuing native velocity. It reconciles its own residual impulse after
+ordinary ground drag, so lateral, vertical and independently changed
+velocity remain available. The server captures aim
 on the admitted click. At each sample the three spheres reach at most **1.6
 blocks** from the contact root (eye height minus .67), before terrain
 occlusion. There is no long-distance aim assist. PvP requires a direct
@@ -73,12 +78,12 @@ joints and one texture. Sequence 1 is the folded carry, sequence 0 is draw,
 and sequence 3 drives the glove piston. Its fist extends from an idle
 forward mesh extent of about `.51` to `.78` source units during the contact
 window. The arc origin follows the moving outer fist, using joints 3 and
-4 to follow its axis. The first-person fit uses a separate projection-aware
-glove scale, seats the player's skin forearm at the cuff, and keeps the
-weapon in the lower side of the view as the fist extends. The .62 world
-scale fits the animated native wrist and sleeve on both classic and slim
-models. The arm reaches along the accepted aim during contact; ordinary
-walking and the opposite arm remain native.
+4 to follow its axis. First person uses the Bomb Glove's shell-only
+presentation and a projection-aware fit that keeps the fist in the lower
+side of the view as it extends. At .62 world scale the visible forearm
+and sleeve end inside the cuff on both physical hands and both classic
+and slim models. The arm reaches along the accepted aim during contact;
+the mesh and effects retain the same animated fist socket.
 
 The [PAL update and draw][pal-fx] and NTSC item update use FX **14** for the
 core, **16** for the outer strip and **8** for the blue fist glow. The Minecraft

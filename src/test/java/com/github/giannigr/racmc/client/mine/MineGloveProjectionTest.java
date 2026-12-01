@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.mine;
 
 import com.github.giannigr.racmc.asset.mine.MineGloveArt;
+import com.github.giannigr.racmc.client.glove.GloveCuffContactEvidence;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -48,12 +49,12 @@ public final class MineGloveProjectionTest {
                 largest = Math.max(largest, coverage);
             }
         }
-        verifyPalm(sample.vertices());
+        verifyPalm(sample.vertices(), art.mesh().indices());
         System.out.printf("Mine Glove indexed silhouette across both hands/FOV/aspects/motion: %.2f–%.2f%%%n",
                 smallest * 100, largest * 100);
     }
 
-    private static void verifyPalm(float[] vertices) {
+    private static void verifyPalm(float[] vertices, int[] indices) {
         for (boolean left : new boolean[]{true, false}) for (boolean slim : new boolean[]{true, false}) {
             int side = left ? -1 : 1;
             // Same arm and item-layer axes as the renderer, with no inherited model scale.
@@ -68,6 +69,8 @@ public final class MineGloveProjectionTest {
             assertEquals(0, cuff.z, .00001);
             assertTrue(tip.y > .625f && tip.y < .69f, "Wearable fit does not cover the native palm");
             assertTrue(vertices.length > 2000);
+            GloveCuffContactEvidence.verify(vertices, indices, MineGloveView.palm(left, slim),
+                    MineGloveItemDrawing.cuffProfile(slim), left, slim, "Mine Glove");
         }
     }
 

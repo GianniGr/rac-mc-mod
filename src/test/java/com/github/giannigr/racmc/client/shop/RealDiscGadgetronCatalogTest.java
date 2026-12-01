@@ -71,16 +71,24 @@ class RealDiscGadgetronCatalogTest {
                 var popup=Rac1ShopPreviewDrawing.popup(source);
                 assertTrue(popup.y()+popup.height()<=pair.y(),"GUI pulse must stay outside the popup");
                 var offers=Rac1ShopOffer.registered(false);
-                var stock=new Rac1ShopCatalogFrame(offers.stream()
-                        .map(offer -> new Rac1ShopCatalogFrame.Row(offer,offer.ammoOnly())).toList(),offers.size()-1);
                 var placed=new Rac1ShopPreviewDrawing.SceneLayout(source,offers.size());
-                var placedStrip=placed.monitor(5);
-                var remoteStrip=Rac1ShopPreviewDrawing.monitor(source,5,offers.size());
-                for (var strip:List.of(placedStrip,remoteStrip)) {
-                    double cell=stock.cellScale(strip);
-                    assertTrue(cell>0);
-                    assertTrue((stock.frameX()+56)*cell<=strip.width()+.001);
-                    assertTrue(58*cell<=strip.height()+.001);
+                var screen=new Rac1ShopScreenCommerce(java.util.UUID.randomUUID(),offers);
+                for (boolean ownsLauncher:List.of(false,true)) {
+                    java.util.function.Predicate<Rac1ShopOffer> owns=offer -> ownsLauncher && offer.ammoOnly();
+                    screen.refresh(owns);
+                    while (screen.move(1)) { /* Reach the last visible cell via ordinary browse. */ }
+                    var stock=screen.frame(owns,0);
+                    assertEquals(ownsLauncher,stock.rows().stream().anyMatch(row -> row.stock().ammoOnly()));
+                    assertEquals(Rac1ShopOffer.TAUNTER,stock.selected().stock());
+                    int count=stock.rows().size();
+                    var placedStrip=new Rac1ShopPreviewDrawing.SceneLayout(source,count).monitor(5);
+                    var remoteStrip=Rac1ShopPreviewDrawing.monitor(source,5,count);
+                    for (var strip:List.of(placedStrip,remoteStrip)) {
+                        double cell=stock.cellScale(strip);
+                        assertTrue(cell>0);
+                        assertTrue((stock.frameX()+56)*cell<=strip.width()+.001);
+                        assertTrue(58*cell<=strip.height()+.001);
+                    }
                 }
                 for (var art:List.of(pyro,tesla)) {
                     assertPanelCoverage(source,art,placed.monitor(1),false);

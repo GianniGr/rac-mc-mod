@@ -17,26 +17,30 @@ public final class VisibombMotion {
     public static final float DAMAGE = 6 * 5 * 1.5F;
     static final double CRUISE = 24.0 / 20;
     static final double BOOST = 34.0 / 20;
-    private static final float TURN = .7F * 3;
+    public static final int ANGLE_UNITS_PER_DEGREE = 16;
+    public static final int MAX_STEER_UNITS = 120; // 7.5 degrees per axis per server tick
     private static final float MAX_PITCH = 89.9F;
-    private static final float STEER_EASE = 1 - .9F * .9F * .9F;
+    private static final float SPEED_TARGET_EASE = 1 - .9F * .9F * .9F;
 
-    record Flight(float yaw, float pitch, float horizontal, float vertical, double speed, double targetSpeed) {
+    record Flight(float yaw, float pitch, double speed, double targetSpeed) {
         static Flight launch(float yaw, float pitch) {
-            return new Flight(Mth.wrapDegrees(yaw), Mth.clamp(pitch, -MAX_PITCH, MAX_PITCH), 0, 0, 0, CRUISE);
+            return new Flight(Mth.wrapDegrees(yaw), Mth.clamp(pitch, -MAX_PITCH, MAX_PITCH), 0, CRUISE);
         }
 
-        Flight advance(int age, int turn, int climb, boolean boost) {
-            float x = Mth.lerp(STEER_EASE, horizontal, turn);
-            float y = Mth.lerp(STEER_EASE, vertical, climb);
-            double target = Mth.lerp(STEER_EASE, targetSpeed, boost ? BOOST : CRUISE);
+        Flight advance(int age, int yawDelta, int pitchDelta, boolean boost) {
+            double target = Mth.lerp(SPEED_TARGET_EASE, targetSpeed, boost ? BOOST : CRUISE);
             double nextSpeed = Mth.lerp(1 - .99 * .99 * .99, speed, target);
-            float nextYaw = age >= FIRST_STEER_TICK ? Mth.wrapDegrees(yaw + TURN * x) : yaw;
-            float nextPitch = age >= FIRST_STEER_TICK ? Mth.clamp(pitch - TURN * y, -MAX_PITCH, MAX_PITCH) : pitch;
-            return new Flight(nextYaw, nextPitch, x, y, nextSpeed, target);
+            if (age < FIRST_STEER_TICK) return new Flight(yaw, pitch, nextSpeed, target);
+            float nextYaw = Mth.wrapDegrees(yaw + degrees(yawDelta));
+            float nextPitch = Mth.clamp(pitch + degrees(pitchDelta), -MAX_PITCH, MAX_PITCH);
+            return new Flight(nextYaw, nextPitch, nextSpeed, target);
         }
 
         Vec3 direction() { return Vec3.directionFromRotation(pitch, yaw).normalize(); }
+    }
+
+    private static float degrees(int units) {
+        return Mth.clamp(units, -MAX_STEER_UNITS, MAX_STEER_UNITS) / (float) ANGLE_UNITS_PER_DEGREE;
     }
 
     public static Vec3 muzzle(Player owner) {

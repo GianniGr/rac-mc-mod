@@ -25,6 +25,7 @@ import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
@@ -76,7 +77,7 @@ public final class WalloperGameTests {
         h.runAtTickTime(4, () -> {
             tick(owner);
             h.assertTrue(mob.getHealth() == 100 - WalloperPunch.DAMAGE, "Wrong timed damage: " + mob.getHealth());
-            h.assertTrue(Math.abs(owner.getDeltaMovement().z - .35) < .001, "Missing first lunge impulse");
+            h.assertTrue(Math.abs(owner.getDeltaMovement().z - .55) < .001, "Missing first lunge impulse");
         });
         h.runAtTickTime(5, () -> {
             tick(owner);
@@ -98,6 +99,75 @@ public final class WalloperGameTests {
             forget(owner);
             h.succeed();
         });
+    }
+
+    @GameTest(template = "empty", batch = "walloper_lunge")
+    public static void lungeDisplacementUsesNativeCollisionAndSupportsOwnerMotion(GameTestHelper h) {
+        floor(h);
+        var old = player(h, 2, 2);
+        double beforeStart = old.getZ();
+        for (double speed : new double[]{.35, .65, .18, .18 * .6f * .91f}) {
+            h.assertTrue(WalloperContacts.canLunge(old, new Vec3(0, 0, speed)), "Baseline corridor obstructed");
+            old.setDeltaMovement(0, -.01, speed);
+            old.travel(Vec3.ZERO);
+        }
+        double before = old.getZ() - beforeStart;
+        var owner = player(h, 4, 2);
+        var control = player(h, 5, 2);
+        double start = owner.getZ();
+        var lunge = new WalloperLunge(new Vec3(0, 0, 1));
+        owner.setDeltaMovement(.07, -.11, 0);
+        control.setDeltaMovement(.07, -.11, 0);
+        for (int step = 0; step < 4; step++) {
+            lunge.sample(owner, step);
+            var velocity = owner.getDeltaMovement();
+            var nativeVelocity = control.getDeltaMovement();
+            h.assertTrue(Math.abs(velocity.x - nativeVelocity.x) < 1e-8 && velocity.y == nativeVelocity.y,
+                    "Lunge replaced native lateral or vertical motion: " + velocity);
+            owner.travel(Vec3.ZERO);
+            control.travel(Vec3.ZERO);
+        }
+        double after = owner.getZ() - start;
+        h.assertTrue(Math.abs(before - 1.27828) < .001 && Math.abs(after - 1.73) < .001
+                && Math.abs(owner.getDeltaMovement().z) < 1e-8, "Incorrect controlled corridor travel: " + before + " -> " + after);
+        System.out.printf("P93 Walloper native flat baseline %.3f, updated %.3f blocks%n", before, after);
+
+        h.setBlock(new BlockPos(6, 2, 4), Blocks.STONE);
+        h.setBlock(new BlockPos(6, 3, 4), Blocks.STONE);
+        var blocked = player(h, 6, 3);
+        var wallLunge = new WalloperLunge(new Vec3(0, 0, 1));
+        double wallStart = blocked.getZ();
+        for (int step = 0; step < 4; step++) {
+            wallLunge.sample(blocked, step);
+            blocked.move(MoverType.PLAYER, blocked.getDeltaMovement().multiply(1, 0, 1).add(0, -.01, 0));
+        }
+        double wallTravel = blocked.getZ() - wallStart;
+        h.assertTrue(wallTravel > 0 && wallTravel < .20 && !blocked.horizontalCollision,
+                "Lunge did not brake before the wall: " + wallTravel);
+
+        var atEdge = player(h, 4, 6);
+        for (int x = 1; x <= 7; x++) {
+            h.setBlock(new BlockPos(x, 1, 7), Blocks.AIR);
+            h.setBlock(new BlockPos(x, 1, 8), Blocks.AIR);
+        }
+        double edgeStart = atEdge.getZ();
+        var edgeLunge = new WalloperLunge(new Vec3(0, 0, 1));
+        for (int step = 0; step < 4; step++) {
+            edgeLunge.sample(atEdge, step);
+            atEdge.move(MoverType.PLAYER, atEdge.getDeltaMovement().multiply(1, 0, 1).add(0, -.01, 0));
+        }
+        var edgeTravel = atEdge.getZ() - edgeStart;
+        h.assertTrue(atEdge.onGround() && edgeTravel > 0 && edgeTravel < .80, "Lunged into unsupported space: " + edgeTravel);
+
+        var external = new Vec3(-.25, .6, .32);
+        var upset = new WalloperLunge(new Vec3(0, 0, 1));
+        upset.sample(owner, 0);
+        owner.setDeltaMovement(external);
+        owner.setOnGround(false);
+        upset.sample(owner, 1);
+        upset.stop(owner);
+        h.assertTrue(owner.getDeltaMovement().equals(external), "Lunge canceled another impulse in the air");
+        h.succeed();
     }
 
     @GameTest(template = "empty", batch = "walloper_airborne")

@@ -21,6 +21,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -59,15 +60,20 @@ public final class VisibombGameTests {
         VisibombServer.control(other, new Control(missile.getUUID(), 1, 1, VisibombNetwork.CANCEL));
         h.assertTrue(!missile.isRemoved(), "A different player cannot cancel the owner's missile");
         Vec3 body = owner.position();
+        Vec3 muzzle = missile.position();
         h.runAfterDelay(3, () -> {
             VisibombServer.control(owner, new Control(UUID.randomUUID(), -1, 0, VisibombNetwork.CANCEL));
-            VisibombServer.control(owner, new Control(missile.getUUID(), 1, 1, VisibombNetwork.BOOST));
-            VisibombServer.control(owner, new Control(missile.getUUID(), -1, -1, 0));
+            VisibombServer.control(owner, new Control(missile.getUUID(), 120, -120, VisibombNetwork.BOOST));
+            VisibombServer.control(owner, new Control(missile.getUUID(), -120, 120, 0));
             var input = missile.flight().input;
-            h.assertTrue(input != null && input.turn() == 1 && input.climb() == 1, "Only the first steer per tick applies");
+            h.assertTrue(input != null && input.yawDelta() == 120 && input.pitchDelta() == -120,
+                    "Only the first steer per tick applies");
         });
         h.runAfterDelay(6, () -> {
-            h.assertTrue(missile.getYRot() > 0 && missile.getXRot() < 0 && !missile.isRemoved(), "Trusted input steers the missile");
+            h.assertTrue(missile.getYRot() == 7.5F && missile.getXRot() == -7.5F && !missile.isRemoved(),
+                    "One accepted mouse sample turns exactly once, with no drift");
+            h.assertTrue(missile.getX() < muzzle.x && missile.getY() > muzzle.y && missile.getZ() > muzzle.z,
+                    "Server steps along the new heading and pitch");
             h.assertTrue(owner.position().distanceTo(body) < .02, "Server must not move the pilot to its missile");
             owner.getInventory().selected = 2;
             VisibombServer.playerTick(new PlayerTickEvent.Post(owner));
@@ -75,6 +81,26 @@ public final class VisibombGameTests {
                     "Slot invalidation closes the owner view and discards immediately");
             end(h, owner, other);
         });
+    }
+
+    @GameTest(template = "empty", batch = "visibomb_legacy_channel", timeoutTicks = 35)
+    public static void keyboardChannelAloneCannotLaunch(GameTestHelper h) {
+        var legacy = ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "visibomb_control");
+        var owner = player(h, 4, 3, legacy);
+        h.assertTrue(!use(owner) && flights(h, owner).isEmpty() && owner.getOffhandItem().getCount() == 1,
+                "The old keyboard channel cannot acquire a mouse-control flight or spend ammo");
+        end(h, owner);
+    }
+
+    @GameTest(template = "empty", batch = "visibomb_disconnect", timeoutTicks = 35)
+    public static void disconnectClosesAnActiveFlight(GameTestHelper h) {
+        var owner = player(h, 4, 3);
+        launch(h, owner);
+        var missile = single(h, owner);
+        h.assertTrue(missile.flight().camera, "Flight has the lease before logout");
+        h.getLevel().getServer().getPlayerList().remove(owner);
+        h.assertTrue(missile.isRemoved() && !missile.flight().camera, "Logout invalidates the live control token");
+        h.succeed();
     }
 
     @GameTest(template = "empty", batch = "visibomb_payment", timeoutTicks = 40)
@@ -289,6 +315,41 @@ public final class VisibombGameTests {
     }
 
     private static ServerPlayer player(GameTestHelper h, int x, int z) {
+        return player(h, x, z, VisibombNetwork.Control.TYPE.id());
+    }
+
+    @GameTest(template = "empty", batch = "visibomb_steered_wall", timeoutTicks = 35)
+    public static void steeredFlightStopsAtTerrainAndCannotDamageThroughIt(GameTestHelper h) {
+        var owner = player(h, 4, 3);
+        var wall = owner.blockPosition().south(2);
+        for (int x = -2; x <= 2; x++) {
+            for (int y = 0; y <= 2; y++) {
+                h.getLevel().setBlockAndUpdate(wall.offset(x, y, 0), Blocks.STONE.defaultBlockState());
+            }
+        }
+        var behind = EntityType.HUSK.create(h.getLevel());
+        behind.setNoAi(true);
+        behind.setNoGravity(true);
+        behind.setPos(wall.getX() - .25, wall.getY(), wall.getZ() + 1.5);
+        h.assertTrue(h.getLevel().addFreshEntity(behind), "Fixture target behind the wall must be admitted");
+        float health = behind.getHealth();
+        launch(h, owner);
+        var missile = single(h, owner);
+        for (int tick = 2; tick < 15; tick++) {
+            int yaw = tick <= 4 ? VisibombMotion.MAX_STEER_UNITS : 0;
+            h.runAfterDelay(tick, () -> VisibombServer.control(owner, new Control(missile.getUUID(), yaw, 0, VisibombNetwork.BOOST)));
+        }
+        h.runAfterDelay(15, () -> {
+            h.assertTrue(missile.isRemoved() && !missile.flight().camera && Math.abs(missile.getZ() - (wall.getZ() - .02)) < .001,
+                    "Steered flight must terminate at the near wall face, not behind it");
+            h.assertTrue(h.getLevel().getBlockState(wall.above()).is(Blocks.STONE) && behind.getHealth() == health,
+                    "Stone remains intact and occludes blast damage");
+            behind.discard();
+            end(h, owner);
+        });
+    }
+
+    private static ServerPlayer player(GameTestHelper h, int x, int z, ResourceLocation controlChannel) {
         var level = h.getLevel();
         var profile = new GameProfile(UUID.randomUUID(), "p81-" + x + "-" + z);
         var cookie = CommonListenerCookie.createInitial(profile, false);
@@ -309,7 +370,7 @@ public final class VisibombGameTests {
         channels.put(correction, new NetworkChannel(correction, "clank-moveset-2"));
         var hydro = com.github.giannigr.racmc.clank.Rac1HydroNetwork.Snapshot.TYPE.id();
         channels.put(hydro, new NetworkChannel(hydro, "clank-hydro-test-1"));
-        channel(channels, VisibombNetwork.Control.TYPE.id(), "1");
+        channel(channels, controlChannel, "1");
         channel(channels, VisibombNetwork.Frame.TYPE.id(), "1");
         ChannelAttributes.setPayloadSetup(connection, new NetworkPayloadSetup(Map.of(ConnectionProtocol.PLAY, channels)));
         level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);

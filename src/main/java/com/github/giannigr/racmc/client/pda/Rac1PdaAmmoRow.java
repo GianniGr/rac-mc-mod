@@ -29,6 +29,14 @@ public record Rac1PdaAmmoRow(List<Rac1ShopOffer> offers, int selection) {
 
     Rac1PdaAmmoRow refresh(Predicate<Rac1ShopOffer> available) {
         var owned = ELIGIBLE.stream().filter(available).toList();
+        return replace(owned);
+    }
+
+    Rac1PdaAmmoRow without(Rac1ShopOffer offer) {
+        return replace(offers.stream().filter(candidate -> candidate!=offer).toList());
+    }
+
+    private Rac1PdaAmmoRow replace(List<Rac1ShopOffer> owned) {
         if (offers.equals(owned)) return this;
         if (owned.isEmpty()) return EMPTY;
         int kept = selected() == null ? -1 : owned.indexOf(selected());

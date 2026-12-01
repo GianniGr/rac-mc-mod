@@ -5,23 +5,34 @@ import java.util.UUID;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class VisibombMotionTest {
     @Test void turnPitchBoostAndFlightClockStayBounded() {
+        int full = VisibombMotion.MAX_STEER_UNITS;
         var straight = VisibombMotion.Flight.launch(179.8F, 0);
-        var steered = straight.advance(1, 1, 1, true);
+        var steered = straight.advance(1, full, -full, true);
         assertEquals(straight.yaw(), steered.yaw());
         assertEquals(straight.pitch(), steered.pitch());
         assertTrue(steered.speed() > 0);
-        steered = steered.advance(2, 1, 1, true);
-        assertTrue(steered.yaw() < -179);
-        assertTrue(steered.pitch() < 0);
+        steered = steered.advance(2, full, -full, true);
+        assertEquals(-172.7F, steered.yaw(), .0001F);
+        assertEquals(-7.5F, steered.pitch());
+        var neutral = steered.advance(3, 0, 0, true);
+        assertEquals(steered.yaw(), neutral.yaw());
+        assertEquals(steered.pitch(), neutral.pitch());
+        var reversed = neutral.advance(4, Integer.MIN_VALUE, Integer.MAX_VALUE, true);
+        assertEquals(straight.yaw(), reversed.yaw(), .0001F);
+        assertEquals(straight.pitch(), reversed.pitch());
         for (int tick = 3; tick < VisibombMotion.FLIGHT_TICKS; tick++) {
             straight = straight.advance(tick, 0, 0, false);
-            steered = steered.advance(tick, 1, 1, true);
+            var next = steered.advance(tick, full, -full, true);
+            assertEquals(7.5F, Mth.wrapDegrees(next.yaw() - steered.yaw()), .0001F);
+            assertTrue(Math.abs(next.pitch() - steered.pitch()) <= 7.5F);
+            steered = next;
             assertTrue(Math.abs(steered.pitch()) <= 89.9F);
             assertTrue(Math.abs(steered.yaw()) <= 180F);
             assertTrue(steered.speed() <= VisibombMotion.BOOST);
@@ -31,6 +42,29 @@ class VisibombMotionTest {
         assertEquals(1.7, steered.speed(), .0001);
         assertEquals(20, VisibombMotion.REARM_TICKS);
         assertEquals(1000, VisibombMotion.FLIGHT_TICKS);
+    }
+
+    @Test void sustainedTurnFollowsTheMeasuredCruiseAndBoostPaths() {
+        assertTurnPath(false, 1.2, 18.348, 12.974);
+        assertTurnPath(true, 1.7, 25.993, 18.380);
+    }
+
+    private static void assertTurnPath(boolean boost, double speed, double diameter, double quarterTurnDistance) {
+        var flight = VisibombMotion.Flight.launch(0, 0);
+        for (int tick = 1; tick <= 900; tick++) flight = flight.advance(tick, 0, 0, boost);
+        var point = Vec3.ZERO;
+        for (int step = 1; step <= 48; step++) {
+            flight = flight.advance(900 + step, VisibombMotion.MAX_STEER_UNITS, 0, boost);
+            point = point.add(flight.direction().scale(flight.speed()));
+            if (step == 12) {
+                assertEquals(90, flight.yaw());
+                assertEquals(quarterTurnDistance, point.length(), .002);
+            }
+            if (step == 24) assertEquals(diameter, point.length(), .002);
+        }
+        assertEquals(speed, flight.speed(), .0001);
+        assertEquals(0, flight.yaw());
+        assertEquals(0, point.length(), .002); // Vec3.directionFromRotation uses Minecraft's finite trig table.
     }
 
     @Test void nativeHandOrientationProducesMirroredLoadedMuzzleMath() {
@@ -46,7 +80,7 @@ class VisibombMotionTest {
 
     @Test void wireInputsContainOnlySessionTokenAndSmallControls() {
         var id = UUID.randomUUID();
-        var control = new VisibombNetwork.Control(id, -1, 1,
+        var control = new VisibombNetwork.Control(id, -120, 120,
                 VisibombNetwork.BOOST | VisibombNetwork.DETONATE);
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
@@ -54,11 +88,14 @@ class VisibombMotionTest {
             assertEquals(19, buffer.readableBytes());
             assertEquals(control, VisibombNetwork.Control.CODEC.decode(buffer));
             assertEquals(0, buffer.readableBytes());
-            assertThrows(IllegalArgumentException.class, () -> new VisibombNetwork.Control(id, 2, 0, 0));
+            assertThrows(IllegalArgumentException.class, () -> new VisibombNetwork.Control(id, 121, 0, 0));
+            assertThrows(IllegalArgumentException.class, () -> new VisibombNetwork.Control(id, 0, -121, 0));
             assertThrows(IllegalArgumentException.class, () -> new VisibombNetwork.Control(id, 0, -128, 0));
             assertThrows(IllegalArgumentException.class, () -> new VisibombNetwork.Control(id, 0, 0, 8));
             assertThrows(IllegalArgumentException.class, () -> new VisibombNetwork.Control(new UUID(0, 0), 0, 0, 0));
             buffer.writeUUID(id).writeByte(0).writeByte(0).writeByte(0x80);
+            assertThrows(IllegalArgumentException.class, () -> VisibombNetwork.Control.CODEC.decode(buffer));
+            buffer.writeUUID(id).writeByte(0x7f).writeByte(0).writeByte(0);
             assertThrows(IllegalArgumentException.class, () -> VisibombNetwork.Control.CODEC.decode(buffer));
         } finally {
             buffer.release();

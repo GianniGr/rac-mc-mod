@@ -1,10 +1,9 @@
 package com.github.giannigr.racmc.client.decoy;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.decoy.DecoyGloveArt;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
-import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
+import com.github.giannigr.racmc.client.bomb.GloveSkinCuff;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
@@ -17,7 +16,6 @@ import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
@@ -45,9 +43,6 @@ import org.joml.Vector3f;
 public final class DecoyGloveRendering extends BlockEntityWithoutLevelRenderer {
     private static final Rac1ItemTextureLease<ResourceLocation> GLOVE = Rac1ImportedItemDrawing.textures("decoy_glove");
     private static final Rac1ItemTextureLease<ResourceLocation> AMMO = Rac1ImportedItemDrawing.textures("decoy_glove_ammo");
-    private static final Rac1ItemTextureLease<ResourceLocation> ICON = new Rac1ItemTextureLease<>(
-            (index, texture) -> Rac1ClientTextures.registerClamped("decoy_glove_emblem", texture),
-            Rac1ClientTextures::release);
 
     private static DecoyGloveArt.Media sampled;
     private static DecoyGloveView.Sample glove;
@@ -55,6 +50,23 @@ public final class DecoyGloveRendering extends BlockEntityWithoutLevelRenderer {
     private static LivingEntity rendered;
     private static Matrix4f entityFrame;
     private final boolean ammo;
+
+    public static GloveSkinCuff.Profile skinCuff(AbstractClientPlayer player, boolean left, boolean slim,
+                                                float partial) {
+        if (rendered != player || Rac1BlasterClient.current() != player || DecoyMedia.get() == null) return null;
+        var cast = cast(player, (player.getMainArm() == HumanoidArm.LEFT) == left, partial);
+        return cuffProfile(slim, cast);
+    }
+
+    static GloveSkinCuff.Profile cuffProfile(boolean slim, DecoyGloveView.Cast cast) {
+        // The modeled cuff rotates around the visible payload seat during the cast.
+        return new GloveSkinCuff.Profile(6.32f, -.40f, .30f + 3.36f * (float) Math.sin(palmPitch(cast)),
+                slim ? .52f : .44f, .39f);
+    }
+
+    static float palmPitch(DecoyGloveView.Cast cast) {
+        return -.35f * cast.draw() + .30f * cast.follow();
+    }
 
     private DecoyGloveRendering(boolean ammo) {
         super(Minecraft.getInstance().getBlockEntityRenderDispatcher(), Minecraft.getInstance().getEntityModels());
@@ -95,9 +107,12 @@ public final class DecoyGloveRendering extends BlockEntityWithoutLevelRenderer {
                         .toArray(ResourceLocation[]::new);
                 if (display != ItemDisplayContext.GUI) poses.scale(.58f, .58f, .58f);
                 Rac1ImportedItemDrawing.fitGui(poses, art.mesh().positions());
-                Rac1MeshRenderer.render(poses, buffers, art.mesh(), textures, light, false);
+                Rac1MeshRenderer.render(poses, buffers, art.mesh(), textures,
+                        display == ItemDisplayContext.GUI ? Rac1MeshRenderer.FULL_LIGHT : light, false);
             } else if (display == ItemDisplayContext.GUI) {
-                drawIcon(media, poses, buffers);
+                var sample = neutral(media);
+                Rac1ImportedItemDrawing.fitGui(poses, sample.vertices());
+                drawGlove(media, sample, poses, buffers, Rac1MeshRenderer.FULL_LIGHT);
             } else {
                 var sample = neutral(media);
                 boolean left = display == ItemDisplayContext.THIRD_PERSON_LEFT_HAND
@@ -126,7 +141,7 @@ public final class DecoyGloveRendering extends BlockEntityWithoutLevelRenderer {
         float partial = Rac1BlasterClient.renderPartial(player);
         var cast = cast(player, dominant, partial);
         var palm = DecoyGloveView.palm(sample, left, slim);
-        palm.translate(sample.seat()).rotateX(-.35f * cast.draw() + .30f * cast.follow()).translate(
+        palm.translate(sample.seat()).rotateX(palmPitch(cast)).translate(
                 -sample.seat().x, -sample.seat().y, -sample.seat().z);
         var nativeSeat = new Matrix4f(poses.last().pose()).mul(palm).transformPosition(new Vector3f(sample.seat()));
         poses.pushPose();
@@ -262,20 +277,7 @@ public final class DecoyGloveRendering extends BlockEntityWithoutLevelRenderer {
         Rac1MeshRenderer.render(poses, buffers, art.mesh(), sample.vertices(), sample.normals(), textures, light, false);
     }
 
-    private static void drawIcon(DecoyGloveArt.Media media, PoseStack poses, MultiBufferSource buffers) {
-        var texture = ICON.get(media, Rac1ImportedItemDrawing.epoch(),
-                new Rac1Texture[]{media.icons().get(DecoyGloveArt.ACTIVE_ICON)}).getFirst();
-        var out = buffers.getBuffer(RenderType.text(texture));
-        for (int i = 0; i < 4; i++) {
-            float u = i == 1 || i == 2 ? 1 : 0;
-            float v = i < 2 ? 1 : 0;
-            out.addVertex(poses.last(), u - .5f, .5f - v, 0).setColor(-1).setUv(u, v)
-                    .setLight(Rac1MeshRenderer.FULL_LIGHT);
-        }
-    }
-
     static void clearMedia() {
-        ICON.clear();
         GLOVE.clear();
         AMMO.clear();
         sampled = null;

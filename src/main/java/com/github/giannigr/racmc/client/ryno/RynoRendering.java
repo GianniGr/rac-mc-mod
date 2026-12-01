@@ -1,10 +1,8 @@
 package com.github.giannigr.racmc.client.ryno;
 
 import com.github.giannigr.racmc.asset.Rac1StaticAsset;
-import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.ryno.RynoArt;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
-import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
@@ -21,7 +19,6 @@ import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
@@ -46,8 +43,6 @@ public final class RynoRendering extends BlockEntityWithoutLevelRenderer {
     private static final Rac1ItemTextureLease<ResourceLocation> LAUNCHER = Rac1ImportedItemDrawing.textures("ryno_held");
     private static final Rac1ItemTextureLease<ResourceLocation> AMMO = Rac1ImportedItemDrawing.textures("ryno_ammo");
     private static final Rac1ItemTextureLease<ResourceLocation> MISSILE = Rac1ImportedItemDrawing.textures("ryno_missile");
-    private static final Rac1ItemTextureLease<ResourceLocation> ICONS = new Rac1ItemTextureLease<>(
-            (i, texture) -> Rac1ClientTextures.registerClamped("ryno_icon_" + i, texture), Rac1ClientTextures::release);
 
     private static final Matrix4f[] HAND_FIT = new Matrix4f[2];
     private static float focalX, focalY;
@@ -98,7 +93,6 @@ public final class RynoRendering extends BlockEntityWithoutLevelRenderer {
         LAUNCHER.clear();
         AMMO.clear();
         MISSILE.clear();
-        ICONS.clear();
         sampled = null;
         idle = null;
         drawKeys = null;
@@ -112,11 +106,12 @@ public final class RynoRendering extends BlockEntityWithoutLevelRenderer {
         poses.pushPose();
         try {
             Rac1ImportedItemDrawing.restoreSocketOrigin(poses);
-            if (display == ItemDisplayContext.GUI) {
-                drawIcon(media, poses, buffers, ammo ? RynoArt.AMMO_OFFER_FRAME : RynoArt.ACTIVE_FRAME);
-            } else if (ammo) {
+            if (ammo) {
                 Rac1ImportedItemDrawing.fitGui(poses, media.ammo().mesh().positions());
-                drawStatic(media.ammo(), poses, buffers, AMMO, light, false);
+                drawStatic(media.ammo(), poses, buffers, AMMO,
+                        display == ItemDisplayContext.GUI ? Rac1MeshRenderer.FULL_LIGHT : light, false);
+            } else if (display == ItemDisplayContext.GUI) {
+                drawGui(media, poses, buffers);
             } else {
                 var sample = applyPose(media, display, poses);
                 if (sample == null) return;
@@ -198,15 +193,12 @@ public final class RynoRendering extends BlockEntityWithoutLevelRenderer {
         Arrays.fill(HAND_FIT, null);
     }
 
-    private static void drawIcon(RynoArt.Media media, PoseStack poses, MultiBufferSource buffers, int frame) {
-        var textures = ICONS.get(media, Rac1ImportedItemDrawing.epoch(), media.icons().toArray(Rac1Texture[]::new));
-        var out = buffers.getBuffer(RenderType.text(textures.get(frame)));
-        for (int i = 0; i < 4; i++) {
-            float u = i == 1 || i == 2 ? 1 : 0;
-            float v = i < 2 ? 1 : 0;
-            out.addVertex(poses.last(), u - .5f, .5f - v, 0).setColor(-1).setUv(u, v)
-                    .setLight(Rac1MeshRenderer.FULL_LIGHT);
-        }
+    private static void drawGui(RynoArt.Media media, PoseStack poses, MultiBufferSource buffers) {
+        prepare(media);
+        var art = media.launcher();
+        var textures = LAUNCHER.get(media, Rac1ImportedItemDrawing.epoch(), art.textures())
+                .toArray(ResourceLocation[]::new);
+        Rac1ImportedItemDrawing.drawGui(poses, buffers, art.mesh(), idle.vertices(), idle.normals(), textures);
     }
 
     static void drawMissile(RynoArt.Media media, RynoView.Flight flight, PoseStack pose,

@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.UUID;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
@@ -90,8 +91,10 @@ public final class DroneClient {
         if (cue.kind() == DroneCue.Kind.STRIKE && BURSTS.size() < 24) BURSTS.add(new Burst(cue.point(), tick));
         if (VOICES.size() >= 12) return;
         var voice = new DroneVoice(media.sounds().get(cue.kind().soundSlot()), cue.point());
-        VOICES.add(new Voice(voice, tick));
-        mc.getSoundManager().play(voice);
+        var manager = mc.getSoundManager();
+        manager.play(voice);
+        if (manager.isActive(voice)) VOICES.add(new Voice(voice, tick));
+        else voice.close();
     }
 
     static float equipAge(float partial) {
@@ -182,10 +185,8 @@ public final class DroneClient {
         BURSTS.removeIf(burst -> tick - burst.started > 13);
         var manager = mc.getSoundManager();
         VOICES.removeIf(voice -> {
-            long age = tick - voice.started;
-            if (age < 4 || age < 80 && manager.isActive(voice.voice)) return false;
-            manager.stop(voice.voice);
-            voice.voice.close();
+            if (!voice.voice.isStopped() && tick - voice.started < 80 && manager.isActive(voice.voice)) return false;
+            stopVoice(manager, voice.voice);
             return true;
         });
     }
@@ -226,11 +227,13 @@ public final class DroneClient {
 
     private static void closeVoices() {
         var manager = Minecraft.getInstance().getSoundManager();
-        for (var voice : VOICES) {
-            manager.stop(voice.voice);
-            voice.voice.close();
-        }
+        for (var voice : VOICES) stopVoice(manager, voice.voice);
         VOICES.clear();
+    }
+
+    private static void stopVoice(SoundManager manager, DroneVoice voice) {
+        voice.close();
+        manager.stop(voice);
     }
 
     private static void resetCues() {

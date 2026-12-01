@@ -58,7 +58,8 @@ five-frame 32×32 icon 60025. The first-person hand and world decoy share the
 world camera projection; the folded model and cast converge on the shared
 playable palm socket. Showing the loaded decoy in Minecraft first person is
 an adaptation; the original hides it there. The native third-person palm has
-a separate uniform scale and seating for each skin width. Remote observers
+a separate uniform scale and seating for each skin width. The physical skin
+and sleeve end inside the moving cuff on the rendered hand. Remote observers
 only see a loaded decoy during a cast because their clients do not have the
 owner's inventory. The first-contact reticle uses Novalis additive FX slots
 17 and 18; the Minecraft preview uses a block-only trajectory and does not
@@ -71,6 +72,14 @@ renderers draw the normal material. The surface pop uses particle definition
 5 (slot 1); the hostile-hit burst uses the class-112 flash. A timed red tint
 marks a surviving hit. The Minecraft renderers approximate the PS2 flash
 and pop envelopes.
+
+On both discs the standing Decoy measures 1.5684 source units tall at the
+first wobble key, or 1.114 times Ratchet's neutral indexed height of 1.4082.
+The Minecraft standing fit raises the visual height from 1.004 to 1.161
+blocks at that key. The sole stays on the native support plane and X/Z
+retain the original Minecraft footprint, including the broad inflated
+silhouette. The existing `.58 × 1.0` standing target, launch clearance,
+support probes and 12-block lure are independent of this visual height.
 
 | Event | Novalis source |
 |---|---|

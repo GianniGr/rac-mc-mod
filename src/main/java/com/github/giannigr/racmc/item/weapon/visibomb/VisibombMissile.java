@@ -96,7 +96,7 @@ public final class VisibombMissile extends Projectile {
             blast(server, position(), null);
             return;
         }
-        motion = motion.advance(age, control == null ? 0 : control.turn(), control == null ? 0 : control.climb(),
+        motion = motion.advance(age, control == null ? 0 : control.yawDelta(), control == null ? 0 : control.pitchDelta(),
                 control != null && control.has(VisibombNetwork.BOOST));
         Vec3 from = position();
         Vec3 to = from.add(motion.direction().scale(motion.speed()));

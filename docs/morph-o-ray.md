@@ -9,14 +9,20 @@ unlock.
 
 ## Beam and conversion
 
-- The original uses a short-range acquisition within 2.5 units and 60° of
-  facing, then a 10° cone out to 8 units. The server uses an eight-block beam,
-  aims from a handed muzzle, takes a direct intersection first, and retains
-  an assisted lock only while its sight and range are valid. Terrain, falling
-  RaC crates and intervening living entities can stop the ray. Both the eye
-  and muzzle must have clear sight to an assisted contact. Crates and terrain
-  are unchanged. The beam spends no inventory and restores normal walking
-  input during native use.
+- RaC1 uses a short-range search within 2.5 units and 60° of facing, then a
+  10° cone out to 8 units that accounts for target radius. The mod takes a
+  direct reticle hit on the native hitbox before looking for assists. Far
+  assists use the part of the hitbox closest to the reticle, with an
+  eight-block limit on both eye and muzzle contact. The physical left/right
+  muzzle still carries the beam. At point-blank range the muzzle can be inside
+  the target; the beam can make contact there.
+- Once acquired, a creature keeps the lock in the near search or a 14° cone,
+  even if a different creature crosses the reticle. Both eye and muzzle
+  must still see it on every accepted tick. RaC1's short native lock can keep
+  draining after a missed search; the mod loses the lock immediately when
+  the target goes behind terrain, a RaC crate, or an intervening living entity.
+  Crates and terrain are unchanged. The beam spends no inventory and restores
+  normal walking input during native use.
 - RaC1 uses creature target records with a current-health meter and drains
   three units per second; its weak records can morph in one sample. The mod
   admits ordinary, unprotected vanilla zombies, husks, creepers, spiders,
@@ -28,9 +34,10 @@ unlock.
 - The server checks the original draw gate after a main-hand equip
   transition (12 ticks from key time 6). It charges only while the same
   player, item stack, slot, dimension and target remain valid. A lost contact
-  or target switch resets progress. Release, missed use ticks, death,
-  holster, logout and dimension change end the pull. A denied conversion
-  can retry after ten ticks of server time.
+  or target switch resets progress. Release, canceled native use, death,
+  holster, logout and dimension change end the pull. Duplicate samples in
+  one server tick do not charge twice; a missing tick breaks the streak.
+  A denied conversion can retry after ten ticks of server time.
 - The replacement is a persistent native chicken type. A serialized
   conversion posts `LivingConversionEvent.Pre` for that type; the native
   addition observes `EntityJoinLevelEvent`. The server verifies both sides
@@ -65,9 +72,12 @@ ahead of the indexed center plate at `Z=.673660`. First person frames the
 emitter at normalized screen coordinates `(±.43, −.42)` before native bob and
 look lag. The model stays upright and the third-person model seats its
 measured rear grip in the current palm with a separate `.62` world scale.
-The early visual strip follows the rendered bore and blends to the accepted
-line only after checking the join for collision. Its endpoint remains
-server-owned. The original tube, helix core/glow, pulse and muzzle art come
+The visual strip follows the rendered bore and blends to the accepted line
+after checking the join for collision, including short contacts where the
+join can run directly to the target. The two bore points share a depth scale
+when projected from the held model into the world. The endpoint remains
+server-owned. A small meter under the reticle shows server-accepted progress
+while Use Item is held. The original tube, helix core/glow, pulse and muzzle art come
 from Novalis FX slots **13/14/16/8/11**. Source particle definitions
 **5/53/78** provide the conversion flash, tip sparkle and travel sparkle.
 
@@ -109,14 +119,18 @@ With the registration wiring in place, run the opt-in native probes via:
   "-Pp85NativeDirectory=$freshPrivateDirectory" runGameTestServer
 ```
 
-The native probes use a fresh synthetic world and server-side player
-fixtures. They cover normal use, release, simultaneous/reentrant admission,
-conversion and spawn veto then retry, collisions and protected entities,
-dimension changes, native chicken persistence, pen collision, breeding,
-eggs and loot. The fixture does not establish a real client handshake or GPU
-appearance. T44 should compare both player skins and hands while aiming in
-first and third person, including near-wall joins, and verify audio release,
-reload and idle fallback on the integrated candidate.
+The native probes use a fresh synthetic world and in-process players. They
+exercise the native Use Item packet, draw readiness, sustained charge on
+ordinary hostile mobs, both hands, obstruction, target retention, duplicate
+and missed use ticks, start/tick/conversion/spawn vetoes, and reentrant
+admission. They check that Survival and Creative replace a source exactly
+once and that native tracking sends the actual replacement type and source
+removal to the owner and an observer. The existing checks cover dimension
+rollback, persistence, pen collision, breeding, eggs and loot. The fixture
+does not establish a real client handshake or GPU appearance. Compare both
+player skins and hands while aiming in first and third person, including
+point-blank and near-wall joins, and verify audio release, resource reload
+and idle fallback on the integrated candidate.
 
 [OpenRAC search, update and beam][pal-beam] · [OpenRAC replacement][pal-chicken] ·
 [ReRAC ray and draw][ntsc-beam] · [ReRAC replacement][ntsc-chicken] ·

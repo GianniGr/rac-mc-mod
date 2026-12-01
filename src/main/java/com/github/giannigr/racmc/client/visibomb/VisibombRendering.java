@@ -1,11 +1,9 @@
 package com.github.giannigr.racmc.client.visibomb;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.visibomb.VisibombMedia;
 import com.github.giannigr.racmc.client.Rac1BlasterArmPose;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
-import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
@@ -19,7 +17,6 @@ import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
@@ -36,8 +33,6 @@ import org.joml.Vector3f;
 public final class VisibombRendering extends BlockEntityWithoutLevelRenderer {
     private static final Rac1ItemTextureLease<ResourceLocation> GUN = Rac1ImportedItemDrawing.textures("visibomb_gun");
     private static final Rac1ItemTextureLease<ResourceLocation> AMMO = Rac1ImportedItemDrawing.textures("visibomb_ammo");
-    private static final Rac1ItemTextureLease<ResourceLocation> ICON = new Rac1ItemTextureLease<>(
-            (index, texture) -> Rac1ClientTextures.registerClamped("visibomb_active_emblem", texture), Rac1ClientTextures::release);
     private static VisibombMedia reference;
     private static VisibombHeldPose.Sample idle;
     private final boolean ammo;
@@ -92,9 +87,10 @@ public final class VisibombRendering extends BlockEntityWithoutLevelRenderer {
                 var art = media.ammo();
                 var textures = AMMO.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
                 Rac1ImportedItemDrawing.fitGui(poses, art.mesh().positions());
-                Rac1MeshRenderer.render(poses, buffers, art.mesh(), textures, light, false);
+                Rac1MeshRenderer.render(poses, buffers, art.mesh(), textures,
+                        display == ItemDisplayContext.GUI ? Rac1MeshRenderer.FULL_LIGHT : light, false);
             } else if (display == ItemDisplayContext.GUI) {
-                drawIcon(media, poses, buffers, epoch);
+                drawGui(media, poses, buffers, epoch);
             } else {
                 var sample = apply(media, display, poses);
                 if (sample == null) return;
@@ -166,14 +162,10 @@ public final class VisibombRendering extends BlockEntityWithoutLevelRenderer {
         return drawing < VisibombHeldPose.duration(weapon, 0) ? VisibombHeldPose.sample(weapon, 0, drawing) : idle(media);
     }
 
-    private static void drawIcon(VisibombMedia media, PoseStack poses, MultiBufferSource buffers, long epoch) {
-        var texture = ICON.get(media, epoch, new Rac1Texture[]{media.icons().get(VisibombMedia.ACTIVE_FRAME)}).getFirst();
-        var out = buffers.getBuffer(RenderType.text(texture));
-        for (int i = 0; i < 4; i++) {
-            float u = i == 1 || i == 2 ? 1 : 0;
-            float v = i < 2 ? 1 : 0;
-            out.addVertex(poses.last(), u - .5F, .5F - v, 0).setColor(-1).setUv(u, v)
-                    .setLight(Rac1MeshRenderer.FULL_LIGHT);
-        }
+    private static void drawGui(VisibombMedia media, PoseStack poses, MultiBufferSource buffers, long epoch) {
+        var art = media.weapon();
+        var sample = idle(media);
+        var textures = GUN.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
+        Rac1ImportedItemDrawing.drawGui(poses, buffers, art.mesh(), sample.vertices(), sample.normals(), textures);
     }
 }

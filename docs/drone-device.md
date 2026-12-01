@@ -85,6 +85,9 @@ original type-11 and type-8 textures (particle-bank slots 0 and 1).
 The ribbons use slot 40. Class-479 one-shot audio is slot
 0/2/3 (cues 169/171/172, acquired target) and slot 1 (cue 170, strike).
 There is no retail activation-loop or authored class-483 launch sound.
+Each admitted cue streams once through the decoded end sample. EOF leaves any
+queued audio to finish; world exit or a media/resource change releases it
+immediately. A cue declined by the local sound engine does not retain a voice.
 The transient cue packet carries only presentation facts, and the entity
 tracker carries transforms. Beam-explosion screen shake, dynamic lighting
 and its standalone fireball debris are outside this renderer.
@@ -119,7 +122,9 @@ two camera projections; `RealDiscDroneTest` supplies both fully verified
 retail models and checks the indexed held silhouette at 60°, 70°, and
 90° for 4:3, 16:9 and 21:9 with both hands, equip and deployment
 poses. Its opt-in private pointers are `RACMC_DRONE_NTSC_PROPERTIES`
-and `RACMC_DRONE_PAL_POINTER`.
+and `RACMC_DRONE_PAL_POINTER`. The disc test also opens each imported cue
+through `DroneVoice` and verifies the format, exact PCM length and bytes,
+one-shot EOF and voice release.
 On the integrated catalog, `RACMC_DRONE_TEST_WIRING=1` also enables
 `RealDiscDroneShopTest` to decode both regional monitor and HUD bindings.
 

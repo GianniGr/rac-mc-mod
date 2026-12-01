@@ -17,7 +17,8 @@ import net.neoforged.neoforge.client.model.pipeline.VertexConsumerWrapper;
 import org.joml.Quaternionf;
 
 public final class DecoyRenderer extends EntityRenderer<Rac1Decoy> {
-    private static final float WORLD_SCALE = .64f;
+    static final float WORLD_SCALE = .64f;
+    static final float DEPLOYED_HEIGHT_SCALE = .74f;
 
     public DecoyRenderer(EntityRendererProvider.Context context) { super(context); }
 
@@ -36,6 +37,17 @@ public final class DecoyRenderer extends EntityRenderer<Rac1Decoy> {
             case WALL, INFLATED, DEFLATE -> WORLD_SCALE;
             case SHRINK -> WORLD_SCALE * (float) Math.pow(.94, age);
         };
+        boolean onFloor = entity.surface() == Direction.UP && phase != Rac1Decoy.Phase.FLIGHT
+                && phase != Rac1Decoy.Phase.WALL;
+        float heightBlend = !onFloor ? 0 : switch (phase) {
+            case INFLATED -> Math.clamp(age / 4, 0, 1);
+            case DEFLATE -> 1 - Math.clamp(age / 20, 0, 1);
+            case SHRINK -> entity.shrinksInflated() ? 1 : 0;
+            default -> 0;
+        };
+        // The retail inflatable is taller than neutral Ratchet. Increase its
+        // standing stature while retaining the existing horizontal footprint.
+        float height = deployedHeight(size, heightBlend);
         var art = media.decoy();
         var pose = switch (phase) {
             case FLIGHT -> DecoyGloveView.sample(art, 0, 0, false);
@@ -58,7 +70,8 @@ public final class DecoyRenderer extends EntityRenderer<Rac1Decoy> {
                         ? new Quaternionf().slerp(tilt, 1 - (float) Math.pow(.73, age)) : tilt);
             }
             poses.mulPose(Axis.YP.rotationDegrees(-yaw));
-            renderPose(media, pose, size, poses, hitFlash(entity, partial, buffers), light);
+            if (onFloor) poses.translate(0, -sole(pose.vertices()) * height, 0);
+            renderPose(media, pose, size, height, poses, hitFlash(entity, partial, buffers), light);
         } finally {
             poses.popPose();
         }
@@ -69,15 +82,25 @@ public final class DecoyRenderer extends EntityRenderer<Rac1Decoy> {
 
     static void draw(DecoyGloveArt.Media media, int sequence, float seconds, float size, PoseStack poses,
                      MultiBufferSource buffers, int light) {
-        renderPose(media, DecoyGloveView.sample(media.decoy(), sequence, seconds, false), size, poses, buffers, light);
+        renderPose(media, DecoyGloveView.sample(media.decoy(), sequence, seconds, false), size, size, poses, buffers, light);
     }
 
-    private static void renderPose(DecoyGloveArt.Media media, DecoyGloveView.Sample pose, float size, PoseStack poses,
+    static float deployedHeight(float size, float blend) {
+        return size * (1 + (DEPLOYED_HEIGHT_SCALE / WORLD_SCALE - 1) * blend);
+    }
+
+    static float sole(float[] vertices) {
+        float base = Float.POSITIVE_INFINITY;
+        for (int i = 1; i < vertices.length; i += 3) base = Math.min(base, vertices[i]);
+        return base;
+    }
+
+    private static void renderPose(DecoyGloveArt.Media media, DecoyGloveView.Sample pose, float width, float height, PoseStack poses,
                                    MultiBufferSource buffers, int light) {
         var art = media.decoy();
         var textures = TEXTURES.get(media, Rac1ImportedItemDrawing.epoch(), art.textures())
                 .toArray(ResourceLocation[]::new);
-        poses.scale(size, size, size);
+        poses.scale(width, height, width);
         Rac1MeshRenderer.render(poses, buffers, art.mesh(), pose.vertices(), pose.normals(), textures, light, false);
     }
 

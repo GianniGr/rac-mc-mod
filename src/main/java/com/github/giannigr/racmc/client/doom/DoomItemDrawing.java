@@ -1,11 +1,10 @@
 package com.github.giannigr.racmc.client.doom;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.doom.DoomMedia;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
 import com.github.giannigr.racmc.client.Rac1ImportedItemPose;
-import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
+import com.github.giannigr.racmc.client.bomb.GloveSkinCuff;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
@@ -17,7 +16,6 @@ import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -33,8 +31,6 @@ import org.joml.Vector3f;
 public final class DoomItemDrawing extends BlockEntityWithoutLevelRenderer {
     private static final Rac1ItemTextureLease<ResourceLocation> GLOVE = Rac1ImportedItemDrawing.textures("doom_glove");
     private static final Rac1ItemTextureLease<ResourceLocation> AMMO = Rac1ImportedItemDrawing.textures("doom_ammo");
-    private static final Rac1ItemTextureLease<ResourceLocation> ICON = new Rac1ItemTextureLease<>(
-            (slot, image) -> Rac1ClientTextures.registerClamped("doom_active_icon", image), Rac1ClientTextures::release);
 
     private static final float[] EQUIP = new float[2];
     private static final float[] PARTIAL = new float[2];
@@ -42,6 +38,14 @@ public final class DoomItemDrawing extends BlockEntityWithoutLevelRenderer {
     private static Rac1ImportedItemPose.Sample idle;
     private static Vector3f idleSocket;
     private final boolean ammo;
+
+    public static GloveSkinCuff.Profile skinCuff(boolean slim) {
+        return DoomResources.get() == null ? null : cuffProfile(slim);
+    }
+
+    static GloveSkinCuff.Profile cuffProfile(boolean slim) {
+        return new GloveSkinCuff.Profile(3.9f, 0, .8f, slim ? .50f : .40f, .35f);
+    }
 
     private DoomItemDrawing(boolean ammo) {
         super(Minecraft.getInstance().getBlockEntityRenderDispatcher(), Minecraft.getInstance().getEntityModels());
@@ -75,7 +79,6 @@ public final class DoomItemDrawing extends BlockEntityWithoutLevelRenderer {
     }
 
     static void invalidate() {
-        ICON.clear();
         GLOVE.clear();
         AMMO.clear();
         sampled = null;
@@ -97,11 +100,8 @@ public final class DoomItemDrawing extends BlockEntityWithoutLevelRenderer {
                 var art = media.ammo();
                 Rac1ImportedItemDrawing.fitGui(poses, art.mesh().positions());
                 Rac1MeshRenderer.render(poses, buffers, art.mesh(),
-                        AMMO.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new), light, false);
-                return;
-            }
-            if (display == ItemDisplayContext.GUI) {
-                icon(media, epoch, poses, buffers);
+                        AMMO.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new),
+                        display == ItemDisplayContext.GUI ? Rac1MeshRenderer.FULL_LIGHT : light, false);
                 return;
             }
             if (sampled != media) {
@@ -109,7 +109,8 @@ public final class DoomItemDrawing extends BlockEntityWithoutLevelRenderer {
                 idle = Rac1ImportedItemPose.sample(media.glove(), 1, 0);
                 idleSocket = DoomGloveView.socket(media.glove(), 1, 0);
             }
-            drawGlove(media, display, poses, buffers, light, epoch);
+            if (display == ItemDisplayContext.GUI) drawGui(media, epoch, poses, buffers);
+            else drawGlove(media, display, poses, buffers, light, epoch);
         } finally {
             poses.popPose();
         }
@@ -155,14 +156,9 @@ public final class DoomItemDrawing extends BlockEntityWithoutLevelRenderer {
         }
     }
 
-    private static void icon(DoomMedia media, long epoch, PoseStack pose, MultiBufferSource buffers) {
-        var texture = ICON.get(media, epoch, new Rac1Texture[]{media.activeIcon()}).getFirst();
-        var out = buffers.getBuffer(RenderType.text(texture));
-        for (int i = 0; i < 4; i++) {
-            float u = i == 1 || i == 2 ? 1 : 0;
-            float v = i < 2 ? 1 : 0;
-            out.addVertex(pose.last(), u - .5f, .5f - v, 0).setColor(-1).setUv(u, v)
-                    .setLight(Rac1MeshRenderer.FULL_LIGHT);
-        }
+    private static void drawGui(DoomMedia media, long epoch, PoseStack poses, MultiBufferSource buffers) {
+        var art = media.glove();
+        var textures = GLOVE.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
+        Rac1ImportedItemDrawing.drawGui(poses, buffers, art.mesh(), idle.positions(), idle.normals(), textures);
     }
 }

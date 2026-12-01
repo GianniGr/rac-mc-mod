@@ -59,8 +59,9 @@ class WrenchGroundProjectionTest {
                 for (var swing : WrenchGroundSwing.values()) {
                     var end = rendering.pose(frame(swing, swing.recoveryEnd(), outgoing(swing), left), slim);
                     assertEquals(0, end.weight());
-                    var actual = WrenchGroundRendering.firstPersonFrame(end, .25F)
-                            .mul(WrenchGroundRendering.firstPerson(end, 25).socket());
+                    var prepared = WrenchGroundRendering.firstPerson(end, 25);
+                    var actual = WrenchGroundRendering.fitFirstPerson(end, prepared, new float[0], .25F,
+                            projection(70, 16F / 9)).mul(prepared.socket());
                     var held = new Matrix4f().translation(left ? -.56F : .56F, -.67F, -.72F)
                             .mul(WrenchSteveRig.itemDisplay()).scale(.70F);
                     assertTrue(actual.equals(held, 1e-6F));
@@ -84,6 +85,7 @@ class WrenchGroundProjectionTest {
             double maximum = 0;
             double maxPalm = 0;
             double maxTip = 0;
+            var framing = new HandFramingMeasurements();
             for (var swing : WrenchGroundSwing.values()) {
                 var start = frame(swing, 0, outgoing(swing), false);
                 assertEquals(swing.childSequence, rendering.mesh(start).current().sequence());
@@ -115,7 +117,7 @@ class WrenchGroundProjectionTest {
                                         .equals(nativeGrip.getTranslation(new Vector3f()), 1e-6F));
                                 if (draw.weight() < .25F) continue; // The partial fade eases from stock framing.
                                 var camera = WrenchGroundRendering.fitFirstPerson(draw, prepared, mesh.positions(),
-                                        0, 1);
+                                        0, projection(70, 1));
                                 var item = new Matrix4f(camera).mul(socket).scale(WrenchActionGeometry.STEVE_MESH_SCALE);
                                 if (age >= swing.firstActive() && age <= swing.lastActive()) {
                                     // Undo only the viewmodel yaw so the head is measured at the
@@ -141,17 +143,25 @@ class WrenchGroundProjectionTest {
                                         left ? prepared.armLength() : 1));
                                 maximum = Math.max(maximum, armBounds(root, hand.right(),
                                         left ? 1 : prepared.armLength()));
+                                if (draw.weight() == 1) {
+                                    for (var projection : new Matrix4f[] {projection(60, 1), projection(70, 16F / 9),
+                                            projection(70, 21F / 9)}) {
+                                        framing.measure(draw, prepared, mesh.positions(), projection);
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+            assertViewmodelMotion(rendering, wrench);
             System.out.printf(java.util.Locale.ROOT,
                     "%s first person max normalized extent %.4f, palm %.4f, tip surface %.4f%n",
                     disc.result().productCode(), maximum, maxPalm, maxTip);
             assertTrue(maximum < .92, "70 degree square viewmodel envelope with margin: " + maximum);
             assertTrue(maxPalm < .13, "first-person mesh must stay in the palm: " + maxPalm);
             assertTrue(maxTip <= WrenchGroundArc.TIP_RADIUS, "first-person source mesh misses fitted head: " + maxTip);
+            framing.verify();
         }
     }
 
@@ -365,6 +375,165 @@ class WrenchGroundProjectionTest {
         var point = projection.transformPosition(new Vector3f(x, y, z));
         assertTrue(point.isFinite() && point.z < -.05F, "viewmodel crossed the near plane");
         return Math.max(Math.abs(point.x), Math.abs(point.y)) / (-point.z * Math.tan(Math.toRadians(35)));
+    }
+
+    private static Matrix4f projection(float fov, float aspect) {
+        return new Matrix4f().perspective((float) Math.toRadians(fov), aspect, .05F, 128);
+    }
+
+    private static void assertViewmodelMotion(WrenchGroundRendering rendering, Rac1AnimatedAsset wrench) {
+        var projection = projection(70, 16F / 9);
+        float largestStep = 0;
+        float smallestGesture = Float.POSITIVE_INFINITY;
+        for (boolean left : new boolean[] {false, true}) {
+            for (boolean slim : new boolean[] {false, true}) {
+                for (var swing : WrenchGroundSwing.values()) {
+                    Vector3f previous = null;
+                    Vector3f firstActive = null;
+                    float gesture = 0;
+                    for (int step = 0; step <= 8 * swing.recoveryEnd(); step++) {
+                        double age = step / 8.0;
+                        var frame = frame(swing, age, outgoing(swing), left);
+                        var head = submittedHead(rendering, wrench, frame, slim, projection);
+                        if (previous != null) largestStep = Math.max(largestStep, previous.distance(head));
+                        previous = head;
+                        if (age == swing.firstActive()) firstActive = head;
+                        if (firstActive != null && age <= swing.lastActive()) {
+                            gesture = Math.max(gesture, firstActive.distance(head));
+                        }
+                    }
+                    smallestGesture = Math.min(smallestGesture, gesture);
+                    if (swing != WrenchGroundSwing.A) {
+                        int handoff = outgoing(swing);
+                        var outgoing = frame(swing.previous(), handoff, outgoing(swing.previous()), left);
+                        var incoming = frame(swing, 0, handoff, left, 45, 0);
+                        assertTrue(submittedHead(rendering, wrench, outgoing, slim, projection).equals(
+                                submittedHead(rendering, wrench, incoming, slim, projection), 1e-5F));
+                    }
+                }
+            }
+        }
+        System.out.printf(java.util.Locale.ROOT, "projected head: largest 1/8-update step %.4f, "
+                + "smallest active gesture %.4f%n", largestStep, smallestGesture);
+        assertTrue(largestStep < .14F, "viewmodel head jumped between adjacent substeps: " + largestStep);
+        assertTrue(smallestGesture > .10F, "active swing flattened into the held pose: " + smallestGesture);
+    }
+
+    private static Vector3f submittedHead(WrenchGroundRendering rendering, Rac1AnimatedAsset wrench,
+            WrenchGroundClient.Frame frame, boolean slim, Matrix4fc projection) {
+        var draw = rendering.pose(frame, slim);
+        var held = WrenchGroundRendering.firstPerson(draw, 0);
+        var geometry = Rac1WrenchItemRenderer.fitGrounded(wrench, rendering.mesh(frame), held.head(), draw.weight());
+        var item = WrenchGroundRendering.fitFirstPerson(draw, held, geometry.sample().positions(), 0, projection)
+                .mul(held.socket()).scale(WrenchActionGeometry.STEVE_MESH_SCALE);
+        return projection.transformProject(item.transformPosition(geometry.head(), new Vector3f()));
+    }
+
+    private static final class HandFramingMeasurements {
+        float highest = -1;
+        float inner = 1;
+        float extent;
+        float smallestSilhouette = 1;
+        float shieldGap = Float.POSITIVE_INFINITY;
+        float shieldEdge;
+
+        void measure(WrenchGroundRendering.Draw draw, WrenchGroundRendering.FirstPerson held,
+                float[] vertices, Matrix4fc projection) {
+            var camera = WrenchGroundRendering.fitFirstPerson(draw, held, vertices, 0, projection);
+            // Walk/sprint bob and item sway are applied by the native hand pass, before the
+            // renderer's camera matrix. Exercise opposite gait/aim offsets and a no-bob view.
+            for (float stride : new float[] {-.07F, 0, .07F}) {
+                var nativeHand = new Matrix4f();
+                if (stride != 0) nativeHand.translation(stride, -.06F, 0)
+                        .rotateZ(stride * .105F).rotateX(Math.copySign(.04F, stride)).rotateY(stride * .65F);
+                shieldEdge = idleShieldEdge(nativeHand, projection, draw.left());
+                var submit = nativeHand.mul(camera);
+                var item = new Matrix4f(submit).mul(held.socket()).scale(WrenchActionGeometry.STEVE_MESH_SCALE);
+                float minX = 1, maxX = -1, minY = 1, maxY = -1;
+                var point = new Vector3f();
+                for (int vertex = 0; vertex < vertices.length; vertex += 3) {
+                    item.transformPosition(vertices[vertex], vertices[vertex + 1], vertices[vertex + 2], point);
+                    assertTrue(point.z < -.05F, "wrench crosses the native near plane");
+                    projection.transformProject(point);
+                    check(point, draw.left(), true);
+                    minX = Math.min(minX, point.x);
+                    maxX = Math.max(maxX, point.x);
+                    minY = Math.min(minY, point.y);
+                    maxY = Math.max(maxY, point.y);
+                }
+                smallestSilhouette = Math.min(smallestSilhouette, Math.max(maxX - minX, maxY - minY));
+                var root = submit.mul(held.body().root());
+                measureSleeve(root, projection, held.body().left(), draw.left(),
+                        draw.left() ? held.armLength() : 1, draw.left());
+                measureSleeve(root, projection, held.body().right(), !draw.left(),
+                        draw.left() ? 1 : held.armLength(), draw.left());
+            }
+        }
+
+        private void measureSleeve(Matrix4f root, Matrix4fc projection, WrenchSteveRig.Part arm,
+                boolean main, float length, boolean left) {
+            var matrix = new Matrix4f(root).mul(WrenchSteveRig.modelPart(arm, 0)).scale(1, length, 1);
+            var point = new Vector3f();
+            for (float x : new float[] {-.22F, .22F})
+                for (float y : new float[] {-.16F, .68F})
+                    for (float z : new float[] {-.16F, .16F}) {
+                        matrix.transformPosition(x, y, z, point);
+                        assertTrue(point.z < -.05F, "sleeve crosses the native near plane");
+                        check(projection.transformProject(point), left, main);
+                    }
+        }
+
+        private void check(Vector3f point, boolean left, boolean main) {
+            extent = Math.max(extent, Math.max(Math.abs(point.x), Math.abs(point.y)));
+            highest = Math.max(highest, point.y);
+            if (main) {
+                float x = left ? -point.x : point.x;
+                inner = Math.min(inner, x);
+                shieldGap = Math.min(shieldGap, x - shieldEdge);
+            }
+        }
+
+        private static float idleShieldEdge(Matrix4fc nativeHand, Matrix4fc projection, boolean mainLeft) {
+            // Same native equip translation, shield item JSON and built-in renderer's cube
+            // transform used at neutral equip. A shield in use invalidates the grounded pose.
+            var poses = new PoseStack();
+            poses.mulPose(new Matrix4f(nativeHand));
+            poses.translate(mainLeft ? .56F : -.56F, -.52F, -.72F);
+            var translation = mainLeft ? new Vector3f(-10, 2, -10) : new Vector3f(10, 0, -10);
+            new ItemTransform(new Vector3f(0, 180, 5), translation.div(16), new Vector3f(1.25F))
+                    .apply(!mainLeft, poses);
+            poses.translate(-.5F, -.5F, -.5F);
+            poses.scale(1, -1, -1);
+            var frame = poses.last().pose();
+            // Bounds of ShieldModel's plate and handle, in native model pixels.
+            return Math.max(shieldEdge(frame, projection, mainLeft, -6, 6, -11, 11, -2, -1),
+                    shieldEdge(frame, projection, mainLeft, -1, 1, -3, 3, -1, 5));
+        }
+
+        private static float shieldEdge(Matrix4fc frame, Matrix4fc projection, boolean mainLeft,
+                int x0, int x1, int y0, int y1, int z0, int z1) {
+            float edge = Float.NEGATIVE_INFINITY;
+            var point = new Vector3f();
+            for (float x : new float[] {x0, x1})
+                for (float y : new float[] {y0, y1})
+                    for (float z : new float[] {z0, z1}) {
+                        frame.transformPosition(x / 16F, y / 16F, z / 16F, point);
+                        projection.transformProject(point);
+                        edge = Math.max(edge, mainLeft ? -point.x : point.x);
+                    }
+            return edge;
+        }
+
+        void verify() {
+            System.out.printf(java.util.Locale.ROOT,
+                    "bob/sway extent %.4f, highest %.4f, main side %.4f, smallest silhouette %.4f, shield gap %.4f%n",
+                    extent, highest, inner, smallestSilhouette, shieldGap);
+            assertTrue(extent < 1, "full-weight viewmodel clips the viewport: " + extent);
+            assertTrue(highest < -.06F, "viewmodel obstructs the reticle: " + highest);
+            assertTrue(inner > 0, "main swing reaches into the native offhand half: " + inner);
+            assertTrue(smallestSilhouette > .15F, "wrench shrinks to a speck: " + smallestSilhouette);
+            assertTrue(shieldGap > .01F, "main swing overlaps the idle native shield: " + shieldGap);
+        }
     }
 
     private static void assertAdmittedHandoff(WrenchGroundRendering rendering, boolean left, boolean slim) {

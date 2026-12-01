@@ -1,10 +1,8 @@
 package com.github.giannigr.racmc.client.suckcannon;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.suckcannon.SuckCannonMedia;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
-import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
@@ -18,7 +16,6 @@ import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
@@ -41,9 +38,6 @@ import org.joml.Matrix4fc;
 @SuppressWarnings("removal")
 public final class SuckCannonDrawing extends BlockEntityWithoutLevelRenderer {
     private static final Rac1ItemTextureLease<ResourceLocation> HELD = Rac1ImportedItemDrawing.textures("suck_cannon");
-    private static final Rac1ItemTextureLease<ResourceLocation> ICON = new Rac1ItemTextureLease<>(
-            (index, texture) -> Rac1ClientTextures.registerClamped("suck_cannon_emblem", texture),
-            Rac1ClientTextures::release);
     private static final Matrix4f[] HAND_FIT = new Matrix4f[2];
     private static SuckCannonMedia current;
     private static SuckCannonPose.Sample idle;
@@ -100,7 +94,6 @@ public final class SuckCannonDrawing extends BlockEntityWithoutLevelRenderer {
 
     static void clear() {
         HELD.clear();
-        ICON.clear();
         current = null;
         idle = null;
         loaded = null;
@@ -148,7 +141,7 @@ public final class SuckCannonDrawing extends BlockEntityWithoutLevelRenderer {
         try {
             Rac1ImportedItemDrawing.restoreSocketOrigin(pose);
             if (display == ItemDisplayContext.GUI) {
-                drawIcon(art, epoch, pose, buffers);
+                drawGui(art, epoch, pose, buffers);
                 return;
             }
             Player player = display.firstPerson() ? Minecraft.getInstance().player
@@ -182,14 +175,10 @@ public final class SuckCannonDrawing extends BlockEntityWithoutLevelRenderer {
         }
     }
 
-    private static void drawIcon(SuckCannonMedia art, long epoch, PoseStack pose, MultiBufferSource buffers) {
-        var texture = ICON.get(art, epoch, new Rac1Texture[]{art.emblem()}).getFirst();
-        var vertices = buffers.getBuffer(RenderType.text(texture));
-        for (int i = 0; i < 4; i++) {
-            float u = i == 1 || i == 2 ? 1 : 0;
-            float v = i < 2 ? 1 : 0;
-            vertices.addVertex(pose.last(), u - .5f, .5f - v, 0).setColor(-1).setUv(u, v)
-                    .setLight(Rac1MeshRenderer.FULL_LIGHT);
-        }
+    private static void drawGui(SuckCannonMedia art, long epoch, PoseStack pose, MultiBufferSource buffers) {
+        var weapon = art.held();
+        var sample = idle(art);
+        var textures = HELD.get(weapon, epoch, weapon.textures()).toArray(ResourceLocation[]::new);
+        Rac1ImportedItemDrawing.drawGui(pose, buffers, weapon.mesh(), sample.vertices(), sample.normals(), textures);
     }
 }
