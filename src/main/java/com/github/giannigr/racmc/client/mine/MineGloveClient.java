@@ -224,7 +224,8 @@ public final class MineGloveClient {
         var renderer = (BlasterGameRendererAccess) mc.gameRenderer;
         if (!renderer.racmc$rendersHand() || mc.options.hideGui || player.isSleeping() || player.isScoping()
                 || player.isUsingItem() && player.getUsedItemHand() == InteractionHand.OFF_HAND) return null;
-        var stack = ((BlasterHandRendererAccess) renderer.racmc$handRenderer()).racmc$renderedMainHand();
+        var hands = (BlasterHandRendererAccess) renderer.racmc$handRenderer();
+        var stack = hands.racmc$renderedMainHand();
         if (!(stack.getItem() instanceof MineGloveItem)) return null;
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(true);
         var camera = event.getCamera();
@@ -242,7 +243,8 @@ public final class MineGloveClient {
         if (!model.isCustomRenderer()) return null;
         model.getTransforms().getTransform(context).apply(left, poses);
         var sample = MineGloveItemDrawing.sample(media);
-        var fitted = MineGloveItemDrawing.firstPerson(media, handProjection, player, left, 0, partial);
+        float equip = 1 - Mth.lerp(partial, hands.racmc$previousMainHandHeight(), hands.racmc$mainHandHeight());
+        var fitted = MineGloveItemDrawing.firstPerson(media, handProjection, player, left, equip, partial);
         if (fitted == null) return null;
         poses.mulPose(fitted);
         var point = poses.last().pose().transformPosition(new Vector3f(sample.grip().origin()));

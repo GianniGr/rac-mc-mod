@@ -84,7 +84,7 @@ public class WalloperViewTest {
             assertEquals(slim ? .48 : .50, wrist.y, 1e-6);
             assertEquals(0, wrist.z, 1e-6);
             var throughPalm = fit.transformDirection(new Vector3f(0, 0, 1));
-            assertEquals(WalloperView.PALM_SCALE, throughPalm.y, 1e-6);
+            assertEquals(slim ? WalloperView.SLIM_PALM_SCALE : WalloperView.PALM_SCALE, throughPalm.y, 1e-6);
             assertTrue(fit.determinant3x3() > 0, "Never reflect the source mesh");
         }
     }

@@ -29,11 +29,13 @@ public class DoomProjectionTest {
                 var fingers = nativeJoint.transformPosition(new Vector3f(0, 0, .45f));
                 assertEquals(-side * (slim ? 1f / 32 : 1f / 16) + side * .025f, wrist.x, .00001f);
                 assertEquals(.215f, wrist.y, .00001f);
-                assertEquals(.45f * DoomGloveView.PALM_SCALE, fingers.y - wrist.y, .00001f);
+                assertEquals(.45f * DoomGloveView.palmScale(slim), fingers.y - wrist.y, .00001f);
                 assertEquals(wrist.x, fingers.x, .00001f);
                 assertEquals(wrist.z, fingers.z, .00001f);
                 var dorsal = nativeJoint.transformPosition(new Vector3f(0, .1f, 0));
                 assertTrue(dorsal.z > wrist.z);
+                assertEquals(.5f * .94f, nativeJoint.getScale(new Vector3f()).y
+                        * DoomGloveView.carriedCanisterScale(false, slim), .00001);
             }
         }
     }
@@ -80,6 +82,16 @@ public class DoomProjectionTest {
                         }
                         assertTrue(inward > .1f, "whole mesh must leave the reticle lane clear");
                         assertTrue(screenPoints > vertices.length / 5, "a usable amount of the glove stays on screen");
+                        var equip = DoomGloveView.firstPerson(projection, left, motion, .35f);
+                        var times = art.animations()[0].times();
+                        var equipSocket = DoomGloveView.socket(art, 0, times[times.length - 1] * .65f);
+                        var carried = new Matrix4f(equip).translate(equipSocket)
+                                .scale(DoomGloveView.carriedCanisterScale(true, false));
+                        assertEquals(.5f * .92f, carried.getScale(new Vector3f()).y, .00001);
+                        var capture = new Matrix4f(projection).mul(carried).transformProject(new Vector3f());
+                        var grip = new Matrix4f(projection).mul(equip).transformProject(new Vector3f(equipSocket));
+                        assertEquals(0, capture.distance(grip), .00001, "Canister scale must not shift the captured palm");
+                        assertTrue(grip.isFinite() && grip.z < 1 && grip.z > -1);
                     }
                 }
             }

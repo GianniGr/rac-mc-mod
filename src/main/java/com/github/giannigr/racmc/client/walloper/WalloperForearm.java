@@ -11,6 +11,6 @@ public final class WalloperForearm {
     }
 
     static GloveSkinCuff.Profile cuffProfile(boolean slim) {
-        return new GloveSkinCuff.Profile(slim ? 8.0f : 8.32f, 0, -.24f, slim ? .41f : .32f, .34f);
+        return new GloveSkinCuff.Profile(slim ? 8.0f : 8.32f, 0, -.24f, slim ? .48f : .39f, .41f);
     }
 }

@@ -11,8 +11,9 @@ import org.joml.Vector3f;
 
 /** Class 229 uses +Z cuff-to-fingers, +Y dorsal and +X across the right wrist. */
 public final class DoomGloveView {
-    public static final float PALM_SCALE = .94f;
-    private static final float SCREEN_SCALE = .92f;
+    private static final float PALM_SCALE = 1.12f;
+    private static final float SLIM_PALM_SCALE = 1.05f;
+    private static final float SCREEN_SCALE = 1.22f;
     private static final float HALF_PI = (float) (Math.PI / 2);
 
     public record Motion(float back, float cast, float follow) {}
@@ -61,12 +62,19 @@ public final class DoomGloveView {
 
     static Matrix4f inPalm(boolean left, boolean slim) {
         float side = left ? -1 : 1;
+        float scale = palmScale(slim);
         // Center the measured asymmetric mesh over the actual Steve/Alex cuff.
         float armCenter = -side * (slim ? 1f / 32 : 1f / 16);
         return vanillaHand(left, slim).invert()
                 .translate(armCenter + side * .025f, .215f, .032f)
                 .rotateY((float) Math.PI).rotateX(-HALF_PI)
-                .scale(left ? -PALM_SCALE : PALM_SCALE, PALM_SCALE, PALM_SCALE);
+                .scale(left ? -scale : scale, scale, scale);
+    }
+
+    static float palmScale(boolean slim) { return slim ? SLIM_PALM_SCALE : PALM_SCALE; }
+
+    static float carriedCanisterScale(boolean first, boolean slim) {
+        return .5f * (first ? .92f / SCREEN_SCALE : .94f / palmScale(slim));
     }
 
     static Vector3f socket(Rac1AnimatedAsset art, int sequence, float seconds) {

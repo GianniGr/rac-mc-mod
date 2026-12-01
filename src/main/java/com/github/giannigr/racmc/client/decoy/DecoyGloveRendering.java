@@ -59,9 +59,12 @@ public final class DecoyGloveRendering extends BlockEntityWithoutLevelRenderer {
     }
 
     static GloveSkinCuff.Profile cuffProfile(boolean slim, DecoyGloveView.Cast cast) {
-        // The modeled cuff rotates around the visible payload seat during the cast.
-        return new GloveSkinCuff.Profile(6.32f, -.40f, .30f + 3.36f * (float) Math.sin(palmPitch(cast)),
-                slim ? .52f : .44f, .39f);
+        // Arm pixels: the cuff rotates around the unchanged payload seat (Y/Z 9.68/-2.32).
+        float ratio = DecoyGloveView.palmScale(slim) / (slim ? .79f : .85f);
+        float angle = palmPitch(cast);
+        float sin = (float) Math.sin(angle), cos = (float) Math.cos(angle);
+        return new GloveSkinCuff.Profile(9.68f + ratio * (-3.36f * cos + 2.62f * sin), -.40f,
+                -2.32f + ratio * (2.62f * cos + 3.36f * sin), slim ? .58f : .49f, .42f);
     }
 
     static float palmPitch(DecoyGloveView.Cast cast) {

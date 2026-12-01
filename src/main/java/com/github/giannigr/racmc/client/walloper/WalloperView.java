@@ -8,8 +8,9 @@ import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 
 final class WalloperView {
-    static final float PALM_SCALE = .62f;
-    static final float HAND_SCALE = .83f;
+    static final float PALM_SCALE = .84f;
+    static final float SLIM_PALM_SCALE = .78f;
+    static final float HAND_SCALE = 1.00f;
     private static final float START_KEY = 4;
 
     record Sample(float[] vertices, float[] normals, Vector3f fist) {}
@@ -75,6 +76,7 @@ final class WalloperView {
         return new Matrix4f().translation(-side / 16, -.125f, .625f)
                 .rotateY(-(float) Math.PI).rotateX((float) (Math.PI / 2))
                 .translate(-side / 16, slim ? .48f : .50f, 0)
-                .rotateX(-(float) (Math.PI / 2)).rotateZ((float) (Math.PI / 2)).scale(PALM_SCALE);
+                .rotateX(-(float) (Math.PI / 2)).rotateZ((float) (Math.PI / 2))
+                .scale(slim ? SLIM_PALM_SCALE : PALM_SCALE);
     }
 }
