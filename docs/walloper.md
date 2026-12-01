@@ -81,7 +81,8 @@ forward mesh extent of about `.51` to `.78` source units during the contact
 window. The arc origin follows the moving outer fist, using joints 3 and
 4 to follow its axis. First person uses the Bomb Glove's shell-only
 presentation and a projection-aware fit that keeps the fist in the lower
-side of the view as it extends. At .62 world scale the visible forearm
+side of the view as it extends. At `.84` classic or `.78` slim world scale,
+the visible forearm
 and sleeve end inside the cuff on both physical hands and both classic
 and slim models. The arm reaches along the accepted aim during contact;
 the mesh and effects retain the same animated fist socket.

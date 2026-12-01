@@ -77,14 +77,12 @@ rotation about +X. The converted source offset `(0, −0.02, 0.09)` puts
 the loaded prop at `(0.018774, −0.048335, 0.248438)`. The unposed normal mesh
 is 826 triangles, measuring approximately `0.378 × 0.246 × 0.590` units.
 The original hides the held mine in its first-person view; Minecraft still
-shows the glove and the ground landing preview. The standard/slim world
-wearable scale is `.75`/`.63` along the arm, centered for the two vanilla
-palm widths with independent depth. The visible skin and sleeve end at the
-existing fitted opening on either physical hand. The hand-camera
-uses a separate `1.10` scale and model-specific off-center fit, mirrored for
-either physical hand. A CPU raster of indexed geometry on both discs spans
-**4.73–20.83%** visible viewport coverage over 60°/70°/90°, 4:3/16:9/21:9,
-and idle, equip, windup, release and recovery samples, with the reticle clear.
+shows the glove and the ground landing preview. The world fit grows from the
+cuff to match each vanilla palm width. The fingers extend away from the cuff
+and the back of the glove faces out in either hand. In first person the back
+faces the camera and the separate `1.10` scale preserves the screen size.
+An indexed-geometry check on both discs covered 60°/70°/90°, 4:3/16:9/21:9,
+and idle, equip, windup, release and recovery with a clear reticle.
 Camera bob, look lag and native rendering still need a live check.
 
 The visible early flight converges onto the accepted mine position over the

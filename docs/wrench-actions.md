@@ -93,8 +93,10 @@ keeps native normal attacks and the old slam/Comet behavior.
 The client uses locally validated existing imports for body and held tracks independently.
 Steve receives a hip-root transform shared by the body and its layers, with projected arms
 and a wrist correction about the native grip. Native leg motion, mirrored hands, default/slim
-rigs and the player's skin/wear layers are retained. The first-person arms/wrench have their
-own viewmodel fit and ease from/to the ordinary held grip; an occupied offhand draws natively.
+rigs and the player's skin/wear layers are retained. In first person the sleeves extend
+from near-camera shoulders into the view and the wrench stays seated in the main palm.
+The pose eases from and to the ordinary held grip. A held offhand item draws natively
+in place of the support arm.
 Missing optional body data uses distinct authored A/B/C poses, and missing child data uses
 the held mesh. No new cache format, animation exports or server visual samples are needed.
 

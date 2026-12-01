@@ -75,8 +75,8 @@ The class-229 cuff-to-fingers axis is `+Z`, with `+Y` dorsal. The measured
 idle span along `Z` is about `.515` source units. Joint list `0 → 1 → 2` with
 the converted local offset places the carried canister at
 `(.028774, −.093042, .285872)`. The camera fit positions the right/left wrist
-near `(±.62, −.51)` NDC before vanilla bob, while world carry uses a `.94`
-palm scale (about `.45` blocks long on a default `.9375` avatar). The
+near `(±.62, −.51)` NDC before vanilla bob, while world carry uses a
+`1.12` classic or `1.05` slim scale at the palm. The
 third-person socket follows the actual animated Steve/Alex arm. The visible
 skin and sleeve end at the fitted cuff on the physical hand.
 Minecraft shows the loaded canister in first person. A short visual blend
