@@ -51,13 +51,19 @@ The beam uses original Novalis FX slots **14**, **16**, and **11** on
 client-drawn arcs and a claw glow. Shape and placement are Minecraft
 approximations of the original 20-point chain and its secondary strips.
 
-### Standalone item icon
+### Standalone item display and source icons
+
+Inventory, Creative and hotbar slots render the original class-177 idle 3D mesh
+in a grip-up, three-quarter view. It uses the same slot-fitting routine as the
+Pyrocitor. This affects the slot display; held views keep their own fits.
+Gadgetron still uses the original weapon-offer tile (frame 0) and ammo-offer
+tile (frame 2); the PDA uses the ammo-offer tile.
 
 The Novalis item-19 definition points to **60019** at `+0x38` on both discs.
 The [PAL weapon HUD](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/weapon_hud_and_counters.c#L2282-L2323)
 and [NTSC weapon HUD](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hud.rs#L1464-L1486)
 draw **frame 3** as the equipped weapon emblem, separately from the panel
-background and ammo digits. Creative and the hotbar use that emblem.
+background and ammo digits.
 
 | Frame | HUD palette / image page | Original use or measured distinction |
 |---|---|---|
@@ -73,8 +79,6 @@ and [vendor strip](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872
 establish the other selection contexts. Both retail decodes have the same
 frame-3 ARGB SHA-256, `0b253aa3bff05e263aa3d0580235f9b60947b0181087bdad3b5c0edc7ab1b414`,
 with 375 fully transparent, 100 partially transparent and 549 opaque pixels.
-The renderer uses the original indexed image and CLUT through the standard PS2
-HUD alpha decode and blends the result without a color tint.
 
 ### Held views and beam join
 
@@ -101,14 +105,16 @@ too short or too far from the emitter, or terrain or a falling crate obstructs
 the join. The server and attached audio still use their original accepted
 positions.
 
-For T39, compare Creative and hotbar art with the transparent active HUD
-emblem; confirm the shop's weapon, ammo and PDA tiles are unchanged. Compare
+Live item-slot fit remains pending: check that the idle 3D mesh is visible and
+unclipped in inventory, Creative and hotbar slots, and confirm the Gadgetron
+weapon and ammo tiles and the PDA ammo tile. Compare
 both physical hands at narrow and wide FOV, with bob and during take-out, and
 check the two third-person cameras and a nearby observer while idle, moving,
 crouching and firing level or at steep pitch. Check emitter continuity in
 open space and fallback against a close wall or falling crate; recheck nearest
-contact, release and the last paid round. The headless checks cover source
-selection and geometry but do not establish GPU appearance or camera feel.
+contact, release and the last paid round. Headless checks on both discs cover
+the slot geometry and source icons. GPU appearance and camera feel still need
+in-game checks.
 
 ### Audio
 

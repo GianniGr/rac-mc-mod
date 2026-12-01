@@ -13,15 +13,11 @@ cache, and the graphical user interface draws them with the renderer of the game
 of the scenery next to the animated hero holding his Blaster, with the original textures and the
 original animation.
 
-The Blaster of the game is now an item of the game as well: it has a tab of the creative mode of
-its own, it is drawn with the imported geometry, the imported textures and the imported
-animations of the weapon, and it fires server-owned arrow-based projectiles with imported
-Blaster effects while the trigger is held. It consumes dedicated Blaster Ammo in Survival
-and Adventure, not ordinary Minecraft arrows. The shared-ranged candidate
-still needs independent live transform/audio/network acceptance. The
-corrective pose/skin candidate does not waive original-grip or owner visual approval. The
-details, the rules of the weapon and the way the weapon is measured are described in
-[`docs/development.md`](docs/development.md).
+The integrated base arsenal contains 15 weapons. The RaC Creative tab groups them together,
+followed by all 11 dedicated ammo items and the remaining gear, collectibles and blocks.
+The client imports original weapon media from the verified local disc; gameplay is
+server-authoritative. In-game checks of weapon fit, rendering, audio, storefront presentation
+and connected multiplayer are still pending. See [`docs/development.md`](docs/development.md).
 
 The crates of the game are blocks of the game as well: the wooden bolt crate, the crate of the
 nanotech, the crate of the ammunition of Gadgetron and the red explosive crate can be placed in
@@ -30,16 +26,24 @@ proportions they have in the game and fit into one block. Wooden and explosive c
 bolt currency when destroyed; explosive crates detonate and chain-arm nearby explosives.
 Health crates now release eight-orb nanotech clusters healing one scaled original
 HP (5 Minecraft HP/2.5 hearts per cluster); independent verification is pending.
-Ammo crates supply dedicated Blaster or Bomb Glove ammunition. See
+An ordinary ammo crate drops one public stack of dedicated ammo. It can supply ten ammo types:
+when the break is attributed to a player, it picks among their eligible owned weapons,
+preferring ammo below its shop cap. With no eligible owned weapon or player attribution,
+it drops Blaster Ammo. One in five rolls doubles the selected bundle in the same stack.
+R.Y.N.O. ammo is excluded. See
 [`docs/nanotech.md`](docs/nanotech.md) and [`docs/integration.md`](docs/integration.md)
 for this combined candidate's verification limits and [`docs/bolt-currency.md`](docs/bolt-currency.md) for
 original payout rules, cosmetic items, persistence policy and pending verification.
 The [original bolt HUD](docs/hud-assets.md) is imported from the disc into the local cache too.
 
-Gadgetron vendors (`racmc:gadgetron_vendor`) open a shop on interaction. They sell the
-Blaster, the Bomb Glove, and ammo refills. The Bomb Glove costs 1,000 bolts (a Minecraft
-adaptation) and tops the buyer up to ten bombs.
-The handheld PDA is ammo-only. Purchases require explicit confirmation.
+Gadgetron vendors (`racmc:gadgetron_vendor`) open a shop on interaction. They offer
+weapon purchases when unowned and dedicated ammo refills when owned for the Blaster, Bomb
+Glove, Devastator, Pyrocitor, Tesla Claw, Mine Glove, Glove of Doom, Decoy Glove,
+Drone Device and Visibomb Gun. Walloper and Taunter are weapon-only offers. Gadgetron
+sells R.Y.N.O. ammo even without launcher ownership; the launcher itself is unavailable there.
+The handheld PDA sells ammo only for eligible weapons the player owns, including R.Y.N.O.
+Neither storefront offers the Suck Cannon, which uses captured creatures, or the Creative-only
+Morph-o-Ray. Purchases require explicit confirmation.
 
 ## Vision
 
