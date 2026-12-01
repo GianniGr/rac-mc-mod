@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.shop.*;
 import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.shop.*;
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import java.util.*;
 import java.util.concurrent.*;
@@ -51,6 +52,10 @@ public final class Rac1PdaOriginalScreen extends Screen {
     public UUID token() { return flow.token(); }
     @Override protected void init() {
         KeyMapping.releaseAll(); Rac1PdaClosingAudio.clear();
+        // Screen.keyPressed also receives GLFW repeats, including keys held before this screen opened.
+        long window=minecraft.getWindow().getWindow();
+        for (int key:new int[]{GLFW.GLFW_KEY_LEFT,GLFW.GLFW_KEY_RIGHT})
+            if (InputConstants.isKeyDown(window,key)) flow.activationDown(key);
         catalogPresented=false; consent.clear();
         if (loading==null && error==null) try { loading=Rac1PdaOriginalSource.request(); }
         catch (RuntimeException failure) { fail(failure); }
@@ -243,6 +248,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
         if (!switchable() || source==null || error!=null || !commerce.move(direction)) return;
         held=heldTicks=0;
         consent.clear(); catalogPresented=false; deliberateQuote=false; dirty=true;
+        play(Role.CURSOR);
     }
     @Override public boolean keyPressed(int key,int scan,int modifiers) {
         if (key==GLFW.GLFW_KEY_ESCAPE) { closeDeliberately(); return true; }

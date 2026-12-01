@@ -8,12 +8,29 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.glfw.GLFW;
 
 import static com.github.giannigr.racmc.shop.Rac1ShopOffer.BLASTER;
 import static com.github.giannigr.racmc.shop.Rac1ShopOffer.BOMB_AMMO;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Rac1PdaAmmoRowTest {
+    @Test void heldBrowseKeyCannotMoveAgainEvenAfterTheOtherKeyChangesSelection() {
+        var ui = commerce(EnumSet.of(BLASTER, BOMB_AMMO));
+        var flow = ui.flow();
+        int right = GLFW.GLFW_KEY_RIGHT;
+        int left = GLFW.GLFW_KEY_LEFT;
+        assertTrue(flow.activationDown(right) && ui.move(1));
+        assertTrue(flow.activationDown(left) && ui.move(-1));
+        assertEquals(BLASTER, ui.row().selected());
+        assertFalse(flow.activationDown(right) && ui.move(1), "Repeat is blocked even when a move is possible");
+        flow.release(right);
+        assertTrue(flow.activationDown(right) && ui.move(1));
+        flow.release(right);
+        assertFalse(flow.activationDown(right) && ui.move(1), "A fresh press at the end does not move");
+        assertEquals(BOMB_AMMO, ui.row().selected());
+    }
+
     @Test void bothAmmoCellsPersistInMonitorFiveWhileFocusAndProductDetailsChange() {
         var ui = commerce(EnumSet.of(BLASTER, BOMB_AMMO));
         assertEquals(5, Rac1PdaAmmoRow.MONITOR);
