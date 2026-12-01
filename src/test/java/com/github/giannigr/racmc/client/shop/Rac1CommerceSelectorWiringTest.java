@@ -16,12 +16,16 @@ class Rac1CommerceSelectorWiringTest {
             assertTrue(s.contains("if (flow.activationDown(key))"));
             assertTrue(s.contains("if (switchable()) moveCatalog(direction)"));
             assertFalse(s.contains("cycleCatalog"));
-            assertTrue(s.contains("catalog=commerce.catalog()"));
             assertTrue(s.contains("commerce.request()"));
-            assertTrue(s.contains("Rac1CommerceCatalogDrawing.draw"));
             assertTrue(s.contains("!catalogPresented"));
             assertTrue(s.contains("private boolean switchable()"));
         }
+        var kiosk=source("shop/Rac1ShopPreviewScreen");
+        assertTrue(kiosk.contains("catalog=commerce.catalog()"));
+        assertTrue(kiosk.contains("Rac1CommerceCatalogDrawing.draw"));
+        var pda=source("pda/Rac1PdaOriginalScreen");
+        assertTrue(pda.contains("Rac1PdaOfferFooter.draw"));
+        assertTrue(pda.contains("flow.quote().offer()==commerce.row().selected()"));
         assertTrue(source("shop/Rac1ShopClientPackets").contains("packet.token(),clicked"));
     }
     @Test void kioskComposesBothRowsInOneTargetAndPdaKeepsItsRemoteRoutes() throws Exception {
@@ -32,8 +36,8 @@ class Rac1CommerceSelectorWiringTest {
         assertFalse(kiosk.contains("Rac1ShopPreviewDrawing.renderRemote("));
 
         var pda=source("pda/Rac1PdaOriginalScreen");
-        assertTrue(pda.contains("catalog.blaster() ? Rac1ShopPreviewDrawing.renderRemote(source.graphics(),presentation())"));
-        assertTrue(pda.contains(":Rac1ShopPreviewDrawing.renderCatalog(source.graphics(),presentation(),true)"));
+        assertTrue(pda.contains("Rac1ShopPreviewDrawing.renderRemote(source.graphics(),presentation(),commerce.row())"));
+        assertFalse(pda.contains("Rac1ShopPreviewDrawing.renderCatalog("));
         assertFalse(pda.contains("Rac1ShopPreviewDrawing.KioskTarget"));
         assertFalse(pda.contains("GLFW.GLFW_KEY_TAB"));
     }

@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.shop.*;
 import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.shop.*;
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import java.util.*;
 import java.util.concurrent.*;
@@ -14,6 +15,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import org.lwjgl.glfw.GLFW;
@@ -22,7 +24,6 @@ import org.lwjgl.glfw.GLFW;
 public final class Rac1PdaOriginalScreen extends Screen {
     private final Rac1PdaClientFlow flow;
     private final Rac1PdaScreenCommerce commerce;
-    private final Rac1CommerceSelection catalog;
     private boolean catalogPresented;
     private final InteractionHand hand;
     private final Object owner,level;
@@ -42,16 +43,20 @@ public final class Rac1PdaOriginalScreen extends Screen {
     public Rac1PdaOriginalScreen(UUID token,InteractionHand hand) {
         super(Component.literal("Gadgetron PDA"));
         this.hand=hand;
-        var bomb=com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy.BOMB_GLOVE;
-        commerce=new Rac1PdaScreenCommerce(token,bomb.weapon().isPresent() && bomb.ammo().isPresent());
-        flow=commerce.flow(); catalog=commerce.catalog();
         var mc=Minecraft.getInstance();
+        commerce=new Rac1PdaScreenCommerce(token,mc.player.getInventory());
+        flow=commerce.flow();
         owner=mc.player; level=mc.level; slot=mc.player.getInventory().selected;
         stack=mc.player.getItemInHand(hand); generation=RacMcClient.media().generation();
     }
     public UUID token() { return flow.token(); }
     @Override protected void init() {
         KeyMapping.releaseAll(); Rac1PdaClosingAudio.clear();
+        // Screen.keyPressed also receives GLFW repeats, including keys held before this screen opened.
+        long window=minecraft.getWindow().getWindow();
+        for (int key:new int[]{GLFW.GLFW_KEY_LEFT,GLFW.GLFW_KEY_RIGHT})
+            if (InputConstants.isKeyDown(window,key)) flow.activationDown(key);
+        catalogPresented=false; consent.clear();
         if (loading==null && error==null) try { loading=Rac1PdaOriginalSource.request(); }
         catch (RuntimeException failure) { fail(failure); }
     }
@@ -75,13 +80,15 @@ public final class Rac1PdaOriginalScreen extends Screen {
     }
     public void reply(Rac1PdaNetwork.Reply packet) {
         var previous=flow.mode();
+        boolean awaitingBuy=flow.awaitingBuy();
         if (!commerce.receive(packet)) return;
         org.slf4j.LoggerFactory.getLogger(Rac1PdaOriginalScreen.class).info(
                 "Original PDA receipt session={} seq={} selected={} result={} quotedOffer={}",
-                token(),packet.sequence(),catalog.offer(),flow.outcome(),
+                token(),packet.sequence(),commerce.row().selected(),flow.outcome(),
                 packet.result().quote()==null ? null:packet.result().quote().offer());
         if (flow.mode()==Rac1PdaClientFlow.Mode.CLOSED) { onClose(); return; }
-        var cue=Rac1PdaOriginalCuePolicy.receipt(previous,flow.outcome(),deliberateQuote,packet.result().replay());
+        var cue=Rac1PdaOriginalCuePolicy.receipt(previous,awaitingBuy,packet.result().status(),
+                deliberateQuote,packet.result().replay());
         if (cue!=null) play(cue);
         if (flow.mode()!=Rac1PdaClientFlow.Mode.WAIT_QUOTE) deliberateQuote=false;
         consent.clear(); catalogPresented=false; dirty=true;
@@ -92,7 +99,10 @@ public final class Rac1PdaOriginalScreen extends Screen {
         if (!context()) { onClose(); return; }
         var before=flow.mode();
         Rac1PdaClientPackets.send(flow.tick());
-        if (before!=flow.mode()) { dirty=true; consent.clear(); }
+        boolean stockChanged=commerce.refresh();
+        if (before!=flow.mode() || stockChanged) {
+            dirty=true; catalogPresented=false; consent.clear();
+        }
         if (!minecraft.isWindowActive()) { held=heldTicks=0; stopSounds(); consent.clear(); }
         if (source==null && error==null && loading!=null && loading.isDone()) {
             try {
@@ -135,27 +145,30 @@ public final class Rac1PdaOriginalScreen extends Screen {
         if (source!=null && error==null) try {
             if (dirty || scene==null) {
                 graphics.flush(); // raw offscreen GL must not overtake queued GUI work
-                scene=upload(scene,catalog.blaster() ? Rac1ShopPreviewDrawing.renderRemote(source.graphics(),presentation())
-                        :Rac1ShopPreviewDrawing.renderCatalog(source.graphics(),presentation(),true),"pda_remote_scene"); dirty=false;
+                scene=upload(scene,Rac1ShopPreviewDrawing.renderRemote(source.graphics(),presentation(),commerce.row()),
+                        "pda_remote_scene");
+                dirty=false;
             }
+            var footer=Rac1PdaOfferFooter.lines(font,width,commerce);
+            int footerHeight=footerHeight(footer);
             int sh=source.graphics().pal() ? 448:416;
-            double scale=Math.min(width/512.0,Math.max(1,height-footerHeight())/(double)sh);
-            int w=(int)(512*scale),h=(int)(sh*scale),x=(width-w)/2,y=(height-footerHeight()-h)/2;
+            double scale=Math.min(width/512.0,Math.max(1,height-footerHeight)/(double)sh);
+            int w=(int)(512*scale),h=(int)(sh*scale),x=(width-w)/2,y=(height-footerHeight-h)/2;
             com.mojang.blaze3d.systems.RenderSystem.enableBlend();
             com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
             graphics.blit(scene,x,y,w,h,0,0,512,sh,512,sh);
             for (int screen:new int[]{0,2}) {
-                var rect=Rac1ShopPreviewDrawing.monitor(source.graphics(),screen);
+                var rect=monitor(screen);
                 graphics.blit(screen==0 ? tickerImage:presenterImage,x+(int)(rect.x()*scale),y+(int)(rect.y()*scale),
                         (int)(rect.width()*scale),(int)(rect.height()*scale),0,0,
                         Math.min(512,(int)Math.ceil(rect.width())),Math.min(128,(int)Math.ceil(rect.height())),512,128);
             }
             com.mojang.blaze3d.systems.RenderSystem.disableBlend();
             drawPinnedBolts(graphics,y+h);
-            graphics.fill(0,height-footerHeight(),width,height,0xa0181818);
-            catalogPresented=Rac1CommerceCatalogDrawing.drawAt(graphics,font,catalog,flow.quote(),switchable(),
-                    height-footerHeight(),footerHeight()-font.lineHeight-4);
-            if (catalogPresented && flow.quote()!=null) {
+            graphics.fill(0,height-footerHeight,width,height,0xa0181818);
+            catalogPresented=Rac1PdaOfferFooter.draw(graphics,font,footer,
+                    height-footerHeight,footerHeight-font.lineHeight-4);
+            if (catalogPresented && flow.quote()!=null && flow.quote().offer()==commerce.row().selected()) {
                 flow.presented(flow.quote().id()); consent.presented(flow.quote().id(),net.minecraft.Util.getMillis());
             }
         } catch (RuntimeException failure) { fail(failure); }
@@ -211,15 +224,20 @@ public final class Rac1PdaOriginalScreen extends Screen {
         if (source==null || error!=null || !context() || !catalogPresented) return;
         if (flow.mode()==Rac1PdaClientFlow.Mode.FAILURE) { cancelQuote(); return; }
         if (flow.editable()) {
+            var command=commerce.request();
+            if (command==null) return;
+            held=heldTicks=0;
             deliberateQuote=true; play(Role.SELECT);
-            Rac1PdaClientPackets.send(commerce.request()); dirty=true;
+            Rac1PdaClientPackets.send(command); dirty=true;
         } else if (flow.canConfirm() && (!mouse || consent.approve(flow.quote().id(),net.minecraft.Util.getMillis()))) {
             Rac1PdaClientPackets.send(commerce.confirm()); dirty=true;
         }
     }
     private void cancelQuote() {
         if (flow.mode()==Rac1PdaClientFlow.Mode.CONFIRM || flow.mode()==Rac1PdaClientFlow.Mode.FAILURE) {
-            play(Role.SELECT); flow.cancelQuote(); consent.clear(); dirty=true;
+            held=heldTicks=0;
+            play(Role.SELECT); flow.cancelQuote(); commerce.refresh();
+            consent.clear(); catalogPresented=false; dirty=true;
         }
     }
     private void adjust(int delta) {
@@ -227,19 +245,20 @@ public final class Rac1PdaOriginalScreen extends Screen {
         var command=commerce.adjust(delta,minecraft.player.getPersistentData().getLong("racmcBolts"));
         if (command==null) return;
         consent.clear(); deliberateQuote=false;
-        play(Role.CURSOR); Rac1PdaClientPackets.send(command); catalogPresented=false; dirty=true;
+        if (Rac1PdaOriginalCuePolicy.quantityCursor(heldTicks)) play(Role.CURSOR);
+        Rac1PdaClientPackets.send(command); catalogPresented=false; dirty=true;
     }
     private boolean switchable() {
         return flow.mode()==Rac1PdaClientFlow.Mode.BROWSE;
     }
-    private int footerHeight() {
-        return Math.min(Rac1CommerceCatalogDrawing.height(font,width,catalog,flow.quote(),switchable())
-                +font.lineHeight+4,Math.max(1,height/2));
+    private int footerHeight(List<FormattedCharSequence> footer) {
+        return Math.min(Rac1PdaOfferFooter.height(font,width,commerce,footer)+font.lineHeight+4,Math.max(1,height/2));
     }
     private void moveCatalog(int direction) {
         if (!switchable() || source==null || error!=null || !commerce.move(direction)) return;
         held=heldTicks=0;
         consent.clear(); catalogPresented=false; deliberateQuote=false; dirty=true;
+        play(Role.CURSOR);
     }
     @Override public boolean keyPressed(int key,int scan,int modifiers) {
         if (key==GLFW.GLFW_KEY_ESCAPE) { closeDeliberately(); return true; }
@@ -250,7 +269,9 @@ public final class Rac1PdaOriginalScreen extends Screen {
             if (flow.activationDown(key)) {
                 int direction=key==GLFW.GLFW_KEY_LEFT ? -1:1;
                 if (switchable()) moveCatalog(direction);
-                else if (held==0) { held=direction; heldTicks=0; adjust(held); }
+                else if (held==0 && flow.mode()==Rac1PdaClientFlow.Mode.CONFIRM) {
+                    held=direction; heldTicks=0; adjust(held);
+                }
             }
             return true;
         }
@@ -264,11 +285,15 @@ public final class Rac1PdaOriginalScreen extends Screen {
     }
     private boolean inside(int monitor,double mx,double my) {
         if (source==null) return false;
+        int footerHeight=footerHeight(Rac1PdaOfferFooter.lines(font,width,commerce));
         int sh=source.graphics().pal() ? 448:416;
-        double scale=Math.min(width/512.0,Math.max(1,height-footerHeight())/(double)sh);
-        var r=Rac1ShopPreviewDrawing.monitor(source.graphics(),monitor);
-        double x=(width-512*scale)/2+r.x()*scale,y=(height-footerHeight()-sh*scale)/2+r.y()*scale;
+        double scale=Math.min(width/512.0,Math.max(1,height-footerHeight)/(double)sh);
+        var r=monitor(monitor);
+        double x=(width-(int)(512*scale))/2+r.x()*scale,y=(height-footerHeight-(int)(sh*scale))/2+r.y()*scale;
         return mx>=x && my>=y && mx<x+r.width()*scale && my<y+r.height()*scale;
+    }
+    private Rac1ShopLayout.Rectangle monitor(int screen) {
+        return Rac1ShopPreviewDrawing.monitor(source.graphics(),screen,commerce.row().offers().size());
     }
     @Override public void mouseMoved(double x,double y) {
         if (!inside(3,x,y)) consent.movedOutsideBuy(); super.mouseMoved(x,y);

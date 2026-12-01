@@ -19,12 +19,16 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
         Rac1ShopSceneLightSource light,Rac1ShopPrototypeTextIds ids,Rac1ShopText text,
         Rac1ShopPreviewOffer.Facts facts,Rac1ShopUiSource ui,Rac1ShopNormalGeometry popup,Pixels led,
         Actor product,Actor presenter,Actor ammo,Rac1ShopPresentationSource presentation,Rac1ShopVoiceData voice,
-        Rac1AudioCatalog.Clip cursorCue,Rac1AudioCatalog.Clip deniedCue,Rac1AudioCatalog.Clip purchaseCue,BombShowcase bomb) {
+        Rac1AudioCatalog.Clip cursorCue,Rac1AudioCatalog.Clip deniedCue,Rac1AudioCatalog.Clip purchaseCue,BombShowcase bomb,
+        BombPanel pdaBomb) {
     public record Actor(int id,Rac1AnimatedAsset animated,Rac1ShopNormalGeometry normal,List<Pixels> textures) {
         public Actor { textures=List.copyOf(textures); }
     }
     public record Pixels(int width,int height,byte[] rgba) {}
     record BombShowcase(Actor product,Actor ammo,List<Pixels> icons,byte[] name,float[] panel,float[] holograms) {}
+    record BombPanel(Actor product,List<Pixels> icons,byte[] name,float[] panel) {
+        Pixels ammoIcon() { return icons.get(2); }
+    }
     private static final org.slf4j.Logger LOGGER=org.slf4j.LoggerFactory.getLogger(Rac1ShopPreviewSource.class);
     /** Runtime fast path: only a manager-issued capability, not cache metadata, replaces repeat verification. */
     public static Rac1ShopPreviewSource load(Rac1MediaLease lease,String expectedDiscKey,Rac1AnimatedAsset mainProduct,
@@ -123,6 +127,7 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
             var blasterIcons=sprites.frames(60015,5,32,32);
             var led=sprites.frames(59701,1,64,64).getFirst();
             var bomb=spokenVendor ? bomb(level,overlay,pal,sprites,allText):null;
+            var pdaBomb=spokenVendor ? null:bombPanel(level,overlay,pal,sprites,allText);
             var cues=spokenVendor ? Rac1ShopKioskCues.optional(image,level):new Rac1ShopKioskCues.Clips(null,null,null);
             return new Rac1ShopPreviewSource(pal,shop,body,profileTimes.measure("normal-body",() -> Rac1ShopNormalGeometry.read(level,11)),font,
                     List.copyOf(textures),blasterIcons,Rac1ShopSceneLightSource.read(overlay,pal,gameplay,profile.imageSha1()),
@@ -132,7 +137,7 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
                     profileTimes.measure("presenter-conversion",() -> actor(level,12,shop.models().salesman())),
                     profileTimes.measure("ammo-conversion",() -> actor(level,1006,null)),Rac1ShopPresentationSource.read(overlay,pal),
                       spokenVendor ? Rac1ShopVoiceData.read(image,toc,overlay,pal):null,
-                      cues.cursor(),cues.denied(),cues.purchased(),bomb);
+                      cues.cursor(),cues.denied(),cues.purchased(),bomb,pdaBomb);
     }
     private static Rac1ShopAssets shop(Rac1DiscImage validated,Rac1DiscImage image,Rac1LevelAssets level,
                                        String sha1,Path root,Rac1ShopImportProfile profile) throws Exception {
@@ -172,26 +177,34 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
         return new Actor(id,animated,Rac1ShopNormalGeometry.read(level,id),textures);
     }
     private static BombShowcase bomb(Rac1LevelAssets level,byte[] overlay,boolean pal,Hud sprites,byte[] text) throws Exception {
+        var product=bombPanel(level,overlay,pal,sprites,text);
+        int item=10,delta=pal ? 0x280:0;
+        byte[] ammo=Rac1HudImporter.overlayRange(overlay,0x1c9480+delta+item*0x40,36);
+        if (word(ammo,32)!=BombGloveArt.AMMO_CLASS)
+            throw new AssetFormatException("Gadgetron item-10 ammo display class mismatch");
+        float[] holograms=new float[20];
+        vectors(ammo,holograms,0,8);
+        // Weapon placement has a 0x30 stride, independent of the 0x40 ammo table.
+        vectors(Rac1HudImporter.overlayRange(overlay,0x1c9db0+delta+item*0x30,48),holograms,8,12);
+        return new BombShowcase(product.product(),actor(level,BombGloveArt.AMMO_CLASS,null),
+                product.icons(),product.name(),product.panel(),holograms);
+    }
+    /** Both menus use the verified class-192 panel; the PDA never loads the above-pad class-226 actor. */
+    private static BombPanel bombPanel(Rac1LevelAssets level,byte[] overlay,boolean pal,Hud sprites,byte[] text) throws Exception {
         int item=10,delta=pal ? 0x280:0;
         int definition=(pal ? 0x179fc0:0x179f40)+item*0x4c;
         byte[] entry=Rac1HudImporter.overlayRange(overlay,definition,0x4c);
         int name=shortAt(entry,0),icon=shortAt(entry,0x38);
         if (name!=20040 || shortAt(entry,0x10)!=BombGloveArt.GLOVE_CLASS || icon!=60010)
             throw new AssetFormatException("Gadgetron item-10 definition differs from verified source");
-        byte[] ammo=Rac1HudImporter.overlayRange(overlay,0x1c9480+delta+item*0x40,36);
-        if (word(ammo,32)!=BombGloveArt.AMMO_CLASS)
-            throw new AssetFormatException("Gadgetron item-10 ammo display class mismatch");
-        float[] panel=new float[8],holograms=new float[20];
+        float[] panel=new float[8];
         vectors(Rac1HudImporter.overlayRange(overlay,0x1c8d90+delta+item*0x30,32),panel,0,8);
-        vectors(ammo,holograms,0,8);
-        // Weapon placement has a 0x30 stride, independent of the 0x40 ammo table.
-        vectors(Rac1HudImporter.overlayRange(overlay,0x1c9db0+delta+item*0x30,48),holograms,8,12);
         var glove=Rac1AssetExtractor.readGadgetAsset(level,BombGloveArt.GLOVE_CLASS);
         if (glove.skeleton().jointCount()!=17 || Arrays.stream(glove.animations())
                 .noneMatch(clip -> clip.name().equals("sequence_1") && clip.keyCount()==1))
             throw new AssetFormatException("Gadgetron item-10 frozen class-192 pose unavailable");
-        return new BombShowcase(actor(level,BombGloveArt.GLOVE_CLASS,glove),actor(level,BombGloveArt.AMMO_CLASS,null),
-                sprites.frames(icon,5,32,32),Rac1ShopText.read(text,0,Set.of(name)).get(name),panel,holograms);
+        return new BombPanel(actor(level,BombGloveArt.GLOVE_CLASS,glove),sprites.frames(icon,5,32,32),
+                Rac1ShopText.read(text,0,Set.of(name)).get(name),panel);
     }
     private static void vectors(byte[] source,float[] destination,int start,int count) throws Exception {
         for (int i=0;i<count;i++) {
