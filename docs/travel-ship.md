@@ -15,43 +15,62 @@ the mod. Don't use an owner's existing world for this checklist.
    above. Placement refuses other modes/dimensions, unsupported or obstructed placements,
    and craft or living entities in the placement space. There is no recipe, drop, spawn or
    Survival acquisition policy yet.
-2. Right-click the hull to board. The bar marks the server-owned boarding/exit phases; a
-   second player can observe but cannot board until the seat is empty. Camera and mouse look
-   are vanilla. **W** thrusts forward, **S** brakes (no reverse), **A/D** turn, and **Space**
-   climbs. Releasing thrust/lift eases into a hover.
-3. Tap **Left Ctrl** to toggle **Boost**. The small `Boost` HUD label is visible only to the
-   pilot while enabled. It does not thrust on its own; **W** still thrusts and **S** still
-   brakes. Tap again to return to normal. The current playtest tuning is:
+2. Right-click the hull to board. The access phases are server-owned; a second player can
+   observe but cannot board until the seat is empty. **Space** lifts from the pad. Once the
+   hull clears the ground, press **W** to engage forward cruise; releasing W keeps cruise
+   engaged. **S** takes precedence over W and brakes to a hover. After braking, losing focus,
+   changing seats or hitting a flight guard, release W and press it again to resume.
+3. While forward thrust is being delivered, hold your configured **Sprint** key
+   (**Left Ctrl** by default) for forward boost. Releasing it immediately clears the boost
+   indication and sound; speed eases back toward cruise. Sprint alone cannot start cruise or
+   lift the ship. The Boost HUD label reflects delivered motion. Current playtest tuning:
 
-   | Movement (20 TPS) | Normal | Turbo |
-   |---|---:|---:|
-   | Forward | 8 blocks/s (0.40/tick) | 30 blocks/s (1.50/tick) |
-   | Climb | 3.6 blocks/s (0.18/tick) | 12 blocks/s (0.60/tick) |
-   | Descend | 2.8 blocks/s (0.14/tick) | 10 blocks/s (0.50/tick) |
-   | Yaw | 70°/s | 70°/s |
+   | Movement (20 TPS) | Target or bound |
+   |---|---:|
+   | Cruise | 8 blocks/s (0.40/tick) |
+   | Held forward boost | 30 blocks/s (1.50/tick) |
+   | Climb | 3.6 blocks/s (0.18/tick) |
+   | Descend | 2.8 blocks/s (0.14/tick) |
+   | Airborne A/D yaw | 70°/s (3.5°/tick) |
+   | Mouse steering | Up to 6° per axis per control frame |
+   | Flight pitch | 7° nose-up or nose-down |
 
-   The per-tick acceleration, braking and neutral drag factors are unchanged. Turning Turbo off
-   immediately restores the normal caps. Landing, exit, disconnect and a new
-   seat/world/reload clear Turbo.
-4. In flight, hold **Sneak** (**Left Shift** by default) to descend. You will remain seated
-   if you hold it through landing. Once stopped and supported, release it and press it again
-   to exit. If all nearby standing positions are blocked or become unsafe during exit, the
-   ship keeps you seated. Clear a side and try again.
-5. Remap Sneak through the normal Minecraft binding and Boost through **Travel Ship → Toggle
-   Ship Boost**. Both sample physical keys, even with Toggle Sneak/Sprint configured. The
-   default Ctrl sharing is intentional: mounted Ctrl toggles Boost, without changing the
-   binding or latch of Sprint on foot. If Boost and Sneak are assigned the same key and
-   modifier, Sneak takes precedence. Hold Ctrl or Shift across boarding, a menu, or window
-   blur/focus: neither may produce a new toggle/exit on return without a fresh press.
-6. With a second client, watch both access phases, fly at full Boost into a wall or under a
-   low ceiling, and check observer smoothness. The ship must not cross the swept collision
-   shape, move into unloaded space, or break blocks. Rejoin after a low-altitude disconnect
-   and verify the seat is empty and another pilot can use the still-persisted ship.
+4. On the pad, mouse look is native and the hull does not turn, including on the first Space
+   step that lifts it off. Once airborne, mouse X steers the hull; **A/D** yaw when there is
+   no horizontal mouse turn on that server tick. After engaging W, mouse Y pitches the hull
+   and aims cruise or boost up/down, using Minecraft's sensitivity and inversion. A pitched
+   stationary hover does not climb or dive. Space/Sneak override pitch-driven vertical
+   travel, and both normal and boosted flight keep the same climb and descent caps.
+   Hold **Ship Free Look** (**Left Alt** by default; rebind under **Travel Ship** in Controls)
+   to move the camera without steering either axis. Release it to resume steering from
+   the same view angle, without recentering or replaying queued movement. F5 still changes
+   the vanilla view.
+5. Hold **Sneak** (**Left Shift** by default) to descend. It ends forward propulsion,
+   including when Sneak and Sprint share a binding. Once low over terrain, the hull stops
+   horizontal movement. Holding Sneak through landing keeps you seated; once stopped and
+   supported, release and press Sneak again for a checked exit. If exit is blocked, clear a
+   side and retry. Both Sneak and Sprint use their physical binding even in Toggle mode,
+   with native on-foot behavior.
+6. Independently verify the controls and presentation with two clients on the same build:
+   - Board holding W/Sprint/Sneak, then lift. Check that only Space lifts and W needs a
+     fresh press when clear. Release W at cruise, hold/release Sprint, and test W+S, the
+     descent chord, low terrain, a wall, a ceiling, and an unloaded border.
+   - Move both mouse axes and press A/D while grounded and during liftoff; verify the
+     hull stays pointed in the same direction until airborne input arrives. In cruise
+     and boost, pitch up/down, then test stationary hover, Space/Sneak priority and
+     low-terrain/ceiling guards. Compare low/high frame rates, standard/inverted mouse,
+     F5 and remapped Free Look. Check focus/menu and Free Look for queued turns or camera jumps.
+   - From pilot and near/far observer views, check hull banking and tracker motion against
+     the upright collision envelope and rider eye. Check that the base engine survives
+     boost edges, boost audio stops on release or guard, and late trackers hear only
+     current loops. Verify that each eligible tracker hears a single liftoff and touchdown.
+   - Hold Sneak through touchdown, try a blocked exit, then exit with a fresh Sneak press.
+     Rejoin after disconnect and check that the ship is empty and does not restore thrust.
 
 ## Persistence and safety
 
 The entity uses normal chunk storage for identity, position and yaw. Unload/restart clears
-momentum, active player input, seat authority, pending access, and boost; a restored hull
+momentum, active player input, seat authority, pending access, and cruise; a restored hull
 never auto-boards a reconnecting player. It cannot be normally boarded while parked in the air.
 Player saves do not duplicate the hull as a `RootVehicle`. If the pilot disconnects, or a save
 occurs while occupied, the server tries a checked nearby exit or an earlier berth (within
@@ -62,10 +81,17 @@ including falling. An airborne empty hull holds its last position.
 Collision uses an upright 1.8×2.45 block envelope including the seat and a one-block loaded
 collision halo for each swept motion. No ship chunk tickets, world generation, blocks
 broken or placed by flight, portal travel, combat or additional seats are implemented.
-Control frames contain seat ID, frame sequence, ground token and button flags only, never
-transforms. Duplicate/out-of-order/missed frames cannot generate a new button edge; after
-a four-tick input grace, stale movement eases to neutral. A focus gap sends a neutral frame
-when possible; the client also disarms both edges locally even if that frame never arrives.
+`travel-ship-3` control frames carry craft ID, seat session, sequence, ground token,
+button flags and signed mouse yaw/pitch deltas (hundredths of a degree per axis, ±600,
+zero if absent). Pitch is bounded on the server and does not carry between seats.
+The server admits at most one valid frame each tick, only from the current live pilot.
+Duplicate or out-of-order frames are rejected, and a skipped frame cannot create an exit
+edge. Mouse intent is consumed once. At input age five ticks, thrust ends and velocity
+eases to neutral. Focus loss and menus clear queued mouse movement and disarm cruise/exit
+locally even if no neutral frame is sent. Flight cannot propel forward within 0.85 blocks
+of solid terrain under the current or next swept footprint; that guard also ends cruise.
+Grounded steering is discarded. Touchdown clears the bank and pitch targets; the hull's
+yaw stays fixed on the ground.
 
 ## Class 531 presentation interface
 
@@ -126,21 +152,42 @@ visual clearance. Do not use the `.225` envelope comparison as a cockpit fit.
   or unresolved support fails closed. The lookahead is read-only: it neither
   moves the ship nor requests chunk tickets. It is a presentation proof window,
   not a new scene duration or a promise if the pilot changes inputs.
-- `Rac1TravelShip.boostThrust()` is a current replicated sample of *actual* Turbo travel.
-  `forward()` requires W-driven movement towards the bow, and `vertical()` is `CLIMB`,
-  `DESCEND`, or `NONE` according to achieved movement in the active vertical direction.
-  It distinguishes selected Turbo mode (`isBoosted()`, e.g. HUD) from rear or vertical
-  thrust; it is clear on idle, a blocked axis, braking for the forward axis, invalid
-  sweeps, and Turbo reset. It neither supplies effect geometry nor relaxes `APPROACH`.
+- `Rac1TravelShip.engineThrust()` replicates delivered rear thrust: `OFF`, `NORMAL`
+  or `BOOST`. Boost requires fresh held Sprint, active forward propulsion, verified flight,
+  and unclipped movement toward the bow. Brake, descent, guards and stale input clear it.
+  The renderer combines smoothed server pitch with visual bank around the cockpit.
+  The hull, attached effects and rear-camera framing share that pose; the collision
+  envelope, seat and rider-eye position remain upright.
+- Flight controls and sounds are a **Minecraft adaptation** inspired by RaC1 fighter
+  cruise, pitch-directed travel and separate engine/boost layers. [OpenRAC's Gemlik
+  fighter][gemlik-flight] and [ReRAC's Pokitaru jet][pokitaru-flight] use stick-driven
+  pitch for travel and pose; class 531 uses scripted travel. The controls and limits
+  here are Minecraft tuning. Each tracking client maintains one
+  positional vanilla minecart engine per piloted airborne or approaching ship, plus a
+  separate vanilla elytra wind layer only while `BOOST` is delivered. Stopping boost leaves
+  the base engine running until touchdown or invalidated flight. Contact sounds are
+  current-tracker-only fire charge and piston cues. No retail class-531, fighter, or
+  cinematic audio is used.
+
+[gemlik-flight]: https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/l13_gemlik/turrets_and_fighter_jet.c#L2530-L2657
+[pokitaru-flight]: https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/moby_update/classes/units/pokitaru_jet.rs#L477-L554
 
 ### Ratio-cockpit access contract (proportional retest)
 
-The measured profile is enabled in the isolated retest: `k=1.331490788`, body
-seat `(0,1.30,2.12)`, eye Y `2.92` for the normal standing eye offset,
+The measured profile is enabled in the isolated retest: `k=1.331490788`, right
+pilot origin `(.45,1.21,2.00)`, eye Y `2.83` for the normal standing eye offset,
 sill `(0,4.15,2.12)`, outer envelope `10.40×4.05`. NTSC uses the
 in-memory local cut and verified glass; PAL retains its no-glass
-fallback. Cushion and pedals are mod-authored on both. Use the same
-artifact/profile on both peers; `-Dracmc.shipLegacyProfile=true` is
+fallback. The cut remains open during access and occupancy. The authored floor
+liner covers its footprint. The pilot uses the same classic/slim cushion and
+pedal contact pose, with the third-person draw tilted with the hull while
+piloting. The camera and native rider position use their normal paths.
+
+The left chair holds the worn Clank model at `(-.43,1.67,2.00)` while the pilot
+is seated. The mesh must fit the checked bay at its original imported size.
+The carried draw returns on exit or if seated media is unavailable. There is
+one gameplay seat. Use the same artifact/profile on both peers;
+`-Dracmc.shipLegacyProfile=true` is
 the isolated regression escape hatch, not a live toggle.
 
 For Creative placement, stand outside the planned footprint and click the near
@@ -158,7 +205,8 @@ Reserve clear space above the roof for access as well as for the parked hull.
   body at the vanilla interpolated rider feet (no second translation);
   use the itinerary and confirmed progress for limb posing and joins.
   Each of the three normal legs lasts **8 server ticks (24 total)**:
-  rise outside, cross above roof, descend to seat; reverse for exit.
+  rise outside, cross above roof, then descend from the inboard sill
+  diagonally to the right seat; reverse for exit.
   The access snapshot's phase clock and serial match the itinerary.
   Start/end support and model posing are not substitutes for the actual
   per-leg waypoint. On rollback there are one to three reverse-prefix
@@ -177,10 +225,13 @@ Reserve clear space above the roof for access as well as for the parked hull.
   or force a chunk and ordinary Minecraft hazards still apply. Seat/path
   state is cleared on detach, logout/removal or reload; no route is saved.
 
-Offline gates cover classic/slim model vertices at the supports, actual NTSC
-triangles, native placement and access, and Turbo boundary rejection. They
-do not establish visual acceptance: observe pad contact, free look,
-pilot/observer alignment during access and rollback, and near/far Turbo
+Offline checks cover classic/slim vertices at the supports and the scoped
+NTSC triangles for both paired hull poses. Pilot sightline and clearance
+measurements are bounded to the existing ±7° pitch and bank. A wider visual
+attitude requires a new fit check. The native placement and access fixture
+still requires execution. Offline checks do not establish visual acceptance:
+observe pad contact, free look,
+pilot/observer alignment during access and rollback, and near/far boosted
 movement in the owner-coordinated retest.
 
 ### On-foot hull and cockpit-side interaction
@@ -243,7 +294,7 @@ decoded vanilla tracker targets on the clients (the common entry of relative/ful
 packets), tick samples, and render-stage ship/rider/camera positions. Render samples
 are labelled pilot or near (camera within 16 blocks) / far observer. Match rows by
 ship UUID and tick; an observer's distance may change during a pass. Compare straight
-Turbo, a powered turn, brake, a wall stop and a preloaded-border approach. Check
+boost, a powered turn, brake, a wall stop and a preloaded-border approach. Check
 first/third person and a second client outside the immediate camera range but still
 tracking. The trace does not send new gameplay packets or touch saves. JUnit replays
 near steady and far-burst delivery; the native fixture logs relative packet types
@@ -252,8 +303,9 @@ and authority/brake/boundary assertions. Neither executes a real client renderer
 ## Headless checks
 
 ```powershell
-.\gradlew.bat test --offline --tests '*ShipFlightTest' --tests '*ShipPilotInputTest'
+.\gradlew.bat test --offline --tests 'com.github.giannigr.racmc.ship.*' --tests 'com.github.giannigr.racmc.client.ship.*'
 .\gradlew.bat --offline --no-configuration-cache -I src/test/fixtures/ship.init.gradle runGameTestServer --console=plain
+.\gradlew.bat --offline --no-configuration-cache -I src/test/fixtures/ship.init.gradle -PshipRatioGameTest runGameTestServer --console=plain
 ```
 
 The fixture writes only under `build/ship-gametest`. It exercises actual server entities,

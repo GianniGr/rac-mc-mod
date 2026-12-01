@@ -43,14 +43,18 @@ class GreenShipAccessVisualTest {
         var route = new ShipAccessPath(ShipCockpitRefit.waypoints(outside), 100, 2, false);
         assertEquals(24, route.durationTicks());
         assertEquals(0, GreenShipAccessVisual.routed(boarding, route, 8).rightLeg());
-        assertEquals(GreenShipCockpitInterior.POSE, GreenShipAccessVisual.routed(boarding, route, 16));
-        assertEquals(GreenShipCockpitInterior.POSE, GreenShipAccessVisual.routed(boarding, route, 24));
+        assertEquals(0, GreenShipAccessVisual.routed(boarding, route, 16).rightLeg());
+        assertTrue(GreenShipAccessVisual.routed(boarding, route, 23).rightLeg() < 0);
+        assertEquals(GreenShipCockpitInterior.POSE.rightLeg(),
+                GreenShipAccessVisual.routed(boarding, route, 24).rightLeg(), 1e-6);
         assertNull(GreenShipAccessVisual.routed(boarding, route, 25));
-        var rollback = new ShipAccessPath(List.of(route.sample(20), sill,
+        var rollback = new ShipAccessPath(List.of(route.sample(23), sill,
                 new Vec3(outside.x, sill.y, outside.z), outside), 120, 3, true);
         assertNull(GreenShipAccessVisual.routed(boarding, rollback, 0));
         var returning = new Rac1TravelShip.AccessSnapshot(AccessPhase.BOARDING, 120, 3, outside, seat, null);
-        assertEquals(GreenShipCockpitInterior.POSE, GreenShipAccessVisual.routed(returning, rollback, 4));
+        assertEquals(GreenShipAccessVisual.routed(boarding, route, 23),
+                GreenShipAccessVisual.routed(returning, rollback, 0));
+        assertEquals(0, GreenShipAccessVisual.routed(returning, rollback, 4).rightLeg());
         assertEquals(0, GreenShipAccessVisual.routed(returning, rollback, 16).rightLeg());
         assertEquals(0, GreenShipAccessVisual.routed(returning, rollback, 24).rightLeg());
     }

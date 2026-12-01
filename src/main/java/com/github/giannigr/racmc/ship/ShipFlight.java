@@ -3,56 +3,64 @@ package com.github.giannigr.racmc.ship;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
-/** Digital controls only: nothing on the wire can describe a transform or velocity. */
+/** Bounded control intent; nothing on the wire can describe a transform or velocity. */
 final class ShipFlight {
     static final int FORWARD = 1, BRAKE = 2, LEFT = 4, RIGHT = 8, UP = 16, SNEAK = 32;
-    static final int ACTIVE = 64, EXIT_PRESS = 128, BOOST_HELD = 256, BOOST_PRESS = 512;
+    static final int ACTIVE = 64, EXIT_PRESS = 128, BOOST_HELD = 256, RESET_CRUISE = 512;
+    static final int MAX_MOUSE_TURN = 600; // hundredths of a degree per axis and control frame
+    static final float MAX_PITCH = 7F;
     static final double NORMAL_SPEED = .40, BOOST_SPEED = 1.50;
-    static final double MAX_CLIMB = .18, MAX_DESCENT = .14, BOOST_CLIMB = .60, BOOST_DESCENT = .50;
-    static final byte THRUST_FORWARD = 1, THRUST_CLIMB = 2, THRUST_DESCEND = 4;
+    static final double MAX_CLIMB = .18, MAX_DESCENT = .14;
     static final int FRESH_TICKS = 4;
 
-    record Step(float yaw, Vec3 velocity, boolean forward, int lift) {
-        byte actualBoostThrust(Vec3 moved) {
-            return (byte) ((deliveredForward(moved) ? THRUST_FORWARD : 0)
-                    | (lift > 0 && moved.y > 1e-7 ? THRUST_CLIMB : 0)
-                    | (lift < 0 && moved.y < -1e-7 ? THRUST_DESCEND : 0));
-        }
+    record MouseTurn(int yaw, int pitch) {
+        static final MouseTurn NONE = new MouseTurn(0, 0);
+    }
 
+    record Step(float yaw, float pitch, float turn, Vec3 velocity, boolean forward, boolean boost) {
         boolean deliveredForward(Vec3 moved) {
             double heading = Math.toRadians(yaw);
             return forward && moved.z * Math.cos(heading) - moved.x * Math.sin(heading) > 1e-7;
         }
     }
 
-    static boolean valid(int flags) {
+    static boolean valid(int flags, MouseTurn mouse) {
         return (flags & ~1023) == 0 && (flags == 0 || (flags & ACTIVE) != 0)
                 && ((flags & EXIT_PRESS) == 0 || (flags & SNEAK) != 0)
-                && ((flags & BOOST_PRESS) == 0 || (flags & BOOST_HELD) != 0);
+                && Math.abs((long) mouse.yaw) <= MAX_MOUSE_TURN && Math.abs((long) mouse.pitch) <= MAX_MOUSE_TURN
+                && ((flags & ACTIVE) != 0 || mouse.equals(MouseTurn.NONE));
     }
 
-    static Step step(int flags, float yaw, Vec3 previous, boolean grounded, boolean boosted) {
-        yaw = Mth.wrapDegrees(yaw + 3.5F * (held(flags, RIGHT) - held(flags, LEFT)));
+    static Step step(int flags, MouseTurn mouse, float yaw, float pitch, Vec3 previous, boolean grounded,
+                     boolean clearForCruise, boolean cruise) {
+        float turn = grounded ? 0F : mouse.yaw != 0
+                ? mouse.yaw / 100F : 3.5F * (held(flags, RIGHT) - held(flags, LEFT));
+        if (!grounded) yaw = Mth.wrapDegrees(yaw + turn);
+        // Use Minecraft's pitch sign: positive is nose down. Ground, guards and stale input level the hull.
+        pitch = clearForCruise && !grounded && (flags & (ACTIVE | RESET_CRUISE)) == ACTIVE
+                ? Mth.clamp(pitch + mouse.pitch / 100F, -MAX_PITCH, MAX_PITCH) : 0F;
         int lift = held(flags, UP) - (grounded ? 0 : held(flags, SNEAK));
-        boolean thrust = held(flags, FORWARD) != 0 && held(flags, BRAKE) == 0
-                && (!grounded || lift > 0);
+        boolean thrust = cruise && clearForCruise && !grounded && (flags & (BRAKE | SNEAK)) == 0;
+        boolean boost = thrust && (flags & BOOST_HELD) != 0;
         double heading = Math.toRadians(yaw);
-        double cap = boosted ? BOOST_SPEED : NORMAL_SPEED;
-        double speed = thrust ? cap : 0;
-        double climb = boosted ? BOOST_CLIMB : MAX_CLIMB;
-        double descent = boosted ? BOOST_DESCENT : MAX_DESCENT;
-        double vertical = lift > 0 ? climb : lift < 0 ? -descent : 0;
-        double rate = held(flags, BRAKE) != 0 ? 0.65 : 0.27;
-        double x = Mth.lerp(rate, previous.x, -Math.sin(heading) * speed);
-        double z = Mth.lerp(rate, previous.z, Math.cos(heading) * speed);
-        double speedSquared = x * x + z * z;
-        if (speedSquared > cap * cap) {
-            double limit = cap / Math.sqrt(speedSquared);
+        double speed = thrust ? (boost ? BOOST_SPEED : NORMAL_SPEED) : 0;
+        double vertical = lift > 0 ? MAX_CLIMB : lift < 0 ? -MAX_DESCENT : 0;
+        if (thrust && (flags & (UP | SNEAK)) == 0) {
+            double slope = Math.toRadians(pitch);
+            vertical = Math.clamp(-Math.sin(slope) * speed, -MAX_DESCENT, MAX_CLIMB);
+            speed *= Math.cos(slope);
+        }
+        double rate = thrust ? 0.27 : 0.65;
+        double x = clearForCruise ? Mth.lerp(rate, previous.x, -Math.sin(heading) * speed) : 0;
+        double z = clearForCruise ? Mth.lerp(rate, previous.z, Math.cos(heading) * speed) : 0;
+        double horizontalSpeedSquared = x * x + z * z;
+        if (horizontalSpeedSquared > BOOST_SPEED * BOOST_SPEED) {
+            double limit = BOOST_SPEED / Math.sqrt(horizontalSpeedSquared);
             x *= limit;
             z *= limit;
         }
-        double y = Mth.clamp(Mth.lerp(0.42, previous.y, vertical), -descent, climb);
-        return new Step(yaw, new Vec3(deadband(x), deadband(y), deadband(z)), thrust, lift);
+        double y = Mth.clamp(Mth.lerp(0.42, previous.y, vertical), -MAX_DESCENT, MAX_CLIMB);
+        return new Step(yaw, pitch, turn, new Vec3(deadband(x), deadband(y), deadband(z)), thrust, boost);
     }
 
     private static double deadband(double v) {
@@ -63,6 +71,32 @@ final class ShipFlight {
         return (flags & key) == 0 ? 0 : 1;
     }
 
+    /** Cruise starts only after an observed W release and a subsequent eligible press. */
+    static final class Cruise {
+        private boolean armed;
+        private boolean engaged;
+
+        boolean update(int flags, boolean clearForCruise) {
+            if ((flags & ACTIVE) == 0) {
+                stop();
+                return false;
+            }
+            boolean forward = (flags & FORWARD) != 0;
+            if (!clearForCruise || (flags & (BRAKE | SNEAK | RESET_CRUISE)) != 0) {
+                engaged = false;
+            } else if (forward && armed) {
+                engaged = true;
+            }
+            armed = !forward;
+            return engaged;
+        }
+
+        void stop() {
+            armed = false;
+            engaged = false;
+        }
+    }
+
     /** No debounce state survives an occupancy change. Ordinary movement and exit have separate gates. */
     static final class Input {
         private long last = Long.MIN_VALUE;
@@ -71,12 +105,13 @@ final class ShipFlight {
         private int armedGround;
         private int exitGround;
         private long exitAt;
-        private boolean boostArmed;
-        private boolean boostPress;
-        private long boostAt;
+        private MouseTurn mouse = MouseTurn.NONE;
+        private boolean cruiseReset;
 
-        boolean accept(int seq, int clientGround, int serverGround, int value, long tick) {
-            if (!valid(value) || tick <= last || seq <= sequence) return false;
+        boolean accept(int seq, int clientGround, int serverGround, int value, MouseTurn turn, long tick) {
+            if (!valid(value, turn) || tick <= last || seq <= sequence) return false;
+            // A new packet can arrive before tick() samples the first stale game tick.
+            cruiseReset |= fresh(tick) == 0 || (value & ACTIVE) == 0;
             boolean eligible = serverGround != 0 && clientGround == serverGround && (value & ACTIVE) != 0;
             if (!eligible) {
                 armedGround = 0;
@@ -92,19 +127,9 @@ final class ShipFlight {
                 }
                 armedGround = 0;
             }
-            if ((value & ACTIVE) == 0) {
-                boostArmed = false;
-                boostPress = false;
-            } else if ((value & BOOST_HELD) == 0) {
-                boostArmed = true;
-            } else {
-                boostPress = (value & BOOST_PRESS) != 0 && boostArmed && seq == sequence + 1
-                        && fresh(tick) != 0 && (flags & BOOST_HELD) == 0;
-                if (boostPress) boostAt = tick;
-                boostArmed = false;
-            }
             sequence = seq;
             flags = value;
+            mouse = turn;
             last = tick;
             return true;
         }
@@ -120,10 +145,31 @@ final class ShipFlight {
             return requested;
         }
 
-        boolean consumeBoost(long tick) {
-            boolean requested = boostPress && tick >= boostAt && tick - boostAt <= FRESH_TICKS;
-            boostPress = false;
-            return requested;
+        MouseTurn consumeMouse(long tick) {
+            MouseTurn turn = fresh(tick) != 0 ? mouse : MouseTurn.NONE;
+            mouse = MouseTurn.NONE;
+            return turn;
+        }
+
+        boolean consumeCruiseReset() {
+            boolean reset = cruiseReset;
+            cruiseReset = false;
+            return reset;
+        }
+
+        void clearIntent() {
+            // A rolled-back exit can return to piloting with the same seat session.
+            // Retire the previous intent without reopening its packet sequence.
+            flags = 0;
+            mouse = MouseTurn.NONE;
+            armedGround = 0;
+            exitGround = 0;
+            cruiseReset = true;
+        }
+
+        void clearSteering() {
+            flags &= ~(LEFT | RIGHT);
+            mouse = MouseTurn.NONE;
         }
     }
 }

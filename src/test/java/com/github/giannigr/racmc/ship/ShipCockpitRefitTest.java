@@ -11,7 +11,9 @@ class ShipCockpitRefitTest {
     void candidateHasSingleSeatAndStaysOutsideUndersizedBaseline() {
         var profile = ShipCockpitRefit.CANDIDATE;
         assertEquals(1.875 / 1.408195999, profile.blocksPerSourceUnit(), 1e-9);
-        assertEquals(2.92, profile.seatLocal().y + 1.62, 1e-8);
+        assertEquals(new Vec3(.45, 1.21, 2), profile.seatLocal());
+        assertEquals(2.83, profile.seatLocal().y + 1.62, 1e-8);
+        assertTrue(ShipCockpitRefit.CLANK_SEAT.x < 0);
         assertTrue(profile.fitsAtAllHeadings(EntityDimensions.fixed(.60f, 1.80f)));
         assertTrue(profile.width() / 2 > .776823 * profile.blocksPerSourceUnit() / .20);
         assertNotEquals(profile, ShipCockpitProfile.CURRENT);
@@ -25,8 +27,9 @@ class ShipCockpitRefitTest {
         assertEquals(outside.x, points.get(1).x);
         assertEquals(points.get(1).y, points.get(2).y);
         assertTrue(points.get(2).y > profile.height());
-        assertEquals(points.get(3).x, points.get(2).x);
-        assertEquals(points.get(3).z, points.get(2).z);
+        assertEquals(profile.sillLocal(), points.get(2));
+        assertTrue(points.get(3).x > points.get(2).x);
+        assertTrue(points.get(3).z < points.get(2).z);
         assertEquals(profile.seatLocal(), points.getLast());
     }
 

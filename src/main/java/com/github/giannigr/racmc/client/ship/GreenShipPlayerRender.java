@@ -14,6 +14,7 @@ import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionf;
 
 /** Third-person native player presentation; all external state is read-only. */
 public final class GreenShipPlayerRender {
@@ -46,8 +47,17 @@ public final class GreenShipPlayerRender {
             }
             float yaw = Mth.rotLerp(partialTick, ship.yRotO, ship.getYRot());
             float bodyYaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot);
-            // Native passenger interpolation already supplies feet; applying a second path offset snaps the rider.
-            renderScoped(player, steve, routed, parent, Vec3.ZERO, Mth.wrapDegrees(bodyYaw - yaw), true, vanilla);
+            // Native interpolation supplies the route and feet; only seated rendering follows the hull's tilt.
+            var offset = Vec3.ZERO;
+            Quaternionf rotation = null;
+            if (snapshot.phase() == Rac1TravelShip.AccessPhase.PILOTING) {
+                var attitude = ship.visualAttitude(partialTick);
+                var anchor = snapshot.seatLocal();
+                offset = attitude.toYawLocal(anchor).subtract(anchor).yRot(-yaw * Mth.DEG_TO_RAD);
+                rotation = new Quaternionf().rotationY(-yaw * Mth.DEG_TO_RAD).mul(attitude.rotation())
+                        .rotateY(yaw * Mth.DEG_TO_RAD);
+            }
+            renderScoped(player, steve, routed, parent, offset, Mth.wrapDegrees(bodyYaw - yaw), true, rotation, vanilla);
             return;
         }
         long now = ship.level().getGameTime();
@@ -86,7 +96,7 @@ public final class GreenShipPlayerRender {
     static void renderScoped(Object actor, PlayerModel<?> model, GreenShipPilotPose.Angles angles,
                              PoseStack parent, Vec3 offset, float yawCorrection,
                              Consumer<PoseStack> vanilla) {
-        renderScoped(actor, model, angles, parent, offset, yawCorrection, false, vanilla);
+        renderScoped(actor, model, angles, parent, offset, yawCorrection, false, null, vanilla);
     }
 
     /**
@@ -95,16 +105,17 @@ public final class GreenShipPlayerRender {
      */
     static void renderRefitSeat(Object actor, PlayerModel<?> model, PoseStack parent, Vec3 offset,
                                 float yawCorrection, Consumer<PoseStack> vanilla) {
-        renderScoped(actor, model, GreenShipCockpitInterior.POSE, parent, offset, yawCorrection, true, vanilla);
+        renderScoped(actor, model, GreenShipCockpitInterior.POSE, parent, offset, yawCorrection, true, null, vanilla);
     }
 
     private static void renderScoped(Object actor, PlayerModel<?> model, GreenShipPilotPose.Angles angles,
                                      PoseStack parent, Vec3 offset, float yawCorrection,
-                                     boolean squareLimbs, Consumer<PoseStack> vanilla) {
+                                     boolean squareLimbs, Quaternionf attitude, Consumer<PoseStack> vanilla) {
         PoseStack local = new PoseStack();
         local.mulPose(parent.last().pose());
         local.last().normal().set(parent.last().normal());
         local.translate(offset.x, offset.y, offset.z);
+        if (attitude != null) local.mulPose(attitude);
         local.mulPose(Axis.YP.rotationDegrees(yawCorrection));
         Scope previous = ACTIVE.get();
         var current = new Scope(actor, model, angles, squareLimbs);

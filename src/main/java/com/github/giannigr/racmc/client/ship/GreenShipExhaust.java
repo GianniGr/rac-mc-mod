@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.ship;
 
 import com.github.giannigr.racmc.asset.ship.GreenShipFxBeats;
 import com.github.giannigr.racmc.asset.ship.GreenShipHullPose;
+import com.github.giannigr.racmc.ship.ShipVisualAttitude;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.SplittableRandom;
@@ -17,7 +18,7 @@ final class GreenShipExhaust {
     record Puff(Vec3 position, Vec3 velocity, long fromTick, int sourceLifetime, float rotation) {}
     record Draw(Vec3 position, float size, float rotation, int argb) {}
 
-    void emit(int bursts, long tick, Vec3 shipPosition, float yaw, long seed) {
+    void emit(int bursts, long tick, Vec3 shipPosition, float yaw, ShipVisualAttitude attitude, long seed) {
         prune(tick);
         if (bursts < 1 || bursts > 2 || puffs.size() + 6 * bursts > CAP) {
             return;
@@ -25,7 +26,7 @@ final class GreenShipExhaust {
         var random = new SplittableRandom(seed ^ tick);
         for (int burst = 0; burst < bursts; burst++) {
             for (var vent : GreenShipFxBeats.EXHAUST_VENTS) {
-                var placed = new Vec3(vent.side(), vent.up(), vent.forward()).scale(FIT)
+                var placed = attitude.toYawLocal(new Vec3(vent.side(), vent.up(), vent.forward()).scale(FIT))
                         .yRot(-yaw * Mth.DEG_TO_RAD).add(shipPosition);
                 // Source velocity uses -4dt/-3dt and ±dt side spread. The PRNG is a client adaptation.
                 var velocity = new Vec3(random.nextDouble(-1, 1), -(4 - burst) + random.nextDouble(-.25, .25),

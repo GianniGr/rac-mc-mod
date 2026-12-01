@@ -6,7 +6,7 @@ import com.mojang.math.Axis;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.world.phys.AABB;
 
-/** Mod-authored two-piece seat and pedal board. Only for the measured refit, not the baseline hull. */
+/** Mod-authored pilot supports and companion chair for the measured refit. */
 public final class GreenShipCockpitInterior {
     static final float PIXEL = .9375f / 16;
     static final float BODY_DATUM = .9375f * 1.501f;
@@ -15,6 +15,8 @@ public final class GreenShipCockpitInterior {
     // In each posed leg's pixel basis. The inflated pants end at y=12.25 and z=2.25.
     static final AABB CUSHION = new AABB(-1.65, 1, 2.25, 1.65, 5.3, 3.6);
     static final AABB PEDAL = new AABB(-1.70, 12.25, -2.05, 1.70, 13.35, 2.05);
+    static final AABB COMPANION_PAD = new AABB(-.65, 1.58, 1.69, -.21, ShipCockpitRefit.CLANK_SEAT.y, 2.31);
+    static final AABB COMPANION_BACK = new AABB(-.65, 1.58, 1.59, -.21, 2.03, 1.69);
 
     private GreenShipCockpitInterior() {}
 
@@ -28,6 +30,8 @@ public final class GreenShipCockpitInterior {
     /** Draw with the same block-space transform as the hull. The caller must gate the refit first. */
     public static void draw(PoseStack pose, MultiBufferSource buffers, int light) {
         GreenShipCockpitFinish.draw(GreenShipCockpitFinish.FLOOR_MESH, pose, buffers, light);
+        GreenShipCockpitFinish.draw(GreenShipCockpitFinish.COMPANION_PAD, pose, buffers, light);
+        GreenShipCockpitFinish.draw(GreenShipCockpitFinish.COMPANION_BACK, pose, buffers, light);
         for (int side : new int[] {-1, 1}) {
             pose.pushPose();
             try {

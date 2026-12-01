@@ -13,6 +13,9 @@ class GreenShipCockpitFinishTest {
     void replacementFinishKeepsTheExactBakedContactBoxes() {
         checkBounds(GreenShipCockpitFinish.CUSHION_MESH, GreenShipCockpitInterior.CUSHION);
         checkBounds(GreenShipCockpitFinish.PEDAL_MESH, GreenShipCockpitInterior.PEDAL);
+        checkBounds(GreenShipCockpitFinish.COMPANION_PAD, GreenShipCockpitInterior.COMPANION_PAD);
+        checkBounds(GreenShipCockpitFinish.COMPANION_BACK, GreenShipCockpitInterior.COMPANION_BACK);
+        assertEquals(ShipCockpitRefit.CLANK_SEAT.y, GreenShipCockpitInterior.COMPANION_PAD.maxY);
         var atlas = GreenShipCockpitFinish.atlas();
         assertEquals(32, atlas.width());
         assertEquals(32, atlas.height());
@@ -30,10 +33,10 @@ class GreenShipCockpitFinishTest {
         assertTrue(floor.minX < opening.minX() && floor.maxX > opening.maxX());
         assertTrue(floor.minZ < opening.minZ() && floor.maxZ > opening.maxZ());
         assertTrue(floor.maxY < opening.minY());
-        assertTrue(1.234 < opening.minY(), "Preserve the original low center-floor plane");
         assertTrue(opening.minY() < ShipCockpitRefit.portalColumn().minY);
         assertFalse(floor.intersects(ShipCockpitRefit.portalColumn()));
-        for (double x : new double[]{-.84, 0, .84}) for (double z : new double[]{1.26, 2.12, 3.18}) {
+        for (double x : new double[]{opening.minX(), 0, opening.maxX()})
+            for (double z : new double[]{opening.minZ(), 2.12, opening.maxZ()}) {
             assertTrue(floor.clip(new Vec3(x, 3.2, z), new Vec3(x, 0, z)).isPresent());
         }
     }

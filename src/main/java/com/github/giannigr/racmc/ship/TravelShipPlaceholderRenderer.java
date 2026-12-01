@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.ship;
 
+import com.github.giannigr.racmc.client.clank.Rac1ClankLayer;
 import com.github.giannigr.racmc.client.ship.GreenShipHullRender;
 import com.github.giannigr.racmc.client.ship.GreenShipFlightFxRender;
 import com.github.giannigr.racmc.client.ship.GreenShipCockpitInterior;
@@ -29,16 +30,20 @@ final class TravelShipPlaceholderRenderer extends EntityRenderer<Rac1TravelShip>
 
     @Override
     public void render(Rac1TravelShip ship, float yaw, float tickDelta, PoseStack pose, MultiBufferSource buffers, int light) {
-        int hullLight = GreenShipFlightFxRender.draw(ship, yaw, tickDelta, pose, buffers, light);
+        var attitude = ship.visualAttitude(tickDelta);
+        int hullLight = GreenShipFlightFxRender.draw(ship, yaw, attitude, tickDelta, pose, buffers, light);
         var cameraInShip = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition()
                 .subtract(ship.getPosition(tickDelta)).yRot(yaw * Mth.DEG_TO_RAD);
         pose.pushPose();
         pose.mulPose(Axis.YP.rotationDegrees(-yaw));
+        var pivot = attitude.pivot();
+        pose.rotateAround(attitude.rotation(), (float) pivot.x, (float) pivot.y, (float) pivot.z);
+        cameraInShip = attitude.toHullLocal(cameraInShip);
         boolean open = ship.hasRefitCockpit() && openCockpit(ship.accessPhase(), ship.isVehicle(),
                 ship.accessPath() != null);
         // The visible switch is an authored portal, not an animation of the verified frame-zero hull.
         if (GreenShipHullRender.draw(false, open, cameraInShip, pose, buffers, hullLight)) {
-            if (open) GreenShipCockpitInterior.draw(pose, buffers, light);
+            if (open) drawCockpit(ship, pose, buffers, light);
             GreenShipFlightFxRender.drawRear(ship, pose, buffers);
             pose.popPose();
             super.render(ship, yaw, tickDelta, pose, buffers, light);
@@ -49,7 +54,7 @@ final class TravelShipPlaceholderRenderer extends EntityRenderer<Rac1TravelShip>
                 var b = part.bounds();
                 box(pose, buffers, light, part.block(), b.minX, b.minY, b.minZ, b.getXsize(), b.getYsize(), b.getZsize());
             }
-            GreenShipCockpitInterior.draw(pose, buffers, light);
+            drawCockpit(ship, pose, buffers, light);
             pose.popPose();
             super.render(ship, yaw, tickDelta, pose, buffers, light);
             return;
@@ -67,6 +72,11 @@ final class TravelShipPlaceholderRenderer extends EntityRenderer<Rac1TravelShip>
                 -.33, access ? .97 : .79, .33, .66, .10, .15);
         pose.popPose();
         super.render(ship, yaw, tickDelta, pose, buffers, light);
+    }
+
+    private static void drawCockpit(Rac1TravelShip ship, PoseStack pose, MultiBufferSource buffers, int light) {
+        GreenShipCockpitInterior.draw(pose, buffers, light);
+        Rac1ClankLayer.drawSeatedCompanion(ship, pose, buffers, light);
     }
 
     private void box(PoseStack pose, MultiBufferSource buffers, int light, Block material,
