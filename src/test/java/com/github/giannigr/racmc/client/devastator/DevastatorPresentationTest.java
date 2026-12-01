@@ -184,10 +184,10 @@ class DevastatorPresentationTest {
                     var nativeBore = new Matrix4f(palm).rotateX(180 * rad).rotateZ(-side * 90 * rad)
                             .transformDirection(new Vector3f(0, 0, 1)).normalize();
                     if (pitch == 0 && !crouch) assertEquals(.9506, nativeBore.dot(vector(aim)), 1e-4);
-                    var corrected = new Matrix4f(palm).rotate(DevastatorPose.thirdPerson(palm, yaw, pitch))
-                            .scale(DevastatorPose.HELD_SCALE / .9375f);
+                    var corrected = new Matrix4f(palm).mul(DevastatorPose.thirdPerson(palm, yaw, pitch));
                     assertEquals(palm.getTranslation(new Vector3f()), corrected.getTranslation(new Vector3f()));
                     assertTrue(corrected.determinant3x3() > 0, "Both hands keep the source mesh unmirrored");
+                    assertEquals(.7998, corrected.transformDirection(new Vector3f(0, 0, 1.218761f)).length(), 1e-4);
                     var bore = DevastatorMuzzleView.vec(corrected.transformDirection(new Vector3f(0, 0, 1))).normalize();
                     assertEquals(1, bore.dot(aim), 1e-6);
                     var lip = DevastatorMuzzleView.vec(corrected.transformPosition(new Vector3f(.213378f, 0, 1.07562f)));

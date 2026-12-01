@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.devastator;
 
 import com.github.giannigr.racmc.item.weapon.Rac1DamageConversion;
+import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -15,8 +16,10 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
@@ -128,15 +131,17 @@ public final class Rac1DevastatorMissile extends Projectile {
                 discard();
                 return;
             }
-            if (!vetoed && directCandidate((LivingEntity) direct.getEntity())) {
-                blast(level, direct, velocity);
+            if (!vetoed && directCandidate(direct.getEntity())) {
+                blast(level, direct, velocity, null);
                 return;
             }
         }
         if (hitsSolid) {
+            var pos = solid.getBlockPos();
+            var crate = RangedCrateHits.ordinary(level.getBlockState(pos)) ? level.getBlockEntity(pos) : null;
             boolean vetoed = EventHooks.onProjectileImpact(this, solid);
             if (vetoed || !unchanged(level, from, velocity)) discard();
-            else blast(level, solid, velocity);
+            else blast(level, solid, velocity, crate);
             return;
         }
         setPos(to);
@@ -170,18 +175,20 @@ public final class Rac1DevastatorMissile extends Projectile {
         return !isRemoved() && validOwner(level) && position().equals(from) && getDeltaMovement().equals(velocity);
     }
 
-    private boolean directCandidate(LivingEntity receiver) {
-        return canHitEntity(receiver) && DevastatorFlight.mayDamage(shooter, receiver);
+    private boolean directCandidate(Entity receiver) {
+        return canHitEntity(receiver)
+                && (receiver instanceof LivingEntity living && DevastatorFlight.mayDamage(shooter, living)
+                    || receiver instanceof FallingBlockEntity carrier && RangedCrateHits.ordinary(carrier.getBlockState()));
     }
 
     private @Nullable EntityHitResult firstEntity(ServerLevel level, Vec3 from, Vec3 end, boolean endsAtSolid) {
         // ProjectileUtil's nearest-entity overload discards the contact point. Keep the swept
         // point for both the native impact hook and the single authoritative blast.
         var area = new AABB(from, end).inflate(.12);
-        LivingEntity first = null;
+        Entity first = null;
         Vec3 contact = null;
         double bound = endsAtSolid ? from.distanceToSqr(end) : Double.POSITIVE_INFINITY;
-        for (var candidate : level.getEntitiesOfClass(LivingEntity.class, area, this::directCandidate)) {
+        for (var candidate : level.getEntities(this, area, this::directCandidate)) {
             var box = candidate.getBoundingBox();
             var point = box.contains(from) ? from : box.clip(from, end).orElse(null);
             if (point == null) continue;
@@ -195,7 +202,7 @@ public final class Rac1DevastatorMissile extends Projectile {
         return first == null ? null : new EntityHitResult(first, contact);
     }
 
-    private void blast(ServerLevel level, HitResult contact, Vec3 velocity) {
+    private void blast(ServerLevel level, HitResult contact, Vec3 velocity, @Nullable BlockEntity groundedCrate) {
         terminal = true;
         Vec3 point = contact.getLocation();
         Vec3 normal = contact instanceof BlockHitResult block
@@ -210,10 +217,27 @@ public final class Rac1DevastatorMissile extends Projectile {
                 damage(level, direct, delivered, true);
             }
             for (var receiver : splash) damage(level, receiver, delivered, false);
+            // Keep the solid crate in place for the existing splash visibility checks.
+            breakContactCrate(level, contact, groundedCrate);
         } finally {
             discard();
             DevastatorActionEvent.missile(DevastatorActionEvent.Kind.BLAST, level, equip, getUUID(), point,
                     velocity.normalize(), normal, contact);
+        }
+    }
+
+    private void breakContactCrate(ServerLevel level, HitResult contact, @Nullable BlockEntity groundedCrate) {
+        if (isRemoved() || !validOwner(level)) return;
+        if (contact instanceof BlockHitResult block && groundedCrate != null) {
+            var pos = block.getBlockPos();
+            if (level.hasChunkAt(pos) && level.getBlockEntity(pos) == groundedCrate
+                    && RangedCrateHits.ordinary(level.getBlockState(pos))) {
+                RangedCrateHits.grounded(this, pos);
+            }
+        } else if (contact instanceof EntityHitResult hit && hit.getEntity() instanceof FallingBlockEntity carrier
+                && !carrier.isRemoved() && carrier.getBoundingBox().inflate(1.0E-6).contains(hit.getLocation())
+                && RangedCrateHits.ordinary(carrier.getBlockState())) {
+            RangedCrateHits.airborne(this, carrier);
         }
     }
 

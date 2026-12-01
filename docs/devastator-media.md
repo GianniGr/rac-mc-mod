@@ -25,17 +25,28 @@ vertices of the neutral hero and the held launcher poses:
 | Hero class 0, sequence 0, sole-to-crown Y | −0.030035725 to 1.378160357; height **1.408196092** source units |
 | Hero list 0, joint 56, neutral position | `(−0.011198, 0.524391, 0.313043)` |
 | Class 157, held extents X/Y/Z | `0.731606 × 0.570952 × 1.218761` source units |
-| Class 157, X/Y/Z at Minecraft held scale | `0.974126 × 0.760217 × 1.622769` blocks |
+| Class 157, X/Y/Z at Minecraft third-person held scale | `0.480116 × 0.374687 × 0.799812` blocks at default player scale |
 | Class 153, doubled mesh about native flight origin | X **−0.412657…+0.435554**; maximum radial extent **0.178539** blocks |
 
 Neutral Steve is **1.875 blocks** sole-to-crown, giving **1.331491 blocks per
 source unit**. This matches the Blaster's effective first-person scale:
 its `.55` item transform is multiplied by `1.875 / 1.408195999 / .55` in the
-hand pass. Devastator applies that stature ratio directly; third person also
-cancels the vanilla player model-to-block factor `.9375` once, retaining the
-player's attribute scale. The hand-camera placement separately fits the
-measured receiver at fixed scale, using retail look-mode ray proportions
-`(right .15, down .30, forward .75)` with screen insets.
+hand pass. Devastator keeps that hand-camera conversion. It no longer backs
+off to fit the full mesh inside a `.86` NDC inset as in `d27c813`. The lip is
+at `(±.38, −.47)` before hand bob; the closest fit allows the grip to crop at
+the bottom/outside and keeps the rear clear of the near plane.
+
+On both discs the visible indexed-triangle silhouette covers **3.34–6.55%**
+of the neutral viewport (was **0.85–1.90%**) across both hands, vertical
+FOV 60/70/90 and 4:3/16:9/21:9. The 70°/16:9 comparison is **1.23–1.28% →
+4.77–5.12%** at lip depth **4.152 → 2.770** in hand-camera units. These are
+CPU raster measurements after viewport crop, with the reticle clear.
+
+Third person returns to the pre-`d27c813` carry scale: `.70` in the
+native `.9375` player palm, or **.65625 blocks per source unit** at default
+player scale. Its **.800-block** length is about **43%** of Steve's neutral
+height (was **1.623 blocks**, about **87%**). It retains the player's attribute
+scale, the corrected upright/bore basis, and the same rendered-lip capture.
 
 The class-157 idle attachment (joint 21) is `(0.213378, 0.000053, 0.968142)`.
 The joint's local +X points along the mesh's **+Z**. Indexed ring vertices

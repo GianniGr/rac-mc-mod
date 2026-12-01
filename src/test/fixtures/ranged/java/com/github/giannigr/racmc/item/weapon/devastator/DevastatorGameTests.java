@@ -1,7 +1,13 @@
 package com.github.giannigr.racmc.item.weapon.devastator;
 
+import com.github.giannigr.racmc.asset.Rac1CrateDefinition;
+import com.github.giannigr.racmc.asset.Rac1Crates;
+import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
+import com.github.giannigr.racmc.block.Rac1ExplosiveFuse;
+import com.github.giannigr.racmc.block.RacMcBlocks;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import com.github.giannigr.racmc.item.RacMcItems;
+import com.github.giannigr.racmc.loot.Rac1BoltLedger;
 import com.mojang.authlib.GameProfile;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,10 +16,13 @@ import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -22,9 +31,11 @@ import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.animal.Pig;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -33,6 +44,7 @@ import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.ProjectileImpactEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -264,6 +276,144 @@ public final class DevastatorGameTests {
             blocked.discard();
             timedOut.discard();
             remove(player);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "devastator_crates")
+    public static void directOrdinaryCratePaysOnceWithoutChangingNearbyCratesOrTerrain(GameTestHelper h) {
+        var level = h.getLevel();
+        var player = player(h);
+        var pos = h.absolutePos(new BlockPos(6, 4, 6));
+        var ordinary = crate(level, pos, Rac1Crates.BOLT);
+        var nearby = crate(level, pos.east(), Rac1Crates.BOLT);
+        var explosive = crate(level, pos.west(), Rac1Crates.EXPLOSIVE);
+        var stone = pos.south();
+        level.setBlockAndUpdate(stone, Blocks.STONE.defaultBlockState());
+        var breaks = new ArrayList<BlockPos>();
+        Consumer<BlockEvent.BreakEvent> observeBreak = e -> {
+            if (e.getPlayer() == player) breaks.add(e.getPos().immutable());
+        };
+        NeoForge.EVENT_BUS.addListener(observeBreak);
+        try {
+            shootAt(player, pos);
+            shootAt(player, stone);
+            shootAt(player, explosive.getBlockPos());
+            h.assertTrue(level.getBlockState(pos).isAir() && rewardCount(level, ordinary.rewardId()) == 1,
+                    "Direct ordinary contact did not break and reward the crate once");
+            h.assertTrue(breaks.equals(List.of(pos)) && level.getBlockEntity(nearby.getBlockPos()) == nearby
+                            && rewardCount(level, nearby.rewardId()) == 0,
+                    "Crate splash or ordinary terrain went through the crate break transaction");
+            h.assertTrue(level.getBlockState(stone).is(Blocks.STONE)
+                            && level.getBlockEntity(explosive.getBlockPos()) == explosive
+                            && explosive.fuse.remaining() == Rac1ExplosiveFuse.IDLE,
+                    "Terrain changed or direct red-crate contact armed a fuse");
+            h.succeed();
+        } finally {
+            NeoForge.EVENT_BUS.unregister(observeBreak);
+            remove(player);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "devastator_crates")
+    public static void bothProjectileImpactAndPlayerBreakVetoProtectTheContactCrate(GameTestHelper h) {
+        var level = h.getLevel();
+        var player = player(h);
+        var pos = h.absolutePos(new BlockPos(6, 4, 6));
+        var protectedCrate = crate(level, pos, Rac1Crates.BOLT);
+        var events = new ArrayList<DevastatorActionEvent>();
+        var observer = observe(player, events);
+        var breakAttempts = new ArrayList<BlockPos>();
+        Consumer<BlockEvent.BreakEvent> protection = e -> {
+            if (e.getPlayer() == player && pos.equals(e.getPos())) {
+                breakAttempts.add(pos);
+                e.setCanceled(true);
+            }
+        };
+        Consumer<ProjectileImpactEvent> impact = e -> {
+            if (e.getProjectile().getOwner() == player
+                    && e.getRayTraceResult() instanceof BlockHitResult block && pos.equals(block.getBlockPos())) {
+                e.setCanceled(true);
+            }
+        };
+        NeoForge.EVENT_BUS.addListener(observer);
+        NeoForge.EVENT_BUS.addListener(protection);
+        try {
+            NeoForge.EVENT_BUS.addListener(impact);
+            try {
+                shootAt(player, pos);
+            } finally {
+                NeoForge.EVENT_BUS.unregister(impact);
+            }
+            h.assertTrue(breakAttempts.isEmpty() && eventsOf(events, Kind.BLAST).isEmpty(),
+                    "Vetoed solid contact still attempted to break or blast");
+            shootAt(player, pos);
+            h.assertTrue(breakAttempts.equals(List.of(pos)) && eventsOf(events, Kind.BLAST).size() == 1
+                            && level.getBlockEntity(pos) == protectedCrate
+                            && rewardCount(level, protectedCrate.rewardId()) == 0,
+                    "BreakEvent veto failed or suppressed feedback for accepted physical contact");
+            h.succeed();
+        } finally {
+            NeoForge.EVENT_BUS.unregister(observer);
+            NeoForge.EVENT_BUS.unregister(protection);
+            remove(player);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "devastator_crates")
+    public static void airborneCrateMustBeTheNearestContactBeforeASolid(GameTestHelper h) {
+        var level = h.getLevel();
+        var player = player(h);
+        var pos = h.absolutePos(new BlockPos(6, 4, 6));
+        var ordinary = crate(level, pos, Rac1Crates.BOLT);
+        var id = ordinary.rewardId();
+        var rewardData = ordinary.saveWithoutMetadata(level.registryAccess());
+        var carrier = FallingBlockEntity.fall(level, pos, ordinary.getBlockState());
+        carrier.blockData = rewardData;
+        var wall = pos.north();
+        level.setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState());
+        var events = new ArrayList<DevastatorActionEvent>();
+        var observer = observe(player, events);
+        NeoForge.EVENT_BUS.addListener(observer);
+        try {
+            shootAt(player, wall);
+            h.assertTrue(!carrier.isRemoved() && rewardCount(level, id) == 0 && level.getBlockState(wall).is(Blocks.STONE),
+                    "Solid contact allowed the missile to reach an occluded falling crate");
+            level.setBlockAndUpdate(wall, Blocks.AIR.defaultBlockState());
+            shootAt(player, pos);
+            var blasts = eventsOf(events, Kind.BLAST);
+            h.assertTrue(carrier.isRemoved() && rewardCount(level, id) == 1 && level.getBlockState(pos).isAir()
+                            && blasts.size() == 2 && blasts.getFirst().contact() instanceof BlockHitResult
+                            && blasts.getLast().contact() instanceof EntityHitResult hit && hit.getEntity() == carrier,
+                    "Nearest airborne contact did not consume the same incarnation through normal rewards");
+            h.succeed();
+        } finally {
+            NeoForge.EVENT_BUS.unregister(observer);
+            carrier.discard();
+            remove(player);
+        }
+    }
+
+    private static Rac1CrateBlockEntity crate(ServerLevel level, BlockPos pos, Rac1CrateDefinition definition) {
+        level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(pos, RacMcBlocks.crate(definition).get().defaultBlockState());
+        var crate = (Rac1CrateBlockEntity) level.getBlockEntity(pos);
+        crate.initializeReward();
+        return crate;
+    }
+
+    private static long rewardCount(ServerLevel level, UUID id) {
+        return Rac1BoltLedger.get(level).save(new CompoundTag(), level.registryAccess())
+                .getList("rewarded", Tag.TAG_COMPOUND).stream()
+                .filter(entry -> ((CompoundTag) entry).getUUID("id").equals(id)).count();
+    }
+
+    private static void shootAt(ServerPlayer player, BlockPos pos) {
+        var missile = prepare(player, Vec3.atBottomCenterOf(pos).add(0, .45, -.9), new Vec3(0, 0, 1));
+        try {
+            missile.commit(player.serverLevel());
+            for (int tick = 0; tick < 3 && !missile.isRemoved(); tick++) missile.tick();
+        } finally {
+            missile.discard();
         }
     }
 

@@ -14,9 +14,13 @@ final class DevastatorPose {
     static final double EQUIP_TICKS = 20;
     static final double RECOIL_TICKS = 10;
     // Same neutral sole-to-crown comparison as the Blaster, measured from both regional leases.
-    static final float HELD_SCALE = (float) (1.875 / 1.408196092);
+    static final float HAND_CAMERA_SCALE = (float) (1.875 / 1.408196092);
+    // The pre-d27c813 carry used .70 in the native .9375 player palm,
+    // putting the 1.21876-unit launcher at about .80 blocks long.
+    static final float PALM_SCALE = .70f;
     static final float LIP_FROM_JOINT = .10748f;
-    private static final float FRAME_EDGE = .86f;
+    private static final float LIP_SIDE = .38f, LIP_HEIGHT = -.47f;
+    private static final float INNER_EDGE = .86f, OUTER_CROP = 1.12f, BOTTOM_CROP = 1.38f;
     record Sample(float[] vertices, float[] normals, Vector3f muzzle, Vector3f bore) {
         Vector3f lip() { return new Vector3f(muzzle).fma(LIP_FROM_JOINT, bore); }
     }
@@ -83,26 +87,25 @@ final class DevastatorPose {
 
     static Matrix4f firstPerson(Matrix4fc projection, boolean left, Sample idle) {
         float focalX = projection.m00(), focalY = projection.m11();
-        // Retail look muzzle: (right .15, down .30, forward .75). Inset wide-angle views
-        // and back the camera-only model off enough for the measured receiver, at fixed scale.
-        float screenX = Math.min(.32f, .15f / .75f * focalX) * (left ? -1 : 1);
-        float screenY = -Math.min(.42f, .30f / .75f * focalY);
+        float side = left ? -1 : 1;
         var lip = idle.lip();
         // X is up in the grip frame; +Z points away from the Minecraft hand camera.
         var rotation = aimedBasis(180, 0);
         var vertex = new Vector3f();
-        float depth = .75f * HELD_SCALE;
+        float depth = .75f * HAND_CAMERA_SCALE;
         for (int i = 0; i < idle.vertices().length; i += 3) {
             vertex.set(idle.vertices()[i], idle.vertices()[i + 1], idle.vertices()[i + 2])
-                    .sub(lip).mul(HELD_SCALE).rotate(rotation);
-            float x = vertex.x * focalX, y = vertex.y * focalY, z = vertex.z * FRAME_EDGE;
-            depth = Math.max(depth, Math.max((x + z) / (FRAME_EDGE - screenX),
-                    (-x + z) / (FRAME_EDGE + screenX)));
-            depth = Math.max(depth, Math.max((y + z) / (FRAME_EDGE - screenY),
-                    (-y + z) / (FRAME_EDGE + screenY)));
+                    .sub(lip).mul(HAND_CAMERA_SCALE).rotate(rotation);
+            // Solve each perspective border for the minimum lip depth. The grip may leave
+            // the bottom/outer borders; the rear stays roughly half a receiver width from the camera.
+            depth = Math.max(depth, vertex.z + .30f * HAND_CAMERA_SCALE);
+            float outward = side * vertex.x * focalX;
+            depth = Math.max(depth, (outward + OUTER_CROP * vertex.z) / (OUTER_CROP - LIP_SIDE));
+            depth = Math.max(depth, (-outward + INNER_EDGE * vertex.z) / (INNER_EDGE + LIP_SIDE));
+            depth = Math.max(depth, (-vertex.y * focalY + BOTTOM_CROP * vertex.z) / (BOTTOM_CROP + LIP_HEIGHT));
         }
-        return new Matrix4f().translation(screenX * depth / focalX, screenY * depth / focalY, -depth)
-                .rotate(rotation).scale(HELD_SCALE).translate(-lip.x, -lip.y, -lip.z);
+        return new Matrix4f().translation(side * LIP_SIDE * depth / focalX, LIP_HEIGHT * depth / focalY, -depth)
+                .rotate(rotation).scale(HAND_CAMERA_SCALE).translate(-lip.x, -lip.y, -lip.z);
     }
 
     static Quaternionf aimedBasis(float yaw, float pitch) {
@@ -110,9 +113,10 @@ final class DevastatorPose {
                 .rotateX((float) Math.toRadians(pitch)).rotateZ((float) (Math.PI / 2));
     }
 
-    static Quaternionf thirdPerson(Matrix4fc itemSocket, float yaw, float pitch) {
+    static Matrix4f thirdPerson(Matrix4fc itemSocket, float yaw, float pitch) {
         // Keep the real ItemInHandLayer palm (including arm motion), but replace its
         // carry rotation with a proper grip basis aligned to the resolved head look.
-        return new Quaternionf().setFromUnnormalized(itemSocket).normalize().invert().mul(aimedBasis(yaw, pitch));
+        var aim = new Quaternionf().setFromUnnormalized(itemSocket).normalize().invert().mul(aimedBasis(yaw, pitch));
+        return new Matrix4f().rotation(aim).scale(PALM_SCALE);
     }
 }

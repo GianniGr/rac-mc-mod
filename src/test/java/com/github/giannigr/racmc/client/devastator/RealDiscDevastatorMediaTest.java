@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
+import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
@@ -133,7 +134,13 @@ class RealDiscDevastatorMediaTest {
         var posedHero = new float[ratchet.mesh().positions().length];
         Rac1AnimationEvaluator.pose(ratchet.mesh(), Rac1AnimationEvaluator.evaluate(ratchet.skeleton(), neutral, 0, 1),
                 posedHero, new float[posedHero.length]);
-        assertEquals(1.875, extents(posedHero, ratchet.mesh().indices())[1] * DevastatorPose.HELD_SCALE, 1e-6);
+        assertEquals(1.875, extents(posedHero, ratchet.mesh().indices())[1] * DevastatorPose.HAND_CAMERA_SCALE, 1e-6);
+        var third = new Matrix4f().scale(.9375f);
+        third.mul(DevastatorPose.thirdPerson(third, 0, 0));
+        float[] worldSize = new float[3];
+        for (int axis = 0; axis < 3; axis++)
+            worldSize[axis] = launcherSize[axis] * third.getColumn(axis, new org.joml.Vector4f()).length();
+        assertArrayEquals(new float[]{.480116f, .374687f, .799812f}, worldSize, 1e-5f);
         var firing = java.util.Arrays.stream(ratchet.animations())
                 .filter(clip -> clip.name().equals("ratchet_sequence_54")).findFirst().orElseThrow();
         var hand = new Matrix4f().set(Rac1AnimationEvaluator.evaluateChain(ratchet.skeleton(), firing, 0), 56 * 16);
@@ -168,11 +175,25 @@ class RealDiscDevastatorMediaTest {
                     assertTrue(Math.hypot(tangent.x, tangent.y) < Math.hypot(muzzle.x, muzzle.y));
                     var bore = fit.transformDirection(new Vector3f(idle.bore())).normalize();
                     assertTrue(bore.dot(0, 0, -1) > .99999f);
+                    var oldFit = previewFit(projection, left, idle);
+                    var before = new Matrix4f(projection).mul(oldFit);
+                    double oldCoverage = coverage(before, idle.vertices(), model.mesh().indices());
+                    double newCoverage = coverage(ndc, idle.vertices(), model.mesh().indices());
+                    String diagnostics = String.format(java.util.Locale.ROOT, "%s %.0f %.3f left=%s %.5f→%.5f",
+                            media.timing(), fov, aspect, left, oldCoverage, newCoverage);
+                    assertTrue(newCoverage >= .033 && newCoverage >= 2.7 * oldCoverage, diagnostics);
+                    float oldDepth = -oldFit.transformPosition(idle.lip()).z;
+                    float newDepth = -fit.transformPosition(idle.lip()).z;
+                    assertTrue(newDepth <= .75 * oldDepth, diagnostics);
+                    assertFalse(coversReticle(ndc, idle.vertices(), model.mesh().indices()), diagnostics);
                     for (int age : new int[]{0, 6, 12, 19, 20}) {
-                        var vertices = DevastatorPose.sample(model, age, media.timing().hz()).vertices();
-                        assertTrue(inFrame(ndc, vertices), () -> "Launcher projection clips: left=" + left
-                                + ", FOV=" + fov + ", aspect=" + aspect + ", equip age=" + age);
+                        var pose = DevastatorPose.sample(model, age, media.timing().hz());
+                        assertStableDepth(fit, pose.vertices());
                     }
+                    var ready = DevastatorPose.takeOut(model, idle, 8.5, .5, media.timing().hz());
+                    verifyProjectedLip(projection, fit, ready, new Quaternionf());
+                    verifyProjectedLip(projection, fit, idle, standing);
+                    verifyProjectedLip(projection, fit, idle, running);
                 }
             }
         }
@@ -196,13 +217,109 @@ class RealDiscDevastatorMediaTest {
         return new Vector3f(vertices[i], vertices[i + 1], vertices[i + 2]);
     }
 
-    private static boolean inFrame(Matrix4f projection, float[] vertices) {
+    private static Matrix4f previewFit(Matrix4f projection, boolean left, DevastatorPose.Sample idle) {
+        float x = Math.min(.32f, .2f * projection.m00()) * (left ? -1 : 1);
+        float y = -Math.min(.42f, .4f * projection.m11());
+        var lip = idle.lip();
+        var orient = DevastatorPose.aimedBasis(180, 0);
+        float scale = DevastatorPose.HAND_CAMERA_SCALE;
+        float depth = .75f * scale;
+        for (int i = 0; i < idle.vertices().length / 3; i++) {
+            var p = vertex(idle.vertices(), i).sub(lip).mul(scale).rotate(orient);
+            float px = p.x * projection.m00(), py = p.y * projection.m11(), z = p.z * .86f;
+            depth = Math.max(depth, Math.max((px + z) / (.86f - x), (-px + z) / (.86f + x)));
+            depth = Math.max(depth, Math.max((py + z) / (.86f - y), (-py + z) / (.86f + y)));
+        }
+        return new Matrix4f().translation(x * depth / projection.m00(), y * depth / projection.m11(), -depth)
+                .rotate(orient).scale(scale).translate(-lip.x, -lip.y, -lip.z);
+    }
+
+    private static void assertStableDepth(Matrix4f hand, float[] vertices) {
+        float nearest = Float.POSITIVE_INFINITY;
         var vertex = new Vector3f();
         for (int i = 0; i < vertices.length; i += 3) {
-            projection.transformProject(vertex.set(vertices[i], vertices[i + 1], vertices[i + 2]));
-            if (Math.abs(vertex.x) > 1 || Math.abs(vertex.y) > 1 || Math.abs(vertex.z) > 1) return false;
+            hand.transformPosition(vertex.set(vertices[i], vertices[i + 1], vertices[i + 2]));
+            nearest = Math.min(nearest, -vertex.z);
         }
-        return true;
+        assertTrue(nearest > .20f, () -> "Launcher approached the hand near plane: " + hand);
+    }
+
+    private static void verifyProjectedLip(Matrix4f projection, Matrix4f fit, DevastatorPose.Sample sample,
+                                           Quaternionf recoil) {
+        var hand = new Matrix4f().rotateX(.041f).rotateY(-.033f).rotateZ(.025f).mul(fit).rotate(recoil);
+        assertStableDepth(hand, sample.vertices());
+        var lip = hand.transformPosition(sample.lip());
+        var bore = hand.transformDirection(new Vector3f(sample.bore())).normalize();
+        var forward = new Vec3(.48, -.35, -.81).normalize();
+        for (int eyeSide : new int[]{-1, 1}) {
+            var handClip = new Matrix4f(projection).m20(eyeSide * .03f);
+            var eye = new Vec3(-2 + eyeSide * .03, 1.27, 8);
+            var launch = new Vec3(-2, 1.27, 8).add(forward.scale(.55)).add(.18, -.19, .10);
+            var worldClip = new Matrix4f().perspective(1.43f, 16f / 9, .05f, 128).m20(-eyeSide * .04f)
+                    .rotateZ(-.026f).lookAlong((float) forward.x, (float) forward.y, (float) forward.z, 0, 1, 0);
+            var socket = DevastatorMuzzleView.lift(handClip, new Matrix4f(worldClip).invert(), lip, bore,
+                    eye, forward, launch);
+            assertNotNull(socket, "The animated lip must still be projectable");
+            var at = socket.lip().subtract(eye);
+            var worldScreen = worldClip.transformProject(new Vector3f((float) at.x, (float) at.y, (float) at.z));
+            var screen = handClip.transformProject(new Vector3f(lip));
+            assertEquals(screen.x, worldScreen.x, 1e-5);
+            assertEquals(screen.y, worldScreen.y, 1e-5);
+            var joined = DevastatorLaunchVisual.join(launch, forward, launch, forward, socket, eye, 0,
+                    (a, b) -> true, bounds -> true);
+            assertNotNull(joined, "Visible muzzle joins to the same accepted missile");
+            assertEquals(0, socket.lip().distanceTo(joined.exhaust()), 1e-7);
+            assertNull(DevastatorLaunchVisual.join(launch, forward, launch, forward, socket, eye, 0,
+                    (a, b) -> false, bounds -> true));
+        }
+    }
+
+    private static final int GRID = 160;
+
+    private static double coverage(Matrix4f clip, float[] vertices, int[] indices) {
+        int filled = 0;
+        for (boolean pixel : silhouette(clip, vertices, indices)) if (pixel) filled++;
+        return (double) filled / (GRID * GRID);
+    }
+
+    private static boolean coversReticle(Matrix4f clip, float[] vertices, int[] indices) {
+        var mask = silhouette(clip, vertices, indices);
+        for (int y = GRID / 2 - 3; y < GRID / 2 + 3; y++)
+            for (int x = GRID / 2 - 3; x < GRID / 2 + 3; x++)
+                if (mask[y * GRID + x]) return true;
+        return false;
+    }
+
+    // Rasterize the union of the indexed triangles. A bounding box would count empty
+    // corners; counting vertices would penalize the intentional lower-edge crop.
+    private static boolean[] silhouette(Matrix4f clip, float[] vertices, int[] indices) {
+        var projected = new Vector3f[vertices.length / 3];
+        for (int i = 0; i < projected.length; i++)
+            projected[i] = clip.transformProject(vertex(vertices, i)).add(1, 1, 0).mul(GRID * .5f);
+        var mask = new boolean[GRID * GRID];
+        for (int i = 0; i < indices.length; i += 3) {
+            var a = projected[indices[i]];
+            var b = projected[indices[i + 1]];
+            var c = projected[indices[i + 2]];
+            float area = edge(a, b, c.x, c.y);
+            if (Math.abs(area) < 1e-4f) continue;
+            int minX = Math.max(0, (int) Math.floor(Math.min(a.x, Math.min(b.x, c.x))));
+            int minY = Math.max(0, (int) Math.floor(Math.min(a.y, Math.min(b.y, c.y))));
+            int maxX = Math.min(GRID - 1, (int) Math.floor(Math.max(a.x, Math.max(b.x, c.x))));
+            int maxY = Math.min(GRID - 1, (int) Math.floor(Math.max(a.y, Math.max(b.y, c.y))));
+            for (int y = minY; y <= maxY; y++) {
+                for (int x = minX; x <= maxX; x++) {
+                    if (area * edge(a, b, x + .5f, y + .5f) >= 0
+                            && area * edge(b, c, x + .5f, y + .5f) >= 0
+                            && area * edge(c, a, x + .5f, y + .5f) >= 0) mask[y * GRID + x] = true;
+                }
+            }
+        }
+        return mask;
+    }
+
+    private static float edge(Vector3f a, Vector3f b, float x, float y) {
+        return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
     }
 
     private static void verifyEffects(DevastatorMedia media) {

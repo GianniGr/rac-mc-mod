@@ -98,14 +98,11 @@ final class DevastatorItemRenderer extends BlockEntityWithoutLevelRenderer {
         if (player == null) {
             pose.mulPose(Axis.XP.rotationDegrees(180));
             pose.mulPose(Axis.ZP.rotationDegrees(left ? 90 : -90));
-            pose.scale(.70f, .70f, .70f);
+            pose.scale(DevastatorPose.PALM_SCALE, DevastatorPose.PALM_SCALE, DevastatorPose.PALM_SCALE);
             return idle(source);
         }
         var look = RangedPlayerPose.look(player, Rac1BlasterClient.renderPartial(player));
         pose.mulPose(DevastatorPose.thirdPerson(pose.last().pose(), look.bodyYaw() + look.headYaw(), look.pitch()));
-        // Cancel the player renderer's model-to-block factor once; retain player attribute scale.
-        float scale = DevastatorPose.HELD_SCALE / .9375f;
-        pose.scale(scale, scale, scale);
         var drawn = articulate(source, main, pose);
         if (main != null) DevastatorClient.captureSocket(main, pose.last().pose(), drawn);
         return drawn;
