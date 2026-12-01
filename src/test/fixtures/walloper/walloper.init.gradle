@@ -1,0 +1,31 @@
+// Opt-in Walloper tests in a private development runtime.
+allprojects {
+    afterEvaluate {
+        def runtime = providers.gradleProperty("p83Runtime").orNull
+        if (runtime == null) throw new GradleException("Set p83Runtime to a fresh isolated directory")
+        sourceSets.main.java.srcDir("src/test/fixtures/walloper/java")
+        neoForge.runs.named("gameTestServer") {
+            gameDirectory = file(runtime)
+            systemProperty("neoforge.enabledGameTestNamespaces", "racmc_walloper")
+        }
+        def generated = layout.buildDirectory.dir("generated/p83-walloper-fixtures")
+        def structure = tasks.register("generateP83WalloperTestStructure") {
+            outputs.dir(generated)
+            doLast {
+                def target = generated.get().file("data/racmc_walloper/structure/empty.nbt").asFile
+                target.parentFile.mkdirs()
+                new DataOutputStream(new java.util.zip.GZIPOutputStream(new FileOutputStream(target))).withCloseable { out ->
+                    out.writeByte(10); out.writeUTF("")
+                    out.writeByte(3); out.writeUTF("DataVersion"); out.writeInt(3955)
+                    out.writeByte(9); out.writeUTF("size"); out.writeByte(3); out.writeInt(3)
+                    [9, 6, 9].each { out.writeInt(it) }
+                    out.writeByte(9); out.writeUTF("palette"); out.writeByte(10); out.writeInt(1)
+                    out.writeByte(8); out.writeUTF("Name"); out.writeUTF("minecraft:air"); out.writeByte(0)
+                    ["blocks", "entities"].each { name -> out.writeByte(9); out.writeUTF(name); out.writeByte(10); out.writeInt(0) }
+                    out.writeByte(0)
+                }
+            }
+        }
+        tasks.named("processResources").configure { dependsOn(structure); from(generated) }
+    }
+}
