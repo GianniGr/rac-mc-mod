@@ -5,8 +5,12 @@ import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Seat;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Stage;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Status;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -17,6 +21,38 @@ class ShipTravelProgressTest {
     private final UUID offer = UUID.randomUUID();
     private final ShipTravelProgress trip = new ShipTravelProgress(
             status(Stage.ACCEPTED, Failure.NONE, ACCEPTED_TICK, offer));
+
+    @ParameterizedTest
+    @ValueSource(ints = {50, 60})
+    void acceptedFlightKeepsPlayingAndHandsOffWhileUnfocused(int sourceHz) {
+        assertTrue(ShipTravelScreen.focusAllowsPlayback(true, null));
+        assertFalse(ShipTravelScreen.focusAllowsPlayback(false, null), "The standalone preview still requires focus");
+
+        assertTrue(ShipTravelScreen.focusAllowsPlayback(false, trip), "Focus may leave before the first shot");
+        var clock = new ShipTravelClock(sourceHz, new int[]{238, 278, 218, 238, 148}, new int[]{0, 1, 4});
+        List<Integer> cues = new ArrayList<>();
+        ShipTravelClock.TickListener cue = (variant, tick) -> {
+            if (tick == 1) cues.add(variant);
+        };
+        var frame = clock.advance(0, cue);
+        assertEquals(1, frame.black());
+        assertFalse(clock.finished(), "The initial black frame cannot acknowledge completion");
+        for (long now = 100_000_000L; now <= 14_000_000_000L && !clock.finished(); now += 100_000_000L) {
+            assertTrue(ShipTravelScreen.focusAllowsPlayback(false, trip));
+            frame = clock.advance(now, cue);
+        }
+        assertTrue(clock.finished());
+        assertEquals(4, frame.variant());
+        assertEquals(1, frame.black());
+        assertEquals(List.of(0, 1, 4), cues);
+        assertTrue(trip.complete().complete());
+
+        assertTrue(ShipTravelScreen.focusAllowsPlayback(false, trip), "Both native loading screens must keep black");
+        assertTrue(trip.receive(status(Stage.ARRIVED, Failure.NONE, ACCEPTED_TICK + 280, offer)));
+        assertTrue(ShipTravelScreen.focusAllowsPlayback(false, trip), "The arrival reveal can finish in the background");
+        assertNull(trip.complete());
+        assertNull(trip.abort());
+    }
 
     @Test
     void handoffRequiresFinalBlackThenMatchingAuthoritativeArrival() {

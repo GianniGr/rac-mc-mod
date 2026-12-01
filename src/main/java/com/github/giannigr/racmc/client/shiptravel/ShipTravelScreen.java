@@ -198,8 +198,13 @@ public final class ShipTravelScreen extends Screen {
         return trip.finalBlack() && client.level != level && observeTarget() && client.level == target;
     }
 
+    static boolean focusAllowsPlayback(boolean windowActive, ShipTravelProgress trip) {
+        // An accepted trip keeps the non-pausing screen through playback and arrival.
+        return windowActive || trip != null;
+    }
+
     private boolean ownsPresentation() {
-        if (closed || client.screen != this || !connected() || !client.isWindowActive()
+        if (closed || client.screen != this || !connected() || !focusAllowsPlayback(client.isWindowActive(), trip)
                 || !selection.current(RacMcClient.media())) {
             return false;
         }
@@ -357,6 +362,7 @@ public final class ShipTravelScreen extends Screen {
 
     @Override public void onClose() {
         removed();
+        // Vanilla only re-grabs the mouse while focused. A closed screen no longer draws the flight or black.
         if (client.screen == this && (trip == null || (connected() && client.level != null && client.player != null
                 && client.isWindowActive()))) {
             client.setScreen(null);
