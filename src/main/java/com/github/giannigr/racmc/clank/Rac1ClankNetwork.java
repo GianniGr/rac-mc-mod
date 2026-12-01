@@ -18,12 +18,16 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 public final class Rac1ClankNetwork {
     private static Consumer<Rac1ClankSession.Snapshot> receiver = snapshot -> {};
     private static Consumer<Rac1ClankMovementWire.Correction> movementReceiver = snapshot -> {};
+    private static Consumer<Rac1ClankThrusterPoseFrame> thrusterPoseReceiver = pose -> {};
     private Rac1ClankNetwork() {}
     public static void receiver(Consumer<Rac1ClankSession.Snapshot> consumer) {
         receiver = java.util.Objects.requireNonNull(consumer);
     }
     public static void movementReceiver(Consumer<Rac1ClankMovementWire.Correction> consumer) {
         movementReceiver=java.util.Objects.requireNonNull(consumer);
+    }
+    public static void thrusterPoseReceiver(Consumer<Rac1ClankThrusterPoseFrame> consumer) {
+        thrusterPoseReceiver=java.util.Objects.requireNonNull(consumer);
     }
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -40,6 +44,9 @@ public final class Rac1ClankNetwork {
         });
         registrar.playToClient(Correction.TYPE,Correction.CODEC,
                 (packet,context)->movementReceiver.accept(packet.value()));
+        event.registrar("clank-thruster-pose-1").optional().playToClient(
+                Rac1ClankThrusterPoseFrame.TYPE,Rac1ClankThrusterPoseFrame.CODEC,
+                (packet,context)->thrusterPoseReceiver.accept(packet));
     }
     public record Intent(Rac1ClankSession.Intent value) implements CustomPacketPayload {
         public static final Type<Intent> TYPE = new Type<>(id("clank_intent"));

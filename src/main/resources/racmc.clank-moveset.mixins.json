@@ -4,5 +4,6 @@
   "package": "com.github.giannigr.racmc.clank.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": ["ClankPlayerTravelMixin", "ClankMovePacketMixin"],
+  "client": ["client.ClankThrusterPlayerRenderMixin"],
   "injectors": { "defaultRequire": 1 }
 }

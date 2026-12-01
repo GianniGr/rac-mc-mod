@@ -57,6 +57,7 @@ public final class Rac1ClankClient {
         @SubscribeEvent public static void setup(FMLClientSetupEvent event) {
             event.enqueueWork(() -> {
                 Rac1ClankPrediction.install();
+                Rac1ClankThrusterRender.install();
                 Rac1ClankNetwork.receiver(snapshot -> {
                 var level = Minecraft.getInstance().level;
                 if (level != null) VIEWS.accept(snapshot, level.getGameTime());
@@ -73,6 +74,7 @@ public final class Rac1ClankClient {
         @SubscribeEvent public static void reload(RegisterClientReloadListenersEvent event) {
             event.registerReloadListener((ResourceManagerReloadListener) manager -> Minecraft.getInstance().execute(() -> {
                 Rac1ClankResources.reload();Rac1ClankPlayback.clear();
+                Rac1ClankThrusterRender.clear();
             }));
         }
     }

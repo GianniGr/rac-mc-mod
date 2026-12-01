@@ -30,6 +30,12 @@ public final class Rac1ClankActionClock {
     public int sequence(){return sequence;}
     public int keyTime16(){return key*16+(int)(t*16);}
     public float speed(){return speed;}
+    /** Read-only projection of the accepted clock; does not advance dispatch or extrapolate descent. */
+    public ThrusterPose thrusterPose() {
+        if(stopped||module!=Module.THRUSTER||action!=Action.LONG_JUMP)return null;
+        return new ThrusterPose(phase,blend>0?0:key+t,(5-blend)/5f);
+    }
+    public record ThrusterPose(int sourceStep,float key,float blend) {}
     public OptionalInt accepted(Accepted a) {
         var step=a.step();
         if(a.epoch()<epoch||a.epoch()==epoch&&a.serial()<serial)return OptionalInt.empty();
