@@ -15,6 +15,10 @@ import java.util.stream.LongStream;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -109,6 +113,39 @@ class PyrocitorGameplayTest {
         eligible.set(true);
         PyrocitorDamage.deliver(current::get, valid::get, () -> true, eligible::get, ticks::set);
         assertEquals(40, ticks.get());
+    }
+
+    @Test void acceptedIgnitionFloorsReducedBurnTimeButPreservesDisabledAndLongerNativeFire() {
+        var target = new ArmorStand(EntityType.ARMOR_STAND, null);
+        var burningTime = target.getAttribute(Attributes.BURNING_TIME);
+        assertNotNull(burningTime);
+        var modifier = ResourceLocation.withDefaultNamespace("pyrocitor_burn_duration_test");
+
+        burningTime.addTransientModifier(new AttributeModifier(modifier, -.5,
+                AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+        assertEquals(.5, target.getAttributeValue(Attributes.BURNING_TIME));
+        PyrocitorDamage.igniteAtLeast(target, 40);
+        assertEquals(40, target.getRemainingFireTicks());
+
+        target.setRemainingFireTicks(90);
+        PyrocitorDamage.igniteAtLeast(target, 40);
+        assertEquals(90, target.getRemainingFireTicks());
+
+        burningTime.removeModifier(modifier);
+        burningTime.addTransientModifier(new AttributeModifier(modifier, -1,
+                AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+        assertEquals(0, target.getAttributeValue(Attributes.BURNING_TIME));
+        PyrocitorDamage.igniteAtLeast(target, 40);
+        assertEquals(90, target.getRemainingFireTicks());
+        target.clearFire();
+        PyrocitorDamage.igniteAtLeast(target, 40);
+        assertEquals(0, target.getRemainingFireTicks());
+
+        burningTime.removeModifier(modifier);
+        burningTime.addTransientModifier(new AttributeModifier(modifier, 1,
+                AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+        PyrocitorDamage.igniteAtLeast(target, 40);
+        assertEquals(80, target.getRemainingFireTicks());
     }
 
     @Test void groundedCallbackThatExchangesThePullCannotDeliverAnotherContact() {

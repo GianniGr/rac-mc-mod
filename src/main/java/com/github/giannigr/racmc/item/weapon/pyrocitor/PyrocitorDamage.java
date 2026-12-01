@@ -6,6 +6,7 @@ import java.util.function.IntConsumer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -46,7 +47,14 @@ public final class PyrocitorDamage {
         deliver(current, validContact, () -> hurt(target, source),
                 () -> !target.isInvulnerableTo(source) && !target.fireImmune()
                         && !target.hasEffect(MobEffects.FIRE_RESISTANCE),
-                target::igniteForTicks);
+                 ticks -> igniteAtLeast(target, ticks));
+    }
+
+    static void igniteAtLeast(LivingEntity target, int minimumTicks) {
+        if (target.getAttributeValue(Attributes.BURNING_TIME) <= 0) return;
+        // Native ignition applies the multiplier and preserves existing longer fire.
+        target.igniteForTicks(minimumTicks);
+        if (target.getRemainingFireTicks() < minimumTicks) target.setRemainingFireTicks(minimumTicks);
     }
 
     static void deliver(BooleanSupplier current, BooleanSupplier validContact, BooleanSupplier hurt,
