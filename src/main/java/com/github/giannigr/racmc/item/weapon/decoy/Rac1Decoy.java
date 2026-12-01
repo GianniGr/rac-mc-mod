@@ -236,7 +236,7 @@ public final class Rac1Decoy extends PathfinderMob {
                 redirected.remove(id);
                 continue;
             }
-            if (eligibleTarget(world, mob, radius)) continue;
+            if (eligibleTarget(world, player, mob, radius)) continue;
             mob.setTarget(null);
             if (mob.getTarget() != this) redirected.remove(id);
         }
@@ -247,7 +247,7 @@ public final class Rac1Decoy extends PathfinderMob {
             boolean ownerTarget = previous == null || previous == player;
             boolean nearer = previous instanceof Rac1Decoy other && other != this && owner.equals(other.owner)
                     && (distanceToSqr(mob) < other.distanceToSqr(mob) || !other.isAlive());
-            if (!(ownerTarget || nearer) || !eligibleTarget(world, mob, radius)) continue;
+            if (!(ownerTarget || nearer) || !eligibleTarget(world, player, mob, radius)) continue;
             // Dispatches NeoForge's target event; a veto or substituted target stays authoritative.
             mob.setTarget(this);
             if (mob.getTarget() == this) {
@@ -257,8 +257,9 @@ public final class Rac1Decoy extends PathfinderMob {
         }
     }
 
-    private boolean eligibleTarget(ServerLevel world, Mob mob, double radius) {
-        return mob.isAlive() && !mob.isNoAi() && !mob.isAlliedTo(this) && mob.canAttack(this)
+    private boolean eligibleTarget(ServerLevel world, ServerPlayer player, Mob mob, double radius) {
+        return mob.isAlive() && !mob.isNoAi() && !mob.isAlliedTo(this) && !mob.isAlliedTo(player)
+                && mob.canAttackType(getType()) && mob.canAttack(this)
                 && mob.isWithinRestriction(blockPosition()) && distanceToSqr(mob) < radius * radius
                 && withinLoadedWorld(world, new AABB(mob.getEyePosition(), getEyePosition()))
                 && mob.getSensing().hasLineOfSight(this);
@@ -268,7 +269,9 @@ public final class Rac1Decoy extends PathfinderMob {
         if (!(level() instanceof ServerLevel world) || !committed || deliveringHit
                 || phase() != Phase.INFLATED || !(source.getEntity() instanceof Mob mob)
                 || source.getDirectEntity() != mob || mob.getTarget() != this || !DecoyRules.responder(mob.getType())
-                || !(amount > 0) || !Float.isFinite(amount) || validOwner(world) == null) return false;
+                || !(amount > 0) || !Float.isFinite(amount)) return false;
+        var player = validOwner(world);
+        if (player == null || mob.isAlliedTo(player) || mob.isAlliedTo(this)) return false;
         if (mob.getUUID().equals(lastAttacker) && world.getGameTime() - lastHit < 10) return false;
         deliveringHit = true;
         try {
@@ -325,6 +328,7 @@ public final class Rac1Decoy extends PathfinderMob {
 
     @Override public void travel(Vec3 movement) {} // movement is owned entirely by the deployment clock
     @Override public boolean isPickable() { return phase() == Phase.INFLATED && super.isPickable(); }
+    @Override public boolean canBeSeenAsEnemy() { return phase() == Phase.INFLATED && super.canBeSeenAsEnemy(); }
     @Override public boolean isPushable() { return false; }
     @Override public boolean isPushedByFluid() { return false; }
     @Override public boolean isIgnoringBlockTriggers() { return true; }

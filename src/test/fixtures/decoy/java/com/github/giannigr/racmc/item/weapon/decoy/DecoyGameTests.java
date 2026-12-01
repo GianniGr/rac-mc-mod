@@ -124,6 +124,11 @@ public final class DecoyGameTests {
         var excluded = mob(h, EntityType.CREEPER, 7, 6);
         var replacement = mob(h, EntityType.COW, 8, 8);
         var canceled = mob(h, EntityType.HUSK, 5, 4);
+        var ally = mob(h, EntityType.ZOMBIE, 6, 4);
+        var scoreboard = world.getScoreboard();
+        var team = scoreboard.addPlayerTeam("p78decoy_ally");
+        scoreboard.addPlayerToTeam(player.getScoreboardName(), team);
+        scoreboard.addPlayerToTeam(ally.getScoreboardName(), team);
         zombie.setTarget(player);
         excluded.setTarget(player);
         canceled.setTarget(player);
@@ -152,6 +157,7 @@ public final class DecoyGameTests {
                         + acceptedAttempts.get() + "; alive=" + zombie.isAlive() + "; AI=" + !zombie.isNoAi()
                         + "; sight=" + zombie.getSensing().hasLineOfSight(decoy));
                 h.assertTrue(excluded.getTarget() != decoy, "Explosive mob was redirected");
+                h.assertTrue(ally.getTarget() != decoy, "Owner's allied mob was redirected");
                 h.assertTrue(canceledAttempts.get() > 0 && canceled.getTarget() != decoy,
                         "Target listener veto was skipped or overridden");
                 h.assertTrue(!decoy.hurt(world.damageSources().playerAttack(player), 40), "Player could hit the decoy");
@@ -179,6 +185,7 @@ public final class DecoyGameTests {
                 h.succeed();
             } finally {
                 NeoForge.EVENT_BUS.unregister(changing);
+                scoreboard.removePlayerTeam(team);
                 roster.remove(player.getUUID());
             }
         });
