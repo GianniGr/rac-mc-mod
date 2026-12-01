@@ -17,11 +17,13 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
@@ -134,6 +136,9 @@ public final class DroneClient {
         var player = mc.player;
         if (mc.options.hideGui || player.isSleeping() || player.isScoping() || inverseWorldClip == null)
             return null;
+        var using = player.getUseItem();
+        if (player.isUsingItem() && player.getUsedItemHand() == InteractionHand.OFF_HAND
+                && (using.is(Items.BOW) || using.is(Items.CROSSBOW))) return null;
         var renderer = (BlasterGameRendererAccess) mc.gameRenderer;
         if (!renderer.racmc$rendersHand()) return null;
         var item = ((BlasterHandRendererAccess) renderer.racmc$handRenderer()).racmc$renderedMainHand();

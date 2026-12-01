@@ -76,7 +76,8 @@ final class DroneTargets {
         var center = owner.position();
         var area = new AABB(center, center).inflate(DroneGeometry.INTERCEPT_RADIUS);
         var candidates = new ArrayList<Entity>();
-        if (!DroneGeometry.loaded(level, area)) return candidates;
+        // Entity sections are already loaded by vanilla. Only the actual sight lines need
+        // loaded terrain, so an unrelated boundary above or beside the owner cannot mute the guard.
         level.getEntities(EntityTypeTest.forClass(Entity.class), area, entity -> candidate(owner, entity),
                 candidates, QUERY_CAP);
         candidates.sort(Comparator.comparingDouble((Entity entity) -> entity.position().distanceToSqr(center))

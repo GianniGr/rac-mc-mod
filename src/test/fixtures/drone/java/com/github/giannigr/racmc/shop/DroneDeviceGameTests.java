@@ -1,11 +1,14 @@
 package com.github.giannigr.racmc.shop;
 
+import com.github.giannigr.racmc.actions.WrenchActionNetwork;
 import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.block.RacMcBlocks;
 import com.github.giannigr.racmc.item.weapon.drone.DroneEntity;
 import com.github.giannigr.racmc.loot.Rac1CrateRewards;
 import com.mojang.authlib.GameProfile;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -13,6 +16,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.ConnectionProtocol;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -29,6 +33,9 @@ import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.ProjectileImpactEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.network.registration.ChannelAttributes;
+import net.neoforged.neoforge.network.registration.NetworkChannel;
+import net.neoforged.neoforge.network.registration.NetworkPayloadSetup;
 
 /** Real registries, owner identity, native event callbacks and server ticks with the isolated shared overlay. */
 @GameTestHolder("racmc_drone")
@@ -143,6 +150,49 @@ public final class DroneDeviceGameTests {
         });
     }
 
+    @GameTest(template = "empty", batch = "drone_pvp", timeoutTicks = 55)
+    public static void recentlyHostilePlayerStillRequiresPvpAndTeamPermission(GameTestHelper h) {
+        var owner = owner(h, "drone-pvp-owner");
+        var other = owner(h, "drone-pvp-other");
+        other.teleportTo(owner.getX(), owner.getY(), owner.getZ() + 2.8);
+        tickPlayer(h, owner, 42);
+        tickPlayer(h, other, 42);
+        var server = owner.server;
+        var board = server.getScoreboard();
+        var team = board.addPlayerTeam("p79-drone-allies");
+        team.setAllowFriendlyFire(false);
+        boolean originalPvp = server.isPvpAllowed();
+        var attempts = new AtomicInteger();
+        Consumer<ProjectileImpactEvent> contact = event -> {
+            if (event.getProjectile() instanceof DroneEntity drone && drone.getOwner() == owner
+                    && event.getRayTraceResult() instanceof EntityHitResult hit && hit.getEntity() == other)
+                attempts.incrementAndGet();
+        };
+        NeoForge.EVENT_BUS.addListener(contact);
+        server.setPvpAllowed(false);
+        owner.setLastHurtByMob(other); // Make the protection gate, rather than recency, deny the target.
+        h.assertTrue(use(owner), "PvP fixture could not deploy");
+        h.runAtTickTime(18, () -> {
+            h.assertTrue(attempts.get() == 0, "Guard ignored server PvP disable");
+            board.addPlayerToTeam(owner.getScoreboardName(), team);
+            board.addPlayerToTeam(other.getScoreboardName(), team);
+            server.setPvpAllowed(true);
+        });
+        h.runAtTickTime(40, () -> {
+            try {
+                h.assertTrue(attempts.get() == 0 && drones(owner).size() == 6,
+                        "A protected player was contacted or consumed a drone");
+            } finally {
+                NeoForge.EVENT_BUS.unregister(contact);
+                board.removePlayerTeam(team);
+                server.setPvpAllowed(originalPvp);
+                server.getPlayerList().remove(other);
+                server.getPlayerList().remove(owner);
+            }
+            h.succeed();
+        });
+    }
+
     @GameTest(template = "empty", batch = "drone_economy")
     public static void gadgetronOwnedPdaAndOrdinaryCrateUseDedicatedStock(GameTestHelper h) {
         var owner = owner(h, "drone-shop");
@@ -177,6 +227,12 @@ public final class DroneDeviceGameTests {
 
     private static ServerPlayer owner(GameTestHelper h, String name) {
         var owner = Rac1ShopTransactionGameTests.player(h, new GameProfile(UUID.randomUUID(), name));
+        var connection = owner.connection.getConnection();
+        var play = ConnectionProtocol.PLAY;
+        var channels = new HashMap<>(ChannelAttributes.getPayloadSetup(connection).getChannels(play));
+        var wrench = WrenchActionNetwork.Snapshot.TYPE.id();
+        channels.put(wrench, new NetworkChannel(wrench, "wrench-actions-3"));
+        ChannelAttributes.setPayloadSetup(connection, new NetworkPayloadSetup(Map.of(play, channels)));
         for (int x = 1; x <= 10; x++) for (int z = 1; z <= 10; z++) h.setBlock(new BlockPos(x, 1, z), Blocks.STONE);
         var feet = Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(5, 2, 4)));
         owner.teleportTo(feet.x, feet.y, feet.z);

@@ -30,7 +30,8 @@ public final class DroneFlightRenderer extends EntityRenderer<DroneEntity> {
     private static DroneArt.Media sampled;
     private static DroneFit.Sample body;
     private static EffectGpuCatalog effects;
-    private static long effectGeneration = Long.MIN_VALUE;
+    // Keep ownership separate from the shared particles and other weapon-local leases.
+    private static long effectGeneration = Long.MIN_VALUE + (79L << 32);
 
     public DroneFlightRenderer(EntityRendererProvider.Context context) {
         super(context);
