@@ -54,7 +54,8 @@ public final class VisibombGameTests {
         h.assertTrue(owner.getOffhandItem().isEmpty() && owner.getInventory().getItem(7).getCount() == 2,
                 "Exactly one matching offhand round pays");
         h.assertTrue(!use(owner) && single(h, owner) == missile, "A second use cannot open a second missile");
-        h.assertTrue(owner.getCamera() == owner && missile.flight().camera, "View lease does not change server camera");
+        h.assertTrue(owner.getCamera() == owner && missile.flight().camera && missile.committed(),
+                "Only a committed flight opens the view lease, without changing the server camera");
         VisibombServer.control(other, new Control(missile.getUUID(), 1, 1, VisibombNetwork.CANCEL));
         h.assertTrue(!missile.isRemoved(), "A different player cannot cancel the owner's missile");
         Vec3 body = owner.position();
@@ -87,6 +88,7 @@ public final class VisibombGameTests {
             Consumer<EntityJoinLevelEvent> veto = event -> {
                 if (event.getEntity() instanceof VisibombMissile missile && missile.getOwner() == owner) {
                     h.assertTrue(owner.getOffhandItem().isEmpty(), "Admission observes one reserved round");
+                    h.assertTrue(!missile.committed(), "A proposed projectile cannot have visible or audible entitlement");
                     event.setCanceled(true);
                 }
             };
@@ -173,13 +175,29 @@ public final class VisibombGameTests {
     public static void anArmedSecondPressClosesTheMatchingLease(GameTestHelper h) {
         var owner = player(h, 4, 3);
         owner.setXRot(-80); // Keep the entire fixture flight in the owner's ticking column.
+        // The GameTest infrastructure surrounds the short template with its own barrier.
+        // Clear only the disposable lane above this fixture, including that ceiling.
+        var cell = owner.blockPosition();
+        for (int height = 2; height <= 16; height++) {
+            for (int south = 0; south <= 4; south++) {
+                h.getLevel().setBlockAndUpdate(cell.above(height).south(south), Blocks.AIR.defaultBlockState());
+            }
+        }
         launch(h, owner);
         var missile = single(h, owner);
+        owner.stopUsingItem(); // The second trigger follows release of the original launch press.
+        var impact = new String[1];
+        Consumer<ProjectileImpactEvent> contact = event -> {
+            if (event.getProjectile() == missile) impact[0] = event.getRayTraceResult().getType().name();
+        };
+        NeoForge.EVENT_BUS.addListener(contact);
         for (int tick = 2; tick < 23; tick++) h.runAfterDelay(tick, () ->
                 VisibombServer.control(owner, new Control(missile.getUUID(), 0, 0, 0)));
         h.runAfterDelay(23, () -> {
+            NeoForge.EVENT_BUS.unregister(contact);
             h.assertTrue(missile.armed() && missile.flight().camera, "Lease must remain active through arming; removed="
-                    + missile.isRemoved() + ", entity ticks=" + missile.tickCount);
+                    + missile.isRemoved() + ", entity ticks=" + missile.tickCount + ", impact=" + impact[0]
+                    + ", grounded=" + owner.onGround() + ", chunk ticking=" + missile.inTickingChunk());
             VisibombServer.control(owner, new Control(missile.getUUID(), 0, 0, 0));
             VisibombServer.control(owner, new Control(missile.getUUID(), 0, 0, VisibombNetwork.DETONATE));
             h.assertTrue(missile.flight().detonate, "An armed press is preserved behind a same-tick steer sample");

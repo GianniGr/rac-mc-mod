@@ -169,7 +169,7 @@ public final class VisibombClient {
     private static void bind(Minecraft mc) {
         if (view == null || view.missile != null || mc.getCameraEntity() != player) return;
         var tracked = world.getEntity(view.entityId);
-        if (!(tracked instanceof VisibombMissile missile) || missile.isRemoved()
+        if (!(tracked instanceof VisibombMissile missile) || missile.isRemoved() || !missile.committed()
                 || !missile.getUUID().equals(lease.token()) || missile.getOwner() != player
                 || !withinView(missile)) return;
         view.missile = missile;

@@ -6,6 +6,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
@@ -28,6 +31,8 @@ import net.neoforged.neoforge.event.EventHooks;
 
 /** Ephemeral tracked projectile. Only the server moves, steers and resolves contact. */
 public final class VisibombMissile extends Projectile {
+    private static final EntityDataAccessor<Boolean> COMMITTED = SynchedEntityData.defineId(
+            VisibombMissile.class, EntityDataSerializers.BOOLEAN);
     private VisibombServer.Flight flight;
     private VisibombMotion.Flight motion;
     private int age;
@@ -39,7 +44,13 @@ public final class VisibombMissile extends Projectile {
         super(type, level);
     }
 
-    @Override protected void defineSynchedData(net.minecraft.network.syncher.SynchedEntityData.Builder builder) {}
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        builder.define(COMMITTED, false);
+    }
+
+    public boolean committed() { return entityData.get(COMMITTED); }
+
+    void commitPresentation() { entityData.set(COMMITTED, true); }
 
     @Override public boolean isPushedByFluid() { return false; }
 

@@ -33,7 +33,8 @@ offer is **10**, separate from the retail item number.
   context, cooldown, and a clear loaded line from eye to muzzle. Survival and
   Adventure take one dedicated round, offhand first. A rejected entity
   admission restores the reservation. A successful launch publishes only
-  after payment and remains paid if a later protection or invalidation stops it.
+  after payment. A proposed entity is silent and invisible until committed;
+  a committed flight stays paid if a later protection or invalidation stops it.
 - The server owns the missile's origin, course, collision, damage and life.
   Control packets carry the active missile UUID, turn/climb in `[-1, 1]`, and
   boost, detonate or cancel flags. They are scoped to the current player

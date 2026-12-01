@@ -30,6 +30,7 @@ public final class VisibombMissileRenderer extends EntityRenderer<VisibombMissil
 
     @Override public void render(VisibombMissile missile, float yaw, float partial, PoseStack poses,
                                  MultiBufferSource buffers, int light) {
+        if (!missile.committed()) return;
         var media = VisibombResources.get();
         if (media == null) return;
         long epoch = Rac1ImportedItemDrawing.epoch();

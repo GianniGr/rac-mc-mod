@@ -97,7 +97,7 @@ final class VisibombEffects {
                 it.remove();
             } else if (voice != null) {
                 voice.move(missile.position());
-            } else if (media != null && mc.getCameraEntity() != null
+            } else if (missile.committed() && media != null && mc.getCameraEntity() != null
                     && missile.distanceToSqr(mc.getCameraEntity()) <= 32 * 32) {
                 var loop = new VisibombSound(media.missileSounds().getFirst(), missile.position());
                 entry.setValue(loop);

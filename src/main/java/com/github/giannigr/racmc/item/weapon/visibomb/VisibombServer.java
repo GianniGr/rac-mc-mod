@@ -126,6 +126,7 @@ public final class VisibombServer {
                 @Override public void discard(VisibombMissile missile) { missile.discard(); }
             }, missile -> {
                 flight.paid = true;
+                missile.commitPresentation();
                 flight.camera = true;
                 owner.getCooldowns().addCooldown(stack.getItem(), VisibombMotion.REARM_TICKS);
                 VisibombNetwork.nearby(owner, level, missile, Kind.LAUNCH, missile.position());
