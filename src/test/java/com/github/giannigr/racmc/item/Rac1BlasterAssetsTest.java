@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -28,7 +29,7 @@ class Rac1BlasterAssetsTest {
 
     /** The contexts the model of the weapon has to name. */
     private static final String[] CONTEXTS = { "thirdperson_righthand", "firstperson_righthand",
-            "gui", "ground", "head", "fixed" };
+            "thirdperson_lefthand", "firstperson_lefthand", "ground", "head", "fixed" };
 
     /** The name of the weapon in the language file. */
     private static final String NAME_KEY = "item.racmc.blaster";
@@ -58,6 +59,7 @@ class Rac1BlasterAssetsTest {
     @Test
     @DisplayName("The model of the weapon names a transform for every context")
     void modelNamesEveryContext() {
+        assertTrue(model.contains("\"gui\""), "The model must name the slot orientation");
         for (String context : CONTEXTS) {
             assertTrue(model.contains("\"" + context + "\""),
                     "The model of the Blaster must name the context " + context);
@@ -65,7 +67,7 @@ class Rac1BlasterAssetsTest {
     }
 
     @Test
-    @DisplayName("Every transform of the model of the weapon names a rotation, a place and a size")
+    @DisplayName("Non-GUI transforms declare rotation, translation and scale; GUI declares only orientation")
     void everyTransformIsComplete() {
         for (String context : CONTEXTS) {
             Matcher matcher = Pattern.compile("\"" + context + "\"\\s*:\\s*\\{([^}]*)\\}").matcher(model);
@@ -78,6 +80,10 @@ class Rac1BlasterAssetsTest {
             assertTrue(transform.contains("\"scale\""),
                     "The transform of " + context + " must name a size");
         }
+        var gui = JsonParser.parseString(model).getAsJsonObject()
+                .getAsJsonObject("display").getAsJsonObject("gui");
+        assertEquals(java.util.Set.of("rotation"), gui.keySet(),
+                "The renderer centers and fits the GUI mesh; the model must not apply a second fit");
     }
 
     @Test
