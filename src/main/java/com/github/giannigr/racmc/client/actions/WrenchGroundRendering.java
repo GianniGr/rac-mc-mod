@@ -4,7 +4,6 @@ import com.github.giannigr.racmc.actions.ActionRotation;
 import com.github.giannigr.racmc.actions.ActionVector;
 import com.github.giannigr.racmc.actions.SteveWrenchPose;
 import com.github.giannigr.racmc.actions.WrenchActionPresentation;
-import com.github.giannigr.racmc.actions.WrenchActionGeometry;
 import com.github.giannigr.racmc.actions.WrenchGroundArc;
 import com.github.giannigr.racmc.actions.WrenchGroundSwing;
 import com.github.giannigr.racmc.actions.WrenchOriginalClock;
@@ -29,10 +28,6 @@ import org.joml.Vector3f;
 public final class WrenchGroundRendering {
     private static Rac1CacheContent content;
     private static WrenchGroundRendering local = new WrenchGroundRendering(null, null);
-    private static final Body REST = new Body(new Matrix4f(),
-            new Part(-5, 2, 0, -.85F, -.15F, .20F), new Part(5, 2, 0, -.85F, .15F, -.20F),
-            new Quaternionf());
-    private static final float HAND_CENTER_Y = -.45F;
 
     private final Map<WrenchGroundSwing, Clip> body = new EnumMap<>(WrenchGroundSwing.class);
     private final Map<WrenchGroundSwing, Clip> child = new EnumMap<>(WrenchGroundSwing.class);
@@ -170,117 +165,6 @@ public final class WrenchGroundRendering {
                 new Quaternionf().rotationZ(-turn * .55F));
     }
 
-    private static Matrix4f firstPersonFrame(Draw draw, float equip, float side, float drop) {
-        // Ease the whole rig from the ordinary first-person grip into a dedicated camera fit.
-        // At zero weight its item matrix is exactly the default held transform.
-        float distance = 1.85F;
-        var fitted = new Matrix4f().translation(side * distance, drop * distance, -distance)
-                .scale(-.61F, -.61F, .61F);
-        if (draw.weight == 1) return fitted;
-        var nativeGrip = new Matrix4f().translation(draw.left ? -.56F : .56F, -.52F - equip * .60F, -.72F)
-                .mul(WrenchSteveRig.itemDisplay()).scale(.70F);
-        var base = nativeGrip.mul(firstPersonSocket(REST, draw.left, draw.slim).invert());
-        return blendTransform(base, fitted, draw.weight).scale(.70F - .09F * draw.weight);
-    }
-
-    static Matrix4f fitFirstPerson(Draw draw, FirstPerson held, float[] mesh,
-            float equip, Matrix4fc projection) {
-        float side = draw.left ? -1 : 1;
-        // Reserve an angle for the native offhand, including a resting shield. Convert
-        // it through the hand projection so wide viewports keep more swing travel.
-        float inner = Math.clamp(.175F * projection.m00(), .09F, .35F);
-        float center = Math.max(.42F, inner + .225F);
-        float xSlope = side * center / projection.m00();
-        float ySlope = HAND_CENTER_Y / projection.m11();
-        var camera = firstPersonFrame(draw, equip, xSlope, ySlope);
-        if (draw.weight == 0) return camera;
-        // Fit down the main-hand viewing ray rather than down the reticle ray. Keep
-        // room above for aim/bob and across the center for the native offhand. Use
-        // the same bounds when that hand is empty so occupancy cannot reframe the swing.
-        var framing = new HandFraming(projection.m00() * side, projection.m11(), inner, center);
-        var item = new Matrix4f(camera).mul(held.socket).scale(WrenchActionGeometry.STEVE_MESH_SCALE);
-        var point = new Vector3f();
-        for (int vertex = 0; vertex < mesh.length; vertex += 3) {
-            item.transformPosition(mesh[vertex], mesh[vertex + 1], mesh[vertex + 2], point);
-            framing.include(point, true);
-        }
-        var root = new Matrix4f(camera).mul(held.body.root);
-        framing.includeSleeve(root, held.body.right, !draw.left, held.armLength);
-        framing.includeSleeve(root, held.body.left, draw.left, held.armLength);
-        float depth = framing.depth * smooth(draw.weight / .25);
-        return camera.m30(camera.m30() + xSlope * depth).m31(camera.m31() + ySlope * depth)
-                .m32(camera.m32() - depth);
-    }
-
-    private static final class HandFraming {
-        final float horizontal;
-        final float vertical;
-        final float inner;
-        final float center;
-        float depth;
-
-        HandFraming(float horizontal, float vertical, float inner, float center) {
-            this.horizontal = horizontal;
-            this.vertical = vertical;
-            this.inner = inner;
-            this.center = center;
-        }
-
-        void include(Vector3f point, boolean main) {
-            float x = point.x * horizontal;
-            float y = point.y * vertical;
-            float z = point.z;
-            float left = main ? inner : -.82F;
-            // Solve each frustum-plane inequality for the extra depth along
-            // the hand's viewing ray. No per-part clamp or rescale.
-            depth = Math.max(depth, z + .10F);
-            depth = Math.max(depth, (x + .82F * z) / (.82F - center));
-            depth = Math.max(depth, (-x - left * z) / (center - left));
-            depth = Math.max(depth, (y - .16F * z) / (-.16F - HAND_CENTER_Y));
-            depth = Math.max(depth, (-y + .75F * z) / (HAND_CENTER_Y + .75F));
-        }
-
-        void includeSleeve(Matrix4f root, Part arm, boolean main, float length) {
-            var transform = new Matrix4f(root).mul(WrenchSteveRig.modelPart(arm, 0))
-                    .scale(1, main ? length : 1, 1);
-            var point = new Vector3f();
-            // Bounding cuboid for slim and default arm skin and sleeve layers.
-            for (float x : new float[] {-.22F, .22F}) {
-                for (float y : new float[] {-.16F, .68F}) {
-                    for (float z : new float[] {-.16F, .16F}) {
-                        include(transform.transformPosition(x, y, z, point), main);
-                    }
-                }
-            }
-        }
-    }
-
-    static FirstPerson firstPerson(Draw draw, float cameraYaw) {
-        var world = WrenchSteveRig.world(0, 0, 0, draw.yaw);
-        var grip = alignGrip(interpolate(REST, draw.body, draw.weight), world, draw);
-        var pose = grip.body;
-        var socket = firstPersonSocket(pose, draw.left, draw.slim, grip.armLength);
-        // The fit uses the same authored tip before the whole viewmodel follows the camera.
-        var head = new Matrix4f(world).mul(socket).scale(WrenchActionGeometry.STEVE_MESH_SCALE)
-                .invert().transformPosition(point(draw.arc.head()));
-        float relativeYaw = net.minecraft.util.Mth.wrapDegrees(draw.yaw - cameraYaw);
-        var facing = new Matrix4f().rotateY((float) Math.toRadians(Math.clamp(relativeYaw, -30, 30))
-                * draw.weight);
-        var body = new Body(new Matrix4f(facing).mul(pose.root), pose.right, pose.left, pose.wrist);
-        return new FirstPerson(body, facing.mul(socket), head, grip.armLength);
-    }
-
-    static Matrix4f firstPersonSocket(Body body, boolean left, boolean slim) {
-        return firstPersonSocket(body, left, slim, 1);
-    }
-
-    static Matrix4f firstPersonSocket(Body body, boolean left, boolean slim, float length) {
-        float slimOffset = slim ? (left ? -.5F : .5F) : 0;
-        var arm = WrenchSteveRig.modelPart(left ? body.left : body.right, slimOffset).scale(1, length, 1);
-        return new Matrix4f(body.root).mul(SteveWrenchPose.socket(arm, left))
-                .mul(WrenchSteveRig.itemDisplay()).mul(wristAdjustment(body.wrist, length));
-    }
-
     static Matrix4f wristAdjustment(Quaternionf wrist, float armLength) {
         // The native arm's Y maps to the wrench display's Z. Undo length scaling after
         // translating to the actual palm so only the limb and sleeve are stretched.
@@ -384,7 +268,6 @@ public final class WrenchGroundRendering {
     record Body(Matrix4f root, Part right, Part left, Quaternionf wrist) {}
     record Draw(Body body, float weight, float yaw, boolean left, boolean slim, WrenchGroundArc arc) {}
     record GripPose(Body body, float armLength) {}
-    record FirstPerson(Body body, Matrix4f socket, Vector3f head, float armLength) {}
 
     public record MeshFrame(int sequence, double seconds) {
         static final MeshFrame HELD = new MeshFrame(1, 0);

@@ -162,35 +162,20 @@ public final class WrenchActionRendering {
             return false;
         var draw = WrenchGroundRendering.pose(player, event.getPartialTick());
         if (draw == null || draw.weight() == 0) return false;
-        var held = WrenchGroundRendering.firstPerson(draw, player.getYRot());
-        var pose = held.body();
-        var model = handModel(draw.slim());
-        apply(model.rightArm, pose.right());
-        apply(model.leftArm, pose.left());
-        model.rightArm.yScale = draw.left() ? 1 : held.armLength();
-        model.leftArm.yScale = draw.left() ? held.armLength() : 1;
-        model.rightSleeve.copyFrom(model.rightArm);
-        model.leftSleeve.copyFrom(model.leftArm);
-        var socket = held.socket();
         var content = RacMcClient.assets().content().orElse(null);
-        var mesh = Rac1WrenchItemRenderer.fitGrounded(content == null ? null : content.wrench(),
-                WrenchGroundRendering.mesh(player, event.getPartialTick()), held.head(), draw.weight()).sample();
+        var view = WrenchGroundViewmodel.prepare(draw, WrenchGroundRendering.mesh(player, event.getPartialTick()),
+                content == null ? null : content.wrench(), player.getViewYRot(event.getPartialTick()),
+                event.getEquipProgress(), RenderSystem.getProjectionMatrix());
+        var model = handModel(draw.slim());
+        groundArm(event, player, model, player.getMainArm(), view.main(), draw.weight());
+        if (freeOffhand) groundArm(event, player, model, player.getMainArm().getOpposite(),
+                view.support(), draw.weight());
         var poses = event.getPoseStack();
         poses.pushPose();
         try {
-            poses.mulPose(WrenchGroundRendering.fitFirstPerson(draw, held, mesh.positions(),
-                    event.getEquipProgress(), RenderSystem.getProjectionMatrix()));
-            poses.pushPose();
-            try {
-                poses.mulPose(pose.root());
-                if (!draw.left() || freeOffhand) groundArm(event, player, model, HumanoidArm.RIGHT, draw.weight());
-                if (draw.left() || freeOffhand) groundArm(event, player, model, HumanoidArm.LEFT, draw.weight());
-            } finally {
-                poses.popPose();
-            }
-            poses.mulPose(socket);
+            poses.mulPose(view.item());
             RacMcClientRegistration.wrenchRenderer().renderGrounded(poses, event.getMultiBufferSource(),
-                    event.getPackedLight(), mesh);
+                    event.getPackedLight(), view.wrench().sample());
         } finally {
             poses.popPose();
         }
@@ -198,18 +183,29 @@ public final class WrenchActionRendering {
     }
 
     private static void groundArm(RenderHandEvent event, AbstractClientPlayer player,
-            PlayerModel<?> model, HumanoidArm arm, float weight) {
+            PlayerModel<?> model, HumanoidArm arm, org.joml.Matrix4f frame, float weight) {
         boolean left = arm == HumanoidArm.LEFT;
+        var skinPart = left ? model.leftArm : model.rightArm;
+        var sleeve = left ? model.leftSleeve : model.rightSleeve;
+        skinPart.setPos(0, 0, 0);
+        skinPart.setRotation(0, 0, 0);
+        skinPart.yScale = 1;
+        sleeve.copyFrom(skinPart);
         var texture = player.getSkin().texture();
         int color = ((int) (weight * 255) << 24) | 0xffffff;
         var skin = event.getMultiBufferSource().getBuffer(weight == 1
                 ? RenderType.entitySolid(texture) : RenderType.entityTranslucent(texture));
-        (left ? model.leftArm : model.rightArm).render(event.getPoseStack(), skin,
-                event.getPackedLight(), OverlayTexture.NO_OVERLAY, color);
-        if (player.isModelPartShown(left ? PlayerModelPart.LEFT_SLEEVE : PlayerModelPart.RIGHT_SLEEVE)) {
-            var wear = event.getMultiBufferSource().getBuffer(RenderType.entityTranslucent(texture));
-            (left ? model.leftSleeve : model.rightSleeve).render(event.getPoseStack(), wear,
-                    event.getPackedLight(), OverlayTexture.NO_OVERLAY, color);
+        var poses = event.getPoseStack();
+        poses.pushPose();
+        try {
+            poses.mulPose(frame);
+            skinPart.render(poses, skin, event.getPackedLight(), OverlayTexture.NO_OVERLAY, color);
+            if (player.isModelPartShown(left ? PlayerModelPart.LEFT_SLEEVE : PlayerModelPart.RIGHT_SLEEVE)) {
+                var wear = event.getMultiBufferSource().getBuffer(RenderType.entityTranslucent(texture));
+                sleeve.render(poses, wear, event.getPackedLight(), OverlayTexture.NO_OVERLAY, color);
+            }
+        } finally {
+            poses.popPose();
         }
     }
 
