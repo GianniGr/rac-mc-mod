@@ -291,13 +291,27 @@ class NovalisRoomTest {
         assertEquals(one, NovalisReturnAnchor.read(playerOneSave));
         assertEquals(other, NovalisReturnAnchor.read(playerTwoSave));
         assertNull(NovalisReturnAnchor.read(new CompoundTag()));
-        playerTwoSave.putInt("version", 2);
+        playerTwoSave.putInt("version", 3);
         assertNull(NovalisReturnAnchor.read(playerTwoSave));
         playerOneSave.putDouble("x", Double.NaN);
         assertNull(NovalisReturnAnchor.read(playerOneSave));
         playerOneSave.putDouble("x", 31.5);
         playerOneSave.remove("pitch");
         assertNull(NovalisReturnAnchor.read(playerOneSave));
+    }
+
+    @Test
+    void shipBerthPersistsWithoutChangingOperatorAnchorFormat() {
+        Vec3 feet = new Vec3(31.5, 65, -44.25);
+        var berth = new NovalisReturnAnchor(feet, 90, 0, true);
+        var operator = new NovalisReturnAnchor(feet, 90, 0);
+        assertEquals(1, operator.save().getInt("version"));
+        assertEquals(2, berth.save().getInt("version"));
+        assertEquals(operator, NovalisReturnAnchor.read(operator.save().copy()));
+        assertEquals(berth, NovalisReturnAnchor.read(berth.save().copy()));
+        CompoundTag unsafe = berth.save();
+        unsafe.putDouble("z", 30_000_000);
+        assertNull(NovalisReturnAnchor.read(unsafe));
     }
 
     private static JsonObject resource(String name) throws Exception {

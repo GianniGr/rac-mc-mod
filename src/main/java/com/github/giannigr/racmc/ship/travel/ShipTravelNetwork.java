@@ -10,6 +10,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -111,9 +112,15 @@ public final class ShipTravelNetwork {
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
         var registrar = event.registrar("ship-travel-1").optional();
-        registrar.playToServer(Probe.TYPE, Probe.CODEC, (packet, context) -> {});
-        registrar.playToServer(BlastOff.TYPE, BlastOff.CODEC, (packet, context) -> {});
-        registrar.playToServer(Presentation.TYPE, Presentation.CODEC, (packet, context) -> {});
+        registrar.playToServer(Probe.TYPE, Probe.CODEC, (packet, context) -> {
+            if (context.player() instanceof ServerPlayer pilot) ShipTravelServer.handle(pilot, context.connection(), packet);
+        });
+        registrar.playToServer(BlastOff.TYPE, BlastOff.CODEC, (packet, context) -> {
+            if (context.player() instanceof ServerPlayer pilot) ShipTravelServer.handle(pilot, context.connection(), packet);
+        });
+        registrar.playToServer(Presentation.TYPE, Presentation.CODEC, (packet, context) -> {
+            if (context.player() instanceof ServerPlayer pilot) ShipTravelServer.handle(pilot, context.connection(), packet);
+        });
         registrar.playToClient(Status.TYPE, Status.CODEC, (packet, context) -> {
             var sink = clientSink;
             if (sink != null) sink.accept(packet, context.connection());
