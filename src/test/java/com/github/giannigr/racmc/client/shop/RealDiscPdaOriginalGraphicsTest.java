@@ -49,6 +49,15 @@ class RealDiscPdaOriginalGraphicsTest {
                 assertTrue(dev.name().length>0);
                 assertEquals(5,dev.icons().size());
                 assertNotEquals(hash(dev.icons().get(0).rgba()),hash(dev.icons().get(2).rgba()));
+                var devWeapon=new Rac1ShopPreviewOffer(Rac1ShopOffer.DEVASTATOR,false);
+                var devAmmo=new Rac1ShopPreviewOffer(Rac1ShopOffer.DEVASTATOR,true);
+                var weaponHolo=Rac1ShopHologram.placement(source,devWeapon);
+                var ammoHolo=Rac1ShopHologram.placement(source,devAmmo);
+                assertArrayEquals(new float[]{0,(float)(-Math.PI/2),0},weaponHolo.rotation(),.001f);
+                assertArrayEquals(new float[]{-1,.45f,1.26f},weaponHolo.position(),.001f);
+                assertArrayEquals(new float[]{0,0,0},ammoHolo.rotation(),.001f);
+                assertArrayEquals(new float[]{-1,.05f,1.1f},ammoHolo.position(),.001f);
+                assertDoesNotThrow(() -> Rac1ShopHologram.placement(source,new Rac1ShopPreviewOffer(false)));
                 var thirdRow=Rac1ShopPreviewDrawing.monitor(source,Rac1PdaAmmoRow.MONITOR,3);
                 var secondRow=Rac1ShopPreviewDrawing.monitor(source,Rac1PdaAmmoRow.MONITOR,2);
                 assertTrue(thirdRow.width()>secondRow.width());
@@ -119,8 +128,6 @@ class RealDiscPdaOriginalGraphicsTest {
                     var weaponConfirm=Rac1ShopPreviewDrawing.render(kiosk,weapon,
                             new Rac1ShopPreviewDrawing.Presentation(Rac1ShopClientFlow.Mode.CONFIRM,1,2500));
                     var ammoFrame=Rac1ShopPreviewDrawing.render(kiosk,new Rac1ShopPreviewOffer(true));
-                    var devWeapon=new Rac1ShopPreviewOffer(Rac1ShopOffer.DEVASTATOR,false);
-                    var devAmmo=new Rac1ShopPreviewOffer(Rac1ShopOffer.DEVASTATOR,true);
                     assertEquals(10_000,devWeapon.displayedPrice(kiosk.facts()));
                     assertEquals(50,devAmmo.displayedPrice(kiosk.facts()));
                     var devWeaponFrame=Rac1ShopPreviewDrawing.render(kiosk,devWeapon);
