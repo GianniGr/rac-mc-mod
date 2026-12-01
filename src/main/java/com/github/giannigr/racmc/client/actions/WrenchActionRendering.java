@@ -7,6 +7,7 @@ import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.RacMcClientRegistration;
 import com.github.giannigr.racmc.client.render.Rac1WrenchItemRenderer;
 import com.github.giannigr.racmc.serverassets.Rac1WrenchData;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.HashMap;
 import java.util.Map;
@@ -174,13 +175,11 @@ public final class WrenchActionRendering {
         var content = RacMcClient.assets().content().orElse(null);
         var mesh = Rac1WrenchItemRenderer.fitGrounded(content == null ? null : content.wrench(),
                 WrenchGroundRendering.mesh(player, event.getPartialTick()), held.head(), draw.weight()).sample();
-        var window = Minecraft.getInstance().getWindow();
-        float aspect = (float) window.getWidth() / Math.max(1, window.getHeight());
         var poses = event.getPoseStack();
         poses.pushPose();
         try {
             poses.mulPose(WrenchGroundRendering.fitFirstPerson(draw, held, mesh.positions(),
-                    event.getEquipProgress(), aspect));
+                    event.getEquipProgress(), RenderSystem.getProjectionMatrix()));
             poses.pushPose();
             try {
                 poses.mulPose(pose.root());
