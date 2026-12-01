@@ -8,16 +8,20 @@ import com.github.giannigr.racmc.item.RacMcItems;
 import com.mojang.authlib.GameProfile;
 import java.util.UUID;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class WrenchGroundPlaybackTest {
     private static final UUID ACTOR = new UUID(0, 3);
@@ -62,30 +66,112 @@ class WrenchGroundPlaybackTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void expiryWithoutRenderingSurvivesRollbackAndKeepsPacketOrdering(boolean owner) throws Exception {
+        try (var client = new ClientClock(owner)) {
+            client.accept(100, snapshot(100, WrenchGroundSwing.A, 24));
+            client.tick(100);
+            client.accept(101, snapshot(101, WrenchGroundSwing.B, 2));
+            client.tick(101);
+            client.assertPose(.5F, WrenchGroundSwing.B, .5);
+            client.tick(106);
+            client.assertPose(.5F, WrenchGroundSwing.B, 2);
+            client.tick(140); // No draw on expiry; also past the old order-cache pruning threshold.
+            client.tick(105);
+            assertNull(client.frame(0));
+            client.accept(105, snapshot(101, WrenchGroundSwing.B, 2)); // Duplicate.
+            client.accept(105, snapshot(100, WrenchGroundSwing.A, 24)); // Older but within the receive gate.
+            client.accept(105, snapshot(111, WrenchGroundSwing.B, 5)); // Newer but too far ahead.
+            assertNull(client.frame(1));
+
+            client.accept(105, snapshot(102, WrenchGroundSwing.B, 5));
+            client.assertPose(0, WrenchGroundSwing.B, 5); // No interpolation from the expired B2.
+            client.tick(106);
+            client.assertPose(0, WrenchGroundSwing.B, 5);
+            client.accept(106, snapshot(103, null, 0));
+            client.tick(150);
+            client.tick(107);
+            client.accept(107, snapshot(104, WrenchGroundSwing.B, 8));
+            assertNull(client.frame(1)); // A retired action stays terminal even after a large clock skip.
+            client.accept(107, snapshot(105, 2, WrenchGroundSwing.A, 0));
+            client.assertPose(1, WrenchGroundSwing.A, 0);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void sameStepGraceDoesNotGrowAfterAForwardThenBackwardClockCorrection(boolean owner) throws Exception {
+        try (var client = new ClientClock(owner)) {
+            client.accept(200, snapshot(200, WrenchGroundSwing.A, 9));
+            client.tick(200);
+            client.accept(201, snapshot(201, WrenchGroundSwing.A, 12));
+            client.tick(201);
+            client.assertPose(.5F, WrenchGroundSwing.A, 10.5);
+            client.tick(205);
+            client.assertPose(0, WrenchGroundSwing.A, 12);
+            client.tick(202);
+            client.assertPose(0, WrenchGroundSwing.A, 12);
+            client.tick(202); // Local ticks finish the grace even if world time stops advancing.
+            assertNull(client.frame(0));
+            client.accept(202, snapshot(203, WrenchGroundSwing.A, 18));
+            client.assertPose(0, WrenchGroundSwing.A, 18);
+        }
+    }
+
+    @Test void initialReceiptStillRequiresServerTimeWithinFiveTicks() throws Exception {
+        try (var client = new ClientClock()) {
+            client.accept(100, snapshot(94, WrenchGroundSwing.A, 9));
+            client.accept(100, snapshot(106, WrenchGroundSwing.A, 15));
+            assertNull(client.frame(1));
+            client.accept(100, snapshot(95, WrenchGroundSwing.A, 9));
+            client.assertPose(1, WrenchGroundSwing.A, 9);
+            client.tick(101);
+            assertNull(client.frame(1));
+            client.accept(101, snapshot(106, WrenchGroundSwing.A, 15));
+            client.assertPose(1, WrenchGroundSwing.A, 15);
+        }
+    }
+
     @Test void replacingTheHandOrChangingWorldClearsThePose() throws Exception {
         try (var client = new ClientClock()) {
             client.accept(100, snapshot(100, WrenchGroundSwing.A, 24));
             client.tick(100);
             client.accept(101, snapshot(101, WrenchGroundSwing.B, 2));
-            client.actor.held = client.actor.held.copy();
+            client.held = client.held.copy();
+            client.tick(101);
             assertNull(client.frame(.5F));
+            client.accept(101, snapshot(102, WrenchGroundSwing.B, 5));
+            assertNull(client.frame(.5F)); // A newer packet cannot rebind the same action to a copied stack.
             WrenchGroundClient.setWorld(null);
             assertNull(client.frame(1));
+            client.accept(100, snapshot(100, WrenchGroundSwing.A, 24));
+            client.assertPose(1, WrenchGroundSwing.A, 24);
         }
     }
 
     private static Snapshot snapshot(long tick, WrenchGroundSwing swing, int age) {
-        return new Snapshot(ResourceLocation.withDefaultNamespace("overworld"), ACTOR, 1, tick, 1,
+        return snapshot(tick, 1, swing, age);
+    }
+
+    private static Snapshot snapshot(long tick, long action, WrenchGroundSwing swing, int age) {
+        return new Snapshot(ResourceLocation.withDefaultNamespace("overworld"), ACTOR, 1, tick, action,
                 swing, age, swing == WrenchGroundSwing.B ? 24 : 0, 0, 0, false);
     }
 
     /** Same clock/actor seam as T47: real frame selection without a renderer or client singleton. */
     private static final class ClientClock implements AutoCloseable {
         final ClientLevel.ClientLevelData clock = new ClientLevel.ClientLevelData(Difficulty.NORMAL, false, false);
-        final ProbeActor actor;
+        final Player actor;
         final ProbeWorld world;
+        final Inventory inventory;
+        ItemStack held;
 
         ClientClock() throws Exception {
+            this(false);
+        }
+
+        ClientClock(boolean owner) throws Exception {
             world = allocate(ProbeWorld.class);
             var data = Level.class.getDeclaredField("levelData");
             data.setAccessible(true);
@@ -93,10 +179,17 @@ class WrenchGroundPlaybackTest {
             var dimension = Level.class.getDeclaredField("dimension");
             dimension.setAccessible(true);
             dimension.set(world, Level.OVERWORLD);
-            actor = allocate(ProbeActor.class);
-            actor.world = world;
-            actor.inventory = new Inventory(actor);
-            actor.held = new ItemStack(RacMcItems.OMNIWRENCH.get());
+            if (owner) {
+                var local = allocate(ProbeOwner.class);
+                local.client = this;
+                actor = local;
+            } else {
+                var observerActor = allocate(ProbeActor.class);
+                observerActor.client = this;
+                actor = observerActor;
+            }
+            inventory = new Inventory(actor);
+            held = new ItemStack(RacMcItems.OMNIWRENCH.get());
             world.actor = actor;
             WrenchGroundClient.setWorld(world);
         }
@@ -124,7 +217,7 @@ class WrenchGroundPlaybackTest {
     }
 
     private static final class ProbeWorld extends ClientLevel {
-        ProbeActor actor;
+        Player actor;
 
         // Test allocation supplies just the clock and a tracked actor, without a Minecraft singleton.
         private ProbeWorld(LevelRenderer renderer) {
@@ -142,17 +235,29 @@ class WrenchGroundPlaybackTest {
     }
 
     private static final class ProbeActor extends RemotePlayer {
-        ClientLevel world;
-        Inventory inventory;
-        ItemStack held;
+        ClientClock client;
 
         private ProbeActor(ClientLevel level, GameProfile profile) { super(level, profile); }
 
-        @Override public Level level() { return world; }
+        @Override public Level level() { return client.world; }
         @Override public UUID getUUID() { return ACTOR; }
         @Override public boolean isAlive() { return true; }
         @Override public HumanoidArm getMainArm() { return HumanoidArm.RIGHT; }
-        @Override public ItemStack getMainHandItem() { return held; }
-        @Override public Inventory getInventory() { return inventory; }
+        @Override public ItemStack getMainHandItem() { return client.held; }
+        @Override public Inventory getInventory() { return client.inventory; }
+    }
+
+    private static final class ProbeOwner extends LocalPlayer {
+        ClientClock client;
+
+        private ProbeOwner() { super(null, null, null, null, null, false, false); }
+
+        @Override public Level level() { return client.world; }
+        @Override public UUID getUUID() { return ACTOR; }
+        @Override public boolean isAlive() { return true; }
+        @Override public boolean onGround() { return true; }
+        @Override public HumanoidArm getMainArm() { return HumanoidArm.RIGHT; }
+        @Override public ItemStack getMainHandItem() { return client.held; }
+        @Override public Inventory getInventory() { return client.inventory; }
     }
 }

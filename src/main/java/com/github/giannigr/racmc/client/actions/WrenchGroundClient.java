@@ -14,6 +14,7 @@ import net.minecraft.world.item.ItemStack;
 
 /** Short-lived authority snapshots, bound to this level, entity and observed hand. */
 final class WrenchGroundClient {
+    private static final long MAX_AGE = WrenchGroundNetwork.MAX_SNAPSHOT_AGE;
     private static final Map<UUID, View> STATES = new HashMap<>();
     private static ClientLevel world;
     private static long presentationTick;
@@ -32,13 +33,17 @@ final class WrenchGroundClient {
 
     static void receive(ClientLevel level, WrenchGroundNetwork.Snapshot snapshot) {
         setWorld(level);
-        if (level == null || !level.dimension().location().equals(snapshot.dimension())
-                || !timely(level, snapshot)
+        if (level == null || !level.dimension().location().equals(snapshot.dimension())) return;
+        long worldTick = level.getGameTime();
+        long ageAtReceipt = worldTick - snapshot.tick();
+        if (ageAtReceipt < -MAX_AGE || ageAtReceipt > MAX_AGE
                 || !(level.getEntity(snapshot.entityId()) instanceof Player player)
                 || !player.getUUID().equals(snapshot.player())) return;
         var prior = STATES.get(snapshot.player());
+        if (prior != null && prior.player != player) prior = null;
         if (!snapshot.supersedes(prior == null ? null : prior.snapshot)) return;
-        STATES.put(snapshot.player(), new View(snapshot, player, prior));
+        if (prior != null) prior.observeTime(worldTick);
+        STATES.put(snapshot.player(), new View(snapshot, player, prior, ageAtReceipt));
     }
 
     static void setWorld(ClientLevel level) {
@@ -52,26 +57,23 @@ final class WrenchGroundClient {
         setWorld(level);
         if (level == null) return;
         presentationTick++;
+        long worldTick = level.getGameTime();
         STATES.entrySet().removeIf(entry -> {
             var state = entry.getValue();
-            if (level.getEntity(state.snapshot.entityId()) != state.player
-                    || level.getGameTime() - state.snapshot.tick() > 25) return true;
+            if (level.getEntity(state.snapshot.entityId()) != state.player) return true;
+            // Keep the accepted snapshot for ordering, even after it stops drawing. A
+            // backward world-clock correction must not make an older packet new again.
+            state.observeTime(worldTick);
             state.observeHand();
             return false;
         });
-    }
-
-    private static boolean timely(ClientLevel level, WrenchGroundNetwork.Snapshot snapshot) {
-        long offset = level.getGameTime() - snapshot.tick();
-        return offset >= -WrenchGroundNetwork.MAX_SNAPSHOT_AGE
-                && offset <= WrenchGroundNetwork.MAX_SNAPSHOT_AGE;
     }
 
     static Frame frame(Player player, float partialTick) {
         var state = STATES.get(player.getUUID());
         if (state == null || state.player != player || world != player.level()
                 || state.snapshot.swing() == null || state.stack == null || state.invalid || !state.handMatches()
-                || !timely(world, state.snapshot)) return null;
+                || !state.fresh()) return null;
         var snapshot = state.snapshot;
         double age = snapshot.age();
         if (state.previous != null && state.previous.action() == snapshot.action()
@@ -101,16 +103,18 @@ final class WrenchGroundClient {
         final WrenchGroundNetwork.Snapshot previous;
         final Player player;
         final long presentationTick = WrenchGroundClient.presentationTick + 1;
+        long lastFreshTick;
         ItemStack stack;
         ItemStack original;
         int slot;
         boolean invalid;
 
-        View(WrenchGroundNetwork.Snapshot snapshot, Player player, View prior) {
+        View(WrenchGroundNetwork.Snapshot snapshot, Player player, View prior, long ageAtReceipt) {
             this.snapshot = snapshot;
             this.player = player;
+            lastFreshTick = presentationTick + MAX_AGE - ageAtReceipt;
             if (prior != null && prior.player == player && prior.snapshot.action() == snapshot.action()) {
-                previous = prior.snapshot;
+                previous = prior.fresh() ? prior.snapshot : null;
                 stack = prior.stack;
                 original = prior.original;
                 slot = prior.slot;
@@ -119,6 +123,19 @@ final class WrenchGroundClient {
                 previous = null;
             }
             observeHand();
+        }
+
+        void observeTime(long worldTick) {
+            long age = worldTick - snapshot.tick();
+            // Client ticks spend the remaining grace; a forward world sync can spend
+            // it faster, but a backward sync cannot extend the presentation deadline.
+            if (age >= -MAX_AGE) {
+                lastFreshTick = Math.min(lastFreshTick, WrenchGroundClient.presentationTick + MAX_AGE - age);
+            }
+        }
+
+        boolean fresh() {
+            return WrenchGroundClient.presentationTick <= lastFreshTick;
         }
 
         void observeHand() {
