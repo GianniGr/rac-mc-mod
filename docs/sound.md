@@ -46,9 +46,9 @@ replayed. Chain fuses shorter than those thresholds produce no historical beeps.
 
 `Rac1LevelData.soundBank` uses the existing read-only disc interface. The sound
 map is resolved in **class-table order** using each definition's local index;
-bank cue IDs are not global sound IDs. A bounded outer-v3/SBlk-v1 reader accepts
-only a single opcode-1 tone. Other cue programs fail explicitly; the importer
-does not choose a random first waveform from an unsupported program.
+bank cue IDs are not global sound IDs. The shared catalog path through the
+outer-v3/SBlk-v1 reader accepts only a single opcode-1 tone. Other cue programs
+fail explicitly; the importer does not pick a first waveform as a fallback.
 
 The independent Java PS-ADPCM decoder reads low nibble first, uses five public
 predictor pairs, rounded prediction and signed16 saturation, and stops at the
@@ -116,6 +116,60 @@ This is a bounded PCM prototype, **not an exact PS2 mixer**:
   source invalidation. Removing an on-disk sidecar does not invalidate PCM already
   resident in memory; restart/reimport clears that generation.
 
+## Gold Bolt staged pickup
+
+The collector's staged scene can start one local, centered mono stream. Gold
+Bolt idle, ownership snapshots and immediate acknowledgments are silent. The
+separate audio importer uses the current verified disc lease and Novalis class
+**1134 / slot 0** (cue **269**, grains **555–579**). Both supported editions
+have the same guarded shape. The importer validates the cue headers, each of
+the 25 grain types and delays, the control operands, tone and class sound
+metadata, and the bounded identities of the decoded waves. It also checks
+Ratchet sequence **130**'s trigger words and the rate through the last trigger.
+Unknown layout, an unavailable source, a stale generation, or a busy worker
+leaves the stage silent. Gold uses neither the shared RACS cache nor the art
+loader's buffers.
+
+| Source | Starts at 240 Hz (200 samples per tick at 48 kHz) |
+|---|---|
+| Gold opening A | 0 |
+| Gold repeated B | 560–1020, every 20 ticks (24 starts) |
+| Gold rising C | 1040, 1075, 1110, 1145 |
+| Gold bend sweep A | 1180–1315, every 15 ticks (10 starts) |
+| Gold closing D | 1315, on the same tick as the final sweep start |
+| Ratchet slots 26, 30, 63, 42, 49 | 280, 304, 528, 696, 864 |
+
+The Gold program starts 40 voices from four distinct original wave regions.
+The five character cues use class 0's Novalis remaps; slot 63 starts after its
+validated zero-delay random-bend grain. The scoped schedule preserves the last
+wait of the first Gold loop and updates already sounding Gold voices at the
+same bend grains as the source, including while their waveforms overlap.
+The [US staged branch](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/versions/us/overlays/shared/gold_bolts_and_teleporters/func_L01_00309078.c#L50-L131)
+and [PAL staged branch](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/gold_bolts_and_teleporters.c#L1280-L1376)
+identify the opening call; [989snd format and timing analysis](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/docs/plan/audio.md)
+provides the reference for grain timing, tuning and voice parameters.
+
+The worker renders a finite dry mix using the original ADPCM, signed-note/fine
+tuning and class/cue/tone gain inputs, authored attack/decay/sustain rates, and
+seeded bend draws. The render is capped at 12 concurrent voices and 319,200
+samples (133 Minecraft ticks at 20 Hz). A voice ends at its non-repeating
+sample's end; the mix ends when the last voice finishes. The mixer uses linear
+interpolation and fixed headroom on the sum; the game plays it at its local
+BLOCKS/master volume. It does not reproduce the PS2 IOP random sequence, SPU2
+Gaussian interpolation and reverb, per-core/group mix and voice competition,
+camera-relative pan, occlusion, or Doppler. These source timings and offline
+measurements do not establish audible PS2 equivalence.
+
+On the main thread the scene owner supplies an accepted token and its trusted
+receipt age. The stream seeks past elapsed PCM when it attaches, including
+worker delay, and never starts the cue again on recovery. A matching scene stop
+ends playback; focus/pause, world or actor loss, reload, and revocation of the
+verified media generation also retire audio. Expiry is bounded locally at
+133 ticks' nominal elapsed time even if server ticks or device buffering drift.
+Audio does not extend the stage or gameplay. Original opening samples can be
+skipped for a late notification or slow import. No audio or bank data is sent
+or written to disk.
+
 ## Focused verification
 
 `gradlew.bat test --tests "com.github.giannigr.racmc.sound.*" --tests
@@ -127,6 +181,14 @@ It validates the real disc read-only, verifies R07 ADPCM hashes/sample lengths
 and per-level cue remapping, and prints PCM hashes only. No proprietary fixture
 or PCM output belongs in Git. Hash agreement does not establish envelope,
 tuning, audible fidelity, runtime lifecycle or network acceptance.
+
+`Rac1GoldBoltCueTest` and `Rac1GoldBoltAudioTest` cover the sample schedule,
+bounds, envelope, seeking and stale generations without audio hardware.
+`RealGoldBoltCueDiscTest` is an opt-in verified-media check: set
+`RACMC_GOLD_NTSC_PROPERTIES` to the local Java media properties file and
+`RACMC_GOLD_PAL_POINTER` to the permitted first-line PAL image report.
+The test fully verifies each selected image in place and checks the seeded
+dry mix's length, onset, overlap, digest and one-tone reader parity.
 
 Independent exact-tree T verification and owner-authorized auditory/network
 acceptance are still required. Do not auto-launch a client or play sounds on

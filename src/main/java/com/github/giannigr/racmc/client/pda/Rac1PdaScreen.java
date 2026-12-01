@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.client.pda;
 
+import com.github.giannigr.racmc.client.Rac1BoltHud;
 import com.github.giannigr.racmc.client.RacMcClient;
+import com.github.giannigr.racmc.client.gold.Rac1GoldBoltClient;
 import com.github.giannigr.racmc.client.screen.Rac1ScreenLayout;
 import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.item.weapon.BlasterAmmo;
@@ -98,10 +100,14 @@ public final class Rac1PdaScreen extends Screen {
         graphics.fill(left,top,left+panelWidth,top+228,0xe8202830);
         graphics.drawCenteredString(font,title,width/2,top+7,0xffffff);
         line(graphics,Component.translatable("screen.racmc.pda.adaptation"),20,0xffd878);
-        line(graphics,Component.translatable("screen.racmc.pda.product"),40,0xffffff);
+        var gold=Rac1GoldBoltClient.trustedCount();
+        int balanceTop=gold.isPresent() ? 44:54;
+        int ammoTop=66;
+        line(graphics,Component.translatable("screen.racmc.pda.product"),gold.isPresent() ? 32:40,0xffffff);
         line(graphics,Component.translatable("screen.racmc.pda.balance",
-                minecraft.player.getPersistentData().getLong("racmcBolts")),54,0xe0e0e0);
-        line(graphics,Component.translatable("screen.racmc.pda.ammo",BlasterAmmo.count(minecraft.player)),66,0xe0e0e0);
+                minecraft.player.getPersistentData().getLong("racmcBolts")),balanceTop,0xe0e0e0);
+        Rac1BoltHud.drawGoldBelowNative(graphics,minecraft,gold,left+6,top+balanceTop,left+panelWidth-6,top+ammoTop);
+        line(graphics,Component.translatable("screen.racmc.pda.ammo",BlasterAmmo.count(minecraft.player)),ammoTop,0xe0e0e0);
         line(graphics,Component.translatable("screen.racmc.pda.unit",Rac1PdaPurchases.UNIT_PRICE),78,0xe0e0e0);
         graphics.drawCenteredString(font,Component.translatable("screen.racmc.pda.quantity",quantity),width/2,top+100,0xffffff);
         var q=flow.quote();

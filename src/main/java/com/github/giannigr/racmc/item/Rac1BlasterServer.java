@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item;
 
+import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import com.github.giannigr.racmc.item.weapon.BlasterAmmo;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.BlockPos;
@@ -197,7 +198,8 @@ public final class Rac1BlasterServer {
 
     /** Admission belongs to a live server-side owner in this exact world, not a stale callback. */
     private static boolean validOwner(Level level, Player player) {
-        return !level.isClientSide() && player instanceof ServerPlayer && player.level() == level
+        return !level.isClientSide() && player instanceof ServerPlayer server && player.level() == level
+                && !Rac1GoldBoltStage.blocks(server)
                 && player.isAlive() && !player.isRemoved() && !player.isSpectator();
     }
 

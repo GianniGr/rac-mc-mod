@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.actions;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.actions.WrenchActionPresentation;
+import com.github.giannigr.racmc.client.gold.Rac1GoldBoltPlayerRendering;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
@@ -60,6 +61,7 @@ public final class WrenchPlayerPoseHook {
     public static void afterSetup(PlayerModel<?> model, LivingEntity entity) {
         Scope scope = SCOPES.peek();
         if (source == null || scope == null || scope.model != model || scope.player != entity) return;
+        if (Rac1GoldBoltPlayerRendering.takesPose(entity, scope.partialTick)) return;
         WrenchActionPresentation action = WrenchActionClient.presentation(
                 scope.player, scope.partialTick);
         if (action.phase() == WrenchActionPresentation.Phase.IDLE) {
@@ -104,7 +106,7 @@ public final class WrenchPlayerPoseHook {
     public static void firstPerson(RenderHandEvent event) {
         var player = net.minecraft.client.Minecraft.getInstance().player;
         if (player == null || source == null || handRenderer == null
-                ) return;
+                || Rac1GoldBoltPlayerRendering.takesPose(player, event.getPartialTick())) return;
         WrenchActionPresentation action = WrenchActionClient.presentation(player);
         if (action.phase() != WrenchActionPresentation.Phase.IDLE
                 && handRenderer.render(event, player, action, source)) {

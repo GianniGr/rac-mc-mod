@@ -95,6 +95,7 @@ public final class Rac1ClankThrusterRender {
                 ||!player.isAlive()||player.isSpectator()||player.isPassenger()||player.isInvisible()
                 ||player.isInWaterOrBubble()||player.isInLava()||player.getAbilities().flying
                 ||player.isFallFlying()||player.isSleeping()
+                ||com.github.giannigr.racmc.client.gold.Rac1GoldBoltPlayerRendering.takesPose(player,partial)
                 ||WrenchActionClient.presentation(player).phase()!=WrenchActionPresentation.Phase.IDLE)return;
         var view=Rac1ClankClient.view(player.getUUID());
         if(view==null||player.onGround()&&view.phaseSourceSteps()>6)return;

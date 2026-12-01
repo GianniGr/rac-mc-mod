@@ -94,6 +94,9 @@ public final class RacMcItems {
     public static final DeferredItem<BlockItem> VENDOR =
             ITEMS.registerSimpleBlockItem("gadgetron_vendor", RacMcBlocks.VENDOR);
 
+    public static final DeferredItem<BlockItem> GOLD_BOLT =
+            ITEMS.registerSimpleBlockItem("gold_bolt", RacMcBlocks.GOLD_BOLT);
+
     /** The items of the crates of the game, by the key of the crate. */
     private static final Map<String, DeferredItem<BlockItem>> CRATES = new LinkedHashMap<>();
 

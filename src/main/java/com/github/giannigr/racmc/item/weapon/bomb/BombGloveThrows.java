@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.bomb;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.item.weapon.FireService;
@@ -29,6 +30,7 @@ public final class BombGloveThrows {
     private record Windup(ServerLevel level, ItemStack stack, int slot, BombGloveTracking.Key key) {
         boolean valid(ServerPlayer player) {
             return player.isAlive() && !player.isRemoved() && !player.isSpectator()
+                    && !Rac1GoldBoltStage.blocks(player)
                     && player.level() == level && player.getInventory().selected == slot
                     && player.getMainHandItem() == stack && player.getUseItem() == stack
                     && player.isUsingItem() && player.getUsedItemHand() == InteractionHand.MAIN_HAND
@@ -40,6 +42,7 @@ public final class BombGloveThrows {
 
     public static boolean begin(ServerPlayer player, ItemStack stack) {
         if (!player.isAlive() || player.isRemoved() || player.isSpectator() || player.isUsingItem()
+                || Rac1GoldBoltStage.blocks(player)
                 || stack != player.getMainHandItem() || !stack.is(RacMcItems.BOMB_GLOVE.get())
                 || player.getCooldowns().isOnCooldown(stack.getItem())
                 || (!player.getAbilities().instabuild && BombGloveAmmo.count(player) == 0)) return false;

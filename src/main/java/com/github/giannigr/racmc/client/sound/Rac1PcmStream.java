@@ -14,6 +14,12 @@ public final class Rac1PcmStream implements AudioStream {
     public Rac1PcmStream(byte[] pcm, float rate) {
         this(pcm, rate, -1, pcm.length / 2);
     }
+    /** A finite stream starting at an already elapsed sample, with no allocation for the skipped prefix. */
+    public Rac1PcmStream(byte[] pcm, float rate, int firstSample) {
+        this(pcm, rate);
+        if (firstSample < 0 || firstSample > pcm.length / 2) throw new IllegalArgumentException("Invalid PCM start");
+        cursor = firstSample * 2;
+    }
     public Rac1PcmStream(byte[] pcm, float rate, int loopStartSamples, int loopEndSamples) {
         if ((pcm.length & 1) != 0 || loopStartSamples < -1 || loopEndSamples != pcm.length / 2
                 || loopStartSamples >= loopEndSamples) throw new IllegalArgumentException("Invalid PCM loop");
