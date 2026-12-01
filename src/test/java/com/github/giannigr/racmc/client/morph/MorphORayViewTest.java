@@ -38,6 +38,7 @@ public class MorphORayViewTest {
                     var lip = projection.transformProject(fit.transformPosition(new Vector3f(idle.emitter())));
                     assertEquals(sign * MorphORayView.SIDE, lip.x, 1e-5);
                     assertEquals(MorphORayView.HEIGHT, lip.y, 1e-5);
+                    verifyRetailJoin(idle, fit, projection, aspect, sign);
                     var clip = new Matrix4f(projection).mul(fit);
                     float nearest = 1, widest = 0, low = 1, high = -1;
                     for (int index : indices) {
@@ -109,6 +110,35 @@ public class MorphORayViewTest {
                 (a, b) -> !(a.equals(emitter.position()) && b.z < -.48));
         assertEquals(start, blocked[0]);
         assertEquals(end, blocked[blocked.length - 1]);
+    }
+
+    @Test void shortContactLeavesEitherBoreAndStillEndsAtServerContact() {
+        for (int side : new int[]{-1, 1}) {
+            var start = new Vec3(side * .24, -.24, -.47);
+            var end = new Vec3(0, -.2, -.69);
+            var emitter = new MorphORayView.Emitter(new Vec3(side * .16, -.20, -.44), new Vec3(0, 0, -1));
+            var points = MorphORayView.chain(start, end, emitter, Vec3.ZERO, Vec3.ZERO, (a, b) -> true);
+            assertEquals(emitter.position(), points[0]);
+            assertEquals(end, points[points.length - 1]);
+            assertTrue(points[1].subtract(points[0]).normalize().dot(emitter.bore()) > .98);
+        }
+    }
+
+    private static void verifyRetailJoin(MorphORayView.Sample idle, Matrix4f fit, Matrix4f hand, float aspect, int sign) {
+        var inverseWorld = projection(85, aspect).invert();
+        var forward = new Vec3(0, 0, -1);
+        var start = new Vec3(sign * .24, -.24, -.47);
+        var tip = fit.transformPosition(new Vector3f(idle.emitter()));
+        var ahead = fit.transformPosition(new Vector3f(idle.emitter()).add(0, 0, .18f));
+        var emitter = MorphORayView.liftEmitter(hand, inverseWorld, tip, ahead, Vec3.ZERO, forward, start);
+        assertNotNull(emitter);
+        for (double distance : new double[]{.70, 2, 8}) {
+            var contact = new Vec3(0, -.2, -distance);
+            var points = MorphORayView.chain(start, contact, emitter, Vec3.ZERO, Vec3.ZERO, (from, to) -> true);
+            assertEquals(emitter.position(), points[0]);
+            assertEquals(contact, points[points.length - 1]);
+            assertTrue(points[1].subtract(points[0]).normalize().dot(emitter.bore().normalize()) > .9);
+        }
     }
 
     private static Matrix4f projection(int fov, float aspect) {
