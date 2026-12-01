@@ -84,14 +84,16 @@ public final class DroneDeviceGameTests {
         var owner = owner(h, "drone-guard");
         tickPlayer(h, owner, 63);
         var level = h.getLevel();
-        var enemy = h.spawnWithNoFreeWill(EntityType.ZOMBIE, new BlockPos(5, 2, 7));
+        // A husk cannot take daylight damage and confound the protection assertions.
+        var enemy = h.spawnWithNoFreeWill(EntityType.HUSK, new BlockPos(5, 2, 7));
         var sheep = h.spawnWithNoFreeWill(EntityType.SHEEP, new BlockPos(4, 2, 5));
         for (int x = 3; x <= 7; x++) for (int y = 2; y <= 4; y++) h.setBlock(new BlockPos(x, y, 6), Blocks.STONE);
         var health = enemy.getHealth();
         var sheepHealth = sheep.getHealth();
         var vetoes = new AtomicInteger();
         Consumer<ProjectileImpactEvent> veto = event -> {
-            if (event.getProjectile() instanceof DroneEntity drone && drone.getOwner() == owner && h.getTick() < 33) {
+            if (event.getProjectile() instanceof DroneEntity drone && drone.getOwner() == owner && h.getTick() < 33
+                    && event.getRayTraceResult() instanceof EntityHitResult hit && hit.getEntity() == enemy) {
                 vetoes.incrementAndGet();
                 event.setCanceled(true);
             }
@@ -99,7 +101,8 @@ public final class DroneDeviceGameTests {
         NeoForge.EVENT_BUS.addListener(veto);
         h.assertTrue(use(owner), "Guard fixture could not deploy");
         h.runAtTickTime(15, () -> {
-            h.assertTrue(enemy.getHealth() == health && vetoes.get() == 0, "Guard acquired through a solid wall");
+            h.assertTrue(enemy.getHealth() == health && vetoes.get() == 0,
+                    "Guard acquired through a solid wall (attempts=" + vetoes.get() + ", health=" + enemy.getHealth() + ")");
             for (int x = 3; x <= 7; x++) for (int y = 2; y <= 4; y++) h.setBlock(new BlockPos(x, y, 6), Blocks.AIR);
         });
         h.runAtTickTime(33, () -> {
