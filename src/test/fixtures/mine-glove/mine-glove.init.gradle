@@ -1,0 +1,18 @@
+// Use together with shop/shop.init.gradle for the embedded-channel player and empty structure.
+allprojects {
+    def privateRoot = file(project.property("mineGloveTestDirectory"))
+    layout.buildDirectory.set(new File(privateRoot, "build"))
+    afterEvaluate {
+        sourceSets.main.java.srcDir(new File(projectDir, "src/test/fixtures/mine-glove/java"))
+        tasks.named("generateModMetadata").configure { into(layout.buildDirectory.dir("generated/sources/modMetadata")) }
+        tasks.named("processResources").configure {
+            from(layout.buildDirectory.dir("generated/p35-shop-fixtures")) {
+                include("data/p35shop/structure/empty.nbt")
+                eachFile { path = "data/p76mine/structure/empty.nbt" }
+                includeEmptyDirs = false
+            }
+        }
+        neoForge.runs.gameTestServer.gameDirectory = new File(privateRoot, "runtime")
+        neoForge.runs.gameTestServer.systemProperty("neoforge.enabledGameTestNamespaces", "p76mine")
+    }
+}
