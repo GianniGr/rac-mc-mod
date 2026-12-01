@@ -59,8 +59,10 @@ the media becomes invalid during a track, the art is retired and the current
 view uses text where applicable. When original art is unavailable, the idle
 and stack visuals use Minecraft's gold nugget.
 
-The original staged sound is class slot **0**, a verified **25-grain** program
-which the [current audio player](sound.md) cannot play. This pickup is silent.
+The staged audio imports class slot **0**'s verified **25-grain** opening and
+all five Ratchet sequence 130 cues from the collector's own verified disc.
+It plays as [one local dry mix](sound.md#gold-bolt-staged-pickup) at the age of
+the accepted stage. Idle, snapshots and immediate acknowledgments are silent.
 The first slice uses a native end spark and text in place of the PS2 effects
 and HUD. It does not reconstruct the original orbit, avatar sequence, glow
 rings, or cutaway, and the converted key timeline is not a measurement of

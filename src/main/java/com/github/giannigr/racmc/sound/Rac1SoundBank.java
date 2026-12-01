@@ -4,7 +4,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
-/** Bounded 989SND outer-v3 / SBlk-v1 reader. Cue programs other than one tone are refused. */
+/** Bounded 989SND outer-v3 / SBlk-v1 reader. The public tone API admits only one-tone cues. */
 public final class Rac1SoundBank {
     private final byte[] bytes;
     private final ByteBuffer b;
@@ -67,6 +67,44 @@ public final class Rac1SoundBank {
         }
     }
     public String digest() { return SoundBytes.hash(bytes); }
+
+    // Read-only structural access for the exact Novalis Gold Bolt layout guard.
+    ByteBuffer cueHeader(int cue) throws IOException {
+        if (cue < 0 || cue >= cues) throw new IOException("Missing bank cue");
+        return record(cueTable + cue * 12, 12);
+    }
+
+    ByteBuffer grainRow(int grain) throws IOException {
+        if (grain < 0 || grain >= grains) throw new IOException("Missing bank grain");
+        return record(grainTable + grain * 40, 40);
+    }
+
+    private ByteBuffer record(int offset, int size) {
+        return b.slice(offset, size).asReadOnlyBuffer().order(b.order());
+    }
+
+    PsAdpcm.Decoded goldWave(int start, int frames) throws IOException {
+        // The curated Novalis one-shots have one trailing padding frame; include every
+        // VAG pointer (types 1 and 9) when checking the original region boundary.
+        if (frames < 1 || frames > 720) throw new IOException("Unsupported Gold Bolt wave length");
+        SoundBytes.range(start, (frames + 1L) * 16, sampleSize);
+        int end = sampleSize;
+        for (int n = 0; n < grains; n++) {
+            int row = grainTable + n * 40;
+            int type = b.getInt(row);
+            if (type != 1 && type != 9) continue;
+            int next = b.getInt(row + 24);
+            if (next > start && next < end) end = next;
+        }
+        if (end != start + (frames + 1) * 16) throw new IOException("Unsupported Gold Bolt wave span");
+        byte[] region = Arrays.copyOfRange(bytes, samples + start, samples + end);
+        var decoded = PsAdpcm.decode(region, 0, region.length);
+        if (decoded.frames() != frames || decoded.repeat() || decoded.loopStart() != -1) {
+            throw new IOException("Unsupported Gold Bolt wave end");
+        }
+        return decoded;
+    }
+
     public Tone tone(int cue) throws IOException {
         if (cue < 0 || cue >= cues) throw new IOException("Missing bank cue");
         int c = cueTable + cue * 12, grainOffset = b.getInt(c + 8);
