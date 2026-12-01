@@ -38,12 +38,15 @@ incarnation or ownership. This collectible is separate from the spendable
   Snapshots are silent. Once synced, the Gold Bolt count appears below that
   player's ordinary bolt balance wherever the balance is visible.
 - A stable on-foot collector can enter a **133-server-tick** ceremony. The
-  server locks movement and combat and protects the player from ordinary damage
-  during the stage; looking around remains possible. An overlapping pickup or
-  a pickup in an unsuitable state can still grant immediate credit without
-  starting or extending protection. For **20 server ticks** after the staged
-  window ends, pickups still grant immediate credit but cannot start another
-  ceremony.
+  server holds the collector at the accepted position, locks movement, combat
+  and block placement, and protects the player from ordinary damage. Looking
+  around remains possible. From the first unlocked tick, movement, combat
+  and block placement work normally. For **20 server ticks** after the full
+  stage, that profile cannot consume another Gold Bolt. While the collector
+  is staged or recovering, other eligible players can collect a nearby
+  placement, or it stays available for a later pickup. An otherwise eligible
+  pickup in an unsuitable stance or movement state still grants immediate
+  credit without a ceremony.
 
 ## Original art and local presentation
 
@@ -68,7 +71,10 @@ spine, neck and legs. It fits those landmarks to rigid classic and slim parts,
 with bounded stance offsets and planted sole heights. Native sleeves, pants
 and armor follow the model; hand items ease out and back in. In first person
 the arms use the same world pose, where visible from the player's current
-view. The camera, view rotation and perspective stay under normal control.
+view. A visible ceremony temporarily switches first person to front-facing
+third person and leaves an existing third-person perspective unchanged.
+Manually changing perspective opts out; first person is restored only if the
+ceremony still owns the switch.
 
 The hero track ends at **5.60 seconds** and the bolt at about **5.63 seconds**,
 skipping both synthetic wraps. A native spark and **Gold Bolt Acquired**
@@ -77,9 +83,8 @@ to the current age and the pose eases in from the native model; it does not
 replay the opening. The detached scene survives native removal of its source
 placement. If original art is unavailable, the owner immediately gets the
 native acknowledgement and idle/stack rendering can use Minecraft's gold
-nugget. There is one track and no queue; an overlapping immediate award does
-not restart the current stage. Context changes, an unloaded pickup chunk or
-media invalidation retire the local effect.
+nugget. There is one track and no queue. Context changes, an unloaded pickup
+chunk or media invalidation retire the local effect.
 
 The staged audio imports class slot **0**'s verified **25-grain** opening and
 all five Ratchet sequence 130 cues from the collector's verified disc. It plays

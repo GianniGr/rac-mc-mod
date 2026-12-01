@@ -46,9 +46,9 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
             at=@At(value="INVOKE",target="Lnet/minecraft/server/network/ServerGamePacketListenerImpl;updateAwaitingTeleport()Z"),
             argsOnly=true,ordinal=0,require=1)
     private ServerboundMovePlayerPacket racmc$authoritativeClankPosition(ServerboundMovePlayerPacket packet) {
-        if (Rac1GoldBoltStage.blocks(player)) {
-            return Rac1GoldBoltStage.pinPosition(packet, player.position(),
-                    player.getYRot(), player.getXRot(), player.onGround());
+        var anchor = Rac1GoldBoltStage.movementAnchor(player);
+        if (anchor != null) {
+            return Rac1GoldBoltStage.pinPosition(packet, anchor, player.getYRot(), player.getXRot());
         }
         return Rac1ClankRuntime.authoritativePacket(player,packet);
     }

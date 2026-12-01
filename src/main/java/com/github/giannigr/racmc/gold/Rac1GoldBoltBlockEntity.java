@@ -96,39 +96,47 @@ public final class Rac1GoldBoltBlockEntity extends BlockEntity {
                             .thenComparing(ServerPlayer::getUUID)).toList();
             for (ServerPlayer player : candidates) {
                 if (!bolt.current(chunk, blocks, here, state) || !canChangeBlocks(server)) return;
-                if (!bolt.eligible(blocks, player, anchor)) continue;
-                var result = attempt(() -> bolt.permitted(server, state, player),
-                        () -> bolt.current(chunk, blocks, here, state) && canChangeBlocks(server)
-                                && bolt.eligible(blocks, player, anchor)
-                                && bolt.current(chunk, blocks, here, state) && canChangeBlocks(server),
-                        () -> bolt.remove(server, chunk, state, false));
-                if (result == null) continue;
-                try {
-                    if (result.removed() && reservation.commit(player.getUUID())) {
-                        // Settle the durable winner before any further callback or packet send.
-                        long count = progress.count(player.getUUID());
-                        if (Rac1GoldBoltStage.present(player, server)) {
-                            var stage = bolt.stage(blocks, player, anchor, here);
+                try (var collector = progress.reserveCollector(player.getUUID())) {
+                    if (collector == null || !bolt.eligible(blocks, player, anchor)) continue;
+                    var result = attempt(() -> bolt.permitted(server, state, player),
+                            () -> bolt.current(chunk, blocks, here, state) && canChangeBlocks(server)
+                                    && bolt.eligible(blocks, player, anchor)
+                                    && bolt.current(chunk, blocks, here, state) && canChangeBlocks(server),
+                            () -> bolt.remove(server, chunk, state, false));
+                    if (result == null) continue;
+                    try {
+                        if (result.removed() && reservation.commit(player.getUUID())) {
+                            // Settle the durable winner before any further callback or packet send.
+                            long count = progress.count(player.getUUID());
                             if (Rac1GoldBoltStage.present(player, server)) {
-                                Rac1GoldBoltNetwork.pickup(player, count, dimension, stage);
-                                if (stage != null) Rac1GoldBoltStage.cancelHeldActions(player, stage);
+                                var stage = bolt.stage(blocks, player, anchor, here);
+                                if (Rac1GoldBoltStage.present(player, server)) {
+                                    Rac1GoldBoltNetwork.pickup(player, count, dimension, stage);
+                                    if (stage != null) Rac1GoldBoltStage.cancelHeldActions(player, stage);
+                                }
                             }
                         }
+                    } finally {
+                        bolt.finishRemoval(server, chunk, result, false);
                     }
-                } finally {
-                    bolt.finishRemoval(server, chunk, result, false);
+                    return; // A rejected mutation may be retried on a later tick.
                 }
-                return; // A rejected mutation may be retried on a later tick.
             }
         }
     }
 
     private boolean eligible(LoadedBlocks blocks, ServerPlayer player, Vec3 anchor) {
-        return Rac1GoldBoltStage.present(player, blocks.level())
+        return eligibleActor(blocks.level(), player, anchor)
+                && Rac1GoldBoltPlacement.clearPath(blocks, player.getEyePosition(), anchor, CollisionContext.of(player))
+                && eligibleActor(blocks.level(), player, anchor);
+    }
+
+    private boolean eligibleActor(ServerLevel level, ServerPlayer player, Vec3 anchor) {
+        return Rac1GoldBoltStage.present(player, level)
+                && !Rac1GoldBoltStage.defersPickup(player)
                 && Rac1GoldBoltPlacement.eligible(player.isAlive(), player.isSpectator(),
                         player.getUUID().equals(placer), anchor, player.position())
-                && blocks.level().mayInteract(player, worldPosition)
-                && Rac1GoldBoltPlacement.clearPath(blocks, player.getEyePosition(), anchor, CollisionContext.of(player));
+                && level.mayInteract(player, worldPosition);
     }
 
     private boolean permitted(ServerLevel level, BlockState state, ServerPlayer player) {
