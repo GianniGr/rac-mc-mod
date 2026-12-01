@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.client.effect.Rac1EffectClient;
 import com.github.giannigr.racmc.client.effect.Rac1EffectClient.ShipArt;
 import com.github.giannigr.racmc.ship.Rac1TravelShip;
 import com.github.giannigr.racmc.ship.ShipThrust;
+import com.github.giannigr.racmc.ship.ShipVisualAttitude;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import java.util.Map;
@@ -33,7 +34,7 @@ public final class GreenShipFlightFxRender {
                 GreenShipFxGeometry.rear(thrust, ship.level().getGameTime()));
     }
 
-    public static int draw(Rac1TravelShip ship, float yaw,
+    public static int draw(Rac1TravelShip ship, float yaw, ShipVisualAttitude attitude,
                            float partial, PoseStack pose, MultiBufferSource buffers, int light) {
         if (ship.level() != Minecraft.getInstance().level) {
             return light;
@@ -56,7 +57,7 @@ public final class GreenShipFlightFxRender {
         if (!frame.safeExhaust() || exhaustType == null) {
             view.exhaust.clear();
         } else {
-            view.exhaust.emit(frame.newExhaustBursts(), tick, ship.position(), ship.getYRot(),
+            view.exhaust.emit(frame.newExhaustBursts(), tick, ship.position(), ship.getYRot(), ship.visualAttitude(1),
                     ship.getUUID().getLeastSignificantBits());
             var puffs = view.exhaust.sample(tick, partial);
             if (!puffs.isEmpty()) {
@@ -85,6 +86,8 @@ public final class GreenShipFlightFxRender {
             pose.pushPose();
             try {
                 pose.mulPose(Axis.YP.rotationDegrees(-yaw));
+                var pivot = attitude.pivot();
+                pose.rotateAround(attitude.rotation(), (float) pivot.x, (float) pivot.y, (float) pivot.z);
                 GreenShipFlamePass.draw(flameType, pose.last(), buffers,
                         GreenShipFxGeometry.flames(sample, ship.getUUID().hashCode() ^ tick));
             } finally {

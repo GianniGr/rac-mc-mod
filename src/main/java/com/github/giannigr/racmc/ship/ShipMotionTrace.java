@@ -13,7 +13,7 @@ final class ShipMotionTrace {
         if (!ENABLED || ROWS.getAndIncrement() >= MAX_ROWS) return;
         RacMcMod.LOGGER.info("[ship-motion] side={} tick={} entityTick={} id={} uuid={} phase={} boost={} {} {}",
                 ship.level().isClientSide ? "client" : "server", ship.level().getGameTime(), ship.tickCount,
-                ship.getId(), ship.getUUID(), ship.accessPhase(), ship.isBoosted(), event,
+                ship.getId(), ship.getUUID(), ship.accessPhase(), ship.engineThrust() == ShipThrust.BOOST, event,
                 java.util.Arrays.toString(fields));
     }
 

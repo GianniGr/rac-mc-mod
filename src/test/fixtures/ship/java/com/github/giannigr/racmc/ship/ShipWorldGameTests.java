@@ -70,7 +70,7 @@ import net.neoforged.neoforge.network.bundle.PacketAndPayloadAcceptor;
 @GameTestHolder("racmc_ship")
 @PrefixGameTestTemplate(false)
 public final class ShipWorldGameTests {
-    @GameTest(template = "empty", timeoutTicks = 155)
+    @GameTest(template = "empty", timeoutTicks = 170)
     public static void boostSweepShiftLandingAndObserver(GameTestHelper h) {
         var level = h.getLevel();
         var base = pad(h);
@@ -93,7 +93,7 @@ public final class ShipWorldGameTests {
                         && ship.localToWorld(access.boardingLocal()).distanceToSqr(center.add(-2, 0, 0)) < .001
                         && ship.getControllingPassenger() == null, "Boarding seam or native ownership incorrect");
         h.assertFalse(other.startRiding(ship, true), "Forced mount bypassed seat");
-        h.assertFalse(new ShipInputPayload(ship.getId(), ship.seatSession(), 1, 0, ACTIVE | UP).apply(other),
+        h.assertFalse(new ShipInputPayload(ship.getId(), ship.seatSession(), 1, 0, ACTIVE | UP, 0, 0).apply(other),
                 "Observer input was admitted");
         var seen = new ArrayList<Packet<?>>();
         var tracker = new ServerEntity(level, ship, 1, true, seen::add);
@@ -104,7 +104,7 @@ public final class ShipWorldGameTests {
         tracker.sendChanges();
         // GameTest's synthetic connections are not on the server connection tick list.
         // Drain and acknowledge chunks, then run native tracker admission for the observer.
-        for (int tick = 1; tick < 128; tick++) h.runAtTickTime(tick, () -> {
+        for (int tick = 1; tick < 149; tick++) h.runAtTickTime(tick, () -> {
             observer.chunkSender.sendNextChunks(other);
             level.getChunkSource().chunkMap.move(other);
         });
@@ -131,43 +131,77 @@ public final class ShipWorldGameTests {
                     "Native vehicle packet steered or corrected the server-owned craft");
             RacMcMod.LOGGER.info("[Turbo authority] forged MoveVehicle ship={} unchanged={} corrections={}",
                     ship.getId(), ship.position(), sink.vehicleCorrections);
-            h.assertFalse(new ShipInputPayload(ship.getId(), ship.seatSession() - 1, 1, ship.groundSerial(), ACTIVE).apply(pilot),
+            h.assertFalse(new ShipInputPayload(ship.getId(), ship.seatSession() - 1, 1, ship.groundSerial(), ACTIVE, 0, 0).apply(pilot),
                     "Stale seat admitted");
         });
         h.runAtTickTime(11, () -> frames.send(ACTIVE));
-        h.runAtTickTime(12, () -> frames.send(ACTIVE | BOOST_HELD | BOOST_PRESS));
-        h.runAtTickTime(13, () -> frames.send(ACTIVE | BOOST_HELD | BOOST_PRESS)); // repeat can't toggle again
-        h.runAtTickTime(14, () -> frames.send(ACTIVE));
-        h.runAtTickTime(15, () -> frames.send(ACTIVE | BOOST_HELD | BOOST_PRESS));
+        for (int tick = 12; tick <= 15; tick++) {
+            int bits = ACTIVE | FORWARD | BOOST_HELD | (tick == 12 ? BOOST_PRESS : 0);
+            h.runAtTickTime(tick, () -> frames.send(bits));
+        }
         h.runAtTickTime(16, () -> {
-            h.assertFalse(ship.isBoosted(), "Fresh second tap failed to return to normal speed");
+            h.assertTrue(ship.position().equals(center) && ship.engineThrust() == ShipThrust.OFF,
+                    "W and Sprint moved a grounded ship");
             frames.send(ACTIVE);
         });
-        h.runAtTickTime(17, () -> frames.send(ACTIVE | BOOST_HELD | BOOST_PRESS));
-        for (int tick = 18; tick <= 60; tick++) h.runAtTickTime(tick, () -> frames.send(ACTIVE | UP | FORWARD));
+        for (int tick = 18; tick <= 61; tick++) {
+            int bits = ACTIVE | UP | (tick >= 27 ? FORWARD | BOOST_HELD : 0) | (tick == 27 ? BOOST_PRESS : 0);
+            h.runAtTickTime(tick, () -> frames.send(bits));
+        }
         double[] measuredMax = {0, 0, 0};
         boolean[] observedDiagonal = {false};
         boolean[] observedCeilingClip = {false};
+        double paneFront = base.getZ() + 33 + 7.0 / 16;
+        double[] stoppedZ = {0};
         for (int tick = 18; tick <= 58; tick++) h.runAtTickTime(tick, () -> {
             double horizontal = ship.getDeltaMovement().horizontalDistance();
             double y = ship.getDeltaMovement().y;
             measuredMax[0] = Math.max(measuredMax[0], horizontal);
             measuredMax[1] = Math.max(measuredMax[1], y);
-            observedDiagonal[0] |= ship.boostThrust().forward()
-                    && ship.boostThrust().vertical() == Rac1TravelShip.VerticalBoost.CLIMB
-                    && ship.engineThrust() == ShipThrust.BOOST;
-            observedCeilingClip[0] |= horizontal > .5 && y == 0
+            observedDiagonal[0] |= y > .1 && ship.engineThrust() == ShipThrust.BOOST;
+            observedCeilingClip[0] |= y == 0
                     && Math.abs(ship.getBoundingBox().maxY - (center.y + 9)) < .00001;
         });
         h.runAtTickTime(62, () -> {
-            h.assertTrue(ship.isBoosted() && measuredMax[0] >= 1.499 && measuredMax[0] <= 1.500001,
-                    "Turbo did not persist after release or reach the forward cap: " + measuredMax[0]);
-            h.assertTrue(measuredMax[1] >= .598 && measuredMax[1] <= .600001
+            h.assertTrue(measuredMax[0] >= 1.499 && measuredMax[0] <= 1.500001,
+                    "Toggled boost did not reach its forward cap: " + measuredMax[0]);
+            h.assertTrue(measuredMax[1] >= .179 && measuredMax[1] <= .180001
                             && observedDiagonal[0] && observedCeilingClip[0]
                             && ship.getBoundingBox().maxY <= center.y + 9.000001,
-                    "Turbo climb cap, diagonal movement or diagonal ceiling sweep failed");
-            double paneFront = base.getZ() + 33 + 7.0 / 16;
-            h.assertTrue(Math.abs(ship.getBoundingBox().maxZ - paneFront) < .00001, "Boost crossed/missed thin pane");
+                    "Normal climb cap, powered ascent or ceiling sweep failed");
+            var hull = ship.getBoundingBox();
+            double gap = paneFront - hull.maxZ;
+            h.assertTrue(gap > 0 && gap < BOOST_SPEED
+                            && ShipEnginePhysics.clearForCruise(level, ship, hull)
+                            && !ShipEnginePhysics.clearForCruise(level, ship, hull.expandTowards(0, 0, BOOST_SPEED)),
+                    "Projected low-clearance guard did not stop within one boost step of the pane: " + gap);
+            h.assertTrue(ship.getDeltaMovement().equals(Vec3.ZERO) && ship.engineThrust() == ShipThrust.OFF,
+                    "Projected guard retained movement or rear thrust");
+            stoppedZ[0] = ship.getZ();
+            // Clear below the flight path while leaving the upper pane at hull height,
+            // so the next deliberate press tests native collision independently of the guard.
+            for (int x = -4; x <= 4; x++) for (int y = 0; y <= 6; y++)
+                level.setBlockAndUpdate(base.offset(x, y, 33), Blocks.AIR.defaultBlockState());
+            h.assertTrue(ShipEnginePhysics.clearForCruise(level, ship, hull.expandTowards(0, 0, BOOST_SPEED)),
+                    "Upper pane still obstructs the ground-clearance probe");
+        });
+        for (int tick = 62; tick <= 64; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE | FORWARD | BOOST_HELD));
+        }
+        h.runAtTickTime(65, () -> {
+            h.assertTrue(ship.getZ() == stoppedZ[0] && ship.engineThrust() == ShipThrust.OFF,
+                    "Held W rearmed after the projected obstruction was removed");
+            frames.send(ACTIVE);
+        });
+        for (int tick = 66; tick <= 69; tick++) {
+            int bits = ACTIVE | FORWARD | (tick == 66 ? BOOST_HELD | BOOST_PRESS : 0);
+            h.runAtTickTime(tick, () -> frames.send(bits));
+        }
+        h.runAtTickTime(70, () -> {
+            h.assertTrue(ship.getZ() > stoppedZ[0]
+                            && Math.abs(ship.getBoundingBox().maxZ - paneFront) < .00001
+                            && level.noCollision(ship, ship.getBoundingBox()),
+                    "Fresh W failed to reach the upper pane or native collision penetrated it");
             h.assertTrue(ship.getDeltaMovement().lengthSqr() < 1e-6, "Collision retained blocked velocity");
             h.assertTrue(observer.nearShipPackets > 2 && observer.farShipPackets > 0 && observer.vehicleCorrections == 0,
                     "Near/far observer did not use relative native tracking");
@@ -176,8 +210,6 @@ public final class ShipWorldGameTests {
                     observer.relativeShipPackets, observer.nearShipPackets, observer.farShipPackets,
                     observer.fullShipPackets, observer.vehicleCorrections,
                     ship.position(), ship.getDeltaMovement());
-            h.assertTrue(!ship.boostThrust().forward() && ship.boostThrust().vertical() == Rac1TravelShip.VerticalBoost.NONE,
-                     "Blocked movement still advertised boost thrust");
             h.assertTrue(ship.engineThrust() == ShipThrust.OFF, "Blocked movement still advertised rear thrust");
             h.assertTrue(observer.beats.size() == 1 && observer.beats.getFirst().kind() == ShipEngineBeat.Kind.LIFTOFF
                             && observer.beats.getFirst().shipUuid().equals(ship.getUUID())
@@ -187,13 +219,12 @@ public final class ShipWorldGameTests {
             assertUnloadedSweep(h, ship);
             assertRefitEnvelopeStopsAtUnloadedHalo(h, ship);
         });
-        for (int tick = 65; tick <= 69; tick++) h.runAtTickTime(tick, () -> frames.send(ACTIVE | RIGHT));
+        for (int tick = 71; tick <= 75; tick++) h.runAtTickTime(tick, () -> frames.send(ACTIVE | RIGHT));
         h.runAtTickTime(77, () -> h.assertTrue(ship.getYRot() >= 14 && ship.getYRot() <= 32
                 && ship.getY() > center.y + 5.4, "Yaw freshness or neutral hover failed"));
         boolean[] sawApproach = {false};
-        boolean[] sawBoostDescent = {false};
-        for (int tick = 78; tick <= 114; tick++) {
-            int mask = ACTIVE | SNEAK | BRAKE | (tick == 78 ? EXIT_PRESS : 0);
+        for (int tick = 78; tick <= 133; tick++) {
+            int mask = ACTIVE | SNEAK | BRAKE | BOOST_HELD | (tick == 78 ? EXIT_PRESS : 0);
             h.runAtTickTime(tick, () -> {
                 measuredMax[2] = Math.max(measuredMax[2], -ship.getDeltaMovement().y);
                 if (ship.engineState() == ShipEngineState.APPROACH) {
@@ -201,17 +232,16 @@ public final class ShipWorldGameTests {
                             "Approach continued after contact or emitted a replayable beat");
                     if (!sawApproach[0]) assertNoPastEngineBeatInPairing(h, level, ship, other);
                     sawApproach[0] = true;
-                    sawBoostDescent[0] |= ship.boostThrust().vertical() == Rac1TravelShip.VerticalBoost.DESCEND;
                 }
+                h.assertTrue(ship.engineThrust() != ShipThrust.BOOST, "Descent advertised boost");
                 frames.send(mask);
             });
         }
-        h.runAtTickTime(115, () -> {
-            h.assertTrue(Math.abs(ship.getY() - center.y) < .002 && !ship.isBoosted()
+        h.runAtTickTime(134, () -> {
+            h.assertTrue(Math.abs(ship.getY() - center.y) < .002
                     && pilot.getVehicle() == ship && ship.accessPhase() == Rac1TravelShip.AccessPhase.PILOTING,
                     "Holding Sneak ejected across landing or boost failed to reset");
-            h.assertTrue(sawApproach[0] && sawBoostDescent[0] && measuredMax[2] >= .499 && measuredMax[2] <= .500001
-                            && ship.boostThrust().vertical() == Rac1TravelShip.VerticalBoost.NONE
+            h.assertTrue(sawApproach[0] && measuredMax[2] >= .139 && measuredMax[2] <= .140001
                             && ship.engineState() == ShipEngineState.SUPPORTED
                             && ship.engineThrust() == ShipThrust.OFF
                             && observer.beats.size() == 2
@@ -222,13 +252,13 @@ public final class ShipWorldGameTests {
             assertNoPastEngineBeatInPairing(h, level, ship, other);
             frames.send(ACTIVE);
         });
-        h.runAtTickTime(116, () -> frames.send(ACTIVE | SNEAK | EXIT_PRESS));
-        h.runAtTickTime(119, () -> h.assertTrue(ship.accessPhase() == Rac1TravelShip.AccessPhase.EXITING
+        h.runAtTickTime(135, () -> frames.send(ACTIVE | SNEAK | EXIT_PRESS));
+        h.runAtTickTime(138, () -> h.assertTrue(ship.accessPhase() == Rac1TravelShip.AccessPhase.EXITING
                 && ship.accessSnapshot().exitLocal() != null && pilot.getVehicle() == ship
                 && ShipCockpitProfile.outsideHull(ship.getBoundingBox(),
                         ship.localToWorld(ship.accessSnapshot().exitLocal()), pilot.getDimensions(Pose.STANDING)),
                 "Missing checked exit phase/destination outside the hull"));
-        h.runAtTickTime(130, () -> {
+        h.runAtTickTime(149, () -> {
             h.assertTrue(!pilot.isPassenger() && ship.accessPhase() == Rac1TravelShip.AccessPhase.PARKED
                     && pilot.position().distanceToSqr(ship.position()) >= 1.8, "Ground repress failed safe exit");
             h.assertTrue(ship.engineState() == ShipEngineState.UNVERIFIED && observer.beats.size() == 2,
@@ -237,6 +267,69 @@ public final class ShipWorldGameTests {
             tracker.sendChanges();
             h.assertTrue(seen.stream().anyMatch(packet -> passenger(packet, ship, -1)), "Observer did not clear seat");
             clean(level, ship, pilot, other);
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "empty")
+    public static void groundedSteeringWaitsForFreshAirborneInput(GameTestHelper h) {
+        var level = h.getLevel();
+        var base = pad(h);
+        var center = Vec3.atBottomCenterOf(base);
+        for (int x = -2; x <= 2; x++) for (int z = 7; z <= 12; z++)
+            level.setBlockAndUpdate(base.offset(x, -1, z), Blocks.STONE.defaultBlockState());
+        var ship = craft(level, center);
+        var pilot = player(level, center.add(-2, 0, 0), "grounded-steering");
+        var frames = new Frames(h, ship, pilot);
+        board(h, ship, pilot);
+        h.runAtTickTime(11, () -> frames.send(ACTIVE | RIGHT, 500, -600));
+        h.runAtTickTime(12, () -> frames.send(ACTIVE | LEFT));
+        h.runAtTickTime(13, () -> {
+            h.assertTrue(ship.position().equals(center) && ship.getYRot() == 0,
+                    "Mouse or A/D steered or moved the hull on the pad");
+            frames.send(ACTIVE | UP | RIGHT, 500, -600);
+        });
+        h.runAtTickTime(16, () -> h.assertTrue(ship.getY() > center.y && ship.getYRot() == 0,
+                "Lift failed or grounded steering carried into the first airborne ticks"));
+        for (int tick = 17; tick <= 26; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE | UP));
+        }
+        for (int tick = 27; tick <= 35; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE));
+        }
+        h.runAtTickTime(36, () -> {
+            h.assertTrue(ship.getY() > center.y + .85 && ship.getDeltaMovement().equals(Vec3.ZERO),
+                    "Ship did not settle into an airborne hover");
+            frames.send(ACTIVE | FORWARD | LEFT, 500, -600);
+        });
+        h.runAtTickTime(37, () -> {
+            h.assertTrue(ship.getYRot() == 5 && ship.getDeltaMovement().y > .05
+                            && ship.engineThrust() == ShipThrust.NORMAL,
+                    "Fresh airborne mouse input did not steer and climb during cruise");
+            frames.send(ACTIVE, 0, 600);
+        });
+        h.runAtTickTime(38, () -> frames.send(ACTIVE, 0, 600));
+        h.runAtTickTime(39, () -> {
+            h.assertTrue(ship.getDeltaMovement().y < -.02 && ship.engineThrust() == ShipThrust.NORMAL,
+                    "Positive mouse pitch did not steer cruise downward");
+        });
+        for (int tick = 39; tick <= 63; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE | FORWARD));
+        }
+        h.runAtTickTime(64, () -> {
+            h.assertTrue(ship.getY() > center.y + .35 && ship.getY() < center.y + .95
+                            && ship.getDeltaMovement().equals(Vec3.ZERO) && ship.engineThrust() == ShipThrust.OFF,
+                    "A sustained pitched dive bypassed the floor-clearance guard or failed to settle");
+            frames.send(ACTIVE | SNEAK | FORWARD);
+        });
+        for (int tick = 65; tick <= 80; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE | SNEAK | FORWARD));
+        }
+        h.runAtTickTime(81, () -> {
+            h.assertTrue(Math.abs(ship.getY() - center.y) < 1e-6 && ship.engineState() == ShipEngineState.SUPPORTED
+                            && pilot.getVehicle() == ship && ship.engineThrust() == ShipThrust.OFF,
+                    "Manual Sneak failed to land or left forward thrust active after a pitched dive");
+            clean(level, ship, pilot);
             h.succeed();
         });
     }
@@ -399,41 +492,54 @@ public final class ShipWorldGameTests {
     }
 
     @GameTest(template = "empty")
-    public static void brakeAtFullTurboWithoutChangingTheToggle(GameTestHelper h) {
+    public static void toggleBoostSurvivesReleaseAndBrakeRequiresFreshCruisePress(GameTestHelper h) {
         var level = h.getLevel();
         var center = Vec3.atBottomCenterOf(pad(h)).add(0, 0, -4);
         var ship = craft(level, center);
         var pilot = player(level, center.add(-2, 0, 0), "turbo-brake");
         var frames = new Frames(h, ship, pilot);
         board(h, ship, pilot);
-        h.runAtTickTime(11, () -> frames.send(ACTIVE));
-        h.runAtTickTime(12, () -> frames.send(ACTIVE | BOOST_HELD | BOOST_PRESS));
-        for (int tick = 13; tick <= 37; tick++) {
-            int flags = ACTIVE | FORWARD | (tick < 28 ? UP : 0);
+        for (int tick = 11; tick <= 45; tick++) {
+            int flags = ACTIVE | (tick < 21 ? UP : 0)
+                    | (tick == 21 ? FORWARD | BOOST_HELD | BOOST_PRESS : 0)
+                    | (tick == 22 ? BOOST_HELD | BOOST_PRESS : 0);
             h.runAtTickTime(tick, () -> frames.send(flags));
         }
-        double[] zAtBrake = {0};
-        h.runAtTickTime(38, () -> {
-            h.assertTrue(ship.isBoosted() && ship.getDeltaMovement().horizontalDistance() >= 1.499
-                            && ship.boostThrust().forward(),
-                    "Brake case never reached unobstructed Turbo pace");
-            zAtBrake[0] = ship.getZ();
-            RacMcMod.LOGGER.info("[Turbo brake] tick={} pos={} velocity={}",
-                    level.getGameTime(), ship.position(), ship.getDeltaMovement());
-            frames.send(ACTIVE | FORWARD | BRAKE);
+        h.runAtTickTime(46, () -> {
+            h.assertTrue(ship.engineThrust() == ShipThrust.BOOST
+                            && ship.getDeltaMovement().horizontalDistance() >= 1.499,
+                    "Cruise did not maintain toggled boost after W and Sprint were released");
+            frames.send(ACTIVE | BOOST_HELD | BOOST_PRESS);
         });
-        h.runAtTickTime(39, () -> {
-            h.assertTrue(ship.isBoosted() && !ship.boostThrust().forward()
-                            && Math.abs(ship.getZ() - zAtBrake[0] - .525) < .001,
-                    "S failed to brake Turbo in the same tick, or toggled the mode");
-            RacMcMod.LOGGER.info("[Turbo braked] tick={} pos={} velocity={}",
-                    level.getGameTime(), ship.position(), ship.getDeltaMovement());
-            frames.send(ACTIVE | BRAKE | BOOST_HELD | BOOST_PRESS);
+        double[] brakeSpeed = {0};
+        h.runAtTickTime(47, () -> {
+            double speed = ship.getDeltaMovement().horizontalDistance();
+            h.assertTrue(ship.engineThrust() == ShipThrust.NORMAL && speed > .4 && speed < 1.5,
+                    "Second tap did not end boost while easing to cruise");
+            frames.send(ACTIVE);
         });
-        h.runAtTickTime(41, () -> {
-            h.assertTrue(!ship.isBoosted() && ship.getDeltaMovement().horizontalDistance() <= .40
-                            && ship.boostThrust().vertical() == Rac1TravelShip.VerticalBoost.NONE,
-                    "Second Ctrl failed to restore normal caps/presentation");
+        h.runAtTickTime(48, () -> frames.send(ACTIVE | BOOST_HELD | BOOST_PRESS));
+        h.runAtTickTime(49, () -> {
+            h.assertTrue(ship.engineThrust() == ShipThrust.BOOST, "Fresh press did not toggle boost back on");
+            brakeSpeed[0] = ship.getDeltaMovement().horizontalDistance();
+            frames.send(ACTIVE | FORWARD | BRAKE | BOOST_HELD);
+        });
+        h.runAtTickTime(50, () -> h.assertTrue(ship.engineThrust() == ShipThrust.OFF
+                        && Math.abs(ship.getDeltaMovement().horizontalDistance() - brakeSpeed[0] * .35) < .001,
+                "S did not win over W and Sprint"));
+        for (int tick = 50; tick <= 56; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE | FORWARD | BOOST_HELD));
+        }
+        h.runAtTickTime(57, () -> {
+            h.assertTrue(ship.engineThrust() == ShipThrust.OFF && ship.getDeltaMovement().horizontalDistance() == 0,
+                    "Held W reengaged cruise after brake");
+            frames.send(ACTIVE | BOOST_HELD);
+        });
+        h.runAtTickTime(58, () -> frames.send(ACTIVE | FORWARD | BOOST_HELD));
+        h.runAtTickTime(59, () -> h.assertTrue(ship.engineThrust() == ShipThrust.NORMAL,
+                "Fresh W did not reengage normal cruise or held Sprint restored boost"));
+        h.runAtTickTime(65, () -> {
+            h.assertTrue(ship.engineThrust() == ShipThrust.OFF, "Stale input still produced forward thrust");
             clean(level, ship, pilot);
             h.succeed();
         });
@@ -472,10 +578,10 @@ public final class ShipWorldGameTests {
         ship.setPos(center.add(0, .4, 0));
         ship.setDeltaMovement(new Vec3(0, -.13, 0));
         Vec3 motion = new Vec3(0, -.13, 0);
-        h.assertFalse(ShipEnginePhysics.verifiedApproach(level, ship, ACTIVE | SNEAK, motion, motion),
+        h.assertFalse(ShipEnginePhysics.verifiedApproach(level, ship, ACTIVE | SNEAK, false, 0, motion, motion),
                 "Side-only collision projected as a touchdown");
         level.setBlockAndUpdate(base.below(), Blocks.MAGMA_BLOCK.defaultBlockState());
-        h.assertFalse(ShipEnginePhysics.verifiedApproach(level, ship, ACTIVE | SNEAK, motion, motion),
+        h.assertFalse(ShipEnginePhysics.verifiedApproach(level, ship, ACTIVE | SNEAK, false, 0, motion, motion),
                 "Hazardous floor projected as a touchdown");
         ship.setPos(center);
         h.assertTrue(ShipEnginePhysics.contact(level, ship, ship.getBoundingBox()) == ShipEngineState.UNVERIFIED,
@@ -516,38 +622,70 @@ public final class ShipWorldGameTests {
             exitWall(level, base, Direction.WEST, false);
             frames.send(ACTIVE);
         });
-        h.runAtTickTime(29, () -> frames.send(ACTIVE | BOOST_HELD | BOOST_PRESS));
-        for (int tick = 30; tick <= 43; tick++) h.runAtTickTime(tick, () -> frames.send(ACTIVE | UP));
-        h.runAtTickTime(45, () -> {
-            h.assertTrue(ship.isBoosted() && ship.getY() > point.y + 1, "Setup: not boosted airborne");
+        for (int tick = 29; tick <= 40; tick++) {
+            int flags = ACTIVE | UP | (tick >= 38 ? FORWARD | BOOST_HELD : 0) | (tick == 38 ? BOOST_PRESS : 0);
+            h.runAtTickTime(tick, () -> frames.send(flags));
+        }
+        double[] stoppedZ = {0};
+        h.runAtTickTime(41, () -> {
+            var hull = ship.getBoundingBox();
+            h.assertTrue(ship.getZ() > point.z && hull.maxZ < base.getZ() + 2
+                            && ship.getDeltaMovement().horizontalDistanceSqr() == 0
+                            && ship.engineThrust() == ShipThrust.OFF
+                            && !ShipEnginePhysics.clearForCruise(level, ship, hull.expandTowards(0, 0, BOOST_SPEED)),
+                    "Expected a guarded forward stop at the remaining south exit wall");
+            stoppedZ[0] = ship.getZ();
+            exitWall(level, base, Direction.SOUTH, false);
+            next.setPos(point.add(3, 0, 2.5));
+            h.assertTrue(ShipEnginePhysics.clearForCruise(level, ship, hull.expandTowards(0, 0, BOOST_SPEED)),
+                    "South flight path was still obstructed after clearing the exit wall");
+        });
+        for (int tick = 41; tick <= 43; tick++) {
+            h.runAtTickTime(tick, () -> frames.send(ACTIVE | UP | FORWARD | BOOST_HELD));
+        }
+        h.runAtTickTime(44, () -> {
+            h.assertTrue(ship.getZ() == stoppedZ[0] && ship.engineThrust() == ShipThrust.OFF,
+                    "Holding W resumed cruise after opening the south flight path");
+            frames.send(ACTIVE | UP);
+        });
+        for (int tick = 45; tick <= 47; tick++) {
+            int flags = ACTIVE | UP | FORWARD | (tick == 45 ? BOOST_HELD | BOOST_PRESS : 0);
+            h.runAtTickTime(tick, () -> frames.send(flags));
+        }
+        h.runAtTickTime(48, () -> {
+            h.assertTrue(ship.engineThrust() == ShipThrust.BOOST && ship.getY() > point.y + 1
+                            && ship.getZ() > stoppedZ[0],
+                     "Setup: not boosted airborne");
             var playerSave = pilot.saveWithoutId(new CompoundTag());
             h.assertFalse(playerSave.contains("RootVehicle"), "Player save duplicated world-owned vehicle");
             h.assertTrue(playerSave.getList("Pos", 6).getDouble(1) == point.y, "Save missed the valid ground berth");
             var restored = regionRoundTrip(h, ship);
             h.assertTrue(restored.getUUID().equals(ship.getUUID()) && restored.position().equals(ship.position())
                             && restored.getYRot() == ship.getYRot() && !restored.isVehicle()
-                            && restored.seatSession() == 0 && restored.groundSerial() == 0 && !restored.isBoosted()
+                            && restored.seatSession() == 0 && restored.groundSerial() == 0
                             && restored.getDeltaMovement().equals(Vec3.ZERO)
                             && restored.accessPhase() == Rac1TravelShip.AccessPhase.PARKED
                             && restored.accessSnapshot().seatLocal().equals(ShipCockpitProfile.CURRENT.seatLocal())
                             && restored.engineState() == ShipEngineState.UNVERIFIED && restored.engineBeat() == null,
                     "Entity-region reload kept stale authority or lost identity/transform");
             NeoForge.EVENT_BUS.post(new PlayerEvent.PlayerLoggedOutEvent(pilot));
-            h.assertTrue(!pilot.isPassenger() && !ship.isBoosted() && ship.accessPhase() == Rac1TravelShip.AccessPhase.PARKED
+            h.assertTrue(!pilot.isPassenger() && ship.engineThrust() == ShipThrust.OFF
+                    && ship.accessPhase() == Rac1TravelShip.AccessPhase.PARKED
                     && pilot.getX() < point.x - 1 && Math.abs(pilot.getY() - point.y) < .001, "Logout did not recover safely");
             ship.remove(Entity.RemovalReason.UNLOADED_TO_CHUNK);
             h.assertTrue(level.addFreshEntity(restored) && !next.startRiding(restored, true),
                     "Reload did not publish a single empty craft");
             restored.setPos(point);
-            exitWall(level, base, Direction.SOUTH, false);
+            next.setPos(point.add(0, 0, 2.5));
             board(h, restored, next);
             h.runAfterDelay(12, () -> {
-                h.assertFalse(new ShipInputPayload(ship.getId(), session, 60, 0, ACTIVE | UP).apply(next),
+                h.assertFalse(new ShipInputPayload(ship.getId(), session, 60, 0, ACTIVE | UP, 0, 0).apply(next),
                         "Pre-unload craft ID authorized new pilot");
                 next.kill();
             });
             h.runAfterDelay(17, () -> {
-                h.assertTrue(!next.isAlive() && !next.isPassenger() && !restored.isVehicle() && !restored.isBoosted(),
+                h.assertTrue(!next.isAlive() && !next.isPassenger() && !restored.isVehicle()
+                                && restored.engineThrust() == ShipThrust.OFF,
                         "Death left restored craft occupied");
                 clean(level, restored, pilot, next);
                 h.succeed();
@@ -688,9 +826,11 @@ public final class ShipWorldGameTests {
                     h.assertTrue(pilot.position().distanceToSqr(empty.add(0, 0, -.12)) < 1e-9,
                             "Empty yaw-square corner was incorrectly solid");
                     pilot.setPos(center.add(0, 0, ShipHullCollision.BOW + .4));
+                    Vec3 inFlight = center.add(0, 1, 0);
+                    ship.setPos(inFlight);
                     ship.setDeltaMovement(new Vec3(0, 0, 1));
-                    ship.fly(level, ACTIVE);
-                    h.assertTrue(ship.position().equals(center) && ship.getDeltaMovement().equals(Vec3.ZERO),
+                    ship.fly(level, ACTIVE, MouseTurn.NONE);
+                    h.assertTrue(ship.position().equals(inFlight) && ship.getDeltaMovement().equals(Vec3.ZERO),
                             "Moving hull passed through an unrelated stationary walker");
                 }
             } finally {
@@ -841,18 +981,20 @@ public final class ShipWorldGameTests {
                 ship.setYRot(-90);
                 Vec3 descending = new Vec3(BOOST_SPEED, -.27, 0);
                 ship.setDeltaMovement(descending);
-                h.assertFalse(ShipEnginePhysics.verifiedApproach(level, ship, ACTIVE | FORWARD | SNEAK,
+                h.assertFalse(ShipEnginePhysics.verifiedApproach(level, ship, ACTIVE | FORWARD | SNEAK, false, 0,
                                 descending, descending),
                         "Approach looked through an unavailable chunk halo");
+                ship.setDeltaMovement(Vec3.ZERO);
+                ship.fly(level, ACTIVE, MouseTurn.NONE);
                 ship.setDeltaMovement(new Vec3(BOOST_SPEED, 0, 0));
-                ship.fly(level, ACTIVE | FORWARD);
+                ship.fly(level, ACTIVE | FORWARD | BOOST_HELD | BOOST_PRESS, MouseTurn.NONE);
                 h.assertTrue(ship.position().equals(edge) && ship.getDeltaMovement().equals(Vec3.ZERO)
                         && ship.engineState() == ShipEngineState.UNVERIFIED
                         && chunks.getChunkNow(missing.x, missing.z) == null && chunks.getChunkDebugData(missing).equals(before),
                         "Boost advanced into halo or altered missing chunk state");
                 double previousX = ship.getX();
                 for (int i = 0; i < 10; i++) {
-                    ship.fly(level, ACTIVE | FORWARD);
+                    ship.fly(level, ACTIVE | FORWARD | BOOST_HELD, MouseTurn.NONE);
                     h.assertTrue(ship.getX() >= previousX && ShipSpace.loaded(level, ship.getBoundingBox()),
                             "Repeated boundary stop reversed the ship or entered the missing halo");
                     previousX = ship.getX();
@@ -883,7 +1025,7 @@ public final class ShipWorldGameTests {
             var envelope = net.minecraft.world.entity.EntityDimensions.fixed(profile.width(), profile.height())
                     .makeBoundingBox(edge);
             if (!ShipSpace.loaded(level, envelope)
-                    || ShipSpace.loaded(level, envelope.expandTowards(BOOST_SPEED, BOOST_CLIMB, 0))) continue;
+                    || ShipSpace.loaded(level, envelope.expandTowards(BOOST_SPEED, MAX_CLIMB, 0))) continue;
             Vec3 before = ship.position(), velocity = ship.getDeltaMovement();
             var box = ship.getBoundingBox();
             float yaw = ship.getYRot();
@@ -891,8 +1033,10 @@ public final class ShipWorldGameTests {
                 ship.setPos(edge);
                 ship.setBoundingBox(envelope);
                 ship.setYRot(-90);
-                ship.setDeltaMovement(new Vec3(BOOST_SPEED, BOOST_CLIMB, 0));
-                ship.fly(level, ACTIVE | FORWARD | UP);
+                ship.setDeltaMovement(Vec3.ZERO);
+                ship.fly(level, ACTIVE, MouseTurn.NONE);
+                ship.setDeltaMovement(new Vec3(BOOST_SPEED, MAX_CLIMB, 0));
+                ship.fly(level, ACTIVE | FORWARD | UP | BOOST_HELD | BOOST_PRESS, MouseTurn.NONE);
                 h.assertTrue(ship.position().equals(edge) && ship.getDeltaMovement().equals(Vec3.ZERO)
                                 && ship.engineState() == ShipEngineState.UNVERIFIED
                                 && chunks.getChunkNow(missing.x, missing.z) == null,
@@ -920,8 +1064,7 @@ public final class ShipWorldGameTests {
             }
         }
         h.assertTrue(replica.engineState() == ship.engineState()
-                        && replica.isBoosted() == ship.isBoosted()
-                        && replica.boostThrust().equals(ship.boostThrust()) && replica.engineBeat() == null
+                        && replica.engineThrust() == ship.engineThrust() && replica.engineBeat() == null
                         && packets.stream().noneMatch(packet -> packet instanceof ClientboundCustomPayloadPacket payload
                                 && payload.payload() instanceof ShipEngineBeat),
                 "Fresh tracking did not get current metadata, or replayed a past beat");
@@ -949,7 +1092,11 @@ public final class ShipWorldGameTests {
             this.pilot = pilot;
         }
         void send(int flags) {
-            var packet = new ShipInputPayload(ship.getId(), ship.seatSession(), ++sequence, ship.groundSerial(), flags);
+            send(flags, 0, 0);
+        }
+        void send(int flags, int mouseYaw, int mousePitch) {
+            var packet = new ShipInputPayload(ship.getId(), ship.seatSession(), ++sequence, ship.groundSerial(),
+                    flags, mouseYaw, mousePitch);
             h.assertTrue(packet.apply(pilot), "Current seat packet dropped unexpectedly: " + packet);
             h.assertFalse(packet.apply(pilot), "Replay/duplicate server tick accepted");
         }

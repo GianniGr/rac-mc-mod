@@ -40,6 +40,9 @@ public final class GreenShipRearCamera {
         if (!Double.isFinite(away.lengthSqr()) || away.lengthSqr() < .99) return;
         var localEye = eye.subtract(ship.getPosition(partial)).yRot(yaw * Mth.DEG_TO_RAD);
         var localAway = away.yRot(yaw * Mth.DEG_TO_RAD);
+        var attitude = ship.visualAttitude(partial);
+        localEye = attitude.toHullLocal(localEye);
+        localAway = attitude.directionToHullLocal(localAway);
         float scale = event.getEntityScalingFactor();
         if (scale <= 0 || !Float.isFinite(scale)) return;
         double desired = framingDistance(localEye, localAway);

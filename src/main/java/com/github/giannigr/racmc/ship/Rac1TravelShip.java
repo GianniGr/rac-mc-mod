@@ -31,10 +31,6 @@ import org.joml.Vector3f;
  * native vehicle-movement packets cannot mutate it. The passenger list still drives native seating and tracking. */
 public final class Rac1TravelShip extends Entity {
     public enum AccessPhase { PARKED, BOARDING, PILOTING, EXITING }
-    public enum VerticalBoost { NONE, CLIMB, DESCEND }
-
-    /** Resolved movement axes for presentation, separate from the enabled mode or requested keys. */
-    public record BoostThrust(boolean forward, VerticalBoost vertical) {}
 
     /** Presentation-only snapshot; see {@link #localToWorld} for axes. */
     public record AccessSnapshot(AccessPhase phase, long startTick, int serial,
@@ -51,26 +47,28 @@ public final class Rac1TravelShip extends Entity {
             SynchedEntityData.defineId(Rac1TravelShip.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> GROUND_SERIAL =
             SynchedEntityData.defineId(Rac1TravelShip.class, EntityDataSerializers.INT);
-    private static final EntityDataAccessor<Boolean> BOOSTED =
-            SynchedEntityData.defineId(Rac1TravelShip.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Vector3f> ACCESS_OFFSET =
             SynchedEntityData.defineId(Rac1TravelShip.class, EntityDataSerializers.VECTOR3);
     private static final EntityDataAccessor<Byte> ENGINE_STATE =
             SynchedEntityData.defineId(Rac1TravelShip.class, EntityDataSerializers.BYTE);
-    private static final EntityDataAccessor<Byte> BOOST_THRUST =
+    private static final EntityDataAccessor<Byte> REAR_THRUST =
             SynchedEntityData.defineId(Rac1TravelShip.class, EntityDataSerializers.BYTE);
     private static final EntityDataAccessor<CompoundTag> ACCESS_PATH =
             SynchedEntityData.defineId(Rac1TravelShip.class, EntityDataSerializers.COMPOUND_TAG);
     private static final EntityDataAccessor<Integer> ACCESS_PROGRESS =
             SynchedEntityData.defineId(Rac1TravelShip.class, EntityDataSerializers.INT);
-    private static final EntityDataAccessor<Boolean> NORMAL_FORWARD =
-            SynchedEntityData.defineId(Rac1TravelShip.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Float> BANK_TARGET =
+            SynchedEntityData.defineId(Rac1TravelShip.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> PITCH_TARGET =
+            SynchedEntityData.defineId(Rac1TravelShip.class, EntityDataSerializers.FLOAT);
 
     private ShipFlight.Input input = new ShipFlight.Input();
+    private final ShipFlight.Cruise cruise = new ShipFlight.Cruise();
     private final ShipEngineBeat.Inbox engineInbox = new ShipEngineBeat.Inbox();
     private long engineBeatSerial;
     private int groundCounter;
-    private boolean wasAirborne;
+    private float previousBank, bank;
+    private float previousPitch, pitch;
     private ServerPlayer mounting;
     private Vec3 checkedExit;
     private Vec3 dismountOverride;
@@ -111,13 +109,13 @@ public final class Rac1TravelShip extends Entity {
         builder.define(PHASE_SERIAL, 0);
         builder.define(SESSION, 0);
         builder.define(GROUND_SERIAL, 0);
-        builder.define(BOOSTED, false);
         builder.define(ACCESS_OFFSET, new Vector3f());
         builder.define(ENGINE_STATE, (byte) ShipEngineState.UNVERIFIED.ordinal());
-        builder.define(BOOST_THRUST, (byte) 0);
+        builder.define(REAR_THRUST, (byte) ShipThrust.OFF.ordinal());
         builder.define(ACCESS_PATH, new CompoundTag());
         builder.define(ACCESS_PROGRESS, 0);
-        builder.define(NORMAL_FORWARD, false);
+        builder.define(BANK_TARGET, 0F);
+        builder.define(PITCH_TARGET, 0F);
     }
 
     public AccessPhase accessPhase() { return AccessPhase.values()[entityData.get(PHASE)]; }
@@ -129,22 +127,19 @@ public final class Rac1TravelShip extends Entity {
     public int accessPathProgress() { return level().isClientSide ? entityData.get(ACCESS_PROGRESS) : passedAccessTicks; }
     public int seatSession() { return entityData.get(SESSION); }
     public int groundSerial() { return entityData.get(GROUND_SERIAL); }
-    public boolean isBoosted() { return entityData.get(BOOSTED); }
-
-    public BoostThrust boostThrust() {
-        byte axes = isBoosted() ? entityData.get(BOOST_THRUST) : 0;
-        var vertical = (axes & ShipFlight.THRUST_CLIMB) != 0 ? VerticalBoost.CLIMB
-                : (axes & ShipFlight.THRUST_DESCEND) != 0 ? VerticalBoost.DESCEND : VerticalBoost.NONE;
-        return new BoostThrust((axes & ShipFlight.THRUST_FORWARD) != 0, vertical);
+    public float visualBank(float partialTick) { return Mth.lerp(partialTick, previousBank, bank); }
+    public float visualPitch(float partialTick) { return Mth.lerp(partialTick, previousPitch, pitch); }
+    public ShipVisualAttitude visualAttitude(float partialTick) {
+        return new ShipVisualAttitude(cockpit.seatLocal().add(0, .8, 0),
+                visualPitch(partialTick), visualBank(partialTick));
     }
 
     public ShipEngineState engineState() { return ShipEngineState.values()[entityData.get(ENGINE_STATE)]; }
 
-    /** Active rear thrust only; vertical Turbo is a separate axis and cannot light the rear jets. */
+    /** Delivered forward thrust only, shared by both pilot and observer presentation. */
     public ShipThrust engineThrust() {
         if (accessPhase() != AccessPhase.PILOTING || !engineState().inFlight()) return ShipThrust.OFF;
-        if (isBoosted()) return boostThrust().forward() ? ShipThrust.BOOST : ShipThrust.OFF;
-        return entityData.get(NORMAL_FORWARD) ? ShipThrust.NORMAL : ShipThrust.OFF;
+        return ShipThrust.values()[entityData.get(REAR_THRUST)];
     }
 
     /** Client-only short admission window; consumers must deduplicate by serial. Never seeded on pairing. */
@@ -156,8 +151,11 @@ public final class Rac1TravelShip extends Entity {
 
     private void setEngineState(ShipEngineState state) {
         entityData.set(ENGINE_STATE, (byte) state.ordinal());
-        if (state == ShipEngineState.UNVERIFIED) entityData.set(BOOST_THRUST, (byte) 0);
-        if (!state.inFlight()) entityData.set(NORMAL_FORWARD, false);
+        if (!state.inFlight()) {
+            entityData.set(REAR_THRUST, (byte) ShipThrust.OFF.ordinal());
+            entityData.set(BANK_TARGET, 0F);
+            entityData.set(PITCH_TARGET, 0F);
+        }
     }
 
     @Override
@@ -208,11 +206,11 @@ public final class Rac1TravelShip extends Entity {
         entityData.set(PHASE_SERIAL, entityData.get(PHASE_SERIAL) + 1);
         entityData.set(PHASE, (byte) phase.ordinal());
         entityData.set(GROUND_SERIAL, 0);
-        if (phase != AccessPhase.PILOTING) {
-            entityData.set(BOOSTED, false);
-            entityData.set(BOOST_THRUST, (byte) 0);
-            entityData.set(NORMAL_FORWARD, false);
-        }
+        input.clearIntent();
+        cruise.stop();
+        entityData.set(REAR_THRUST, (byte) ShipThrust.OFF.ordinal());
+        entityData.set(BANK_TARGET, 0F);
+        entityData.set(PITCH_TARGET, 0F);
     }
 
     @Override
@@ -291,18 +289,23 @@ public final class Rac1TravelShip extends Entity {
         return InteractionResult.CONSUME;
     }
 
-    boolean receive(ServerPlayer sender, int session, int sequence, int clientGround, int bits) {
+    boolean receive(ServerPlayer sender, int session, int sequence, int clientGround, int bits,
+                    ShipFlight.MouseTurn mouse, int controlEpoch) {
         return sender.isAlive() && !sender.isSpectator() && !isRemoved()
                 && sender.level() == level() && sender.getVehicle() == this && getFirstPassenger() == sender
                 && accessPhase() == AccessPhase.PILOTING && seatSession() == session
                 && input.accept(sequence, clientGround, groundSerial(),
-                        bits, level().getGameTime());
+                        bits, mouse, controlEpoch, level().getGameTime());
     }
 
     @Override
     public void tick() {
         super.tick();
         if (level().isClientSide) {
+            previousBank = bank;
+            bank = smoothAttitude(bank, entityData.get(BANK_TARGET));
+            previousPitch = pitch;
+            pitch = smoothAttitude(pitch, entityData.get(PITCH_TARGET));
             Vec3 before = position();
             var frame = trackingInterpolation.advance(before, getYRot());
             if (!frame.position().equals(before)) setPos(frame.position());
@@ -323,6 +326,7 @@ public final class Rac1TravelShip extends Entity {
         }
         if (!(level() instanceof ServerLevel level) || !(getFirstPassenger() instanceof ServerPlayer pilot)) {
             setDeltaMovement(Vec3.ZERO);
+            cruise.stop();
             setEngineState(ShipEngineState.UNVERIFIED);
             return;
         }
@@ -348,13 +352,16 @@ public final class Rac1TravelShip extends Entity {
             }
             case PILOTING -> {
                 refreshGroundSerial(level, pilot);
-                boolean toggle = input.consumeBoost(now);
                 if (input.consumeExit(now, groundSerial())) {
+                    cruise.stop();
                     sampleIdleEngine(level);
                     requestExit(level, pilot);
                 } else {
-                    if (toggle) entityData.set(BOOSTED, !isBoosted());
-                    fly(level, input.fresh(now));
+                    if (input.consumeCruiseReset()) {
+                        cruise.stop();
+                        entityData.set(PITCH_TARGET, 0F);
+                    }
+                    fly(level, input.consumeFlightFlags(now), input.consumeMouse(now));
                     refreshGroundSerial(level, pilot);
                 }
             }
@@ -370,14 +377,6 @@ public final class Rac1TravelShip extends Entity {
 
     private void refreshGroundSerial(ServerLevel level, ServerPlayer pilot) {
         boolean supported = supported(level);
-        if (!supported) {
-            wasAirborne = true;
-        } else if (wasAirborne && (onGround() || getDeltaMovement().y == 0)) {
-            wasAirborne = false;
-            entityData.set(BOOSTED, false);
-            entityData.set(BOOST_THRUST, (byte) 0);
-            input.consumeBoost(level.getGameTime());
-        }
         if (!supported || getDeltaMovement().lengthSqr() > .0004) {
             entityData.set(GROUND_SERIAL, 0);
         } else if (groundSerial() == 0) {
@@ -388,12 +387,21 @@ public final class Rac1TravelShip extends Entity {
         }
     }
 
-    void fly(ServerLevel level, int flags) {
-        var step = ShipFlight.step(flags, getYRot(), getDeltaMovement(), supported(level), isBoosted());
+    void fly(ServerLevel level, int flags, ShipFlight.MouseTurn mouse) {
+        AABB hull = getBoundingBox();
+        boolean grounded = supported(level);
+        if (grounded) input.clearSteering();
+        boolean clear = ShipEnginePhysics.clearForCruise(level, this, hull);
+        boolean cruising = cruise.update(flags, clear && !grounded);
+        if (cruise.boosted()) flags |= ShipFlight.BOOST_SELECTED;
+        var step = ShipEnginePhysics.flightStep(level, this, hull, flags, mouse, getYRot(),
+                entityData.get(PITCH_TARGET), getDeltaMovement(), grounded, clear, cruising);
+        if (cruising && !step.forward()) cruise.stop();
         var sweep = getBoundingBox().expandTowards(step.velocity());
         boolean loaded = ShipSpace.loaded(level, sweep);
         if (!loaded || !ShipSpace.dryAndSafe(level, sweep)) {
             setDeltaMovement(Vec3.ZERO);
+            cruise.stop();
             setEngineState(ShipEngineState.UNVERIFIED);
             if (ShipMotionTrace.ENABLED) ShipMotionTrace.log(this, "guard_stop", "pos", position(),
                     "requested", step.velocity(), "tracked_velocity", getDeltaMovement(), "loaded", loaded, "flags", flags);
@@ -401,6 +409,7 @@ public final class Rac1TravelShip extends Entity {
         }
         if (ShipHullCollision.hitsWalker(level, this, getBoundingBox(), step.velocity(), getYRot(), step.yaw())) {
             setDeltaMovement(Vec3.ZERO);
+            cruise.stop();
             setEngineState(ShipEngineState.UNVERIFIED);
             return;
         }
@@ -408,6 +417,8 @@ public final class Rac1TravelShip extends Entity {
         if (step.velocity().lengthSqr() == 0) {
             setDeltaMovement(Vec3.ZERO);
             sampleIdleEngine(level);
+            if (clear && engineState().inFlight()) setFlightAttitude(step);
+            else entityData.set(PITCH_TARGET, 0F);
             if (ShipMotionTrace.ENABLED) ShipMotionTrace.log(this, "idle", "pos", position(), "flags", flags);
             return;
         }
@@ -418,18 +429,32 @@ public final class Rac1TravelShip extends Entity {
         Vec3 requested = step.velocity();
         setDeltaMovement(new Vec3(unblocked(actual.x, requested.x), unblocked(actual.y, requested.y),
                 unblocked(actual.z, requested.z)));
-        if (ShipMotionTrace.ENABLED) ShipMotionTrace.log(this, "move", "before", start, "after", position(),
-                "requested", requested, "actual", actual, "tracked_velocity", getDeltaMovement(), "flags", flags);
         var after = ShipEnginePhysics.contact(level, this, getBoundingBox());
-        entityData.set(BOOST_THRUST, isBoosted() && after != ShipEngineState.UNVERIFIED
-                ? step.actualBoostThrust(actual) : (byte) 0);
+        boolean clipped = actual.distanceToSqr(requested) > 1e-12;
+        if (clipped || !after.inFlight()) {
+            cruise.stop();
+            setDeltaMovement(new Vec3(0, getDeltaMovement().y, 0));
+        }
         var kind = ShipEnginePhysics.transition(before, after, actual);
+        if (after == ShipEngineState.SUPPORTED) input.clearSteering();
         if (before == ShipEngineState.AIRBORNE && after == ShipEngineState.AIRBORNE
-                && ShipEnginePhysics.verifiedApproach(level, this, flags, actual, requested)) {
+                && ShipEnginePhysics.verifiedApproach(level, this, flags, step.forward(), step.pitch(), actual, requested)) {
             after = ShipEngineState.APPROACH;
         }
-        entityData.set(NORMAL_FORWARD, !isBoosted() && after.inFlight() && step.deliveredForward(actual));
+        var thrust = !clipped && after.inFlight() && step.deliveredForward(actual)
+                ? (step.boost() ? ShipThrust.BOOST : ShipThrust.NORMAL) : ShipThrust.OFF;
+        entityData.set(REAR_THRUST, (byte) thrust.ordinal());
         setEngineState(after);
+        if (clear && !clipped && after == ShipEngineState.AIRBORNE) {
+            setFlightAttitude(step);
+        } else {
+            entityData.set(BANK_TARGET, 0F);
+            // Keep the commanded dive for the next step of a verified approach.
+            entityData.set(PITCH_TARGET, after == ShipEngineState.APPROACH ? step.pitch() : 0F);
+        }
+        if (ShipMotionTrace.ENABLED) ShipMotionTrace.log(this, "move", "before", start, "after", position(),
+                "requested", requested, "actual", actual, "tracked_velocity", getDeltaMovement(),
+                "flags", flags, "mouse", mouse, "turn", step.turn(), "pitch", step.pitch());
         if (kind != null && accessPhase() == AccessPhase.PILOTING && getFirstPassenger() instanceof ServerPlayer) {
             PacketDistributor.sendToPlayersTrackingEntity(this,
                     new ShipEngineBeat(getId(), getUUID(), kind, ++engineBeatSerial, level.getGameTime()));
@@ -437,9 +462,19 @@ public final class Rac1TravelShip extends Entity {
     }
 
     private void sampleIdleEngine(ServerLevel level) {
-        entityData.set(BOOST_THRUST, (byte) 0);
-        entityData.set(NORMAL_FORWARD, false);
+        entityData.set(REAR_THRUST, (byte) ShipThrust.OFF.ordinal());
+        entityData.set(BANK_TARGET, 0F);
         setEngineState(ShipEnginePhysics.contact(level, this, getBoundingBox()));
+    }
+
+    private void setFlightAttitude(ShipFlight.Step step) {
+        entityData.set(BANK_TARGET, Mth.clamp(step.turn() * 1.4F, -7F, 7F));
+        entityData.set(PITCH_TARGET, step.pitch());
+    }
+
+    private static float smoothAttitude(float angle, float target) {
+        float next = Mth.lerp(.45F, angle, target);
+        return Math.abs(next) < .01F ? 0F : next;
     }
 
     private static double unblocked(double actual, double requested) {
@@ -713,10 +748,8 @@ public final class Rac1TravelShip extends Entity {
     protected void removePassenger(Entity passenger) {
         super.removePassenger(passenger);
         if (!level().isClientSide) {
-            input = new ShipFlight.Input();
             clearTransit();
             preferredExitSide = 0;
-            wasAirborne = false;
             checkedExit = null;
             setDeltaMovement(Vec3.ZERO);
             setEngineState(ShipEngineState.UNVERIFIED);
@@ -789,8 +822,6 @@ public final class Rac1TravelShip extends Entity {
     @Override protected void readAdditionalSaveData(CompoundTag tag) {
         // Identity/position/yaw are native chunk state; do not continue saved momentum or access.
         setDeltaMovement(Vec3.ZERO);
-        input = new ShipFlight.Input();
-        wasAirborne = false;
         recoveryBerth = null;
         clearTransit();
         preferredExitSide = 0;
