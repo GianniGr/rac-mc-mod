@@ -12,6 +12,8 @@ public final class Rac1ProceduralEffects {
     public record Hit(Point position, Point normal) {}
     public interface Collision { Hit sweep(Point old, Point next, double radius); }
     public static final Collision NO_COLLISION = (old, next, radius) -> null;
+    public static final int CRATE_SHARD = 357;
+    public static final int CRATE_CHIP = 358;
     private static final Point ZERO = new Point(0, 0, 0);
     private final EffectRuntime runtime;
     private final String sha1;
@@ -28,7 +30,7 @@ public final class Rac1ProceduralEffects {
     private static final class Debris {
         long handle; Point position, velocity, angles, spin;
         Random random; double birthY; int age, bounces, alpha = 128;
-        float size; boolean fade;
+        float size; boolean fade, sourceEuler;
     }
     public Rac1ProceduralEffects(EffectRuntime runtime, String sha1, Rac1BlastTables tables) {
         this.runtime = runtime; this.sha1 = sha1; this.tables = tables;
@@ -55,12 +57,20 @@ public final class Rac1ProceduralEffects {
         debris(owner, origin, camera, seed ^ 0x112L, 363);
     }
     public void debris(UUID owner, Point origin, Point camera, long seed, int classId) {
-        if (classId != 348 && classId != 357 && classId != 363) return;
+        debris(owner, origin, camera, seed, classId, false);
+    }
+    public void ammoDebris(UUID owner, Point origin, long seed) {
+        debris(owner, origin, camera, seed, CRATE_SHARD, true);
+    }
+    private void debris(UUID owner, Point origin, Point camera, long seed, int classId, boolean sourceEuler) {
+        if (classId != 348 && classId != CRATE_SHARD && classId != 363) return;
         Random random = new Random(seed);
         int free = runtime.remaining();
         int n = free > 200 ? 4 : free > 100 ? 2 : 1;
         int chunks = free > 200 ? 4 : free > 150 ? 2 : free > 100 ? 1 : 0;
-        double a = Math.atan2(camera.x() - origin.x(), -(camera.z() - origin.z()));
+        double cameraX = camera.x() - origin.x(), cameraY = origin.z() - camera.z();
+        // The ammo crate is axis-aligned. Original FastArcTan(x,y) is atan2(y,x).
+        double a = sourceEuler ? Math.atan2(cameraY, cameraX) : Math.atan2(cameraX, cameraY);
         double angle = (int) ((a + Math.PI) / 1.57) * 1.57;
         angle = Math.IEEEremainder(angle, Math.PI * 2);
         Point lastAngles = ZERO;
@@ -73,31 +83,35 @@ public final class Rac1ProceduralEffects {
             Point velocity = new Point(horizontal == 0 ? 0 : dx / horizontal * speed,
                     (4 + random.nextDouble() * 5) / runtime.profile().hz(),
                     horizontal == 0 ? 0 : dz / horizontal * speed);
-            lastAngles = new Point(tables.debrisRotations()[at], tables.debrisRotations()[at + 2] + angle,
-                    -tables.debrisRotations()[at + 1]);
-            piece(owner, classId, position, velocity, lastAngles, 1, random.nextInt(2), random);
+            double rx = tables.debrisRotations()[at], ry = tables.debrisRotations()[at + 1],
+                    rz = tables.debrisRotations()[at + 2] + angle;
+            lastAngles = sourceEuler ? new Point(rx, ry, rz) : new Point(rx, rz, -ry);
+            piece(owner, classId, position, velocity, lastAngles, 1, random.nextInt(2), random, sourceEuler);
         }
         for (int i = 0; i < chunks; i++) {
             Point velocity = randomUnit(random);
             double speed = (6 + random.nextDouble() * 6) / runtime.profile().hz();
             velocity = new Point(velocity.x() * speed, Math.abs(velocity.y()) * speed, velocity.z() * speed);
             Point position = origin.add(random.nextDouble() - .5, random.nextDouble(), random.nextDouble() - .5);
-            Point angles = new Point(random.nextDouble() * Math.PI * 2, random.nextDouble() * Math.PI * 2,
-                    lastAngles.z());
+            double rx = random.nextDouble() * Math.PI * 2, rz = random.nextDouble() * Math.PI * 2;
+            Point angles = sourceEuler ? new Point(rx, lastAngles.y(), rz) : new Point(rx, rz, lastAngles.z());
             int bounces = random.nextInt(6) == 0 ? 3 + random.nextInt(3) : 1;
-            piece(owner, classId + 1, position, velocity, angles, .25f + random.nextFloat() * .25f, bounces, random);
+            piece(owner, classId + 1, position, velocity, angles, .25f + random.nextFloat() * .25f,
+                    bounces, random, sourceEuler);
         }
     }
     private void piece(UUID owner, int id, Point position, Point velocity, Point angles,
-                       float size, int bounces, Random random) {
+                       float size, int bounces, Random random, boolean sourceEuler) {
         if (debris.size() >= 128) return;
         long handle = runtime.spawn(new Spawn(owner, new EffectAssetRef(sha1, 1, EffectAssetRef.Bank.MOBY, id),
-                Geometry.MESH, Program.OWNER_MESH, position, ZERO, size, 1, angles, 0, 0x80808080,
+                sourceEuler ? Geometry.SOURCE_EULER_MESH : Geometry.MESH,
+                Program.OWNER_MESH, position, ZERO, size, 1, angles, 0, 0x80808080,
                 600, 0, EffectMaterial.NORMAL_REPEAT));
         if (handle == 0) return;
         Debris piece = new Debris();
         piece.handle = handle; piece.position = position; piece.velocity = velocity; piece.angles = angles;
         piece.size = size; piece.bounces = bounces; piece.birthY = position.y(); piece.random = random;
+        piece.sourceEuler = sourceEuler;
         piece.spin = spin(random); debris.add(piece);
     }
     private Point spin(Random random) {
@@ -134,7 +148,8 @@ public final class Rac1ProceduralEffects {
             piece.age++;
             piece.velocity = piece.velocity.add(0, -20 * dt2, 0);
             Point next = piece.position.add(piece.velocity.x(), piece.velocity.y(), piece.velocity.z());
-            if (!piece.fade && next.y() < piece.birthY - 3) piece.fade = true;
+            boolean fadingNow = !piece.fade && next.y() < piece.birthY - 3;
+            if (fadingNow) piece.fade = true;
             if (!piece.fade && piece.age > runtime.profile().ticks(20) && piece.bounces > 0) {
                 Hit hit = collision.sweep(piece.position, next, piece.size / 4);
                 if (hit != null) {
@@ -150,8 +165,11 @@ public final class Rac1ProceduralEffects {
             }
             piece.position = next;
             piece.angles = piece.angles.add(piece.spin.x(), piece.spin.y(), piece.spin.z());
-            if (piece.fade) { piece.size *= .9f; piece.alpha -= 4; }
-            if (piece.alpha < 4) { runtime.stop(piece.handle); pieces.remove(); continue; }
+            if (piece.sourceEuler && piece.fade && piece.alpha < 4) {
+                runtime.stop(piece.handle); pieces.remove(); continue;
+            }
+            if (piece.fade && !(piece.sourceEuler && fadingNow)) { piece.size *= .9f; piece.alpha -= 4; }
+            if (!piece.sourceEuler && piece.alpha < 4) { runtime.stop(piece.handle); pieces.remove(); continue; }
             runtime.pose(piece.handle, piece.position, piece.size, piece.angles, piece.alpha << 24 | 0x808080);
         }
         List<Spark> children = new ArrayList<>();

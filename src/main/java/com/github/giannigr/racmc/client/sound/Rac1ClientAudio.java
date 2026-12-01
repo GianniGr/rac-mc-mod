@@ -9,6 +9,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.Minecraft;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -92,6 +95,31 @@ public final class Rac1ClientAudio {
         return ACTIVE.size() + LOOPS.size() + Rac1WrenchAudioClient.soundCount() < 4
                 && (!sustained || LOOPS.size() + Rac1WrenchAudioClient.loopCount() < 2);
     }
+
+    /** Optional feature-local source, using the existing streaming budget and cleanup. */
+    public static Runnable playVerifiedOneShot(ResourceLocation key, long seed, Vec3 point,
+                                               Rac1AudioCatalog.Clip clip) {
+        var mc = Minecraft.getInstance();
+        if (clip == null || clip.repeat() || clip.loopStart() >= 0 || mc.level == null || mc.player == null
+                || !RacMcClient.media().isReady() || !hasRoom(false)
+                || mc.player.distanceToSqr(point) > 32 * 32) return null;
+        var sound = new Rac1PcmSound(key, seed, point.x, point.y, point.z, clip, false, 32,
+                SoundSource.BLOCKS, false);
+        var manager = mc.getSoundManager();
+        manager.play(sound);
+        if (!manager.isActive(sound)) {
+            sound.close();
+            return null;
+        }
+        ACTIVE.add(sound);
+        return () -> {
+            if (ACTIVE.remove(sound)) {
+                manager.stop(sound);
+                sound.close();
+            }
+        };
+    }
+
     private static void receive(Rac1AudioSignal signal) {
         if (signal.event() == Rac1AudioEvent.BLASTER_FIRE_LOOP) return; // never one intro per shot
         var mc = Minecraft.getInstance();

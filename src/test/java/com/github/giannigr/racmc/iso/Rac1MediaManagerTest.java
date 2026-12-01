@@ -142,13 +142,13 @@ class Rac1MediaManagerTest {
 
         Rac1MediaManager second = newManager(disc);
         try {
-            second.start();
-
-            assertEquals(Rac1MediaState.CHECKING, second.state(),
-                    "The game stays closed while the image is verified");
-            assertFalse(second.isReady());
-
             awaitVerification(second, () -> {
+                synchronized (second) {
+                    second.start();
+                    assertEquals(Rac1MediaState.CHECKING, second.state(),
+                            "The game stays closed while the image is verified");
+                    assertFalse(second.isReady());
+                }
             });
             assertEquals(Rac1MediaState.VALID, second.state());
         } finally {

@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.clank;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.clank.*;
+import com.github.giannigr.racmc.client.gold.Rac1GoldBoltClient;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
@@ -48,6 +49,7 @@ public final class Rac1HydroClient {
                     .ifPresent(e->VIEWS.remove(e.getKey()));
         VIEWS.put(state.player(),new View(state,minecraft.level.getGameTime()));
         var player=minecraft.player;if(player==null||!player.getUUID().equals(state.player()))return;
+        if(Rac1GoldBoltClient.movementLocked(player))return;
         Rac1HydroClientDiagnostics.snapshot(player,state);
         if(!state.access()){reset(-1,null);return;}
         if(world!=player.level()||epoch!=state.epoch()) {
@@ -77,6 +79,11 @@ public final class Rac1HydroClient {
     @SubscribeEvent public static void input(MovementInputUpdateEvent event) {
         var minecraft=Minecraft.getInstance();
         if(!(event.getEntity() instanceof LocalPlayer player)||minecraft.player!=player)return;
+        if(Rac1GoldBoltClient.movementLocked(player)){
+            PENDING.clear();motion.cancel();expected=null;boost=Rac1HydroBoost.BLOCKED;
+            controls=Rac1HydroBoost.Controls.INACTIVE;inputTick=-1;
+            return;
+        }
         var view=VIEWS.get(player.getUUID());
         if(view==null||!view.state().access())return;
         if(epoch!=view.state().epoch()||world!=player.level())reset(view.state().epoch(),player.level());

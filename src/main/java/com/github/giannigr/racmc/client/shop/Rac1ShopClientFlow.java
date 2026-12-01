@@ -44,8 +44,8 @@ public final class Rac1ShopClientFlow {
         return request(quantity,Rac1ShopOffer.BLASTER);
     }
     public Rac1ShopNetwork.Command request(int quantity,Rac1ShopOffer offer) {
-        if (quantity<1 || quantity>200) throw new IllegalArgumentException("Invalid original unit quantity");
         Objects.requireNonNull(offer);
+        if (quantity<1 || quantity>offer.maxRequestQuantity()) throw new IllegalArgumentException("Invalid original unit quantity");
         if (mode==Mode.CLOSED || mode==Mode.UNCERTAIN || mode==Mode.WAIT_BUY || mode==Mode.WAIT_QUOTE) return null;
         if (next>Rac1ShopSessions.MAX_REQUESTS) { mode=Mode.FAILURE; outcome=Rac1ShopPurchases.Status.EXHAUSTED; return null; }
         requestedKind=mode==Mode.CONFIRM && quote!=null && quote.offer()==offer ? quote.kind():null;

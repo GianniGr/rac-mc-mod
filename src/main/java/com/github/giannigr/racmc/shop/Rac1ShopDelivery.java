@@ -25,8 +25,14 @@ public final class Rac1ShopDelivery {
     public int grantedArrows() { return grantedArrows; }
     public long price() { return price; }
     public static Kind offer(Inventory inventory,Item weapon) {
-        for (int i=0;i<inventory.getContainerSize();i++) if (inventory.getItem(i).is(weapon)) return Kind.AMMO;
-        return Kind.WEAPON;
+        return Rac1AmmoPolicy.owns(inventory,weapon) ? Kind.AMMO : Kind.WEAPON;
+    }
+    private static Kind offer(Inventory inventory,Item weapon,Rac1ShopOffer offer,boolean portable) {
+        if (!offer.permitted(portable)) return null;
+        boolean owned=Rac1AmmoPolicy.owns(inventory,weapon);
+        if (offer.weaponOnly()) return owned ? null:Kind.WEAPON;
+        if (owned) return Kind.AMMO;
+        return portable || offer.ammoOnly() ? null:Kind.WEAPON;
     }
     /** Legacy wire/accessor name only; authoritative dedicated ammo, main inventory plus offhand. */
     public static int arrows(Inventory inventory) {
@@ -54,31 +60,32 @@ public final class Rac1ShopDelivery {
     static Staged stageSelected(Inventory inventory,Rac1ShopOffer offer,int quantity,boolean portable) {
         var weapon=offer.stock().weapon().orElse(null);
         var ammo=offer.stock().ammo().orElse(null);
-        if (weapon==null || ammo==null) return new Staged(null,Failure.STALE_OFFER);
-        return stageStock(inventory,weapon,ammo,offer,portable ? Kind.AMMO:offer(inventory,weapon),
-                quantity,Rac1AmmoPolicy.count(inventory,ammo),portable);
+        if (weapon==null || ammo==null && !offer.weaponOnly()) return new Staged(null,Failure.STALE_OFFER);
+        Kind kind=offer(inventory,weapon,offer,portable);
+        if (kind==null) return new Staged(null,Failure.STALE_OFFER);
+        return stageStock(inventory,weapon,ammo,offer,kind,quantity,
+                ammo==null ? 0:Rac1AmmoPolicy.count(inventory,ammo),portable);
     }
     /** Item parameters also admit synthetic vanilla fixtures without registering placeholder mod items. */
     static Staged stageStock(Inventory inventory,Item weapon,Item ammo,Rac1ShopOffer offer,Kind expected,int quantity,
                              int count,boolean portable) {
         var stock=offer.stock();
-        if (quantity<1 || quantity>Rac1AmmoPolicy.MAX_ORDER || expected==Kind.WEAPON && quantity!=1)
+        if (quantity<1 || quantity>offer.maxRequestQuantity() || expected==Kind.WEAPON && quantity!=1)
             return new Staged(null,Failure.INVALID_QUANTITY);
-        if (!offer.permitted(portable) || offer(inventory,weapon)!=expected || portable && expected!=Kind.AMMO)
+        if (offer(inventory,weapon,offer,portable)!=expected)
             return new Staged(null,Failure.STALE_OFFER);
         if (expected==Kind.AMMO && quantity>Math.max(0,stock.cap()-count)) return new Staged(null,Failure.STOCK_CAP);
         var before=snapshot(inventory); var after=copy(before);
         int grant=expected==Kind.WEAPON ? Math.max(0,stock.weaponFill()-count):quantity;
         // Stage weapon FIRST. A spare slot that fits only the weapon is not complete capacity.
-        if (expected==Kind.WEAPON && !insert(after,new ItemStack(weapon),inventory))
+        if (expected==Kind.WEAPON && !insert(after,new ItemStack(weapon),1,inventory))
             return new Staged(null,Failure.FULL);
-        if (grant>0 && !insert(after,new ItemStack(ammo,grant),inventory))
+        if (grant>0 && !insert(after,new ItemStack(ammo),grant,inventory))
             return new Staged(null,Failure.FULL);
         return new Staged(new Rac1ShopDelivery(before,after,expected,count,quantity,grant,
                 expected==Kind.WEAPON ? stock.weaponPrice():Math.multiplyExact((long)quantity,stock.unitPrice(portable))),null);
     }
-    private static boolean insert(List<ItemStack> slots,ItemStack delivery,Inventory inventory) {
-        int remaining=delivery.getCount();
+    private static boolean insert(List<ItemStack> slots,ItemStack delivery,int remaining,Inventory inventory) {
         // Merge compatible main/offhand stacks, but never auto-equip into armor or an empty offhand.
         int[] order=new int[37]; for (int i=0;i<36;i++) order[i]=i; order[36]=40;
         for (int slot:order) {

@@ -3,233 +3,172 @@ package com.github.giannigr.racmc.item;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.giannigr.racmc.asset.Rac1AnimatedAsset;
+import com.github.giannigr.racmc.asset.Rac1Animation;
+import com.github.giannigr.racmc.asset.Rac1Skeleton;
+import com.github.giannigr.racmc.asset.Rac1SkinnedMesh;
+import com.github.giannigr.racmc.asset.Rac1Texture;
+import com.github.giannigr.racmc.cache.Rac1AssetCacheManager;
+import com.github.giannigr.racmc.cache.Rac1CacheContent;
+import com.github.giannigr.racmc.client.Rac1BlasterPose;
+import com.github.giannigr.racmc.client.RacMcClient;
+import com.github.giannigr.racmc.client.render.BlasterItemRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import net.minecraft.client.renderer.block.model.ItemTransform;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.block.model.BlockModel;
+import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.item.ItemStack;
+import org.joml.Matrix4f;
 import org.joml.Vector3f;
-import org.joml.Vector4f;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-/**
- * Focused checks for the picture of the weapon in the lists of the game.
- *
- * <p>The picture of the weapon in the lists of the game is drawn with the transform of the model
- * of the item of the mod, and the transform is applied by the game of blocks with its own class,
- * {@link ItemTransform}. The checks read the transform out of the file of the mod and apply it with
- * the class of the game, so that the picture of the weapon is checked with the values the game
- * really uses.
- *
- * <p>The frame of the mesh of the weapon was measured out of the real asset of the game: the first
- * axis of the mesh runs up and the third axis of the mesh runs along the bore. The checks use the
- * box of the mesh, so that the picture of the weapon is measured, and not guessed.
- */
+/** Records the geometry sent by the real GUI item renderer, with no disc or graphics device. */
 class Rac1BlasterGuiTest {
-
-    /** The size of the tolerance of the checks. */
-    private static final double TOLERANCE = 1.0e-6;
-
-    /** The size of the place of an item in the lists of the game, in pixels. */
-    private static final double SLOT_PIXELS = 16.0;
-
-    /** The size of a block in the place of an item of the lists of the game, in pixels. */
-    private static final double PIXELS_PER_BLOCK = 16.0;
-
-    /** The size of the tolerance of the size of the picture, in pixels. */
-    private static final double SIZE_TOLERANCE = 1.5;
-
-    private static String model;
+    private static final float TOLERANCE = 1e-5f;
+    private static final float X_SPAN = (float) (Rac1BlasterGrip.MESH_MAX_X - Rac1BlasterGrip.MESH_MIN_X);
+    private static final float Y_SPAN = (float) (Rac1BlasterGrip.MESH_MAX_Y - Rac1BlasterGrip.MESH_MIN_Y);
+    private static final float Z_SPAN = (float) (Rac1BlasterGrip.MESH_MAX_Z - Rac1BlasterGrip.MESH_MIN_Z);
+    private static final float EXTENDED_BORE = .18f;
+    private static final int[] TRIANGLES = {0, 1, 2, 0, 4, 5, 3, 6, 7};
+    private static Vector3f[] points;
 
     @BeforeAll
-    static void readModel() throws IOException {
-        Path resources = Path.of(System.getProperty("racmc.projectDir")).resolve("src")
-                .resolve("main").resolve("resources").resolve("assets").resolve("racmc");
-        model = Files.readString(resources.resolve("models").resolve("item").resolve("blaster.json"),
-                StandardCharsets.UTF_8);
-    }
-
-    @Test
-    @DisplayName("The picture of the weapon in the lists stands upright")
-    void pictureStandsUpright() {
-        // The up axis of the mesh of the weapon has to run up in the lists of the game, so that the
-        // picture of the weapon is the weapon seen from the side and not the weapon seen from above.
-        Vector3f up = direction(guiChain(), 1.0, 0.0, 0.0);
-        assertEquals(0.0, up.x, TOLERANCE,
-                "The up axis of the weapon does not run up in the lists of the game");
-        assertEquals(1.0, up.y, TOLERANCE,
-                "The up axis of the weapon does not run up in the lists of the game");
-        assertEquals(0.0, up.z, TOLERANCE,
-                "The up axis of the weapon does not run up in the lists of the game");
-    }
-
-    @Test
-    @DisplayName("The bore of the weapon in the lists runs to the right and towards the player")
-    void boreRunsToTheRight() {
-        // The bore of the weapon runs to the right of the lists of the game and a little towards
-        // the player, so that the picture of the weapon is the weapon seen from the side and a
-        // little from the front.
-        Vector3f bore = direction(guiChain(), 0.0, 0.0, 1.0);
-        assertTrue(bore.x > 0.7,
-                "The bore of the weapon does not run to the right in the lists of the game");
-        assertTrue(bore.z > 0.0,
-                "The bore of the weapon does not run towards the player in the lists of the game");
-    }
-
-    @Test
-    @DisplayName("The picture of the weapon in the lists keeps the shape of the weapon")
-    void pictureKeepsTheShapeOfTheWeapon() {
-        double[] scale = scale();
-        assertEquals(scale[0], scale[1], TOLERANCE,
-                "The size of the picture of the weapon is not the same on every axis");
-        assertEquals(scale[1], scale[2], TOLERANCE,
-                "The size of the picture of the weapon is not the same on every axis");
-    }
-
-    @Test
-    @DisplayName("The picture of the weapon in the lists fits into its place")
-    void pictureFitsIntoItsPlace() {
-        double[] picture = picture();
-        assertTrue(picture[2] <= SLOT_PIXELS,
-                "The picture of the weapon is too wide for its place in the lists of the game");
-        assertTrue(picture[3] <= SLOT_PIXELS,
-                "The picture of the weapon is too tall for its place in the lists of the game");
-    }
-
-    @Test
-    @DisplayName("The picture of the weapon in the lists stands in the middle of its place")
-    void pictureStandsInTheMiddleOfItsPlace() {
-        double[] picture = picture();
-        assertEquals(0.0, picture[0], SIZE_TOLERANCE,
-                "The picture of the weapon does not stand in the middle of its place");
-        assertEquals(0.0, picture[1], SIZE_TOLERANCE,
-                "The picture of the weapon does not stand in the middle of its place");
-    }
-
-    /**
-     * The chain of the lists of the game, with the transform of the model of the item.
-     *
-     * @return the stack of the poses of the game
-     */
-    private static PoseStack guiChain() {
-        PoseStack chain = new PoseStack();
-        chain.setIdentity();
-        double[] rotation = turn();
-        double[] translation = translation();
-        double[] size = scale();
-        ItemTransform transform = new ItemTransform(
-                new Vector3f((float) rotation[0], (float) rotation[1], (float) rotation[2]),
-                new Vector3f((float) (translation[0] / 16.0), (float) (translation[1] / 16.0),
-                        (float) (translation[2] / 16.0)),
-                new Vector3f((float) size[0], (float) size[1], (float) size[2]));
-        transform.apply(false, chain);
-        return chain;
-    }
-
-    /**
-     * The picture of the weapon in the lists of the game, in pixels.
-     *
-     * @return the middle of the picture along the first axis, the middle along the second axis, the
-     *         width of the picture and the height of the picture
-     */
-    private static double[] picture() {
-        PoseStack chain = guiChain();
-        double minX = Double.MAX_VALUE;
-        double maxX = -Double.MAX_VALUE;
-        double minY = Double.MAX_VALUE;
-        double maxY = -Double.MAX_VALUE;
-        for (int corner = 0; corner < 8; corner++) {
-            double x = (corner & 1) == 0 ? Rac1BlasterGrip.MESH_MIN_X : Rac1BlasterGrip.MESH_MAX_X;
-            double y = (corner & 2) == 0 ? Rac1BlasterGrip.MESH_MIN_Y : Rac1BlasterGrip.MESH_MAX_Y;
-            double z = (corner & 4) == 0 ? Rac1BlasterGrip.MESH_MIN_Z : Rac1BlasterGrip.MESH_MAX_Z;
-            Vector3f place = transform(chain, x, y, z);
-            minX = Math.min(minX, place.x);
-            maxX = Math.max(maxX, place.x);
-            minY = Math.min(minY, place.y);
-            maxY = Math.max(maxY, place.y);
+    static void renderGui() throws Exception {
+        var path = Path.of(System.getProperty("racmc.projectDir"),
+                "src/main/resources/assets/racmc/models/item/blaster.json");
+        var model = BlockModel.fromString(Files.readString(path));
+        var poses = new PoseStack();
+        model.getTransforms().getTransform(ItemDisplayContext.GUI).apply(false, poses);
+        // ItemRenderer applies the baked display transform, then shifts from the item cube origin.
+        poses.translate(-.5f, -.5f, -.5f);
+        var before = new Matrix4f(poses.last().pose());
+        var cache = RacMcClient.assets();
+        var content = Rac1AssetCacheManager.class.getDeclaredField("content");
+        content.setAccessible(true);
+        var previous = content.get(cache);
+        var recording = new RecordingBuffer();
+        try {
+            content.set(cache, new Rac1CacheContent("blaster-gui-fixture", null, null, weapon(), 0));
+            new BlasterItemRenderer(null, null).renderByItem(new ItemStack(RacMcItems.BLASTER.get()),
+                    ItemDisplayContext.GUI, poses, recording, 0, 0);
+        } finally {
+            content.set(cache, previous);
         }
-        double middleX = (minX + maxX) / 2.0 * PIXELS_PER_BLOCK;
-        double middleY = (minY + maxY) / 2.0 * PIXELS_PER_BLOCK;
-        double width = (maxX - minX) * PIXELS_PER_BLOCK;
-        double height = (maxY - minY) * PIXELS_PER_BLOCK;
-        return new double[] { middleX, middleY, width, height };
+        assertEquals(before, poses.last().pose(), "The renderer must restore the incoming pose");
+        assertEquals(4 * TRIANGLES.length / 3, recording.vertices.size(), "Every triangle must be submitted");
+        points = new Vector3f[8];
+        for (int i = 0; i < TRIANGLES.length; i++) {
+            points[TRIANGLES[i]] = recording.vertices.get(i / 3 * 4 + i % 3);
+        }
     }
 
-    /**
-     * The direction of an axis of the mesh of the weapon in the lists of the game.
-     *
-     * @param chain the stack of the poses of the game
-     * @param x the direction along the first axis
-     * @param y the direction along the second axis
-     * @param z the direction along the third axis
-     * @return the direction in the lists of the game
-     */
-    private static Vector3f direction(PoseStack chain, double x, double y, double z) {
-        Vector4f direction = new Vector4f((float) x, (float) y, (float) z, 0.0f)
-                .mul(chain.last().pose());
-        return new Vector3f(direction.x, direction.y, direction.z).normalize();
+    @Test
+    void pictureStandsUpright() {
+        var up = edge(1).normalize();
+        assertEquals(0, up.x, TOLERANCE);
+        assertEquals(1, up.y, TOLERANCE, "The original +X up axis stays upright in the slot");
+        assertEquals(0, up.z, TOLERANCE);
     }
 
-    /**
-     * The place of a point of the mesh of the weapon in the lists of the game.
-     *
-     * @param chain the stack of the poses of the game
-     * @param x the place along the first axis
-     * @param y the place along the second axis
-     * @param z the place along the third axis
-     * @return the place in the lists of the game
-     */
-    private static Vector3f transform(PoseStack chain, double x, double y, double z) {
-        Vector4f place = new Vector4f((float) x, (float) y, (float) z, 1.0f)
-                .mul(chain.last().pose());
-        return new Vector3f(place.x, place.y, place.z);
+    @Test
+    void boreRunsToTheRight() {
+        var bore = edge(4).normalize();
+        assertTrue(bore.x > .7f, "The original +Z bore points right");
+        assertTrue(bore.z > 0, "The bore is angled towards the viewer");
+        assertEquals(0, bore.y, TOLERANCE);
     }
 
-    /**
-     * The turn of the model of the weapon in the lists of the game, in degrees.
-     *
-     * @return the turn around the first axis, the turn around the second axis and the turn around
-     *         the third axis
-     */
-    private static double[] turn() {
-        double[] turn = numbers("rotation");
-        return new double[] { turn[0], turn[1], turn[2] };
+    @Test
+    void pictureKeepsTheShapeOfTheWeapon() {
+        var x = edge(1);
+        var y = edge(2);
+        var bore = edge(4);
+        float scale = x.length() / X_SPAN;
+        assertTrue(scale > 0);
+        assertEquals(scale, y.length() / Y_SPAN, TOLERANCE);
+        assertEquals(scale, bore.length() / (Z_SPAN + EXTENDED_BORE), TOLERANCE,
+                "Fit preserves the posed bore, including the neutral animation's extension");
+        assertEquals(0, x.dot(y), TOLERANCE);
+        assertEquals(0, x.dot(bore), TOLERANCE);
+        assertEquals(0, y.dot(bore), TOLERANCE);
     }
 
-    /**
-     * The place of the model of the weapon in the lists of the game, in sixteenths of a block.
-     *
-     * @return the place along the first axis, along the second axis and along the third axis
-     */
-    private static double[] translation() {
-        return numbers("translation");
+    @Test
+    void pictureFitsIntoItsPlace() {
+        // P91 fits the posed box diagonal to 80% of a slot; projected dimensions vary with shape.
+        assertEquals(.8f, edge(7).length(), TOLERANCE);
+        for (var point : points) {
+            assertTrue(Math.abs(point.x) <= .5f && Math.abs(point.y) <= .5f, "Vertex outside the 16px slot");
+        }
     }
 
-    /**
-     * The size of the model of the weapon in the lists of the game.
-     *
-     * @return the size along the first axis, along the second axis and along the third axis
-     */
-    private static double[] scale() {
-        return numbers("scale");
+    @Test
+    void pictureStandsInTheMiddleOfItsPlace() {
+        // The posed bounds have opposite corners. Every pair must center on the item-slot origin.
+        for (int corner = 0; corner < 4; corner++) {
+            assertEquals(0, new Vector3f(points[corner]).add(points[7 - corner]).length(), TOLERANCE);
+        }
     }
 
-    /**
-     * The numbers of one part of the transform of the lists of the game.
-     *
-     * @param name the name of the part of the transform
-     * @return the three numbers of the part
-     */
-    private static double[] numbers(String name) {
-        Matcher matcher = Pattern.compile("\"gui\"\\s*:\\s*\\{[^}]*\"" + name + "\"\\s*:\\s*\\[\\s*"
-                + "(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)").matcher(model);
-        assertTrue(matcher.find(), "The model of the weapon must name the " + name + " of the lists");
-        return new double[] { Double.parseDouble(matcher.group(1)),
-                Double.parseDouble(matcher.group(2)), Double.parseDouble(matcher.group(3)) };
+    private static Vector3f edge(int to) {
+        return new Vector3f(points[to]).sub(points[0]);
+    }
+
+    private static Rac1AnimatedAsset weapon() {
+        float[] positions = new float[24];
+        float[] normals = new float[24];
+        int[] joints = new int[24];
+        float[] weights = new float[24];
+        for (int corner = 0; corner < 8; corner++) {
+            int at = 3 * corner;
+            boolean muzzle = (corner & 4) != 0;
+            positions[at] = (float) Rac1BlasterGrip.MESH_MIN_X + ((corner & 1) == 0 ? 0 : X_SPAN);
+            positions[at + 1] = (float) Rac1BlasterGrip.MESH_MIN_Y + ((corner & 2) == 0 ? 0 : Y_SPAN);
+            positions[at + 2] = (float) Rac1BlasterGrip.MESH_MIN_Z + (muzzle ? Z_SPAN : 0);
+            joints[at] = muzzle ? 1 : 0;
+            weights[at] = 1;
+            normals[at + 2] = 1;
+        }
+        var mesh = new Rac1SkinnedMesh(positions, normals, new float[16], TRIANGLES,
+                new int[] {-1, -1, -1}, joints, weights);
+        float[] inverseBind = new float[32];
+        new Matrix4f().get(inverseBind);
+        new Matrix4f().get(inverseBind, 16);
+        var skeleton = new Rac1Skeleton(inverseBind, new int[] {-1, 0}, new float[6]);
+        var idle = sequence(Rac1BlasterPose.HELD_SEQUENCE, EXTENDED_BORE);
+        var fire = sequence(Rac1BlasterPose.FIRE_SEQUENCE, -.25f);
+        return new Rac1AnimatedAsset(168, "fixture", mesh, skeleton,
+                new Rac1Animation[] {idle, fire}, new Rac1Texture[0]);
+    }
+
+    private static Rac1Animation sequence(String name, float muzzleExtension) {
+        return new Rac1Animation(name, new float[] {0}, false, new float[] {0, 0, 0, 1, 0, 0, 0, 1},
+                new int[] {0}, new int[] {1}, new float[] {0, 0, muzzleExtension},
+                new int[0], new int[0], new float[0], new boolean[0]);
+    }
+
+    private static final class RecordingBuffer extends MultiBufferSource.BufferSource implements VertexConsumer {
+        final List<Vector3f> vertices = new ArrayList<>();
+
+        RecordingBuffer() { super(null, new LinkedHashMap<>()); }
+        @Override public VertexConsumer getBuffer(RenderType type) { return this; }
+        @Override public void endBatch(RenderType type) {}
+        @Override public VertexConsumer addVertex(float x, float y, float z) {
+            vertices.add(new Vector3f(x, y, z));
+            return this;
+        }
+        @Override public VertexConsumer setColor(int r, int g, int b, int a) { return this; }
+        @Override public VertexConsumer setUv(float u, float v) { return this; }
+        @Override public VertexConsumer setUv1(int u, int v) { return this; }
+        @Override public VertexConsumer setUv2(int u, int v) { return this; }
+        @Override public VertexConsumer setNormal(float x, float y, float z) { return this; }
     }
 }

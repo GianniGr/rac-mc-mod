@@ -13,8 +13,8 @@ import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredHolder;
-import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.DeferredItem;
+import net.neoforged.neoforge.registries.DeferredRegister;
 
 /**
  * The tab of the creative mode of the mod.
@@ -42,8 +42,17 @@ public final class RacMcCreativeTabs {
             DeferredRegister.create(Registries.CREATIVE_MODE_TAB, RacMcConstants.MOD_ID);
 
     static List<DeferredItem<?>> weaponRows() {
-        return List.of(RacMcItems.BLASTER, RacMcItems.BLASTER_AMMO,
-                RacMcItems.BOMB_GLOVE, RacMcItems.BOMB_GLOVE_AMMO);
+        return List.of(RacMcItems.BLASTER, RacMcItems.BOMB_GLOVE, RacMcItems.DEVASTATOR,
+                RacMcItems.PYROCITOR, RacMcItems.TESLA_CLAW, RacMcItems.MINE_GLOVE, RacMcItems.GLOVE_OF_DOOM,
+                RacMcItems.DECOY_GLOVE, RacMcItems.DRONE_DEVICE, RacMcItems.SUCK_CANNON, RacMcItems.VISIBOMB_GUN,
+                RacMcItems.RYNO, RacMcItems.WALLOPER, RacMcItems.TAUNTER, RacMcItems.MORPH_O_RAY);
+    }
+
+    static List<DeferredItem<?>> ammoRows() {
+        return List.of(RacMcItems.BLASTER_AMMO, RacMcItems.BOMB_GLOVE_AMMO, RacMcItems.DEVASTATOR_AMMO,
+                RacMcItems.PYROCITOR_AMMO, RacMcItems.TESLA_CLAW_AMMO, RacMcItems.MINE_GLOVE_AMMO,
+                RacMcItems.GLOVE_OF_DOOM_AMMO, RacMcItems.DECOY_GLOVE_AMMO, RacMcItems.DRONE_DEVICE_AMMO,
+                RacMcItems.VISIBOMB_AMMO, RacMcItems.RYNO_AMMO);
     }
 
     /**
@@ -60,8 +69,10 @@ public final class RacMcCreativeTabs {
                     .icon(() -> new ItemStack(RacMcItems.TAB_ICON.get()))
                     .displayItems((parameters, output) -> {
                         weaponRows().forEach(item -> output.accept(item.get()));
+                        ammoRows().forEach(item -> output.accept(item.get()));
                         output.accept(RacMcItems.PDA.get());
                         output.accept(RacMcItems.VENDOR.get());
+                        output.accept(RacMcItems.GOLD_BOLT.get());
                         RacMcItems.BOLTS.values().forEach(item -> output.accept(item.get()));
                         output.accept(RacMcItems.OMNIWRENCH.get());
                         output.accept(RacMcItems.CLANK_HELI_PACK.get());

@@ -181,14 +181,15 @@ public final class Rac1BombCommerceGameTests {
                 if (routed) h.assertTrue(RangedCrateHits.grounded(bomb,pos),"Real P34 projectile crate seam rejected");
                 else Rac1CrateRewards.destroy(level,pos,state,null);
                 h.assertTrue(level.getBlockState(pos).isAir(),"Crate not consumed");
-                int n=spawned.size();
                 var ammo=routed ? RacMcItems.BOMB_GLOVE_AMMO.get():RacMcItems.BLASTER_AMMO.get();
                 int units=routed ? 3:25;
-                h.assertTrue((n==1 || n==2) && spawned.stream().allMatch(s -> s.is(ammo) && s.getCount()==units),
-                        "Wrong one/two actual item spawn outcome: "+spawned);
+                h.assertTrue(spawned.size()==1,"Expected one actual item spawn: "+spawned);
+                var drop=spawned.getFirst();
+                h.assertTrue(drop.is(ammo) && (drop.getCount()==units || drop.getCount()==2*units),
+                        "Wrong ammo type or stack quantity: "+drop);
                 Rac1CrateRewards.destroy(level,pos,state,bomb);
-                h.assertTrue(spawned.size()==n,"Repeat callback respawned ammo");
-                (routed ? bombTotals:fallbackTotals).add(n*units);
+                h.assertTrue(spawned.size()==1,"Repeat callback respawned ammo");
+                (routed ? bombTotals:fallbackTotals).add(drop.getCount());
                 spawned.clear();
             }
             h.assertTrue(bombTotals.equals(Set.of(3,6)) && fallbackTotals.equals(Set.of(25,50)) && bombs(p)==39,
@@ -198,6 +199,53 @@ public final class Rac1BombCommerceGameTests {
             NeoForge.EVENT_BUS.unregister(probe);
             p.server.getPlayerList().remove(p);
         }
+        h.succeed();
+    }
+
+    @GameTest(template="empty",batch="ryno_commerce")
+    public static void nativeRynoRefillOwnershipAtBothNetworkEdges(GameTestHelper h) {
+        var p=player(h);
+        try {
+            var shop=Rac1ShopTransactionServer.get(p.server);
+            var pos=vendor(h,p);
+            fund(h,p,200);
+            var inventory=p.getInventory();
+            p.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(RacMcItems.PDA.get()));
+            h.assertTrue(Rac1PdaServer.get(p.server).open(p,InteractionHand.MAIN_HAND),"PDA did not open");
+            var pda=outbound(p,Rac1PdaNetwork.Opened.class,o -> true).token();
+            var kiosk=shop.open(p,pos).orElseThrow().token();
+            h.assertTrue(kiosk(p,kiosk,1,RYNO_AMMO,1).status()==STALE_OFFER
+                    && portable(p,pda,1,QUOTE,1,null,RYNO_AMMO).status()==STALE_OFFER,
+                    "Unowned launcher could be quoted");
+
+            var launcher=new ItemStack(RacMcItems.RYNO.get());
+            p.setItemInHand(InteractionHand.OFF_HAND,launcher);
+            var k=kiosk(p,kiosk,2,RYNO_AMMO,1).quote();
+            var q=portable(p,pda,2,QUOTE,1,null,RYNO_AMMO).quote();
+            h.assertTrue(k!=null && q!=null && k.price()==20 && q.price()==50
+                    && k.currentAmmo()==0 && q.currentAmmo()==0
+                    && k.kind()==Rac1ShopDelivery.Kind.AMMO && q.kind()==Rac1ShopDelivery.Kind.AMMO,
+                    "Owned launcher with zero ammo did not receive two correctly priced ammo quotes");
+
+            p.setItemInHand(InteractionHand.OFF_HAND,ItemStack.EMPTY);
+            var ledger=Rac1BoltLedger.get(h.getLevel());
+            long revision=ledger.revision(p.getUUID());
+            h.assertTrue(confirm(p,kiosk,3,k.id()).status()==STALE_OFFER
+                    && portable(p,pda,3,BUY,0,q.id(),BLASTER).status()==STALE_OFFER,
+                    "Buy with an in-flight quote survived removal");
+            h.assertTrue(ledger.balance(p.getUUID())==200 && ledger.revision(p.getUUID())==revision
+                    && RYNO_AMMO.stock().count(inventory)==0 && !RYNO_AMMO.stock().owns(inventory),
+                    "Denied refill changed launcher ownership, ammo or bolts");
+
+            inventory.setItem(4,launcher);
+            k=kiosk(p,kiosk,4,RYNO_AMMO,1).quote();
+            h.assertTrue(k!=null && confirm(p,kiosk,5,k.id()).status()==PURCHASED,"Owned Gadgetron refill denied");
+            q=portable(p,pda,4,QUOTE,1,null,RYNO_AMMO).quote();
+            h.assertTrue(q!=null && portable(p,pda,5,BUY,0,q.id(),BLASTER).status()==PURCHASED,"Owned PDA refill denied");
+            h.assertTrue(ledger.balance(p.getUUID())==130 && ledger.revision(p.getUUID())==revision+2
+                    && RYNO_AMMO.stock().count(inventory)==2 && inventory.countItem(RacMcItems.RYNO.get())==1,
+                    "Refill changed the original prices, delivered stock or launcher count");
+        } finally { p.server.getPlayerList().remove(p); }
         h.succeed();
     }
 

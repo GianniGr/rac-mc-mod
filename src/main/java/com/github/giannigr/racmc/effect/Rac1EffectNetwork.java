@@ -47,20 +47,52 @@ public final class Rac1EffectNetwork {
                 Packet.CODEC.map(packet -> new DryBurstPacket(packet.signal()), packet -> new Packet(packet.signal()));
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
+    /** Existing effect_signal v1 readers cannot decode the new semantic name. */
+    public record AmmoBreakPacket(EffectSignal signal) implements CustomPacketPayload {
+        public AmmoBreakPacket {
+            if (signal.semantic() != EffectSignal.Semantic.CRATE_BREAK_AMMO)
+                throw new IllegalArgumentException("Expected ammo crate break");
+        }
+        public static final Type<AmmoBreakPacket> TYPE = new Type<>(
+                ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "ammo_crate_break"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, AmmoBreakPacket> CODEC =
+                Packet.CODEC.map(packet -> new AmmoBreakPacket(packet.signal()), packet -> new Packet(packet.signal()));
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
     @SubscribeEvent public static void register(RegisterPayloadHandlersEvent event) {
         var registrar = event.registrar("1").optional();
         registrar.playToClient(Packet.TYPE, Packet.CODEC, (packet, context) ->
                 context.enqueueWork(() -> receiver.accept(packet.signal())));
         registrar.playToClient(DryBurstPacket.TYPE, DryBurstPacket.CODEC, (packet, context) ->
                 context.enqueueWork(() -> receiver.accept(packet.signal())));
+        registrar.playToClient(AmmoBreakPacket.TYPE, AmmoBreakPacket.CODEC, (packet, context) ->
+                context.enqueueWork(() -> receiver.accept(packet.signal())));
     }
     public static void send(ServerLevel level, EffectSignal signal) {
         if (!level.dimension().location().toString().equals(signal.dimension())) return;
+        if (signal.semantic() == EffectSignal.Semantic.CRATE_BREAK_AMMO) {
+            for (var player : level.players()) {
+                if (player.distanceToSqr(signal.anchor().x(), signal.anchor().y(), signal.anchor().z()) > 128 * 128)
+                    continue;
+                var packet = ammoBreakPacket(signal, player.connection.hasChannel(AmmoBreakPacket.TYPE),
+                        player.connection.hasChannel(Packet.TYPE));
+                if (packet != null) PacketDistributor.sendToPlayer(player, packet);
+            }
+            return;
+        }
         CustomPacketPayload packet = signal.semantic() == EffectSignal.Semantic.BOMB_GLOVE_DRY_BURST
                 ? new DryBurstPacket(signal) : new Packet(signal);
         for (var player : level.players())
             if (player.distanceToSqr(signal.anchor().x(), signal.anchor().y(), signal.anchor().z()) <= 128 * 128
                     && (!(packet instanceof DryBurstPacket) || player.connection.hasChannel(DryBurstPacket.TYPE)))
                 PacketDistributor.sendToPlayer(player, packet);
+    }
+
+    static CustomPacketPayload ammoBreakPacket(EffectSignal signal, boolean ammoChannel, boolean legacyChannel) {
+        if (ammoChannel) return new AmmoBreakPacket(signal);
+        if (!legacyChannel) return null;
+        return new Packet(new EffectSignal(EffectSignal.Semantic.CRATE_BREAK_WOOD, signal.dimension(),
+                signal.lifecycle(), signal.sequence(), signal.serverTick(), signal.seed(), signal.op(), signal.anchor()));
     }
 }

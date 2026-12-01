@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.actions.mixin;
 
 import com.github.giannigr.racmc.actions.WrenchMeleeAudio;
+import com.github.giannigr.racmc.actions.WrenchActions;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Share;
@@ -15,9 +16,16 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(Player.class)
 abstract class WrenchMeleePlayerMixin {
+    @Inject(method = "attack(Lnet/minecraft/world/entity/Entity;)V", at = @At("HEAD"), cancellable = true)
+    private void racmc$noNestedGroundSwing(Entity target, CallbackInfo callback) {
+        if (WrenchActions.insideGroundContact((Player) (Object) this)) callback.cancel();
+    }
+
     @WrapOperation(method = "attack(Lnet/minecraft/world/entity/Entity;)V", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/entity/Entity;hurt(Lnet/minecraft/world/damagesource/DamageSource;F)Z"),
             require = 1)

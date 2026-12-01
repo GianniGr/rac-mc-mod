@@ -87,7 +87,7 @@ public final class Rac1ShopPurchases {
         // including replay. Session admission still authenticates token, incarnation, rate and order.
         int quantity=Math.max(0,Math.min(65535,request.quantity));
         var admission=sessions.accept(owner,token,vendor,sequence,
-                new Rac1ShopSessions.Intent(request.buy ? 1:0,request.offer.ordinal(),quantity),tick);
+                new Rac1ShopSessions.Intent(request.buy ? 1:0,request.offer.wireId(),quantity),tick);
         if (admission.status()==Rac1ShopSessions.Status.REPLAY) {
             Receipt old=s.receipts.get(sequence);
             return old!=null && old.request.equals(request) ? old.result.replayed():result(Status.CONFLICT);

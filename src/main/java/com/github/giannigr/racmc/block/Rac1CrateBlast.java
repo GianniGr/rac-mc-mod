@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.block;
 
+import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
+import com.github.giannigr.racmc.loot.Rac1CrateRewards;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -47,15 +49,16 @@ public final class Rac1CrateBlast {
 
     public static void detonate(ServerLevel level, Vec3 center,
             @Nullable Rac1CrateBlockEntity grounded, @Nullable Rac1FallingExplosive airborne) {
-        var attribution=grounded!=null ? grounded.fuse.bombOwner():airborne!=null ? airborne.fuse.bombOwner():null;
-        var owner=attribution==null ? null:level.getServer().getPlayerList().getPlayer(attribution);
-        if (attribution!=null && !liveOwner(level,owner)) return; // Never fall back to an anonymous blast.
+        var fuse = grounded != null ? grounded.fuse : airborne != null ? airborne.fuse : null;
+        var bombAttribution = fuse == null ? null : fuse.bombOwner();
+        var attribution = bombAttribution != null ? bombAttribution : fuse == null ? null : fuse.weaponOwner();
+        var actor = attribution == null ? null : level.getServer().getPlayerList().getPlayer(attribution);
+        if (attribution != null && !liveOwner(level, actor)) return; // Never fall back to an anonymous blast.
+        var owner = bombAttribution != null ? actor : null; // Preserve Bomb Glove's distinct combat and self-only policy.
         Explosion context = new Explosion(level, owner!=null ? owner:airborne, center.x, center.y, center.z,
                 Rac1CrateBlastPolicy.TNT_KNOCKBACK_POWER, false, Explosion.BlockInteraction.DESTROY);
-        if (EventHooks.onExplosionStart(level, context)) {
-            return; // Terminal suppressed state: no retries, removal, damage, chain or payout.
-        }
         Map<BlockPos, Rac1CrateBlockEntity> blocks = new HashMap<>();
+        Map<BlockPos, RangedCrateHits.Contact> protectedBlocks = new HashMap<>();
         BlockPos origin = BlockPos.containing(center);
         for (BlockPos mutable : BlockPos.betweenClosed(origin.offset(-4, -4, -4),
                 origin.offset(4, 4, 4))) {
@@ -65,6 +68,7 @@ public final class Rac1CrateBlast {
                     && level.getBlockState(pos).getBlock() instanceof Rac1CrateBlock
                     && level.getBlockEntity(pos) instanceof Rac1CrateBlockEntity crate) {
                 blocks.put(pos, crate);
+                if (actor != null) protectedBlocks.put(pos, RangedCrateHits.capture(level, pos));
             }
         }
         List<Entity> entities = new ArrayList<>(level.getEntities((Entity) null,
@@ -77,6 +81,17 @@ public final class Rac1CrateBlast {
                         && falling.getBlockState().getBlock() instanceof Rac1CrateBlock
                         && inCrateRange(center, e.getBoundingBox()))));
         Set<Entity> originals = new HashSet<>(entities);
+        Map<Entity, RangedCrateHits.Contact> protectedCarriers = new HashMap<>();
+        if (actor != null) {
+            for (var entity : entities) {
+                if (entity instanceof FallingBlockEntity crate) {
+                    protectedCarriers.put(crate, RangedCrateHits.capture(level, crate));
+                }
+            }
+        }
+        if (EventHooks.onExplosionStart(level, context)) {
+            return; // Terminal suppressed state: no retries, removal, damage, chain or payout.
+        }
         context.getToBlow().addAll(blocks.keySet());
         EventHooks.onExplosionDetonate(level, context, entities, Rac1CrateBlastPolicy.KNOCKBACK_RADIUS);
         if (owner!=null && (!liveOwner(level,owner) || !level.mayInteract(owner,origin)
@@ -89,12 +104,17 @@ public final class Rac1CrateBlast {
                 || airborne != null && (!authorizedEntities.contains(airborne) || airborne.isRemoved())) {
             return;
         }
+        if (actor != null) {
+            var sourceContact = grounded != null ? protectedBlocks.get(grounded.getBlockPos())
+                    : protectedCarriers.get(airborne);
+            if (sourceContact == null || !sourceContact.allowBlastMutation(actor, () -> liveOwner(level, actor))) return;
+        }
         if (grounded != null && !destroyCrate(level, grounded.getBlockPos(),
-                grounded.getBlockState(), owner!=null ? owner:airborne)) {
+                grounded.getBlockState(), actor)) {
             return;
         }
-        if (airborne != null) {
-            com.github.giannigr.racmc.loot.Rac1CrateRewards.destroy(level, airborne, owner!=null ? owner:airborne);
+        if (airborne != null && !Rac1CrateRewards.destroy(level, airborne, actor != null ? actor : airborne)) {
+            return;
         }
         // Like primed TNT, the emitting cube is gone before exposure sampling. Other
         // crate blocks still shield living targets until after the damage pass.
@@ -109,15 +129,25 @@ public final class Rac1CrateBlast {
                         || !(falling.getBlockState().getBlock() instanceof Rac1CrateBlock block)) {
                     continue;
                 }
+                if (actor != null) {
+                    var captured = protectedCarriers.get(falling);
+                    if (captured == null || !captured.allowBlastMutation(actor, () -> inCrateRange(center, falling.getBoundingBox())))
+                        continue;
+                }
                 if (falling instanceof Rac1FallingExplosive explosive) {
-                    explosive.arm(true);
+                    armChain(explosive, actor);
                 } else if (block.explosive()) {
-                    Rac1FallingExplosive migrated = Rac1FallingExplosive.migrate(level, falling);
-                    if (migrated != null) {
-                        migrated.arm(true);
+                    if (actor != null) {
+                        // Retain the checked incarnation; migration owns its next tick and has a spawn hook.
+                        var legacy = new Rac1ExplosiveFuse();
+                        legacy.load(falling.blockData);
+                        if (legacy.weaponChain(actor.getUUID(), level.getGameTime())) legacy.save(falling.blockData);
+                    } else {
+                        Rac1FallingExplosive migrated = Rac1FallingExplosive.migrate(level, falling);
+                        if (migrated != null) migrated.arm(true);
                     }
                 } else {
-                    com.github.giannigr.racmc.loot.Rac1CrateRewards.destroy(level, falling, airborne);
+                    Rac1CrateRewards.destroy(level, falling, actor != null ? actor : airborne);
                 }
             } else if (entity instanceof LivingEntity living && isLivingTarget(entity)
                     && (owner==null || mayHit(level,owner,living))
@@ -153,10 +183,15 @@ public final class Rac1CrateBlast {
                     || !(level.getBlockState(pos).getBlock() instanceof Rac1CrateBlock block)) {
                 continue;
             }
+            if (actor != null) {
+                var captured = protectedBlocks.get(pos);
+                if (captured == null || !captured.allowBlastMutation(actor, () -> true)) continue;
+            }
             if (block.explosive()) {
-                crate.arm(true);
+                if (actor == null) crate.arm(true);
+                else if (crate.fuse.weaponChain(actor.getUUID(), level.getGameTime())) crate.sync();
             } else {
-                destroyCrate(level, pos, level.getBlockState(pos), airborne);
+                destroyCrate(level, pos, level.getBlockState(pos), actor != null ? actor : airborne);
             }
         }
         // Mirror vanilla's hitPlayers filter and additive float impulse, not an absolute
@@ -173,9 +208,12 @@ public final class Rac1CrateBlast {
                 || !(state.getBlock() instanceof Rac1CrateBlock)) {
             return false;
         }
-        if (!(level.getBlockEntity(pos) instanceof Rac1CrateBlockEntity crate)) return false;
-        com.github.giannigr.racmc.loot.Rac1CrateRewards.destroy(level, pos, state, source);
-        return crate.isRemoved();
+        return Rac1CrateRewards.destroy(level, pos, state, source);
+    }
+
+    private static void armChain(Rac1FallingExplosive crate, @Nullable ServerPlayer actor) {
+        if (actor == null) crate.arm(true);
+        else crate.weaponChain(actor.getUUID());
     }
 
     private static boolean damage(ServerLevel level, Explosion context, Vec3 center,
@@ -228,7 +266,8 @@ public final class Rac1CrateBlast {
     }
 
     private static boolean liveOwner(ServerLevel level,@Nullable ServerPlayer owner) {
-        return owner!=null && owner.isAlive() && !owner.isRemoved() && !owner.isSpectator() && owner.level()==level;
+        return owner!=null && owner.isAlive() && !owner.isRemoved() && !owner.isSpectator() && owner.level()==level
+                && !owner.hasDisconnected() && level.getServer().getPlayerList().getPlayer(owner.getUUID()) == owner;
     }
 
     private static boolean mayHit(ServerLevel level,ServerPlayer owner,LivingEntity target) {

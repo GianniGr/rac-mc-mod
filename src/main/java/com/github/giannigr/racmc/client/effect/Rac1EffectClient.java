@@ -10,6 +10,7 @@ import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.bomb.BombGloveFlightRenderer;
 import com.github.giannigr.racmc.client.bomb.BombGloveItemDrawing;
 import com.github.giannigr.racmc.client.bomb.BombGloveWornDrawing;
+import com.github.giannigr.racmc.client.render.Rac1BlockDebris;
 import com.github.giannigr.racmc.disc.Rac1LevelAssets;
 import com.github.giannigr.racmc.effect.*;
 import com.github.giannigr.racmc.iso.*;
@@ -18,7 +19,9 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -62,7 +65,7 @@ public final class Rac1EffectClient {
     private static long requestGeneration;
     private static EffectGpuCatalog catalog;
     private static EffectPlaybackSession session;
-    private static Object world;
+    private static final PendingAmmoBreaks ammoBreaks = new PendingAmmoBreaks();
     private static boolean installed;
     private static boolean failed;
     private static boolean projectileUnavailableReported;
@@ -83,6 +86,45 @@ public final class Rac1EffectClient {
                     : Rac1NanotechVisuals.attracting(base, target, age, seed);
         }
     }
+
+    /** World-owned confirmations awaiting their first draw; a media reload owns only drawn effects. */
+    static final class PendingAmmoBreaks {
+        private final EffectEventGate gate = new EffectEventGate();
+        private final Queue<EffectSignal> pending = new ArrayDeque<>();
+        private Object world;
+
+        boolean isCurrentWorld(Object level) { return level == world; }
+
+        void beginWorld(Object level, String dimension) {
+            world = level;
+            pending.clear();
+            gate.beginWorld(dimension, 0);
+        }
+
+        boolean enqueue(Object level, EffectSignal signal, long tick) {
+            if (level == null || !isCurrentWorld(level) || !fresh(signal, tick)
+                    || !gate.accept(signal, tick, 0)) return false;
+            pending.removeIf(queued -> !fresh(queued, tick));
+            if (pending.size() >= 128) return false;
+            pending.add(signal);
+            return true;
+        }
+
+        void present(Object level, long tick, boolean originalReady, Consumer<EffectSignal> original,
+                     Consumer<EffectSignal> fallback) {
+            if (!isCurrentWorld(level)) return;
+            Consumer<EffectSignal> draw = originalReady ? original : fallback;
+            EffectSignal signal;
+            while ((signal = pending.poll()) != null) {
+                if (fresh(signal, tick)) draw.accept(signal);
+            }
+        }
+
+        private static boolean fresh(EffectSignal signal, long tick) {
+            return tick - signal.serverTick() <= 5 && signal.serverTick() - tick <= 20;
+        }
+    }
+
     private Rac1EffectClient() {}
 
     @SubscribeEvent public static void tick(ClientTickEvent.Post event) {
@@ -97,10 +139,11 @@ public final class Rac1EffectClient {
             selected = path;
             failed = false;
         }
-        if (minecraft.level != world) {
+        if (!ammoBreaks.isCurrentWorld(minecraft.level)) {
             health.clear();
             nanoStep = -1;
-            world = minecraft.level;
+            ammoBreaks.beginWorld(minecraft.level, minecraft.level == null ? null
+                    : minecraft.level.dimension().location().toString());
             if (session != null) {
                 if (minecraft.level == null) session.clear();
                 else session.beginWorld(minecraft.level.dimension().location().toString(), generation);
@@ -130,6 +173,11 @@ public final class Rac1EffectClient {
                 session.bombFlashReady(cpu.meshes().stream()
                         .anyMatch(mesh -> mesh.source().sourceId() == BombGloveDryVisuals.FLASH_CLASS));
                 if (cpu.blast() != null) session.blastTables(cpu.blast());
+                var dust = Rac1BlastVisuals.crateDustTexture(cpu.sha1(), cpu.definitions());
+                if (dust != null && catalog.type(dust, EffectMaterial.ADDITIVE) != null
+                        && hasShard(cpu.sha1(), Rac1ProceduralEffects.CRATE_SHARD)
+                        && hasShard(cpu.sha1(), Rac1ProceduralEffects.CRATE_CHIP))
+                    session.ammoBreakDust(dust);
                 if (minecraft.level != null)
                     session.beginWorld(minecraft.level.dimension().location().toString(), generation);
                 RacMcMod.LOGGER.info("Optional original effects ready: level1 local catalog generation {}.", generation);
@@ -159,7 +207,8 @@ public final class Rac1EffectClient {
                 }
             }
             List<EffectMeshAsset> meshes = new ArrayList<>();
-            for (int id : new int[]{112, 348, 349, 357, 358, 363, 364})
+            for (int id : new int[]{112, 348, 349, Rac1ProceduralEffects.CRATE_SHARD,
+                    Rac1ProceduralEffects.CRATE_CHIP, 363, 364})
                 meshes.add(Rac1EffectMeshImporter.read(assets, sha1, id));
             var bombFlash = optionalBombArt(BombGloveDryVisuals.FLASH_CLASS, () -> verifiedBombFlash(assets, sha1));
             if (bombFlash != null) meshes.add(bombFlash);
@@ -259,6 +308,25 @@ public final class Rac1EffectClient {
 
     public enum ShipArt { FLAME, GLASS, EXHAUST }
 
+    private static boolean hasShard(String sha1, int classId) {
+        var ref = new EffectAssetRef(sha1, 1, EffectAssetRef.Bank.MOBY, classId);
+        var mesh = catalog.mesh(ref);
+        return mesh != null && mesh.mesh().triangleCount() > 0 && !catalog.meshTextures(ref).isEmpty();
+    }
+
+    /** A negotiated client uses the confirmed signal for either original art or local fallback. */
+    public static boolean hasConfirmedAmmoBreaks(ClientLevel level) {
+        var minecraft = Minecraft.getInstance();
+        var connection = minecraft.getConnection();
+        return level == minecraft.level && ammoBreaks.isCurrentWorld(level) && minecraft.player != null
+                && connection != null && connection.hasChannel(Rac1EffectNetwork.AmmoBreakPacket.TYPE);
+    }
+
+    private static boolean ammoBreakReady() {
+        return currentMedia() && !RacMcClient.media().isChecking()
+                && catalog != null && session != null && session.ammoBreakReady();
+    }
+
     /** Borrow ready level-01 materials only. This neither initiates I/O nor owns a texture. */
     public static net.minecraft.client.renderer.RenderType shipMaterial(ShipArt art) {
         var media = RacMcClient.media();
@@ -284,11 +352,25 @@ public final class Rac1EffectClient {
     }
     private static void receive(EffectSignal signal) {
         var minecraft = Minecraft.getInstance();
-        if (session == null || minecraft.level == null || minecraft.player == null) return;
+        if (minecraft.level == null || minecraft.player == null) return;
         // Exact currently loaded dimension is the client whitelist. No cross-world replay queue.
         if (!minecraft.level.dimension().location().toString().equals(signal.dimension())) return;
-        session.receive(signal, minecraft.level.getGameTime(),
+        long tick = minecraft.level.getGameTime();
+        if (signal.semantic() == EffectSignal.Semantic.CRATE_BREAK_AMMO) {
+            if (hasConfirmedAmmoBreaks(minecraft.level)) ammoBreaks.enqueue(minecraft.level, signal, tick);
+            return;
+        }
+        if (session == null) return;
+        session.receive(signal, tick,
                 Rac1EffectTriggers.point(minecraft.gameRenderer.getMainCamera().getPosition()));
+    }
+
+    private static void presentAmmoBreaks(Minecraft minecraft, ClientLevel level, long tick) {
+        if (minecraft.isPaused()) return;
+        ammoBreaks.present(level, tick, ammoBreakReady(),
+                signal -> session.receive(signal, tick,
+                        Rac1EffectTriggers.point(minecraft.gameRenderer.getMainCamera().getPosition())),
+                signal -> Rac1BlockDebris.addConfirmedAmmoEffects(level, signal.anchor(), minecraft.particleEngine));
     }
     public static boolean ownsProjectile(Rac1BlasterArrow arrow) {
         return catalog != null && session != null && Minecraft.getInstance().level == arrow.level()
@@ -317,13 +399,18 @@ public final class Rac1EffectClient {
             health.put(pos.immutable(), level.getGameTime());
     }
     @SubscribeEvent public static void render(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES || session == null || catalog == null) return;
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
         var minecraft = Minecraft.getInstance();
-        if (minecraft.level == null || minecraft.player == null) return;
+        var level = minecraft.level;
+        if (level == null || minecraft.player == null || !ammoBreaks.isCurrentWorld(level)) return;
+        long tick = level.getGameTime();
+        if (session == null || catalog == null) {
+            presentAmmoBreaks(minecraft, level, tick);
+            return;
+        }
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         List<EffectPlaybackSession.Source> sources = new ArrayList<>();
         List<EffectPlaybackSession.Source> localShots = new ArrayList<>();
-        long tick = minecraft.level.getGameTime();
         for (var entity : minecraft.level.entitiesForRendering()) {
             if (sources.size() >= 512) break;
             if (entity instanceof Rac1BlasterArrow arrow && arrow.visualFlying()) {
@@ -421,6 +508,8 @@ public final class Rac1EffectClient {
             }
         });
         if (advance.discontinuity()) nanoStep = (long) updates;
+        // After catch-up/clear, so a fresh confirmation shows its initial pose on this frame.
+        presentAmmoBreaks(minecraft, level, tick);
         PoseStack pose = new PoseStack();
         // AFTER_PARTICLES already has the camera/frustum matrix installed in RenderSystem.
         // Vertices are camera-relative world coordinates; multiplying it here would rotate twice.

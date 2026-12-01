@@ -31,6 +31,26 @@ class Rac1CommerceSelectionTest {
         assertTrue(pda.label().contains("25 bolts/round; cap 40"));
         pda.cycle(); assertTrue(pda.blaster());
     }
+    @Test void portableActivationAndSelectionFollowOnlyCurrentlyOwnedStock() {
+        var pda=new Rac1CommerceSelection(true,List.of());
+        assertNull(pda.offer());
+        assertFalse(pda.move(1));
+        var pyro=Rac1ShopOffer.PYROCITOR;
+        var tesla=Rac1ShopOffer.TESLA_CLAW;
+        assertTrue(pda.replaceRows(List.of(pyro,tesla)));
+        assertEquals(pyro,pda.offer());
+        assertTrue(pda.move(1));
+        assertTrue(pda.replaceRows(List.of(tesla)));
+        assertEquals(tesla,pda.offer());
+        assertTrue(pda.label().contains("10 bolts/round; cap 240"));
+        assertTrue(pda.replaceRows(List.of(pyro)));
+        assertEquals(pyro,pda.offer());
+        var command=new com.github.giannigr.racmc.client.pda.Rac1PdaClientFlow(UUID.randomUUID()).request(240,pda.offer());
+        assertEquals(pyro,command.intent().offer());
+        assertEquals(240,command.intent().quantity());
+        assertTrue(pda.replaceRows(List.of()));
+        assertNull(pda.offer());
+    }
     @Test void kioskReviewsExactPaidTopUpOnTheSameBombRow() {
         var shop=new Rac1CommerceSelection(false,true);
         shop.cycle();

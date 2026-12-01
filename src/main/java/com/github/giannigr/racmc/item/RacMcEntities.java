@@ -2,10 +2,23 @@ package com.github.giannigr.racmc.item;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.item.weapon.bomb.Rac1Bomb;
+import com.github.giannigr.racmc.item.weapon.decoy.Rac1Decoy;
+import com.github.giannigr.racmc.item.weapon.devastator.Rac1DevastatorMissile;
+import com.github.giannigr.racmc.item.weapon.doom.DoomBot;
+import com.github.giannigr.racmc.item.weapon.doom.DoomCanister;
+import com.github.giannigr.racmc.item.weapon.doom.DoomRules;
+import com.github.giannigr.racmc.item.weapon.drone.DroneEntity;
+import com.github.giannigr.racmc.item.weapon.mine.MineGloveMine;
+import com.github.giannigr.racmc.item.weapon.mine.MineGloveStock;
+import com.github.giannigr.racmc.item.weapon.morph.MorphORayChicken;
+import com.github.giannigr.racmc.item.weapon.ryno.RynoMissile;
+import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonShot;
+import com.github.giannigr.racmc.item.weapon.visibomb.VisibombMissile;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
@@ -53,6 +66,48 @@ public final class RacMcEntities {
             ENTITIES.register("bomb", () -> EntityType.Builder.<Rac1Bomb>of(Rac1Bomb::new, MobCategory.MISC)
                     .sized(.24F, .24F).clientTrackingRange(6).updateInterval(1).fireImmune().build("bomb"));
 
+    public static final DeferredHolder<EntityType<?>, EntityType<Rac1DevastatorMissile>> DEVASTATOR_MISSILE =
+            ENTITIES.register("devastator_missile", () -> EntityType.Builder
+                    .<Rac1DevastatorMissile>of(Rac1DevastatorMissile::new, MobCategory.MISC)
+                    .sized(.24F, .24F).clientTrackingRange(8).updateInterval(1).fireImmune().noSave()
+                    .build("devastator_missile"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<MineGloveMine>> MINE_GLOVE_MINE =
+            ENTITIES.register(MineGloveStock.ENTITY, () -> EntityType.Builder.<MineGloveMine>of(MineGloveMine::new,
+                    MobCategory.MISC).sized(.30f, .25f).clientTrackingRange(6).updateInterval(1).fireImmune()
+                    .build(MineGloveStock.ENTITY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<DoomCanister>> DOOM_CANISTER =
+            ENTITIES.register("doom_canister", () -> EntityType.Builder.<DoomCanister>of(DoomCanister::new, MobCategory.MISC)
+                    .sized(DoomRules.CANISTER_WIDTH, .28f)
+                    .clientTrackingRange(6).updateInterval(1).noSave().fireImmune().build("doom_canister"));
+    public static final DeferredHolder<EntityType<?>, EntityType<DoomBot>> DOOM_BOT =
+            ENTITIES.register("doom_bot", () -> EntityType.Builder.<DoomBot>of(DoomBot::new, MobCategory.MISC)
+                    .sized(.44f, .65f).clientTrackingRange(6).updateInterval(1).noSave().fireImmune().build("doom_bot"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<Rac1Decoy>> DECOY =
+            ENTITIES.register("decoy", Rac1Decoy::entityType);
+
+    public static final DeferredHolder<EntityType<?>, EntityType<DroneEntity>> DRONE =
+            ENTITIES.register("drone", () -> EntityType.Builder.<DroneEntity>of(DroneEntity::new, MobCategory.MISC)
+                    .sized(.32f, .29f).clientTrackingRange(6).updateInterval(1).noSave().noSummon().build("drone"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<SuckCannonShot>> SUCK_CANNON_SHOT =
+            ENTITIES.register("suck_cannon_shot", () -> EntityType.Builder.<SuckCannonShot>of(SuckCannonShot::new, MobCategory.MISC)
+                    .sized(.22f, .22f).noSave().clientTrackingRange(8).updateInterval(1).build("suck_cannon_shot"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<VisibombMissile>> VISIBOMB_MISSILE =
+            ENTITIES.register("visibomb_missile", () -> EntityType.Builder
+                    .<VisibombMissile>of(VisibombMissile::new, MobCategory.MISC).sized(.32F, .32F)
+                    .eyeHeight(.20F).clientTrackingRange(5).updateInterval(1).noSave().fireImmune().build("visibomb_missile"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<RynoMissile>> RYNO_MISSILE =
+            ENTITIES.register("ryno_missile", () -> EntityType.Builder.<RynoMissile>of(RynoMissile::new, MobCategory.MISC)
+                    .sized(.24F, .24F).clientTrackingRange(8).updateInterval(1).fireImmune().noSave().build("ryno_missile"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<MorphORayChicken>> MORPH_O_RAY_CHICKEN =
+            ENTITIES.register(MorphORayChicken.KEY, MorphORayChicken::createType);
+
     private RacMcEntities() {
         throw new UnsupportedOperationException("Utility class");
     }
@@ -72,5 +127,11 @@ public final class RacMcEntities {
      */
     public static void register(IEventBus modEventBus) {
         ENTITIES.register(modEventBus);
+        modEventBus.addListener(RacMcEntities::weaponAttributes);
+    }
+
+    private static void weaponAttributes(EntityAttributeCreationEvent event) {
+        event.put(DOOM_BOT.get(), DoomBot.attributes().build());
+        event.put(DECOY.get(), Rac1Decoy.attributes());
     }
 }

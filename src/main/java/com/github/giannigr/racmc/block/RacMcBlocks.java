@@ -3,10 +3,14 @@ package com.github.giannigr.racmc.block;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.Rac1CrateDefinition;
 import com.github.giannigr.racmc.asset.Rac1Crates;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltBlock;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.PushReaction;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -32,6 +36,11 @@ public final class RacMcBlocks {
     public static final DeferredHolder<Block, Rac1VendorBlock> VENDOR =
             BLOCKS.registerBlock("gadgetron_vendor", Rac1VendorBlock::new,
                     Rac1VendorBlock.vendorProperties());
+
+    public static final DeferredHolder<Block, Rac1GoldBoltBlock> GOLD_BOLT =
+            BLOCKS.registerBlock("gold_bolt", Rac1GoldBoltBlock::new, BlockBehaviour.Properties.of()
+                    .noCollission().noOcclusion().noLootTable().strength(0.3f).sound(SoundType.METAL)
+                    .pushReaction(PushReaction.BLOCK));
 
     /** The crates of the game, by the key they are known by. */
     private static final Map<String, DeferredHolder<Block, Rac1CrateBlock>> CRATES =

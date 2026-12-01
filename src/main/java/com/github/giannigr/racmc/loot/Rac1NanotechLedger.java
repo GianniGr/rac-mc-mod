@@ -42,8 +42,8 @@ public final class Rac1NanotechLedger extends SavedData {
     public int pendingCount() { return (int) pending.values().stream().filter(c -> !c.committed).count(); }
     public boolean released(UUID source) { return released.contains(source); }
     Cluster cluster(UUID id) { return pending.get(id); }
-    public void release(UUID source, ServerLevel level, Vec3 position) {
-        release(source, level.dimension(), position, source.getLeastSignificantBits());
+    public boolean release(UUID source, ServerLevel level, Vec3 position) {
+        return release(source, level.dimension(), position, source.getLeastSignificantBits());
     }
     boolean release(UUID source, ResourceKey<Level> dimension, Vec3 position, long seed) {
         if (quarantine != null || !valid(position) || !released.add(source)) return false;

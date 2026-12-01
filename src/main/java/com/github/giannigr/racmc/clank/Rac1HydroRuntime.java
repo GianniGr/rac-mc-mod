@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.clank;
 
 import com.github.giannigr.racmc.clank.Rac1ClankMotion.Vector;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -74,6 +75,7 @@ public final class Rac1HydroRuntime {
     }
     public static void clear(){CONTROLS.clear();}
     public static void input(ServerPlayer player,Rac1HydroWire.Input sample) {
+        if (Rac1GoldBoltStage.blocks(player)) return;
         var c=CONTROLS.get(player.getUUID());
         if(c!=null&&c.player==player&&accessValid(c)&&c.world==player.level()
                 &&c.clankEpoch==Rac1ClankServer.session(player).epoch()&&!teleporting(player))
@@ -84,7 +86,7 @@ public final class Rac1HydroRuntime {
         if(c.world!=player.level()||c.clankEpoch!=Rac1ClankServer.session(player).epoch())c.reset();
         long now=player.serverLevel().getGameTime();if(c.tick==now)return;c.tick=now;c.controlled=false;c.handoff=false;
         var water=Rac1HydroWater.observe(player);
-        boolean wet=water.compatible()&&!teleporting(player)
+        boolean wet=!Rac1GoldBoltStage.blocks(player)&&water.compatible()&&!teleporting(player)
                 &&(water.mode()==Rac1HydroWater.Mode.SURFACE||water.mode()==Rac1HydroWater.Mode.SUBMERGED);
         boolean diveEntry=c.water==Rac1HydroWater.Mode.SURFACE&&water.mode()==Rac1HydroWater.Mode.SUBMERGED;
         c.wet=wet;c.water=water.mode();c.visual.target(wet);

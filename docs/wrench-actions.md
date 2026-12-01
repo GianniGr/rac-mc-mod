@@ -10,23 +10,107 @@ Prior bounded T14/owner acceptance is retained; exact merged-tree T18 remains re
   Both legs can deliver normal-strength5.1HP and contact ordinary RaC crates. Only the return
   leg can start ordinary bolt attraction. Enemy homing and multi-bounce ricochet remain excluded.
 - Otherwise an airborne attack requests slam after four airborne MC ticks, with clearance0.1
-  rising /0.57 descending, regardless of MISS/ENTITY/actual BLOCK target. Grounded mining stays native.
-- Native normal attacks remain total5.1HP, sharing a10-tick accepted-start gate with actions.
-   Undercharged/overlapping starts are rejected. Held explosive START also rejects an
-   active item cooldown, without spending the normal attack gate; block/BE prediction
-   is resynchronized. Slam raw10.2HP never stacks a vanilla crit/sweep.
+  rising /0.57 descending, regardless of MISS/ENTITY/actual BLOCK target.
+- On the ground, attack with a ready main-hand wrench to swing A. Fresh press edges
+  during A and B can chain to the next swing, even on a miss. Holding attack does not
+  repeat. C returns to idle. The same opener is used while standing or running.
+  Attack on an ordinary block keeps native mining priority. Jumping, leaving the
+  ground, crouching or changing the equipped wrench cancels the grounded sequence.
+  Direct interactions with nonliving entities such as item frames keep native attack when idle.
+- Normal swings use 5.1 raw HP, no crit or sweep. Independent starts still share the
+  10-tick accepted-start gate and native charge/item cooldown eligibility. An admitted
+  continuation bypasses that start gate and renews it for the next independent action;
+  only the opener resets the native attack-strength ticker. Slam raw10.2HP and
+  Comet retain their separate paths.
   Native mitigation/hurt immunity, attack protection hooks and PvP/team checks apply. Slam retains
   native reach/visibility checks; ranged throw uses bounded authoritative flight, not melee reach3.
 
 The dynamic server-local provider is described in [wrench-server-data.md](wrench-server-data.md).
 Integrated servers use the ordinary legitimate ISO configuration; dedicated servers need explicit
-local configuration. Missing/loading/invalid data disables managed actions only, not server startup
-or ordinary core melee/mining. Status/details stay in local logs; assets/paths are never broadcast.
+local configuration. Missing/loading/invalid data disables slam/Comet only. Grounded swings,
+native fallback and mining work on an ISO-free server. Status/details stay in local logs;
+assets/paths are never broadcast.
 Client assets remain imported through the existing mandatory client gate.
 
 Release/catch never transfers/spawns an inventory item. The detached wrench is a rendered attachment.
 Death, held item/slot switch, respawn, dimension/disconnect/server-stop and invalid mode cancel state.
 A bounded timeout prevents permanently hidden held meshes.
+
+## Grounded A/B/C (#67)
+
+The attack control is Minecraft's rebindable Attack/Destroy input (default left mouse button).
+There is no new bind, setting or repeat rate. The client sends a single serial on a fresh
+press when a compatible server is present. One accepted receipt per player per tick, with one
+replaceable pending edge per A/B; C has no continuation buffer. The grounded phase is exclusive
+with slam and Comet. An invalidation clears contact/buffer state instead of converting the
+old press to another action. Native jumping, running, gravity, mining and camera controls
+do not use authored attack motion or auto-aim.
+
+| Swing | Body / held sequence; start indices | Nominal blend updates | Source active K | Server age at 60 substeps/s | Earliest continuation | Last recovery age |
+|---|---|---:|---|---|---:|---:|
+| A | 23 / 3; 0 / 0 | 5 / 5 | 17–23 | 7–19 inclusive | 25 → B | 35 |
+| B | 24 / 4; 1 / 1 | 7 / 7 | 8–13 | 9–19 inclusive | 17 → C | 39 |
+| C | 25 / 5; 2 / 2 | 7 / 7 | 12–16 | 27–35 inclusive | — | 45 |
+
+K is the interpolated body header time divided by 16, not clip seconds or key index.
+The source handoffs are A K26 and B K12; normalized at unit speed with nominal blend.
+The server advances three updates per 20 TPS tick. It labels an edge with the first update
+of its receipt tick (up to two updates of quantization), and uses a strict age check with a
+14/10-update history at the earliest handoff, growing to at most 15 during recovery.
+Transitions win before contacts on that substep, so early C skips the remaining B contact
+samples. No contacts advance on the transition sample itself. This is a fixed 60 Hz
+normalization for Minecraft; there is no PAL speed/aim-error adjustment or C-to-A queue.
+
+The server latches the player's actual yaw at the beginning of each swing and interpolates
+server-observed positions over its three updates. Independently authored Steve-relative
+hand-to-head segments and a small 0.24-block tip sphere find candidates; neither clip curves
+nor client coordinates participate. Each sweep checks five segment fractions and their
+nearest voxel collider/receiver. Narrowphase, front bound, loaded chunks, eye obstruction,
+native reach, PvP/team restrictions and cancellable hooks gate contact. Overfull local
+queries (>64 living candidates) skip that sample. There are at most 24 receiver and
+16 crate attempts per swing. Allowed attempts are claimed before protection/hurt/harvest
+callbacks and are never retried in that swing, including native immunity; new swings can
+attempt again without clearing immunity. Standard player-attack `hurt` retains native armor,
+shields, damage events and native hurt knockback. No vanilla swing hit, sprint hit bonus
+or second damage pipeline is added.
+
+Grounded crate contact uses the same native harvest transaction and lifecycle guard as
+slam/throw. Position, collider, current state/block entity, main-hand stack and permissions
+are rechecked before native removal, including after a `BreakEvent` that changes the tool.
+Protected/other blocks cannot be harvested by the sweep. Explosive contact uses `HELD`
+short-fuse semantics; it does not remove, pay out or detonate a crate on contact.
+
+`wrench-ground-1` is optional and separate from `wrench-actions-3`. The 8-byte
+`racmc:wrench_ground_press` contains only the connection press serial shared with other intents.
+`racmc:wrench_ground_state` carries dimension, actor UUID/entity ID, server tick, action ID,
+step/normalized age, outgoing age, both yaws and main-arm side. It goes to the owner and
+capable observers tracking that chunk within 64 blocks, at most once per actor tick,
+plus the terminal state instead of an idle heartbeat. The client checks actor, world,
+order, age and the observed item/hand; state is drawable for at most five ticks without a
+fresh view. Late observers present the received age. A peer without both optional channels
+keeps native normal attacks and the old slam/Comet behavior.
+
+The client uses locally validated existing imports for body and held tracks independently.
+Steve receives a hip-root transform shared by the body and its layers, with projected arms
+and a wrist correction about the native grip. Native leg motion, mirrored hands, default/slim
+rigs and the player's skin/wear layers are retained. In first person the sleeves extend
+from near-camera shoulders into the view and the wrench stays seated in the main palm.
+The pose eases from and to the ordinary held grip. A held offhand item draws natively
+in place of the support arm.
+Missing optional body data uses distinct authored A/B/C poses, and missing child data uses
+the held mesh. No new cache format, animation exports or server visual samples are needed.
+
+The ISO-free fixture can run in a private `GameTestServer` (no network listener):
+
+```powershell
+.\gradlew.bat --offline --no-configuration-cache -I src/test/fixtures/integration.init.gradle `
+  -I src/test/fixtures/wrench-ground.init.gradle "-PintegrationDirectory=$privateFixture" `
+  -PintegrationNamespace=racmc_wrench_ground runGameTestServer
+```
+
+Independent checks still include true client/server negotiation and tracking, input under
+latency, equipment/respawn/dimension/reload, first- and third-person viewports and grip,
+skin/sleeves/armor and offhand, and live sounds with media present or unavailable.
 
 ## Original source clock and rigid Steve projection
 

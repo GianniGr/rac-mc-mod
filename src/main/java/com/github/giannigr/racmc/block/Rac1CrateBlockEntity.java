@@ -33,6 +33,7 @@ public class Rac1CrateBlockEntity extends BlockEntity {
 
     public java.util.UUID rewardId() { return rewardId; }
     public int rewardBase() { return rewardBase; }
+    public boolean rewardConsumed() { return rewardConsumed; }
     public boolean consumeReward() {
         if (rewardConsumed) return false;
         rewardConsumed = true;

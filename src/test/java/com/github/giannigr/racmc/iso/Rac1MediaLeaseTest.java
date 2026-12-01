@@ -50,7 +50,14 @@ class Rac1MediaLeaseTest {
         }
         // A new process/manager must hash again, regardless of remembered config/cache identity.
         try(var m=manager(d)) {
-            m.start(); assertFalse(m.isReady()); await(m);
+            // Hold the monitor so the background worker cannot publish before the pending-state checks.
+            synchronized (m) {
+                m.start();
+                assertTrue(m.isChecking());
+                assertFalse(m.isReady());
+                assertThrows(IOException.class,() -> m.lease(path,key(d)));
+            }
+            await(m);
             assertTrue(m.isReady()); assertEquals(d.image().length,m.bytesRead());
         }
     }

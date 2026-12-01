@@ -112,6 +112,7 @@ class GalacticMapMediaTest {
                     assertTrue(font.advance('A') > 0);
                 assertClip(preparation, GalacticMapAudio.Cue.OPEN, 275, 17248, "55789d91404cded3");
                 assertClip(preparation, GalacticMapAudio.Cue.CURSOR, 273, 1708, "547148b7a9553e98");
+                assertClip(preparation, GalacticMapAudio.Cue.BLAST_OFF, 272, 2996, "345a2986e9f62b78");
                 for (String locale : List.of("fr_fr", "de_de", "es_es", "it_it")) {
                     var localized = GalacticMapImporter.read(lease, locale).visuals();
                     assertNotEquals(visuals.title(), localized.title());

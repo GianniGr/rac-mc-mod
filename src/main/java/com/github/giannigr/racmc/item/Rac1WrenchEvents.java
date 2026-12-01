@@ -108,7 +108,7 @@ public final class Rac1WrenchEvents {
         }
     }
 
-    private static void resync(Player player, BlockPos pos) {
+    public static void resync(Player player, BlockPos pos) {
         if (player instanceof ServerPlayer server && server.level().hasChunkAt(pos)
                 && server.canInteractWithBlock(pos, 1.0)) {
             server.connection.send(new ClientboundBlockUpdatePacket(server.level(), pos));

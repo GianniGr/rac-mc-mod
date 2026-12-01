@@ -16,5 +16,6 @@ abstract class WrenchPlayerModelMixin {
     private void racmc$wrenchPose(LivingEntity entity, float limbSwing, float limbSwingAmount,
             float ageInTicks, float headYaw, float headPitch, CallbackInfo callback) {
         WrenchPlayerPoseHook.afterSetup((PlayerModel<?>) (Object) this, entity);
+        com.github.giannigr.racmc.client.walloper.WalloperClient.afterSetup((PlayerModel<?>) (Object) this, entity);
     }
 }

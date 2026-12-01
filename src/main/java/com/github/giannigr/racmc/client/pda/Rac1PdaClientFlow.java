@@ -22,6 +22,7 @@ public final class Rac1PdaClientFlow {
     public Rac1ShopPurchases.Quote quote() { return quote; }
     public Rac1ShopPurchases.Quote lastPurchase() { return lastPurchase; }
     public Rac1ShopPurchases.Status outcome() { return outcome; }
+    boolean awaitingBuy() { return pending!=null && pending.action()==Rac1ShopNetwork.Action.BUY; }
     public boolean editable() { return mode==Mode.BROWSE || mode==Mode.FAILURE; }
     public boolean activationDown(int key) { return keys.add(key); }
     public void release(int key) { keys.remove(key); }
@@ -33,8 +34,8 @@ public final class Rac1PdaClientFlow {
         return request(quantity,Rac1ShopOffer.BLASTER);
     }
     public Rac1PdaNetwork.Command request(int quantity,Rac1ShopOffer offer) {
-        if (quantity<1 || quantity>200) throw new IllegalArgumentException("Invalid PDA quantity");
         Objects.requireNonNull(offer);
+        if (quantity<1 || quantity>offer.maxRequestQuantity()) throw new IllegalArgumentException("Invalid PDA quantity");
         if (!offer.permitted(true)) throw new IllegalArgumentException("Portable ammo only");
         if (!editable()) return null;
         if (!budget()) return null;

@@ -136,4 +136,11 @@ final class StructureCratePacking {
         occupied.add(slot.pos());
         clearance.addAll(slot.clearance());
     }
+
+    Set<Cell> reservations() {
+        var result = new HashSet<>(occupied);
+        result.addAll(clearance);
+        result.addAll(groupBuffer);
+        return result;
+    }
 }

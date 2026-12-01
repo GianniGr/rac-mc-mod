@@ -1,0 +1,5 @@
+{
+  "variants": {
+    "": { "model": "racmc:block/novalis_route_collision" }
+  }
+}

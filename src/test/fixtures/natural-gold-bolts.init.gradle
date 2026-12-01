@@ -1,0 +1,37 @@
+// Opt-in no-listener GameTest using a disposable native terrain world and synthetic structure.
+gradle.projectsEvaluated {
+    allprojects {
+        def path = project.findProperty('naturalGoldDirectory')
+        if (path == null || !new File(path).isAbsolute()) {
+            throw new GradleException('Supply -PnaturalGoldDirectory=<absolute isolated directory>')
+        }
+        def directory = file(path)
+        def sources = project.file('src/test/fixtures/natural-gold-bolts')
+        def resources = new File(directory, 'resources')
+        def template = new File(resources, 'data/racmc_natural_gold/structure/empty.nbt')
+        sourceSets.main.java.srcDir(new File(sources, 'java'))
+        sourceSets.main.resources.srcDirs(new File(sources, 'resources'), resources)
+        tasks.register('generateNaturalGoldFixture') {
+            outputs.file(template)
+            doLast {
+                template.parentFile.mkdirs()
+                new DataOutputStream(new java.util.zip.GZIPOutputStream(new FileOutputStream(template))).withCloseable { out ->
+                    out.writeByte(10); out.writeUTF('')
+                    out.writeByte(3); out.writeUTF('DataVersion'); out.writeInt(3955)
+                    out.writeByte(9); out.writeUTF('size'); out.writeByte(3); out.writeInt(3)
+                    out.writeInt(1); out.writeInt(1); out.writeInt(1)
+                    out.writeByte(9); out.writeUTF('palette'); out.writeByte(10); out.writeInt(1)
+                    out.writeByte(8); out.writeUTF('Name'); out.writeUTF('minecraft:air'); out.writeByte(0)
+                    out.writeByte(9); out.writeUTF('blocks'); out.writeByte(10); out.writeInt(0)
+                    out.writeByte(9); out.writeUTF('entities'); out.writeByte(10); out.writeInt(0)
+                    out.writeByte(0)
+                }
+            }
+        }
+        tasks.named('processResources') { dependsOn('generateNaturalGoldFixture') }
+        neoForge.runs.gameTestServer.gameDirectory = new File(directory, 'runtime')
+        neoForge.runs.gameTestServer.systemProperty('neoforge.enabledGameTestNamespaces', 'racmc_natural_gold')
+        neoForge.runs.gameTestServer.systemProperty('racmc.naturalGoldMarker', new File(directory, 'gold-positions.nbt').absolutePath)
+        neoForge.runs.gameTestServer.systemProperty('racmc.naturalGoldStage', project.findProperty('naturalGoldStage') ?: 'write')
+    }
+}

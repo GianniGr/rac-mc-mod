@@ -4,12 +4,27 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.Rac1CrateDefinition;
 import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.block.RacMcBlocks;
+import com.github.giannigr.racmc.item.weapon.decoy.DecoyGloveItem;
+import com.github.giannigr.racmc.item.weapon.doom.GloveOfDoomItem;
+import com.github.giannigr.racmc.item.weapon.drone.DroneDeviceItem;
+import com.github.giannigr.racmc.item.weapon.mine.MineGloveItem;
+import com.github.giannigr.racmc.item.weapon.mine.MineGloveStock;
+import com.github.giannigr.racmc.item.weapon.morph.MorphORayItem;
+import com.github.giannigr.racmc.item.weapon.ryno.RynoItem;
+import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonItem;
+import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonMagazine;
+import com.github.giannigr.racmc.item.weapon.taunter.TaunterItem;
+import com.github.giannigr.racmc.item.weapon.visibomb.VisibombGunItem;
+import com.github.giannigr.racmc.item.weapon.walloper.WalloperItem;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import net.minecraft.core.component.DataComponentType;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
@@ -26,6 +41,11 @@ public final class RacMcItems {
 
     /** The items of the mod, registered under the identifier of the mod. */
     public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(RacMcConstants.MOD_ID);
+    private static final DeferredRegister<DataComponentType<?>> SUCK_COMPONENTS =
+            DeferredRegister.create(Registries.DATA_COMPONENT_TYPE, RacMcConstants.MOD_ID);
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<SuckCannonMagazine>> SUCK_CANNON_MAGAZINE =
+            SUCK_COMPONENTS.register("suck_cannon_magazine", () -> DataComponentType.<SuckCannonMagazine>builder()
+                    .persistent(SuckCannonMagazine.CODEC).networkSynchronized(SuckCannonMagazine.STREAM_CODEC).build());
 
     /**
      * The Blaster of the game.
@@ -46,6 +66,70 @@ public final class RacMcItems {
             ITEMS.registerItem("bomb_glove", BombGloveItem::new, new Item.Properties().stacksTo(1));
     public static final DeferredItem<Item> BOMB_GLOVE_AMMO =
             ITEMS.registerItem("bomb_glove_ammo", Item::new, new Item.Properties().stacksTo(64));
+
+    public static final DeferredItem<DevastatorItem> DEVASTATOR =
+            ITEMS.registerItem("devastator", DevastatorItem::new, new Item.Properties().stacksTo(1));
+    public static final DeferredItem<Item> DEVASTATOR_AMMO =
+            ITEMS.registerItem("devastator_ammo", Item::new, new Item.Properties().stacksTo(64));
+
+    public static final DeferredItem<PyrocitorItem> PYROCITOR =
+            ITEMS.registerItem("pyrocitor", PyrocitorItem::new, new Item.Properties().stacksTo(1));
+    public static final DeferredItem<Item> PYROCITOR_AMMO =
+            ITEMS.registerItem("pyrocitor_ammo", Item::new, new Item.Properties().stacksTo(64));
+
+    public static final DeferredItem<Item> TESLA_CLAW_AMMO =
+            ITEMS.registerItem("tesla_claw_ammo", Item::new, new Item.Properties().stacksTo(64));
+    public static final DeferredItem<TeslaClawItem> TESLA_CLAW =
+            ITEMS.registerItem("tesla_claw", props -> new TeslaClawItem(props, TESLA_CLAW_AMMO),
+                    new Item.Properties().stacksTo(1));
+
+    public static final DeferredItem<Item> MINE_GLOVE_AMMO =
+            ITEMS.registerItem(MineGloveStock.AMMO, Item::new, new Item.Properties().stacksTo(64));
+    public static final DeferredItem<MineGloveItem> MINE_GLOVE =
+            ITEMS.registerItem(MineGloveStock.WEAPON, props -> new MineGloveItem(props, MINE_GLOVE_AMMO,
+                    RacMcEntities.MINE_GLOVE_MINE), new Item.Properties().stacksTo(1));
+
+    public static final DeferredItem<Item> GLOVE_OF_DOOM_AMMO =
+            ITEMS.registerItem("glove_of_doom_ammo", Item::new, new Item.Properties().stacksTo(64));
+    public static final DeferredItem<GloveOfDoomItem> GLOVE_OF_DOOM =
+            ITEMS.registerItem("glove_of_doom", properties -> new GloveOfDoomItem(properties, GLOVE_OF_DOOM_AMMO,
+                    RacMcEntities.DOOM_CANISTER, RacMcEntities.DOOM_BOT), new Item.Properties().stacksTo(1));
+
+    public static final DeferredItem<Item> DECOY_GLOVE_AMMO =
+            ITEMS.registerItem("decoy_glove_ammo", Item::new, new Item.Properties().stacksTo(64));
+    public static final DeferredItem<DecoyGloveItem> DECOY_GLOVE =
+            ITEMS.registerItem("decoy_glove", properties -> new DecoyGloveItem(properties,
+                    DECOY_GLOVE_AMMO, RacMcEntities.DECOY), new Item.Properties().stacksTo(1));
+
+    public static final DeferredItem<Item> DRONE_DEVICE_AMMO =
+            ITEMS.registerItem("drone_device_ammo", Item::new, new Item.Properties().stacksTo(64));
+    public static final DeferredItem<DroneDeviceItem> DRONE_DEVICE =
+            ITEMS.registerItem("drone_device", props -> new DroneDeviceItem(props, DRONE_DEVICE_AMMO, RacMcEntities.DRONE),
+                    new Item.Properties().stacksTo(1));
+
+    public static final DeferredItem<SuckCannonItem> SUCK_CANNON =
+            ITEMS.registerItem("suck_cannon", properties ->
+                    new SuckCannonItem(properties, SUCK_CANNON_MAGAZINE, RacMcEntities.SUCK_CANNON_SHOT),
+                    new Item.Properties());
+
+    public static final DeferredItem<Item> VISIBOMB_AMMO =
+            ITEMS.registerItem("visibomb_ammo", Item::new, new Item.Properties().stacksTo(64));
+    public static final DeferredItem<VisibombGunItem> VISIBOMB_GUN =
+            ITEMS.registerItem("visibomb_gun", props -> new VisibombGunItem(props, VISIBOMB_AMMO,
+                    RacMcEntities.VISIBOMB_MISSILE), new Item.Properties().stacksTo(1));
+
+    public static final DeferredItem<Item> RYNO_AMMO =
+            ITEMS.registerItem("ryno_ammo", Item::new, new Item.Properties().stacksTo(64));
+    public static final DeferredItem<RynoItem> RYNO =
+            ITEMS.registerItem("ryno", props -> new RynoItem(props, RYNO_AMMO, RacMcEntities.RYNO_MISSILE),
+                    new Item.Properties().stacksTo(1));
+
+    public static final DeferredItem<WalloperItem> WALLOPER =
+            ITEMS.registerItem("walloper", WalloperItem::new, new Item.Properties().stacksTo(1));
+    public static final DeferredItem<TaunterItem> TAUNTER =
+            ITEMS.registerItem("taunter", TaunterItem::new, new Item.Properties().stacksTo(1));
+    public static final DeferredItem<MorphORayItem> MORPH_O_RAY =
+            ITEMS.registerItem("morph_o_ray", MorphORayItem::new, new Item.Properties().stacksTo(1));
 
     public static final DeferredItem<Rac1WrenchItem> OMNIWRENCH =
             ITEMS.registerItem("omniwrench", Rac1WrenchItem::new, new Item.Properties());
@@ -81,6 +165,9 @@ public final class RacMcItems {
     public static final DeferredItem<BlockItem> VENDOR =
             ITEMS.registerSimpleBlockItem("gadgetron_vendor", RacMcBlocks.VENDOR);
 
+    public static final DeferredItem<BlockItem> GOLD_BOLT =
+            ITEMS.registerSimpleBlockItem("gold_bolt", RacMcBlocks.GOLD_BOLT);
+
     /** The items of the crates of the game, by the key of the crate. */
     private static final Map<String, DeferredItem<BlockItem>> CRATES = new LinkedHashMap<>();
 
@@ -112,6 +199,7 @@ public final class RacMcItems {
      * @param modEventBus the event bus of the mod
      */
     public static void register(IEventBus modEventBus) {
+        SUCK_COMPONENTS.register(modEventBus);
         ITEMS.register(modEventBus);
         Rac1ClankItem.register(modEventBus);
     }

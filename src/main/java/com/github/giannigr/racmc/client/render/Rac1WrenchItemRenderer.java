@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.client.render;
 
+import com.github.giannigr.racmc.asset.Rac1AnimatedAsset;
+import com.github.giannigr.racmc.cache.Rac1CacheContent;
 import com.github.giannigr.racmc.client.Rac1ImportedItemPose;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -12,9 +14,12 @@ import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import com.github.giannigr.racmc.client.actions.WrenchActionClient;
 import com.github.giannigr.racmc.client.actions.WrenchPlayerPoseHook;
+import com.github.giannigr.racmc.client.actions.WrenchGroundRendering;
 import com.github.giannigr.racmc.actions.WrenchActionPresentation;
 import net.minecraft.world.entity.HumanoidArm;
 import com.github.giannigr.racmc.actions.WrenchActionGeometry;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
 
 /** One accepted action snapshot drives held and detached imported sequence sampling. */
 public final class Rac1WrenchItemRenderer extends BlockEntityWithoutLevelRenderer {
@@ -38,7 +43,17 @@ public final class Rac1WrenchItemRenderer extends BlockEntityWithoutLevelRendere
         boolean primary = actor != null && (context == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND)
                 == (actor.getMainArm() == HumanoidArm.RIGHT);
         if (third && primary) {
-            var view = WrenchActionClient.presentation(actor, WrenchPlayerPoseHook.actorPartialTick());
+            float partial = WrenchPlayerPoseHook.actorPartialTick();
+            var view = WrenchActionClient.presentation(actor, partial);
+            if (view.phase() == WrenchActionPresentation.Phase.NORMAL) {
+                var item = WrenchPlayerPoseHook.groundItem();
+                if (item != null) {
+                    drawGrounded(context, poses, buffers, light, WrenchGroundRendering.mesh(actor, partial), item);
+                } else {
+                    renderSequence(context, poses, buffers, light, 1, 0);
+                }
+                return;
+            }
             if (view.phase() != WrenchActionPresentation.Phase.IDLE) {
                 if (view.heldVisible()) {
                     draw(context, poses, buffers, light, view.wrenchSequence(),
@@ -71,6 +86,85 @@ public final class Rac1WrenchItemRenderer extends BlockEntityWithoutLevelRendere
                 detached && view.wrenchSequence() == 1 ? 6 : 1);
     }
 
+    public void renderGrounded(PoseStack poses, MultiBufferSource buffers, int light,
+            Rac1ImportedItemPose.Sample sample) {
+        var content = RacMcClient.assets().content().orElse(null);
+        if (content == null || content.wrench() == null) {
+            textures.clear();
+            return;
+        }
+        submit(content, ItemDisplayContext.NONE, poses, buffers, light, false, null, sample);
+    }
+
+    private void drawGrounded(ItemDisplayContext context, PoseStack poses, MultiBufferSource buffers, int light,
+            WrenchGroundRendering.Mesh mesh, WrenchPlayerPoseHook.GroundItem item) {
+        var content = RacMcClient.assets().content().orElse(null);
+        if (content == null || content.wrench() == null) {
+            textures.clear();
+            return;
+        }
+        if (!(buffers instanceof MultiBufferSource.BufferSource source)) return;
+        poses.pushPose();
+        try {
+            var sample = placeGroundedThirdPerson(content.wrench(), mesh, poses, context, item).sample();
+            if (sample.positions().length == 0) return;
+            var asset = content.wrench();
+            var locations = textures.get(content, Rac1ImportedItemDrawing.epoch(), asset.textures());
+            Rac1MeshRenderer.render(poses, source, asset.mesh(), sample.positions(), sample.normals(),
+                    locations.toArray(ResourceLocation[]::new), light);
+        } finally {
+            poses.popPose();
+        }
+    }
+
+    /** Final third-person submission transform, including the native item display/cube and wrist. */
+    public static GroundedGeometry placeGroundedThirdPerson(Rac1AnimatedAsset asset,
+            WrenchGroundRendering.Mesh mesh, PoseStack poses, ItemDisplayContext context,
+            WrenchPlayerPoseHook.GroundItem item) {
+        Rac1ImportedItemDrawing.restoreSocketOrigin(poses);
+        applyItemSocket(poses, context, item.wrist());
+        var head = new Matrix4f(poses.last().pose()).invert()
+                .transformPosition(item.renderHead(), new Vector3f());
+        return fitGrounded(asset, mesh, head, item.weight());
+    }
+
+    /** Fit in the unscaled local mesh frame (the draw socket supplies the scale once). */
+    public static GroundedGeometry fitGrounded(Rac1AnimatedAsset asset, WrenchGroundRendering.Mesh mesh,
+            Vector3f head, float weight) {
+        return WrenchGroundMesh.fit(asset, mesh, head, weight);
+    }
+
+    public record GroundedGeometry(Rac1ImportedItemPose.Sample sample, Vector3f head) {}
+
+    public static Rac1ImportedItemPose.Sample groundedMesh(Rac1AnimatedAsset asset, WrenchGroundRendering.Mesh mesh) {
+        if (mesh.currentWeight() == 1) {
+            return Rac1ImportedItemPose.sample(asset, mesh.current().sequence(), (float) mesh.current().seconds());
+        }
+        var idle = Rac1ImportedItemPose.sample(asset, 1, 0);
+        var sample = idle;
+        if (mesh.currentWeight() > 0) {
+            sample = addPose(idle, sample, Rac1ImportedItemPose.sample(asset, mesh.current().sequence(),
+                    (float) mesh.current().seconds()), mesh.currentWeight());
+        }
+        if (mesh.outgoingWeight() > 0) {
+            sample = addPose(idle, sample, Rac1ImportedItemPose.sample(asset, mesh.outgoing().sequence(),
+                    (float) mesh.outgoing().seconds()), mesh.outgoingWeight());
+        }
+        return sample;
+    }
+
+    private static Rac1ImportedItemPose.Sample addPose(Rac1ImportedItemPose.Sample base,
+            Rac1ImportedItemPose.Sample result, Rac1ImportedItemPose.Sample source, float weight) {
+        if (source.positions().length != base.positions().length) return result;
+        float[] positions = result.positions().clone();
+        float[] normals = result.normals().clone();
+        for (int i = 0; i < positions.length; i++) {
+            positions[i] += (source.positions()[i] - base.positions()[i]) * weight;
+            normals[i] += (source.normals()[i] - base.normals()[i]) * weight;
+        }
+        return new Rac1ImportedItemPose.Sample(positions, normals);
+    }
+
     private void draw(ItemDisplayContext context, PoseStack poses, MultiBufferSource buffers,
                        int light, int sequence, float seconds, boolean itemCube,
                        float blend, int fromSequence) {
@@ -95,11 +189,6 @@ public final class Rac1WrenchItemRenderer extends BlockEntityWithoutLevelRendere
             sampledSequence = sequence;
             sampledSeconds = seconds;
         }
-        if (held.positions().length == 0
-                || !(buffers instanceof MultiBufferSource.BufferSource source)) {
-            return;
-        }
-        var locations = textures.get(content, Rac1ImportedItemDrawing.epoch(), asset.textures());
         var sample = held;
         if (blend < 1 && fromSequence != sequence) {
             var from = Rac1ImportedItemPose.sample(asset, fromSequence, 0);
@@ -113,6 +202,15 @@ public final class Rac1WrenchItemRenderer extends BlockEntityWithoutLevelRendere
                 sample = new Rac1ImportedItemPose.Sample(positions, normals);
             }
         }
+        submit(content, context, poses, buffers, light, itemCube, adjustment, sample);
+    }
+
+    private void submit(Rac1CacheContent content, ItemDisplayContext context,
+            PoseStack poses, MultiBufferSource buffers, int light, boolean itemCube,
+            org.joml.Matrix4f adjustment, Rac1ImportedItemPose.Sample sample) {
+        if (sample.positions().length == 0 || !(buffers instanceof MultiBufferSource.BufferSource source)) return;
+        var asset = content.wrench();
+        var locations = textures.get(content, Rac1ImportedItemDrawing.epoch(), asset.textures());
         if (itemCube) {
             Rac1ImportedItemDrawing.draw(poses, source, asset, sample.positions(), sample.normals(),
                     locations.toArray(ResourceLocation[]::new), context, light, true,

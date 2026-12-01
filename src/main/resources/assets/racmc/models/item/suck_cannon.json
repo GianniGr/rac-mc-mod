@@ -1,0 +1,7 @@
+{
+  "parent": "builtin/entity",
+  "gui_light": "front",
+  "display": {
+    "gui": {"rotation": [22, 38, 0]}
+  }
+}

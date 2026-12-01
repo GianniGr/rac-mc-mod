@@ -1,10 +1,79 @@
 package com.github.giannigr.racmc.client;
 
 import java.util.Map;
+import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Rac1BoltHudLayoutTest {
+    @Test void confirmedZeroAndFullLongHaveLocaleAwareDigits() {
+        assertTrue(Rac1BoltHudLayout.goldDigits(OptionalLong.empty(), "en_us").isEmpty());
+        assertTrue(Rac1BoltHudLayout.goldDigits(OptionalLong.of(-1), "en_us").isEmpty());
+        assertEquals("0", Rac1BoltHudLayout.goldDigits(OptionalLong.of(0), "en_us").orElseThrow());
+        assertEquals("9,223,372,036,854,775,807",
+                Rac1BoltHudLayout.goldDigits(OptionalLong.of(Long.MAX_VALUE), "en_us").orElseThrow());
+        assertEquals("9.223.372.036.854.775.807",
+                Rac1BoltHudLayout.goldDigits(OptionalLong.of(Long.MAX_VALUE), "de_de").orElseThrow());
+    }
+
+    @Test void importedRowsUseActualRegionalBottomAndRightEdgeAtEverySlide() {
+        for (int panelTop : new int[]{10, 18}) {
+            for (int slide : new int[]{0, 8, 16, 304}) {
+                var normal = Rac1BoltHudLayout.importedRow(200, panelTop, slide);
+                assertEquals(154 - slide * .5F, normal.left());
+                assertEquals(194, normal.right());
+                var gold = Rac1BoltHudLayout.below(normal, new Rac1BoltHudLayout.Row(0, 0, 200, 36),
+                        true, 220, 9);
+                assertNotNull(gold);
+                assertEquals((panelTop + 32) * .5F + 1, gold.y());
+                assertEquals(normal.right(), gold.x() + 221 * gold.scale(), .001);
+                assertTrue(gold.x() >= 0);
+                assertTrue(gold.y() + 10 * gold.scale() <= 36);
+            }
+        }
+    }
+
+    @Test void crampedNativeFallbackFitsBothFullLabelsWithoutTouchingTheScene() {
+        var fallback = Rac1BoltHudLayout.nativeWallet(72, 16, 4, 137, 9);
+        assertNotNull(fallback);
+        var gold = Rac1BoltHudLayout.below(fallback.row(), fallback.bounds(), true, 198, 9);
+        assertNotNull(gold);
+        assertEquals(fallback.row().bottom() + 1, gold.y());
+        assertEquals(fallback.row().right(), gold.x() + 199 * gold.scale(), .001);
+        assertTrue(gold.x() >= fallback.bounds().left());
+        assertTrue(gold.y() + 10 * gold.scale() <= fallback.bounds().bottom());
+        assertNull(Rac1BoltHudLayout.nativeWallet(72, 1, 0, 137, 9));
+    }
+
+    @Test void nativePdaCompanionIsLeftAlignedAndEndsBeforeAmmoAndPrice() {
+        var normal = new Rac1BoltHudLayout.Row(10, 44, 80, 54);
+        var gold = Rac1BoltHudLayout.below(normal, new Rac1BoltHudLayout.Row(10, 0, 80, 66), false, 210, 9);
+        assertNotNull(gold);
+        assertEquals(10, gold.x());
+        assertEquals(55, gold.y());
+        assertTrue(gold.x() + 211 * gold.scale() <= 80);
+        assertTrue(gold.y() + 10 * gold.scale() <= 66);
+        assertNull(Rac1BoltHudLayout.below(normal, new Rac1BoltHudLayout.Row(10, 0, 80, 55), false, 210, 9));
+    }
+
+    @Test void walletSceneAndFooterDoNotIntersectAndMouseUsesThePresentedViewport() {
+        for (int sourceHeight : new int[]{416, 448}) {
+            for (int width : new int[]{72, 320, 1000}) {
+                for (int footerTop : new int[]{16, 99, 500}) {
+                    int walletBottom = Rac1BoltHudLayout.commerceTop(footerTop, 9);
+                    var scene = Rac1BoltHudLayout.commerceViewport(width, walletBottom, footerTop, sourceHeight);
+                    assertTrue(scene.y() >= walletBottom);
+                    assertTrue(scene.y() + scene.height() <= footerTop);
+                    assertTrue(scene.x() >= 0 && scene.x() + scene.width() <= width);
+                    assertEquals(118, scene.sourceX(scene.x() + 118 * scene.scale()), .00001);
+                    assertEquals(101, scene.sourceY(scene.y() + 101 * scene.scale()), .00001);
+                }
+            }
+        }
+        assertEquals(Rac1BoltHudLayout.commerceViewport(72, 0, 500, 416),
+                Rac1BoltHudLayout.commerceViewport(72, 36, 500, 416));
+    }
+
     @Test void pinnedArtFitsOnlyWhenFullPanelHasRoom() {
         var properties = Map.of("digitWidth", 16, "top", 10);
         assertTrue(Rac1BoltHudLayout.fits(properties, 0, 54, 21));
@@ -12,6 +81,8 @@ class Rac1BoltHudLayoutTest {
         assertFalse(Rac1BoltHudLayout.fits(properties, 0, 54, 20));
         assertTrue(Rac1BoltHudLayout.fits(properties, Long.MAX_VALUE, 198, 21));
         assertFalse(Rac1BoltHudLayout.fits(properties, Long.MAX_VALUE, 197, 21));
+        assertTrue(Rac1BoltHudLayout.fitsPair(properties, Long.MAX_VALUE, 198, 32, 9));
+        assertFalse(Rac1BoltHudLayout.fitsPair(properties, Long.MAX_VALUE, 198, 31, 9));
     }
 
     @Test void thirtyIndicesAndOriginalLanguageGrouping() {

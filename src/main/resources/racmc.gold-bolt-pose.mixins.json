@@ -1,0 +1,17 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.github.giannigr.racmc.client.gold.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "GoldBoltLivingRenderMixin",
+    "GoldBoltHeldRenderMixin",
+    "GoldBoltFirstPersonRenderMixin",
+    "GoldBoltCameraTypeMixin",
+    "GoldBoltLocalMovementMixin",
+    "GoldBoltClientPositionMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

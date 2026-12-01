@@ -118,4 +118,99 @@ class Rac1BombCommerceTest {
         assertEquals(40,a.bombs()); assertEquals(64,a.inventory.getItem(2).getCount());
         assertEquals(5,a.balance);
     }
+
+    @Test void arsenalStarterFloorsAndFullRefillsUseCompleteMultiStackDelivery() {
+        for (var stock:java.util.List.of(PYROCITOR,TESLA_CLAW)) {
+            var inventory=new Inventory(null);
+            inventory.setItem(1,new ItemStack(Items.EGG,16));
+            inventory.setItem(40,new ItemStack(Items.PAPER,9));
+            var unowned=Rac1ShopDelivery.stageStock(inventory,Items.SPYGLASS,Items.PAPER,stock,AMMO,1,9,true);
+            assertEquals(Rac1ShopDelivery.Failure.STALE_OFFER,unowned.failure());
+
+            var starter=Rac1ShopDelivery.stageStock(inventory,Items.SPYGLASS,Items.PAPER,stock,WEAPON,1,9,false).delivery();
+            assertEquals(111,starter.grantedArrows());
+            assertEquals(stock==PYROCITOR ? 2500:40000,starter.price());
+            assertEquals(9,Rac1AmmoPolicy.count(inventory,Items.PAPER)); // staging did not mutate
+            Rac1ShopDelivery.install(inventory,starter.replacements());
+            assertEquals(120,Rac1AmmoPolicy.count(inventory,Items.PAPER));
+            assertEquals(16,Rac1AmmoPolicy.count(inventory,Items.EGG));
+            assertTrue(Rac1AmmoPolicy.owns(inventory,Items.SPYGLASS));
+
+            var refill=Rac1ShopDelivery.stageStock(inventory,Items.SPYGLASS,Items.PAPER,stock,AMMO,120,120,true).delivery();
+            assertEquals(stock==PYROCITOR ? 600:1200,refill.price());
+            Rac1ShopDelivery.install(inventory,refill.replacements());
+            assertEquals(240,Rac1AmmoPolicy.count(inventory,Items.PAPER));
+            assertTrue(inventory.items.stream().allMatch(item -> item.getCount()<=item.getMaxStackSize()));
+            assertEquals(Rac1ShopDelivery.Failure.STOCK_CAP,
+                    Rac1ShopDelivery.stageStock(inventory,Items.SPYGLASS,Items.PAPER,stock,AMMO,1,240,false).failure());
+
+            inventory.setItem(0,ItemStack.EMPTY);
+            var reacquire=Rac1ShopDelivery.stageStock(inventory,Items.SPYGLASS,Items.PAPER,stock,WEAPON,1,240,false).delivery();
+            assertEquals(0,reacquire.grantedArrows());
+            Rac1ShopDelivery.install(inventory,reacquire.replacements());
+            assertEquals(240,Rac1AmmoPolicy.count(inventory,Items.PAPER));
+        }
+    }
+
+    @Test void weaponOnlyOffersSellOneWeaponWithoutAmmoAndNeverEnterThePdaRow() {
+        assertEquals(java.util.List.of(BLASTER,BOMB_AMMO,DEVASTATOR,PYROCITOR,TESLA_CLAW,MINE_GLOVE,
+                GLOVE_OF_DOOM,DECOY_GLOVE,DRONE_DEVICE,VISIBOMB_GUN,RYNO_AMMO,WALLOPER,TAUNTER),
+                Rac1ShopOffer.registered(false));
+        for (var offer:java.util.List.of(WALLOPER,TAUNTER)) {
+            var account=new Account();
+            account.balance=10_000;
+            var kiosk=new Rac1ShopPurchases();
+            var owner=UUID.randomUUID();
+            var vendor=new Rac1ShopSessions.Vendor("minecraft:overworld",1,UUID.randomUUID());
+            var token=kiosk.open(owner,vendor,0).token();
+            var inv=account.inventory;
+            var quote=kiosk.quote(owner,token,vendor,1,offer,1,1,inv,Items.BOW,account);
+            assertEquals(QUOTED,quote.status());
+            assertEquals(WEAPON,quote.quote().kind());
+            assertEquals(offer==WALLOPER ? 7500:2500,quote.quote().price());
+            assertEquals(0,quote.quote().deliveredAmmo());
+            assertEquals(PURCHASED,kiosk.buy(owner,token,vendor,2,quote.quote().id(),2,inv,Items.BOW,account).status());
+            assertTrue(offer.stock().owns(inv));
+            assertEquals(1,inv.items.stream().filter(stack -> !stack.isEmpty()).count());
+            assertEquals(10_000-quote.quote().price(),account.balance);
+            assertEquals(STALE_OFFER,kiosk.quote(owner,token,vendor,3,offer,1,3,inv,Items.BOW,account).status());
+
+            var pda=new Rac1PdaPurchases();
+            var pdaToken=pda.open(owner,0);
+            var screen=new com.github.giannigr.racmc.client.pda.Rac1PdaScreenCommerce(pdaToken,inv);
+            assertTrue(screen.row().offers().isEmpty());
+            assertEquals(STALE_OFFER,pda.quote(owner,pdaToken,1,offer,1,1,inv,Items.BOW,account).status());
+        }
+    }
+
+    @Test void devastatorStockStagesExactWeaponFloorAndOwnedKioskRefill() {
+        assertEquals(0,BLASTER.wireId());
+        assertEquals(1,BOMB_AMMO.wireId());
+        assertEquals(2,BOMB_STARTER.wireId());
+        assertEquals(3,DEVASTATOR.wireId());
+        assertEquals("racmc:devastator",DEVASTATOR.stock().weaponId().toString());
+        assertEquals("racmc:devastator_ammo",DEVASTATOR.stock().ammoId().toString());
+        for (int initial:new int[]{0,9,10,19}) {
+            var a=new Account();
+            var k=new Kiosk(a);
+            a.balance=10_050;
+            a.inventory.setItem(40,new ItemStack(Items.EGG,initial));
+            var weapon=k.quote(1,DEVASTATOR,1).quote();
+            assertEquals(DEVASTATOR,weapon.offer());
+            assertEquals(WEAPON,weapon.kind());
+            assertEquals(10_000,weapon.price());
+            assertEquals(Math.max(0,10-initial),weapon.deliveredAmmo());
+            assertEquals(PURCHASED,k.buy(2,weapon.id()).status());
+            assertEquals(Math.max(initial,10),a.bombs());
+            assertEquals(50,a.balance);
+            var ammo=k.quote(3,DEVASTATOR,1).quote();
+            assertEquals(AMMO,ammo.kind());
+            assertEquals(50,ammo.price());
+            assertEquals(PURCHASED,k.buy(4,ammo.id()).status());
+            assertTrue(k.buy(4,ammo.id()).replay());
+            assertEquals(Math.max(initial,10)+1,a.bombs());
+            assertEquals(0,a.balance);
+            if (initial==19) assertEquals(STOCK_CAP,k.quote(5,DEVASTATOR,1).status());
+        }
+    }
 }

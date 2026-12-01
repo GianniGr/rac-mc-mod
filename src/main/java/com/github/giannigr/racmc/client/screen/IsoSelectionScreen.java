@@ -313,7 +313,7 @@ public class IsoSelectionScreen extends Screen {
         if (result.isSupported()) {
             RacMcMod.LOGGER.info("The disc image was verified: {}.", result.revision().label());
         } else {
-            RacMcMod.LOGGER.info("The disc image was refused: {}", result.message());
+            RacMcMod.LOGGER.info("The disc image was refused: {}.", result.status());
         }
     }
 

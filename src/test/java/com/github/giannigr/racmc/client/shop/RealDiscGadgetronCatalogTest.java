@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.iso.*;
+import com.github.giannigr.racmc.shop.Rac1ShopOffer;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -28,8 +29,7 @@ class RealDiscGadgetronCatalogTest {
                 var measured=new Rac1ShopImportProfile();
                 var source=Rac1ShopPreviewSource.load(lease,lease.discKey(),null,null,measured);
                 assertFalse(measured.nanos().containsKey("disc-validation"));
-                var bomb=source.bomb();
-                assertNotNull(bomb);
+                var bomb=source.showcase(Rac1ShopOffer.BOMB_AMMO);
                 assertEquals(5,bomb.icons().size());
                 for (var icon:bomb.icons()) { assertEquals(32,icon.width()); assertEquals(32,icon.height()); }
                 assertEquals(List.of("9f85753a656c030d5c723fb6cc9c1780fbbb388ffd3ae740726986814bd81e56",
@@ -42,6 +42,27 @@ class RealDiscGadgetronCatalogTest {
                 assertActor(bomb.product(),192,1,1140,1200);
                 assertActor(bomb.ammo(),226,0,218,240);
 
+                var pyro=source.showcase(Rac1ShopOffer.PYROCITOR);
+                var tesla=source.showcase(Rac1ShopOffer.TESLA_CLAW);
+                assertArsenalActorPair(pyro,176,214,-3.4f,-2.15f,-.15f,.12f,0,-.3f,.05f);
+                assertArsenalActorPair(tesla,177,213,-3,-1.9f,-.13f,.11f,.3f,0,0);
+                assertNotEquals(hash(pyro.icons().get(0).rgba()),hash(tesla.icons().get(0).rgba()));
+                assertNotEquals(hash(pyro.icons().get(2).rgba()),hash(tesla.icons().get(2).rgba()));
+                for (var stock:Rac1ShopOffer.registered(false)) {
+                    if (stock==Rac1ShopOffer.BLASTER) continue;
+                    var art=source.showcase(stock);
+                    assertTrue(art.name().length>0,stock.name());
+                    assertFalse(Rac1ShopActorDrawing.pose(art.product(),
+                            Rac1ShopActorDrawing.initial(art.product()),0).triangles().isEmpty(),stock.name());
+                    assertNotNull(Rac1ShopPreviewDrawing.icon(source,new Rac1ShopCatalogFrame.Row(stock,stock.ammoOnly())));
+                    if (stock.weaponOnly()) {
+                        assertNull(art.ammo());
+                    } else {
+                        assertNotNull(Rac1ShopPreviewDrawing.icon(source,new Rac1ShopCatalogFrame.Row(stock,true)));
+                        assertFalse(Rac1ShopActorDrawing.pose(art.ammo(),0,0).triangles().isEmpty(),stock.name());
+                    }
+                }
+
                 var single=new Rac1ShopPreviewDrawing.SceneLayout(source,1).monitor(5);
                 var pair=new Rac1ShopPreviewDrawing.SceneLayout(source,2).monitor(5);
                 assertTrue(single.width()>=64 && single.height()>=58);
@@ -49,6 +70,30 @@ class RealDiscGadgetronCatalogTest {
                 assertTrue(single.width()<pair.width());
                 var popup=Rac1ShopPreviewDrawing.popup(source);
                 assertTrue(popup.y()+popup.height()<=pair.y(),"GUI pulse must stay outside the popup");
+                var offers=Rac1ShopOffer.registered(false);
+                var placed=new Rac1ShopPreviewDrawing.SceneLayout(source,offers.size());
+                var screen=new Rac1ShopScreenCommerce(java.util.UUID.randomUUID(),offers);
+                for (boolean ownsLauncher:List.of(false,true)) {
+                    java.util.function.Predicate<Rac1ShopOffer> owns=offer -> ownsLauncher && offer.ammoOnly();
+                    screen.refresh(owns);
+                    while (screen.move(1)) { /* Reach the last visible cell via ordinary browse. */ }
+                    var stock=screen.frame(owns,0);
+                    assertEquals(ownsLauncher,stock.rows().stream().anyMatch(row -> row.stock().ammoOnly()));
+                    assertEquals(Rac1ShopOffer.TAUNTER,stock.selected().stock());
+                    int count=stock.rows().size();
+                    var placedStrip=new Rac1ShopPreviewDrawing.SceneLayout(source,count).monitor(5);
+                    var remoteStrip=Rac1ShopPreviewDrawing.monitor(source,5,count);
+                    for (var strip:List.of(placedStrip,remoteStrip)) {
+                        double cell=stock.cellScale(strip);
+                        assertTrue(cell>0);
+                        assertTrue((stock.frameX()+56)*cell<=strip.width()+.001);
+                        assertTrue(58*cell<=strip.height()+.001);
+                    }
+                }
+                for (var art:List.of(pyro,tesla)) {
+                    assertPanelCoverage(source,art,placed.monitor(1),false);
+                    assertPanelCoverage(source,art,Rac1ShopPreviewDrawing.monitor(source,1,offers.size()),true);
+                }
                 System.out.println(revision+" monitor 5: one="+single+" two="+pair);
 
                 var cursor=source.cursorCue();
@@ -77,6 +122,48 @@ class RealDiscGadgetronCatalogTest {
             }
             assertEquals(1,media.completedAttempts());
         }
+    }
+
+    private static void assertArsenalActorPair(Rac1ShopPreviewSource.Showcase art,int weapon,int ammo,
+                                               float x,float y,float z,float extraZ,float ammoX,float weaponX,float weaponZ) {
+        assertEquals(weapon,art.product().id());
+        assertEquals(ammo,art.ammo().id());
+        assertEquals(1,Rac1ShopActorDrawing.initial(art.product()));
+        assertFalse(Rac1ShopActorDrawing.pose(art.product(),1,0).triangles().isEmpty());
+        assertFalse(Rac1ShopActorDrawing.pose(art.ammo(),0,0).triangles().isEmpty());
+        assertEquals(5,art.icons().size());
+        for (var icon:art.icons()) {
+            assertEquals(32,icon.width());
+            assertEquals(32,icon.height());
+        }
+        assertNotEquals(hash(art.icons().get(0).rgba()),hash(art.icons().get(2).rgba()));
+        assertArrayEquals(new float[]{0,-1.57f,-3},java.util.Arrays.copyOf(art.panel(),3),.0001f);
+        assertArrayEquals(new float[]{x,y,z,extraZ},java.util.Arrays.copyOfRange(art.panel(),4,8),.0001f);
+        var holo=art.holograms();
+        assertArrayEquals(new float[]{0,0,0},java.util.Arrays.copyOf(holo,3),.0001f);
+        assertArrayEquals(new float[]{ammoX,0,-.2f},java.util.Arrays.copyOfRange(holo,4,7),.0001f);
+        assertArrayEquals(new float[]{0,.4f,0},java.util.Arrays.copyOfRange(holo,8,11),.0001f);
+        assertArrayEquals(new float[]{0,-(float)Math.PI/2},java.util.Arrays.copyOfRange(holo,12,14),.0001f);
+        assertArrayEquals(new float[]{weaponX,0,weaponZ},java.util.Arrays.copyOfRange(holo,16,19),.0001f);
+    }
+
+    private static void assertPanelCoverage(Rac1ShopPreviewSource source,Rac1ShopPreviewSource.Showcase art,
+                                            Rac1ShopLayout.Rectangle panel,boolean ammo) {
+        var base=source.presentation().panelBase();
+        var placement=art.panel();
+        var rotation=java.util.Arrays.copyOf(placement,3);
+        for (int i=0;i<3;i++) base[i]+=placement[4+i];
+        if (!ammo) base[2]+=placement[7];
+        int height=source.pal() ? 448:416;
+        double tanY=.63*(source.pal() ? .756:.775);
+        var mesh=Rac1ShopActorDrawing.pose(art.product(),1,0);
+        assertTrue(mesh.vertices().stream().anyMatch(vertex -> {
+            var pose=Rac1ShopActorDrawing.rotate(rotation,vertex.x(),vertex.y(),vertex.z());
+            double depth=3.8-pose[0]-base[0];
+            double x=(1+(base[1]+pose[1])/(depth*.63))*256;
+            double y=64-(base[2]+pose[2]-1.5)*height/(2*depth*tanY);
+            return depth>0 && x>=0 && x<panel.width() && y>=0 && y<panel.height();
+        }),"The frozen weapon shape must reach the original item monitor");
     }
 
     private static void assertActor(Rac1ShopPreviewSource.Actor actor,int id,int sequence,int vertices,int triangles) {

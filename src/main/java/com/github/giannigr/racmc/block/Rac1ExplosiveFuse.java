@@ -8,8 +8,10 @@ public final class Rac1ExplosiveFuse {
     private int remaining = IDLE;
     private long lastTick = Long.MIN_VALUE;
     private java.util.UUID bombOwner;
+    private java.util.UUID weaponOwner;
 
     public java.util.UUID bombOwner() { return bombOwner; }
+    public java.util.UUID weaponOwner() { return weaponOwner; }
 
     public boolean armFromBomb(java.util.UUID owner,long gameTime) {
         java.util.Objects.requireNonNull(owner);
@@ -24,6 +26,7 @@ public final class Rac1ExplosiveFuse {
 
     public void restore(int value, long processedTick) {
         bombOwner=null;
+        weaponOwner = null;
         remaining = value == IDLE || value == TERMINAL ? value
                 : value >= 0 && value <= FULL_TICKS ? value : TERMINAL;
         lastTick = processedTick;
@@ -57,9 +60,7 @@ public final class Rac1ExplosiveFuse {
     /** Original wrench hit: 5..15 updates at 60 Hz, rounded UP to the 20 Hz server clock.
      * Repeated contacts can shorten, never extend or resurrect an already terminal fuse. */
     public boolean wrenchHit(int sourceUpdates, long gameTime) {
-        if (sourceUpdates < 5 || sourceUpdates > 15)
-            throw new IllegalArgumentException("Wrench fuse requires 5..15 source updates");
-        int ticks = (sourceUpdates + 2) / 3;
+        int ticks = shortTicks(sourceUpdates);
         if (bombOwner!=null || remaining == TERMINAL || remaining != IDLE && remaining <= ticks) return false;
         remaining = ticks;
         lastTick = gameTime;
@@ -80,16 +81,47 @@ public final class Rac1ExplosiveFuse {
         return wrenchHit(adaptedSourceUpdates.getAsInt(), gameTime);
     }
 
+    /** A class-153 contact gives an idle crate one loaded tick; a long normal fuse takes
+     * the existing short adaptation. Already-short and attributed fuses keep their clock. */
+    public boolean devastatorHit(java.util.function.IntSupplier adaptedSourceUpdates, long gameTime) {
+        if (bombOwner != null || remaining != IDLE && remaining <= 5) return false;
+        remaining = remaining == IDLE ? 1 : shortTicks(adaptedSourceUpdates.getAsInt());
+        lastTick = gameTime;
+        return true;
+    }
+
+    /** Keep the later crate-only mutations subject to the actor's protection. */
+    public boolean weaponHit(java.util.UUID owner, boolean impact, java.util.function.IntSupplier shortFuse,
+                             long gameTime) {
+        if (!(impact ? devastatorHit(shortFuse, gameTime) : blasterHit(shortFuse, gameTime))) return false;
+        weaponOwner = java.util.Objects.requireNonNull(owner);
+        return true;
+    }
+
+    public boolean weaponChain(java.util.UUID owner, long gameTime) {
+        if (!arm(true, gameTime)) return false;
+        weaponOwner = java.util.Objects.requireNonNull(owner);
+        return true;
+    }
+
+    private static int shortTicks(int sourceUpdates) {
+        if (sourceUpdates < 5 || sourceUpdates > 15)
+            throw new IllegalArgumentException("Short fuse requires 5..15 source updates");
+        return (sourceUpdates + 2) / 3;
+    }
+
     public void save(net.minecraft.nbt.CompoundTag tag) {
         tag.putInt("RacFuse", remaining);
         tag.putLong("RacFuseTick", lastTick);
         if (bombOwner!=null) tag.putUUID("RacBombFuseOwner",bombOwner);
         else tag.remove("RacBombFuseOwner");
+        if (weaponOwner != null) tag.putUUID("RacWeaponFuseOwner", weaponOwner);
+        else tag.remove("RacWeaponFuseOwner");
     }
 
     public void load(net.minecraft.nbt.CompoundTag tag) {
-        if (tag.contains("RacFuse")
-                && !tag.contains("RacFuse", net.minecraft.nbt.Tag.TAG_INT)) {
+        if (tag.contains("RacFuse") && !tag.contains("RacFuse", net.minecraft.nbt.Tag.TAG_INT)
+                || tag.contains("RacFuseTick") && !tag.contains("RacFuseTick", net.minecraft.nbt.Tag.TAG_LONG)) {
             restore(TERMINAL, Long.MIN_VALUE);
             return;
         }
@@ -98,6 +130,11 @@ public final class Rac1ExplosiveFuse {
         if (tag.contains("RacBombFuseOwner")) {
             if (tag.hasUUID("RacBombFuseOwner") && remaining!=IDLE) bombOwner=tag.getUUID("RacBombFuseOwner");
             else restore(TERMINAL,Long.MIN_VALUE); // Never load malformed attribution as a normal live fuse.
+        }
+        if (tag.contains("RacWeaponFuseOwner")) {
+            if (tag.hasUUID("RacWeaponFuseOwner") && remaining != IDLE && bombOwner == null)
+                weaponOwner = tag.getUUID("RacWeaponFuseOwner");
+            else restore(TERMINAL, Long.MIN_VALUE);
         }
     }
 

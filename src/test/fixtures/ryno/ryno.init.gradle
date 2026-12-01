@@ -1,0 +1,9 @@
+// Opt-in P82 headless fixture; combine with integration.init.gradle for a private runtime.
+allprojects {
+    def root = file(project.property('integrationDirectory'))
+    layout.buildDirectory.set(new File(root, 'build'))
+    afterEvaluate {
+        project.sourceSets.main.java.srcDir(new File(project.projectDir, 'src/test/fixtures/ryno/java'))
+        tasks.named('generateModMetadata').configure { into(layout.buildDirectory.dir('generated/sources/modMetadata')) }
+    }
+}

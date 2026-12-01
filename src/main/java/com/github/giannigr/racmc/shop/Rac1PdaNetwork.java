@@ -42,7 +42,7 @@ public final class Rac1PdaNetwork {
             if (b.readBoolean()) {
                 UUID id=b.readUUID(); int quantity=b.readUnsignedShort(); long price=b.readLong();
                 q=new Rac1ShopPurchases.Quote(id,Rac1ShopDelivery.Kind.AMMO,quantity,price,
-                        b.readInt(),quantity,b.readLong(),at(Rac1ShopOffer.values(),b.readUnsignedByte()));
+                        b.readInt(),quantity,b.readLong(),Rac1ShopOffer.fromWire(b.readUnsignedByte()));
             }
             return new Reply(token,sequence,new Rac1ShopPurchases.Result(status,q,replay));
         },(b,p) -> {
@@ -50,7 +50,7 @@ public final class Rac1PdaNetwork {
             var q=p.result.quote(); b.writeBoolean(q!=null);
             if (q!=null) {
                 b.writeUUID(q.id()); b.writeShort(q.quantity()); b.writeLong(q.price());
-                b.writeInt(q.currentArrows()); b.writeLong(q.expires()); b.writeByte(q.offer().ordinal());
+                b.writeInt(q.currentArrows()); b.writeLong(q.expires()); b.writeByte(q.offer().wireId());
             }
         });
         public Reply {

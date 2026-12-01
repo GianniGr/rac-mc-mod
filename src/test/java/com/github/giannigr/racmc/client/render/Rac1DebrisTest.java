@@ -85,6 +85,10 @@ class Rac1DebrisTest {
                 "src/main/java/com/github/giannigr/racmc/client/render/Rac1BlockDebris.java"));
         assertTrue(source.contains("extends TerrainParticle"));
         assertTrue(source.contains("addHitEffects") && source.contains("addDestroyEffects"));
+        int destroy = source.indexOf("addDestroyEffects");
+        int gate = source.indexOf("Rac1EffectClient.hasConfirmedAmmoBreaks(level)");
+        assertTrue(gate > destroy && gate < source.indexOf("forAllBoxes", destroy),
+                "Only the destroy grid is gated; mining hits remain available");
         assertTrue(source.contains("RacMcBlocks.crates()") && source.contains("RacMcBlocks.VENDOR"));
         assertTrue(source.contains("DefaultVertexFormat.PARTICLE"));
         assertTrue(source.contains("RenderSystem.setShaderTexture(0, binding.texture)"));

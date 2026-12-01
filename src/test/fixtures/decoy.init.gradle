@@ -1,0 +1,6 @@
+// Use with integration.init.gradle and -PintegrationNamespace=racmc_decoy.
+allprojects {
+    afterEvaluate {
+        project.sourceSets.main.java.srcDir(new File(project.projectDir, 'src/test/fixtures/decoy/java'))
+    }
+}

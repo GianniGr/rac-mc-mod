@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.asset.effect;
 
 import com.github.giannigr.racmc.cache.effect.Rac1EffectCacheCodec;
 import com.github.giannigr.racmc.disc.Rac1LevelAssets;
+import com.github.giannigr.racmc.effect.*;
 import com.github.giannigr.racmc.iso.*;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -38,6 +39,19 @@ class RealEffectBankTest {
             assertArrayEquals(new byte[]{32}, banks.definitions().storedSpan(26));
             assertArrayEquals(new byte[]{28}, banks.definitions().storedSpan(72));
             assertArrayEquals(new byte[]{33, 39}, banks.definitions().storedSpan(62));
+            var dustRef = Rac1BlastVisuals.crateDustTexture(sha1, banks.definitions());
+            assertNotNull(dustRef);
+            var dust = banks.particles().decode(dustRef.sourceId());
+            int bright = 0, dark = 0;
+            for (int y = 0; y < dust.height(); y++) for (int x = 0; x < dust.width(); x++) {
+                int pixel = dust.pixel(x, y);
+                if ((pixel >>> 24) > 0 && (pixel & 0x00ffffff) != 0) bright++;
+                else dark++;
+            }
+            assertTrue(bright > 0 && dark > 0, "Type13 binding must produce a visible, shaped additive sprite");
+            var quad = EffectSpriteProjection.project(50000, 0, 3, 16.0 / 9, 1, 128);
+            assertNotNull(quad);
+            assertTrue(quad.alpha() > 0 && Math.abs(quad.xy()[2]) > .1);
             assertEquals(90, banks.particles().decodeAll().size() + banks.fx().decodeAll().size());
             assertPixelDigest(banks.particles(), 0, "588af23faf47e1587c9eb688560c284c7137e18c5548f536f9c5d8400790a24b");
             assertPixelDigest(banks.particles(), 28, "4a57bdd97253d9cec58de950076a9464579b2cdbfe51c8a3781c484475d41625");
@@ -50,6 +64,17 @@ class RealEffectBankTest {
                 var mesh = Rac1EffectMeshImporter.read(assets, sha1, id);
                 assertTrue(mesh.mesh().indices().length > 0);
                 assertFalse(mesh.textures().isEmpty());
+                if (id == Rac1ProceduralEffects.CRATE_SHARD || id == Rac1ProceduralEffects.CRATE_CHIP) {
+                    var positions = mesh.mesh().positions();
+                    double radiusSquared = 0;
+                    for (int i = 0; i < positions.length; i += 3)
+                        radiusSquared = Math.max(radiusSquared, positions[i] * positions[i]
+                                + positions[i + 1] * positions[i + 1] + positions[i + 2] * positions[i + 2]);
+                    assertTrue(radiusSquared > .0025 && radiusSquared < 1,
+                            "Imported shards should already be in crate-scale world units");
+                    assertTrue(Arrays.stream(mesh.mesh().materials())
+                            .allMatch(slot -> slot >= 0 && slot < mesh.textures().size()));
+                }
             }
             assertThrows(com.github.giannigr.racmc.asset.AssetFormatException.class,
                     () -> Rac1EffectMeshImporter.read(assets, sha1, 305));

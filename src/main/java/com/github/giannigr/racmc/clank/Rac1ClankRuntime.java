@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.clank;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.clank.Rac1ClankCapability.Action;
 import com.github.giannigr.racmc.clank.Rac1ClankMotion.Vector;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -47,7 +48,8 @@ public final class Rac1ClankRuntime {
                 ||access.racmc$clankAwaitingTeleport();
     }
     private static boolean eligible(Control c) {
-        return c.player.level()==c.world&&c.session==Rac1ClankServer.session(c.player)
+        return !Rac1GoldBoltStage.blocks(c.player)
+                &&c.player.level()==c.world&&c.session==Rac1ClankServer.session(c.player)
                 &&c.epoch==c.session.epoch()&&c.session.equipment().worn()
                 &&c.player.connection.isAcceptingMessages()
                 &&Rac1ClankNativeCollision.compatible(c.player)&&c.player.hurtTime==0
@@ -76,6 +78,7 @@ public final class Rac1ClankRuntime {
         return old;
     }
     public static void input(ServerPlayer player,Rac1ClankMovementWire.Input sample) {
+        if (Rac1GoldBoltStage.blocks(player)) return;
         var c=control(player);
         boolean wasHeld=c.input.acceptedJumpHeld();
         if(eligible(c)&&c.input.offer(sample.epoch(),sample.serial(),

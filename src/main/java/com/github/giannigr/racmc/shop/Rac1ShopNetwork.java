@@ -1,7 +1,6 @@
 package com.github.giannigr.racmc.shop;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy;
 import java.util.*;
 import java.util.function.*;
 import net.minecraft.core.BlockPos;
@@ -28,11 +27,11 @@ public final class Rac1ShopNetwork {
         public static final StreamCodec<FriendlyByteBuf,Command> CODEC=codec(b -> {
             UUID token=b.readUUID(); long sequence=b.readLong(); Action action=at(Action.values(),b.readUnsignedByte());
             if (action==Action.QUOTE)
-                return new Command(token,sequence,action,b.readUnsignedShort(),null,at(Rac1ShopOffer.values(),b.readUnsignedByte()));
+                return new Command(token,sequence,action,b.readUnsignedShort(),null,Rac1ShopOffer.fromWire(b.readUnsignedByte()));
             return new Command(token,sequence,action,0,action==Action.BUY ? b.readUUID():null);
         },(b,p) -> {
             b.writeUUID(p.token); b.writeLong(p.sequence); b.writeByte(p.action.ordinal());
-            if (p.action==Action.QUOTE) { b.writeShort(p.quantity); b.writeByte(p.offer.ordinal()); }
+            if (p.action==Action.QUOTE) { b.writeShort(p.quantity); b.writeByte(p.offer.wireId()); }
             if (p.action==Action.BUY) b.writeUUID(p.quote);
         });
         public Command {
@@ -40,7 +39,7 @@ public final class Rac1ShopNetwork {
             if (sequence<0 || sequence>Rac1ShopSessions.MAX_REQUESTS+1
                     || action!=Action.CLOSE && sequence==0
                     || action==Action.CLOSE && sequence!=0
-                    || action==Action.QUOTE && (quantity<1 || quantity>Rac1AmmoPolicy.MAX_ORDER)
+                    || action==Action.QUOTE && (quantity<1 || quantity>offer.maxRequestQuantity())
                     || action!=Action.QUOTE && (quantity!=0 || offer!=Rac1ShopOffer.BLASTER)
                     || (action==Action.BUY)!=(quote!=null)) throw new IllegalArgumentException("Invalid shop command");
         }
@@ -62,14 +61,14 @@ public final class Rac1ShopNetwork {
             Rac1ShopPurchases.Quote q=null;
             if (b.readBoolean()) q=new Rac1ShopPurchases.Quote(b.readUUID(),at(Rac1ShopDelivery.Kind.values(),b.readUnsignedByte()),
                     b.readUnsignedShort(),b.readLong(),b.readInt(),b.readUnsignedShort(),b.readLong(),
-                    at(Rac1ShopOffer.values(),b.readUnsignedByte()));
+                    Rac1ShopOffer.fromWire(b.readUnsignedByte()));
             return new Reply(token,sequence,new Rac1ShopPurchases.Result(status,q,replay));
         },(b,p) -> {
             b.writeUUID(p.token); b.writeLong(p.sequence); b.writeByte(p.result.status().ordinal()); b.writeBoolean(p.result.replay());
             var q=p.result.quote(); b.writeBoolean(q!=null);
             if (q!=null) {
                 b.writeUUID(q.id()); b.writeByte(q.kind().ordinal()); b.writeShort(q.quantity()); b.writeLong(q.price());
-                b.writeInt(q.currentArrows()); b.writeShort(q.deliveredArrows()); b.writeLong(q.expires()); b.writeByte(q.offer().ordinal());
+                b.writeInt(q.currentArrows()); b.writeShort(q.deliveredArrows()); b.writeLong(q.expires()); b.writeByte(q.offer().wireId());
             }
         });
         public Reply {
@@ -118,13 +117,15 @@ public final class Rac1ShopNetwork {
     }
     static boolean validQuote(Rac1ShopPurchases.Quote q,boolean portable) {
         if (q.id()==null || q.kind()==null || q.offer()==null || !q.offer().permitted(portable)
-                || q.quantity()<1 || q.quantity()>Rac1AmmoPolicy.MAX_ORDER || q.currentAmmo()<0 || q.expires()<0)
+                || q.quantity()<1 || q.quantity()>q.offer().maxRequestQuantity() || q.currentAmmo()<0 || q.expires()<0)
             return false;
         var stock=q.offer().stock();
         if (q.kind()==Rac1ShopDelivery.Kind.WEAPON)
-            return !portable && q.quantity()==1 && q.price()==stock.weaponPrice()
+            return !portable && !q.offer().ammoOnly() && q.quantity()==1 && q.price()==stock.weaponPrice()
+                    && (!q.offer().weaponOnly() || q.currentAmmo()==0)
                     && q.deliveredAmmo()==Math.max(0,stock.weaponFill()-q.currentAmmo());
-        return q.currentAmmo()<=stock.cap()-q.quantity() && q.price()==(long)q.quantity()*stock.unitPrice(portable)
+        return !q.offer().weaponOnly() && q.currentAmmo()<=stock.cap()-q.quantity()
+                && q.price()==(long)q.quantity()*stock.unitPrice(portable)
                 && q.deliveredAmmo()==q.quantity();
     }
     static <T> T at(T[] values,int ordinal) {

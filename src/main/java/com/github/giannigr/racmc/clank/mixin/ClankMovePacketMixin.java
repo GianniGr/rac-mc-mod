@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.clank.mixin;
 
 import com.github.giannigr.racmc.clank.Rac1ClankConnectionAccess;
 import com.github.giannigr.racmc.clank.Rac1ClankRuntime;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -22,6 +23,7 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
     @Override public boolean racmc$clankAwaitingTeleport(){return awaitingPositionFromClient!=null;}
     @Inject(method="teleport(DDDFFLjava/util/Set;)V",at=@At("HEAD"),require=1)
     private void racmc$clearClankFallOnTeleport(CallbackInfo callback) {
+        Rac1GoldBoltStage.teleport(player);
         Rac1ClankRuntime.teleport(player);
     }
 
@@ -31,7 +33,8 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
                     target="Lnet/minecraft/server/network/ServerGamePacketListenerImpl;containsInvalidValues(DDDFF)Z"),
             cancellable=true,require=1)
     private void racmc$rejectInfiniteClankPosition(ServerboundMovePlayerPacket packet,CallbackInfo callback) {
-        if(Rac1ClankRuntime.ownsTravel(player)&&(Double.isInfinite(packet.getX(0))
+        if((Rac1GoldBoltStage.blocks(player)||Rac1ClankRuntime.ownsTravel(player))
+                &&(Double.isInfinite(packet.getX(0))
                 ||Double.isInfinite(packet.getY(0))||Double.isInfinite(packet.getZ(0)))) {
             player.connection.disconnect(Component.translatable("multiplayer.disconnect.invalid_player_movement"));
             callback.cancel();
@@ -43,6 +46,10 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
             at=@At(value="INVOKE",target="Lnet/minecraft/server/network/ServerGamePacketListenerImpl;updateAwaitingTeleport()Z"),
             argsOnly=true,ordinal=0,require=1)
     private ServerboundMovePlayerPacket racmc$authoritativeClankPosition(ServerboundMovePlayerPacket packet) {
+        var anchor = Rac1GoldBoltStage.movementAnchor(player);
+        if (anchor != null) {
+            return Rac1GoldBoltStage.pinPosition(packet, anchor, player.getYRot(), player.getXRot());
+        }
         return Rac1ClankRuntime.authoritativePacket(player,packet);
     }
     @Inject(method="handleMovePlayer(Lnet/minecraft/network/protocol/game/ServerboundMovePlayerPacket;)V",
