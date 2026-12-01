@@ -51,6 +51,67 @@ The beam uses original Novalis FX slots **14**, **16**, and **11** on
 client-drawn arcs and a claw glow. Shape and placement are Minecraft
 approximations of the original 20-point chain and its secondary strips.
 
+### Standalone item icon
+
+The Novalis item-19 definition points to **60019** at `+0x38` on both discs.
+The [PAL weapon HUD](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/weapon_hud_and_counters.c#L2282-L2323)
+and [NTSC weapon HUD](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hud.rs#L1464-L1486)
+draw **frame 3** as the equipped weapon emblem, separately from the panel
+background and ammo digits. Creative and the hotbar use that emblem.
+
+| Frame | HUD palette / image page | Original use or measured distinction |
+|---|---|---|
+| 0 | 5 / 38 | Opaque blue-backed base tile in owned Weapons, Quick Select and weapon offers |
+| 1 | 6 / 121 | Opaque lighter tile; no standalone role established |
+| 2 | 7 / 39 | Opaque ammo-offer tile |
+| 3 | 8 / 40 | Active weapon emblem; dark shading, cool accents and a transparent surround |
+| 4 | 9 / 122 | Opaque gold-upgrade tile in Weapons and Quick Select |
+
+The [owned Weapons list](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/menus/pause/pages.rs#L631-L646),
+[Quick Select](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/menus/quick_select.rs#L648-L669)
+and [vendor strip](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/menus/vendor.rs#L906-L920)
+establish the other selection contexts. Both retail decodes have the same
+frame-3 ARGB SHA-256, `0b253aa3bff05e263aa3d0580235f9b60947b0181087bdad3b5c0edc7ab1b414`,
+with 375 fully transparent, 100 partially transparent and 549 opaque pixels.
+The renderer uses the original indexed image and CLUT through the standard PS2
+HUD alpha decode and blends the result without a color tint.
+
+### Held views and beam join
+
+The accepted #61 Devastator poses (`506df2a`, final `468bab8`) provide the
+separate hand-camera and palm placement, and the world-projected emitter
+precedent. Class 177 has its own grip and proportions. Its held Z extent is
+1.094 source units and attachment list 0 ends at joint 10, centered at
+`(0.053892, 0.000010, 1.030163)` near the forward edge of the claw. The
+[original Tesla update](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hero/tesla.rs#L14-L21)
+identifies that list as the claw origin. The upright grip is +X up, +Z
+forward. The `.62` world-palm scale yields a claw about `.64` blocks long on
+a default `.9375` player model. The idle item follows the body with a slight
+downward tilt; firing raises the hand and aligns the claw with resolved aim.
+
+First person frames the emitter at `(±.36, −.36)` in normalized screen
+coordinates before native camera bob and look lag. The model turns slightly
+inward to show the claw head. The fit adapts to focal length and aspect,
+allowing the grip to crop at the outside or bottom. Third person uses the
+rendered hand's joint in that frame. First person lifts the projected emitter
+to the accepted muzzle depth. The depth-tested early strip converges to the
+accepted beam over at most **1.4 blocks**, with the original contact endpoint.
+The join falls back to the accepted strip if the hand is hidden, the ray is
+too short or too far from the emitter, or terrain or a falling crate obstructs
+the join. The server and attached audio still use their original accepted
+positions.
+
+For T39, compare Creative and hotbar art with the transparent active HUD
+emblem; confirm the shop's weapon, ammo and PDA tiles are unchanged. Compare
+both physical hands at narrow and wide FOV, with bob and during take-out, and
+check the two third-person cameras and a nearby observer while idle, moving,
+crouching and firing level or at steep pitch. Check emitter continuity in
+open space and fallback against a close wall or falling crate; recheck nearest
+contact, release and the last paid round. The headless checks cover source
+selection and geometry but do not establish GPU appearance or camera feel.
+
+### Audio
+
 | Class 177 slot | Novalis cue | Use |
 |---|---:|---|
 | 0 | 120 | Early or empty press |
