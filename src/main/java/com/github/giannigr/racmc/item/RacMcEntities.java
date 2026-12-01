@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.item;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.item.weapon.bomb.Rac1Bomb;
+import com.github.giannigr.racmc.item.weapon.devastator.Rac1DevastatorMissile;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
@@ -52,6 +53,12 @@ public final class RacMcEntities {
     public static final DeferredHolder<EntityType<?>, EntityType<Rac1Bomb>> BOMB =
             ENTITIES.register("bomb", () -> EntityType.Builder.<Rac1Bomb>of(Rac1Bomb::new, MobCategory.MISC)
                     .sized(.24F, .24F).clientTrackingRange(6).updateInterval(1).fireImmune().build("bomb"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<Rac1DevastatorMissile>> DEVASTATOR_MISSILE =
+            ENTITIES.register("devastator_missile", () -> EntityType.Builder
+                    .<Rac1DevastatorMissile>of(Rac1DevastatorMissile::new, MobCategory.MISC)
+                    .sized(.24F, .24F).clientTrackingRange(8).updateInterval(1).fireImmune().noSave()
+                    .build("devastator_missile"));
 
     private RacMcEntities() {
         throw new UnsupportedOperationException("Utility class");
