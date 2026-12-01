@@ -63,4 +63,49 @@ class Rac1GoldBoltTransactionTest {
         assertEquals(1, state.count(winner));
         assertEquals(0, state.count(reentrant));
     }
+
+    @Test
+    void sameTickCallbackCanAcceptAnotherCollectorButCannotConsumeForPendingProfile() {
+        var ledger = new Rac1GoldBoltProgress();
+        var firstPlacement = UUID.randomUUID();
+        var secondPlacement = UUID.randomUUID();
+        var firstPlayer = UUID.randomUUID();
+        var otherPlayer = UUID.randomUUID();
+
+        try (var first = ledger.reserve(firstPlacement); var collector = ledger.reserveCollector(firstPlayer)) {
+            assertNotNull(collector);
+            var removed = Rac1GoldBoltBlockEntity.mutate(() -> {
+                try (var second = ledger.reserve(secondPlacement)) {
+                    assertNull(ledger.reserveCollector(firstPlayer));
+                    assertFalse(ledger.consumed(secondPlacement)); // without another eligible actor it waits
+                    try (var alternative = ledger.reserveCollector(otherPlayer)) {
+                        assertNotNull(alternative);
+                        assertTrue(second.commit(otherPlayer));
+                    }
+                }
+                return true;
+            }, () -> false);
+            assertTrue(removed.removed());
+            assertTrue(first.commit(firstPlayer));
+        }
+        assertEquals(1, ledger.count(firstPlayer));
+        assertEquals(1, ledger.count(otherPlayer));
+    }
+
+    @Test
+    void vetoReleasesCollectorAndClosingOldReservationCannotReleaseAnotherAttempt() {
+        var ledger = new Rac1GoldBoltProgress();
+        var player = UUID.randomUUID();
+        var vetoed = ledger.reserveCollector(player);
+        try (vetoed) {
+            assertNull(Rac1GoldBoltBlockEntity.attempt(() -> false, () -> fail("veto must stop recheck"),
+                    () -> fail("veto must stop removal")));
+        }
+        try (var next = ledger.reserveCollector(player)) {
+            assertNotNull(next);
+            vetoed.close();
+            assertNull(ledger.reserveCollector(player));
+        }
+        assertEquals(0, ledger.count(player));
+    }
 }
