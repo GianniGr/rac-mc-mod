@@ -11,6 +11,7 @@ import net.minecraft.world.item.Item;
 public enum Rac1AmmoPolicy {
     BLASTER("blaster", "blaster_ammo", 25, 200, 1, 10, 2500, 100, true),
     BOMB_GLOVE("bomb_glove", "bomb_glove_ammo", 3, 40, 5, 25, 1000, 10, true),
+    DEVASTATOR("devastator", "devastator_ammo", 2, 20, 50, 100, 10_000, 10, true),
     PYROCITOR("pyrocitor", "pyrocitor_ammo", 20, 240, 1, 5, 2500, 120, true),
     TESLA_CLAW("tesla_claw", "tesla_claw_ammo", 20, 240, 1, 10, 40000, 120, true);
 

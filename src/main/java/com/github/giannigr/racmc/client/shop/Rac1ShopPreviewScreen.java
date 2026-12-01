@@ -193,7 +193,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
                 if (ticker==null) {
                     long panelsProfile=Rac1ShopFrameProfile.begin();
                     gpuPreparationNanos=System.nanoTime();
-                    scene=new Rac1ShopPreviewDrawing.KioskTarget(source,catalog.rows().size());
+                    scene=new Rac1ShopPreviewDrawing.KioskTarget(source,catalog.rows());
                     var random=new java.util.SplittableRandom(flow.token().getLeastSignificantBits());
                     ticker=new Rac1ShopTicker(source.shop().sceneTables().led(),source.shop().text(),
                             source.shop().sceneTables().tickerIds(),random::nextInt);
@@ -272,7 +272,8 @@ public final class Rac1ShopPreviewScreen extends Screen {
                     error="Quantity draw failed. Esc closes; no predicted purchase."; voice.cancel();
                 }
             }
-            textureQuote=flow.mode()==Rac1ShopClientFlow.Mode.CONFIRM && q!=null && quantity.matches(q)
+            textureQuote=flow.mode()==Rac1ShopClientFlow.Mode.CONFIRM && q!=null && q.offer()==next.selected().stock()
+                    && quantity.matches(q)
                     && (!quantity.active() || drawnQuantity==q.quantity()) && error==null ? q.id():null;
         }
     }

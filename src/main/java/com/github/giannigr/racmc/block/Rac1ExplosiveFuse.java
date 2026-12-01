@@ -57,9 +57,7 @@ public final class Rac1ExplosiveFuse {
     /** Original wrench hit: 5..15 updates at 60 Hz, rounded UP to the 20 Hz server clock.
      * Repeated contacts can shorten, never extend or resurrect an already terminal fuse. */
     public boolean wrenchHit(int sourceUpdates, long gameTime) {
-        if (sourceUpdates < 5 || sourceUpdates > 15)
-            throw new IllegalArgumentException("Wrench fuse requires 5..15 source updates");
-        int ticks = (sourceUpdates + 2) / 3;
+        int ticks = shortTicks(sourceUpdates);
         if (bombOwner!=null || remaining == TERMINAL || remaining != IDLE && remaining <= ticks) return false;
         remaining = ticks;
         lastTick = gameTime;
@@ -80,6 +78,21 @@ public final class Rac1ExplosiveFuse {
         return wrenchHit(adaptedSourceUpdates.getAsInt(), gameTime);
     }
 
+    /** A class-153 contact gives an idle crate one loaded tick; a long normal fuse takes
+     * the existing short adaptation. Already-short and attributed fuses keep their clock. */
+    public boolean devastatorHit(java.util.function.IntSupplier adaptedSourceUpdates, long gameTime) {
+        if (bombOwner != null || remaining != IDLE && remaining <= 5) return false;
+        remaining = remaining == IDLE ? 1 : shortTicks(adaptedSourceUpdates.getAsInt());
+        lastTick = gameTime;
+        return true;
+    }
+
+    private static int shortTicks(int sourceUpdates) {
+        if (sourceUpdates < 5 || sourceUpdates > 15)
+            throw new IllegalArgumentException("Short fuse requires 5..15 source updates");
+        return (sourceUpdates + 2) / 3;
+    }
+
     public void save(net.minecraft.nbt.CompoundTag tag) {
         tag.putInt("RacFuse", remaining);
         tag.putLong("RacFuseTick", lastTick);
@@ -88,8 +101,8 @@ public final class Rac1ExplosiveFuse {
     }
 
     public void load(net.minecraft.nbt.CompoundTag tag) {
-        if (tag.contains("RacFuse")
-                && !tag.contains("RacFuse", net.minecraft.nbt.Tag.TAG_INT)) {
+        if (tag.contains("RacFuse") && !tag.contains("RacFuse", net.minecraft.nbt.Tag.TAG_INT)
+                || tag.contains("RacFuseTick") && !tag.contains("RacFuseTick", net.minecraft.nbt.Tag.TAG_LONG)) {
             restore(TERMINAL, Long.MIN_VALUE);
             return;
         }

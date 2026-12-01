@@ -26,7 +26,7 @@ class Rac1CommerceSelectorWiringTest {
     }
     @Test void kioskComposesAllRowsInOneTargetAndPdaKeepsItsRemoteRoute() throws Exception {
         var kiosk=source("shop/Rac1ShopPreviewScreen");
-        assertTrue(kiosk.contains("scene=new Rac1ShopPreviewDrawing.KioskTarget(source,catalog.rows().size())"));
+        assertTrue(kiosk.contains("scene=new Rac1ShopPreviewDrawing.KioskTarget(source,catalog.rows())"));
         assertTrue(kiosk.contains("scene.frame(next,ui)"));
         assertFalse(kiosk.contains("Rac1ShopPreviewDrawing.renderCatalog("));
         assertFalse(kiosk.contains("Rac1ShopPreviewDrawing.renderRemote("));
@@ -91,11 +91,12 @@ class Rac1CommerceSelectorWiringTest {
     @Test void supplementalCatalogCannotSubstituteBlasterProductArtOrSpeech() throws Exception {
         var draw=source("shop/Rac1ShopPreviewDrawing");
         assertTrue(draw.contains("!remote && !catalog"));
-        assertTrue(draw.contains("source.showcase(selection)"));
+        assertTrue(draw.contains("var panel=panel(source,selection)"));
+        assertTrue(draw.contains("var showcase=source.showcase(offer)"));
         assertTrue(draw.contains("ui.popup() && !catalog"));
         assertTrue(draw.contains("if (stock==null) drawReferenceAbovePad"));
         assertTrue(draw.contains("compose(gpu,source,offer,ui,layout,surfaces,false,false,stock)"));
-        assertTrue(draw.contains("draw(gpu,text,source,product,"));
+        assertTrue(draw.contains("draw(gpu,text,source,panel.actor(),"));
         var screen=source("shop/Rac1ShopPreviewScreen");
         assertTrue(screen.contains("presenterSession.tick(3,minecraft.isWindowActive())"));
         assertFalse(screen.contains("error==null && catalog.blaster() && flow.mode()"));

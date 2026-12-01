@@ -6,6 +6,7 @@ import com.github.giannigr.racmc.asset.pyrocitor.PyrocitorMedia;
 import com.github.giannigr.racmc.asset.shop.*;
 import com.github.giannigr.racmc.asset.tesla.TeslaClawArt;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
+import com.github.giannigr.racmc.client.devastator.Rac1DevastatorShopArt;
 import com.github.giannigr.racmc.disc.*;
 import com.github.giannigr.racmc.iso.*;
 import com.github.giannigr.racmc.shop.Rac1ShopOffer;
@@ -131,12 +132,13 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
             var sprites=profileTimes.measure("hud-icons-read-decode-convert",() -> Hud.read(image,toc));
             var blasterIcons=sprites.frames(60015,5,32,32);
             var led=sprites.frames(59701,1,64,64).getFirst();
-            var showcases=Map.of(
-                    Rac1ShopOffer.BOMB_AMMO,bomb(level,overlay,pal,sprites,allText),
-                    Rac1ShopOffer.PYROCITOR,arsenal(Rac1ShopOffer.PYROCITOR,PyrocitorMedia.ITEM_ID,PyrocitorMedia.AMMO_CLASS,
-                            level,overlay,pal,sprites,allText,PyrocitorMedia.readWeapon(level)),
-                    Rac1ShopOffer.TESLA_CLAW,arsenal(Rac1ShopOffer.TESLA_CLAW,19,TeslaClawArt.AMMO_CLASS,
-                            level,overlay,pal,sprites,allText,TeslaClawArt.held(level)));
+            var showcases=Map.ofEntries(
+                    Map.entry(Rac1ShopOffer.BOMB_AMMO,bomb(level,overlay,pal,sprites,allText)),
+                    Map.entry(Rac1ShopOffer.DEVASTATOR,devastator(level,overlay,pal,sprites,allText)),
+                    Map.entry(Rac1ShopOffer.PYROCITOR,arsenal(Rac1ShopOffer.PYROCITOR,PyrocitorMedia.ITEM_ID,
+                            PyrocitorMedia.AMMO_CLASS,level,overlay,pal,sprites,allText,PyrocitorMedia.readWeapon(level))),
+                    Map.entry(Rac1ShopOffer.TESLA_CLAW,arsenal(Rac1ShopOffer.TESLA_CLAW,19,TeslaClawArt.AMMO_CLASS,
+                            level,overlay,pal,sprites,allText,TeslaClawArt.held(level))));
             var cues=spokenVendor ? Rac1ShopKioskCues.optional(image,level):new Rac1ShopKioskCues.Clips(null,null,null);
             return new Rac1ShopPreviewSource(pal,shop,body,profileTimes.measure("normal-body",() -> Rac1ShopNormalGeometry.read(level,11)),font,
                     List.copyOf(textures),blasterIcons,Rac1ShopSceneLightSource.read(overlay,pal,gameplay,profile.imageSha1()),
@@ -171,6 +173,11 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
         return imported;
     }
     private static Actor actor(Rac1LevelAssets level,int id,Rac1AnimatedAsset animated) throws Exception {
+        return actor(level,id,animated,Rac1ShopNormalGeometry.read(level,id));
+    }
+    /** Shares the verified kiosk texture path with the Devastator art producer. */
+    public static Actor actor(Rac1LevelAssets level,int id,Rac1AnimatedAsset animated,Rac1ShopNormalGeometry normal)
+            throws Exception {
         if (animated!=null && animated.classNumber()!=id) throw new AssetFormatException("Shop actor/main cache identity mismatch");
         var entry=level.coreIndex().mobyClass(id);
         List<Pixels> textures=new ArrayList<>();
@@ -183,7 +190,16 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
             textures.add(new Pixels(t.width(),t.height(),raw(level.coreData(),
                     Math.addExact(level.coreIndex().texturesBase(),t.pixelOffset()),t.width(),t.height(),level.gsRam(),t.paletteOffset())));
         }
-        return new Actor(id,animated,Rac1ShopNormalGeometry.read(level,id),textures);
+        return new Actor(id,animated,normal,textures);
+    }
+    private static Showcase devastator(Rac1LevelAssets level,byte[] overlay,boolean pal,Hud sprites,byte[] text)
+            throws Exception {
+        var art=Rac1DevastatorShopArt.read(level,overlay,pal);
+        float[] holograms=new float[20];
+        System.arraycopy(art.ammoHolo(),0,holograms,0,8);
+        System.arraycopy(art.weaponHolo(),0,holograms,8,12);
+        return new Showcase(art.launcher(),art.ammo(),sprites.frames(Rac1DevastatorShopArt.ICON,5,32,32),
+                Rac1ShopText.read(text,0,Set.of(art.nameId())).get(art.nameId()),art.panel(),holograms);
     }
     private static Showcase bomb(Rac1LevelAssets level,byte[] overlay,boolean pal,Hud sprites,byte[] text) throws Exception {
         int item=10,delta=pal ? 0x280:0;

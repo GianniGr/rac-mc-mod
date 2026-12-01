@@ -109,7 +109,7 @@ public final class Rac1BlasterClient {
      * Lets the player of the client start to sprint while the weapon is fired.
      *
      * <p>The game of blocks refuses every player that uses an item the right to start to sprint,
-     * and the Blaster is held with the trigger. The rules of the game of blocks are kept as they
+     * and the launcher is held with the trigger. The rules of the game of blocks are kept as they
      * are here, and only the use of the item is put aside: the food of the player, the water,
      * the collision, the crouch, the blindness, the passenger, the fall of the player and every
      * other item keep the rules of the game of blocks.
@@ -120,10 +120,11 @@ public final class Rac1BlasterClient {
      *
      * @param player the player of the client
      * @param input the input of the player
+     * @param firing whether the movement hook recognized an actively used launcher
      */
-    public static void sprint(LocalPlayer player, Input input) {
+    public static void sprint(LocalPlayer player, Input input, boolean firing) {
         SPRINT.tick();
-        if (!isFiring(player)) {
+        if (!firing) {
             // The weapon is not fired: the game of blocks holds the trigger of the sprint itself.
             SPRINT.clear();
             return;

@@ -1,0 +1,37 @@
+package com.github.giannigr.racmc.item;
+
+import com.github.giannigr.racmc.item.weapon.devastator.DevastatorLauncher;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+
+public final class DevastatorItem extends Item {
+    public DevastatorItem(Properties properties) {
+        super(properties);
+    }
+
+    @Override public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
+        var stack = player.getItemInHand(hand);
+        if (hand != InteractionHand.MAIN_HAND) return InteractionResultHolder.pass(stack);
+        if (player instanceof ServerPlayer serverPlayer && !DevastatorLauncher.begin(serverPlayer, stack))
+            return InteractionResultHolder.fail(stack);
+        return InteractionResultHolder.consume(stack);
+    }
+
+    @Override public int getUseDuration(ItemStack stack, LivingEntity user) {
+        return 72_000;
+    }
+
+    @Override public void onUseTick(Level level, LivingEntity user, ItemStack stack, int remaining) {
+        if (user instanceof ServerPlayer player) DevastatorLauncher.useTick(player, stack);
+    }
+
+    @Override public void onStopUsing(ItemStack stack, LivingEntity user, int ticksLeft) {
+        if (user instanceof ServerPlayer player) DevastatorLauncher.release(player, stack);
+    }
+}

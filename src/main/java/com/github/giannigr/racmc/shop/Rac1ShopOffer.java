@@ -9,6 +9,7 @@ public enum Rac1ShopOffer {
     BLASTER(0, Rac1AmmoPolicy.BLASTER),
     BOMB_AMMO(1, Rac1AmmoPolicy.BOMB_GLOVE),
     BOMB_STARTER(2, Rac1AmmoPolicy.BOMB_GLOVE),
+    DEVASTATOR(3, Rac1AmmoPolicy.DEVASTATOR),
     PYROCITOR(4, Rac1AmmoPolicy.PYROCITOR),
     TESLA_CLAW(5, Rac1AmmoPolicy.TESLA_CLAW);
 
@@ -21,7 +22,6 @@ public enum Rac1ShopOffer {
 
     public int wireId() { return wireId; }
     static Rac1ShopOffer fromWire(int id) {
-        // 3 belongs to the pending Devastator; there is no stock entry to decode here.
         for (var offer : values()) if (offer.wireId == id) return offer;
         throw new IllegalArgumentException("Unknown shop offer wire ID: " + id);
     }
@@ -35,6 +35,7 @@ public enum Rac1ShopOffer {
         return switch (this) {
             case BLASTER -> "Blaster";
             case BOMB_AMMO, BOMB_STARTER -> "Bomb Glove";
+            case DEVASTATOR -> "Devastator";
             case PYROCITOR -> "Pyrocitor";
             case TESLA_CLAW -> "Tesla Claw";
         };
@@ -46,7 +47,7 @@ public enum Rac1ShopOffer {
                 .toList();
     }
 
-    public boolean previewAvailability() { return this == PYROCITOR || this == TESLA_CLAW; }
+    public boolean previewAvailability() { return this == DEVASTATOR || this == PYROCITOR || this == TESLA_CLAW; }
     /** BOMB_AMMO is the stable Bomb stock wire ID; kiosk kind is derived by the server.
      * The legacy free-claim ordinal is reserved and never purchasable. */
     public boolean permitted(boolean portable) { return this != BOMB_STARTER; }

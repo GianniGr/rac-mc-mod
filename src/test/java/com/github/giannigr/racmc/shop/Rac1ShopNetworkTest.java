@@ -44,10 +44,14 @@ class Rac1ShopNetworkTest {
             b.clear(); assertThrows(IndexOutOfBoundsException.class,() -> Rac1ShopNetwork.Command.CODEC.decode(b));
         } finally { b.release(); }
     }
-    @Test void arsenalIdsKeepDevastatorReservedAndSupportFullCapOnBothChannels() {
+    @Test void arsenalIdsKeepDevastatorAtThreeAndSupportFullCapOnBothChannels() {
         UUID token=UUID.randomUUID();
         var offers=Rac1ShopOffer.values();
-        assertArrayEquals(new int[]{0,1,2,4,5},Arrays.stream(offers).mapToInt(Rac1ShopOffer::wireId).toArray());
+        assertArrayEquals(new int[]{0,1,2,3,4,5},Arrays.stream(offers).mapToInt(Rac1ShopOffer::wireId).toArray());
+        var devastator=new Rac1ShopNetwork.Command(token,1,Rac1ShopNetwork.Action.QUOTE,20,null,Rac1ShopOffer.DEVASTATOR);
+        assertEquals(3,devastator.offer().wireId());
+        assertEquals(devastator,roundtrip(Rac1ShopNetwork.Command.CODEC,devastator));
+        assertEquals(devastator,roundtrip(Rac1PdaNetwork.Command.CODEC,new Rac1PdaNetwork.Command(devastator)).intent());
         var b=new FriendlyByteBuf(Unpooled.buffer());
         try {
             for (var stock:List.of(Rac1ShopOffer.PYROCITOR,Rac1ShopOffer.TESLA_CLAW)) {
@@ -56,7 +60,7 @@ class Rac1ShopNetworkTest {
                 assertEquals(stock.wireId(),b.getUnsignedByte(b.writerIndex()-1));
                 assertEquals(command,Rac1PdaNetwork.Command.CODEC.decode(b).intent());
                 b.readerIndex(0);
-                b.setByte(b.writerIndex()-1,3);
+                b.setByte(b.writerIndex()-1,254);
                 assertThrows(IllegalArgumentException.class,() -> Rac1PdaNetwork.Command.CODEC.decode(b));
                 b.clear();
                 var quote=new Rac1ShopPurchases.Quote(UUID.randomUUID(),Rac1ShopDelivery.Kind.AMMO,240,

@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.shop.*;
 import java.util.*;
+import java.util.function.Predicate;
 
 /** Supplemental MC catalog, not an invented original retail row. No transaction authority. */
 public final class Rac1CommerceSelection {
@@ -15,6 +16,10 @@ public final class Rac1CommerceSelection {
     public Rac1CommerceSelection(boolean portable,List<Rac1ShopOffer> rows) {
         this.portable=portable;
         replaceRows(rows);
+    }
+    Rac1CommerceSelection(boolean portable,Predicate<Rac1ShopOffer> available) {
+        this(portable,Arrays.stream(Rac1ShopOffer.values())
+                .filter(offer -> offer.permitted(portable)).filter(available).toList());
     }
     public boolean replaceRows(List<Rac1ShopOffer> next) {
         if (rows.equals(next)) return false;

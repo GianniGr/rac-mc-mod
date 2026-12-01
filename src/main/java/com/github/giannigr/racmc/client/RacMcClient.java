@@ -22,6 +22,7 @@ import com.github.giannigr.racmc.iso.Rac1MediaGate;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.iso.Rac1MediaState;
 import com.github.giannigr.racmc.item.Rac1BlasterMovement;
+import com.github.giannigr.racmc.item.RacMcItems;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Optional;
@@ -31,6 +32,7 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.player.Input;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -375,11 +377,10 @@ public final class RacMcClient {
      *
      * <p>The event of the game of blocks is fired before the share is taken, so the share cannot
      * be taken back afterwards: the input is put back before the game of blocks takes its share
-     * away. Only the Blaster is treated this way: every other item keeps the share of the game
-     * of blocks.
+     * away. The Blaster and Devastator restore only this multiplier while firing.
      *
      * <p>The game of blocks refuses every player that uses an item the right to start to sprint,
-     * and the Blaster is held with the trigger. The sprint of the player is therefore started
+     * and both weapons use the held trigger. The sprint of the player is therefore started
      * here, with the rules of the game of blocks and with the use of the item as the only rule
      * that is put aside.
      *
@@ -392,12 +393,15 @@ public final class RacMcClient {
             return;
         }
         Input input = event.getInput();
+        var active = local.getUseItem();
+        boolean devastator = !local.isPassenger() && local.isUsingItem()
+                && local.getUsedItemHand() == InteractionHand.MAIN_HAND && active == local.getMainHandItem()
+                && active.is(RacMcItems.DEVASTATOR.get());
+        boolean firing = Rac1BlasterClient.isFiring(local) || devastator;
         // The sprint is looked at before the share of the game of blocks is put back, so that the
         // share of the keyboard is the share of the game of blocks.
-        Rac1BlasterClient.sprint(local, input);
-        if (!Rac1BlasterClient.isFiring(local) || local.isPassenger()) {
-            // The player does not fire the Blaster with the main hand, or the player rides: the
-            // game of blocks does not slow such a player down either.
+        Rac1BlasterClient.sprint(local, input, firing);
+        if (!firing || local.isPassenger()) {
             return;
         }
         input.leftImpulse = Rac1BlasterMovement.compensate(input.leftImpulse);

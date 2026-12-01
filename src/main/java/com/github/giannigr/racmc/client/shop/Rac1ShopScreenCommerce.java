@@ -14,9 +14,16 @@ public final class Rac1ShopScreenCommerce {
     // Bridge the receipt/inventory packet ordering visually; ownership always returns to inventory.
     private static final int INVENTORY_SYNC_TICKS=40;
     private final EnumMap<Rac1ShopOffer,Long> awaitingInventory=new EnumMap<>(Rac1ShopOffer.class);
+    public Rac1ShopScreenCommerce(UUID token) {
+        this(token,offer -> offer==Rac1ShopOffer.BLASTER
+                || offer.stock().weapon().isPresent() && offer.stock().ammo().isPresent());
+    }
     public Rac1ShopScreenCommerce(UUID token,boolean bombRegistered) {
+        this(token,offer -> offer==Rac1ShopOffer.BLASTER || bombRegistered && offer==Rac1ShopOffer.BOMB_AMMO);
+    }
+    Rac1ShopScreenCommerce(UUID token,Predicate<Rac1ShopOffer> available) {
         flow=new Rac1ShopClientFlow(token);
-        catalog=new Rac1CommerceSelection(false,bombRegistered);
+        catalog=new Rac1CommerceSelection(false,available);
     }
     Rac1ShopScreenCommerce(UUID token,List<Rac1ShopOffer> stock) {
         flow=new Rac1ShopClientFlow(token);

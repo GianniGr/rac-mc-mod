@@ -57,4 +57,71 @@ class RangedFuseTest {
         assertFalse(grounded.tick(103));
         assertFalse(grounded.blasterHit(() -> 15, 104));
     }
+
+    @Test void devastatorIdleArmsForTheNextLoadedTickWithoutDrawingRandomness() {
+        var fuse = new Rac1ExplosiveFuse();
+        assertTrue(fuse.devastatorHit(RangedFuseTest::unexpectedDraw, 100));
+        assertEquals(1, fuse.remaining());
+        assertNull(fuse.bombOwner());
+        assertFalse(fuse.devastatorHit(RangedFuseTest::unexpectedDraw, 100));
+        assertFalse(fuse.tick(100));
+
+        var overlay = new net.minecraft.nbt.CompoundTag();
+        fuse.save(overlay);
+        var landed = new Rac1ExplosiveFuse();
+        landed.load(overlay);
+        assertFalse(landed.arm(false, 100));
+        assertFalse(landed.tick(100));
+        assertTrue(landed.tick(101));
+        assertFalse(landed.tick(102));
+        assertFalse(landed.devastatorHit(RangedFuseTest::unexpectedDraw, 102));
+    }
+
+    @Test void devastatorShortensLongFusesOnceAndKeepsShortChainDueAndTerminalClocks() {
+        for (int sourceUpdates : new int[] {5, 15}) {
+            var fuse = new Rac1ExplosiveFuse();
+            assertTrue(fuse.arm(false, 90));
+            int[] draws = {0};
+            assertTrue(fuse.devastatorHit(() -> {
+                draws[0]++;
+                return sourceUpdates;
+            }, 100));
+            assertEquals(1, draws[0]);
+            assertEquals(sourceUpdates == 5 ? 2 : 5, fuse.remaining());
+            assertFalse(fuse.devastatorHit(RangedFuseTest::unexpectedDraw, 101));
+            assertEquals(100, fuse.lastTick());
+        }
+
+        var fuse = new Rac1ExplosiveFuse();
+        for (int remaining : new int[] {Rac1ExplosiveFuse.TERMINAL, 0, 1, 2, 3, 4, 5}) {
+            fuse.restore(remaining, 100);
+            assertFalse(fuse.devastatorHit(RangedFuseTest::unexpectedDraw, 101));
+            assertEquals(remaining, fuse.remaining());
+            assertEquals(100, fuse.lastTick());
+        }
+    }
+
+    @Test void devastatorKeepsBombOwnershipAndFailsClosedOnMalformedStoredFuses() {
+        var fuse = new Rac1ExplosiveFuse();
+        var owner = java.util.UUID.randomUUID();
+        assertTrue(fuse.armFromBomb(owner, 100));
+        var overlay = new net.minecraft.nbt.CompoundTag();
+        fuse.save(overlay);
+        var transferred = new Rac1ExplosiveFuse();
+        transferred.load(overlay);
+        assertFalse(transferred.devastatorHit(RangedFuseTest::unexpectedDraw, 101));
+        assertEquals(owner, transferred.bombOwner());
+        assertEquals(Rac1ExplosiveFuse.FULL_TICKS, transferred.remaining());
+        assertEquals(100, transferred.lastTick());
+
+        overlay.remove("RacBombFuseOwner");
+        overlay.putString("RacFuseTick", "not a tick");
+        transferred.load(overlay);
+        assertEquals(Rac1ExplosiveFuse.TERMINAL, transferred.remaining());
+        assertFalse(transferred.devastatorHit(RangedFuseTest::unexpectedDraw, 101));
+    }
+
+    private static int unexpectedDraw() {
+        return fail("This Devastator contact must not draw the short fuse RNG");
+    }
 }
