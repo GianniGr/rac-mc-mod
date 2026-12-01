@@ -5,9 +5,9 @@ from the server operator's own locally configured supported disc. No assets are
 bundled, downloaded, uploaded from clients or sent in action packets.
 
 **Fallback chosen before startup wiring:** missing, invalid or still-loading data
-disables only managed wrench actions, with an explicit local availability status.
-It does **not** prevent the server from starting or unrelated mod content from
-working. Native core melee/ordinary crate behavior is unchanged. The existing
+disables only the original-data slam and Comet, with an explicit local availability status.
+Grounded attack gameplay uses a media-free authority on compatible peers. The fallback
+for older peers remains native melee/ordinary-crate behavior. The existing
 mandatory **client** ISO/world-entry gate is unchanged.
 
 P28 owns sampler installation, action capability/network status, clocks, damage,
@@ -24,7 +24,7 @@ iso=
 cacheDirectory=server-wrench-cache
 ```
 
-- `iso`: local ISO filename, blank/missing means MISSING (managed actions disabled).
+- `iso`: local ISO filename, blank/missing means MISSING (slam/Comet disabled).
   Absolute or relative to `config/racmc`, not process working directory. No path
   is received from a player or network. Unsupported/missing/corrupt ISO fails closed.
 - `cacheDirectory`: converted cache directory, default `server-wrench-cache`.

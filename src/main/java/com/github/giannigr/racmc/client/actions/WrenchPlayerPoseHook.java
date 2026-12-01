@@ -42,6 +42,11 @@ public final class WrenchPlayerPoseHook {
         return scope == null ? 0 : scope.partialTick;
     }
 
+    public static org.joml.Matrix4f groundWrist() {
+        Scope scope = SCOPES.peek();
+        return scope == null ? null : scope.groundWrist;
+    }
+
     public static void install(PoseSource poses, HandRenderer hands) {
         restoreStaleScopes();
         TRANSITIONS.clear();
@@ -68,6 +73,10 @@ public final class WrenchPlayerPoseHook {
             TRANSITIONS.remove(scope.player.getUUID());
             return;
         }
+        if (action.phase() == WrenchActionPresentation.Phase.NORMAL) {
+            applyGround(scope);
+            return;
+        }
         Pose pose = source.sample(scope.player, action, scope.partialTick);
         if (pose == null) return;
         Transition start = TRANSITIONS.get(scope.player.getUUID());
@@ -83,6 +92,27 @@ public final class WrenchPlayerPoseHook {
         model.head.yRot -= pose.headYawCorrection;
         model.hat.copyFrom(model.head);
         scope.root = new org.joml.Matrix4f(pose.root);
+    }
+
+    private static void applyGround(Scope scope) {
+        var draw = WrenchGroundRendering.pose(scope.player, scope.partialTick);
+        if (draw == null) return;
+        var model = scope.model;
+        var body = draw.body();
+        double weight = draw.weight();
+        Part.blend(Part.from(model.rightArm), Part.from(body.right()), weight).apply(model.rightArm);
+        Part.blend(Part.from(model.leftArm), Part.from(body.left()), weight).apply(model.leftArm);
+        model.rightSleeve.copyFrom(model.rightArm);
+        model.leftSleeve.copyFrom(model.leftArm);
+        float nativeYaw = net.minecraft.util.Mth.rotLerp(scope.partialTick, scope.player.yBodyRotO,
+                scope.player.yBodyRot);
+        float yaw = (float) Math.toRadians(net.minecraft.util.Mth.wrapDegrees(draw.yaw() - nativeYaw) * weight);
+        scope.root = new org.joml.Matrix4f().rotateY(yaw).mul(WrenchGroundRendering.blendTransform(
+                new org.joml.Matrix4f(), body.root(), draw.weight()));
+        scope.groundWrist = new org.joml.Matrix4f().rotate(new org.joml.Quaternionf()
+                .slerp(body.wrist(), draw.weight()));
+        model.head.yRot -= yaw;
+        model.hat.copyFrom(model.head);
     }
 
     /** Inside the native pushed model frame, before body AND all layers. */
@@ -146,8 +176,14 @@ public final class WrenchPlayerPoseHook {
             return new Part(part.x, part.y, part.z, part.xRot, part.yRot, part.zRot);
         }
 
+        private static Part from(com.github.giannigr.racmc.actions.WrenchSteveRig.Part part) {
+            return new Part(part.x(), part.y(), part.z(), part.xRot(), part.yRot(), part.zRot());
+        }
+
         private static Part blend(Part from, Part to, double weight) {
             float t = (float) Math.clamp(weight, 0, 1);
+            if (t == 0) return from;
+            if (t == 1) return to;
             var q = new org.joml.Quaternionf().rotationZYX(from.zRot, from.yRot, from.xRot)
                     .slerp(new org.joml.Quaternionf().rotationZYX(to.zRot, to.yRot, to.xRot), t);
             var euler = q.getEulerAnglesZYX(new org.joml.Vector3f());
@@ -175,6 +211,7 @@ public final class WrenchPlayerPoseHook {
         final float partialTick;
         final WrenchModelPoseSnapshot saved;
         org.joml.Matrix4f root;
+        org.joml.Matrix4f groundWrist;
         boolean rootApplied;
 
         Scope(PlayerModel<?> model, Player player, float partialTick, WrenchModelPoseSnapshot saved) {

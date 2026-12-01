@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.block;
 
 import com.github.giannigr.racmc.asset.Rac1CrateDefinition;
+import com.github.giannigr.racmc.actions.WrenchActions;
 import com.github.giannigr.racmc.item.Rac1WrenchBlockPolicy;
 import com.github.giannigr.racmc.item.Rac1WrenchCrateHits;
 import com.github.giannigr.racmc.item.Rac1WrenchEvents;
@@ -192,6 +193,11 @@ public class Rac1CrateBlock extends FallingBlock implements EntityBlock {
                         () -> super.onDestroyedByPlayer(state, level, pos, player,
                                 willHarvest, fluid));
             }
+        }
+        // BreakEvent can swap the tool before the native removal reaches this other-tool branch.
+        if (!level.isClientSide && !WrenchActions.validHarvestLifecycle(level, pos, player)) {
+            Rac1WrenchEvents.resync(player, pos);
+            return false;
         }
         if (level instanceof net.minecraft.server.level.ServerLevel server) {
             com.github.giannigr.racmc.loot.Rac1CrateRewards.destroy(server, pos, state, player);

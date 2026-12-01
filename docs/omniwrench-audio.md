@@ -2,8 +2,9 @@
 
 Confirmed ordinary OmniWrench melee, overhead slam impact and the Comet release
 loop use original clips imported in memory from the listener's verified disc.
-Melee replaces only the qualifying direct vanilla strong/weak sound, with a
-vanilla fallback per listener. Native combat, step/landing, hurt and death
+Melee replaces qualifying direct vanilla strong/weak feedback, with a vanilla
+fallback per listener. Grounded A/B/C also offers this same feedback for the first
+exact positive native hurt in each swing. Step/landing, hurt and death
 sounds and crate, bolt-attraction and Blaster audio are unchanged.
 
 ## Behavior reference and disc evidence
@@ -70,12 +71,18 @@ rate/gain and does not apply the unverified PS2 bend conversion (including
   is not retried. The hit PCM does not accept an OGG override; the native
   fallback still uses the native client sound path and resource packs.
 - No hit substitute for miss, shield/no-positive-damage, nonliving target,
-  armor stand, managed actions, crit or sweep sound branches, or auto-spin
-  attacks. Sprint attacks retain both native direct sounds: their separate
+  armor stand, crit or sweep sound branches, or auto-spin attacks. Legacy native
+  sprint attacks retain both direct sounds: their separate
   knockback cue is issued **before** damage resolves. Replacing only their
   strong cue would retain two direct sounds; replacing both would require a
   separate delayed pair transaction preserving both native hooks and fallback
   packets. This checkpoint does neither.
+- Grounded A/B/C uses scoped `playerAttack` damage with the same exact target/source
+  witness. The first qualifying positive hit per swing offers one class 71/0 or
+  iron-golem 71/1 clip with the seeded vanilla strong packet as fallback. It does
+  not run vanilla `Player.attack` or emit a separate sprint/start/whiff/wall cue.
+  Hero slots 27/30/54 are not part of this presentation. Slam and Comet retain
+  their own audio paths.
 
 ## Transport and verification boundaries
 
