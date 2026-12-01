@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.stream.LongStream;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -54,13 +56,13 @@ class PyrocitorGameplayTest {
     @Test void groundedCallbackThatExchangesThePullCannotDeliverAnotherContact() {
         var current = new AtomicBoolean(true);
         var hits = new ArrayList<String>();
-        var contacts = new ArrayList<Runnable>();
-        contacts.add(() -> {
+        var contacts = new ArrayList<Consumer<BooleanSupplier>>();
+        contacts.add(ignored -> {
             hits.add("grounded crate");
             current.set(false);
-            contacts.add(() -> hits.add("inserted target"));
+            contacts.add(unused -> hits.add("inserted target"));
         });
-        contacts.add(() -> hits.add("original target"));
+        contacts.add(ignored -> hits.add("original target"));
 
         assertFalse(sample(contacts).deliver(current::get));
         assertEquals(List.of("grounded crate"), hits);
@@ -68,9 +70,9 @@ class PyrocitorGameplayTest {
 
     @Test void callbackThatKeepsThePullCanReachAnOriginalContactButNotAnInsertedOne() {
         var hits = new ArrayList<String>();
-        var contacts = new ArrayList<Runnable>();
-        contacts.add(() -> contacts.add(() -> hits.add("inserted target")));
-        contacts.add(() -> hits.add("original target"));
+        var contacts = new ArrayList<Consumer<BooleanSupplier>>();
+        contacts.add(ignored -> contacts.add(unused -> hits.add("inserted target")));
+        contacts.add(ignored -> hits.add("original target"));
 
         assertTrue(sample(contacts).deliver(() -> true));
         assertEquals(List.of("original target"), hits);
@@ -78,14 +80,20 @@ class PyrocitorGameplayTest {
 
     @Test void paidCallbackAbortDoesNotRefundFuelOrPublishAnAcceptedSample() {
         var current = new AtomicBoolean(true);
+        BooleanSupplier exactPull = current::get;
         var events = new ArrayList<String>();
         var sample = sample(List.of(
-                () -> events.add("grounded crate"),
-                () -> {
-                    events.add("falling crate");
-                    current.set(false);
+                guard -> {
+                    assertSame(exactPull, guard);
+                    if (guard.getAsBoolean()) events.add("grounded reward");
                 },
-                () -> events.add("living target")));
+                guard -> {
+                    assertSame(exactPull, guard);
+                    events.add("falling callback");
+                    current.set(false);
+                    if (guard.getAsBoolean()) events.add("stale falling reward");
+                },
+                ignored -> events.add("living target")));
         assertTrue(FireService.fire(() -> {
             events.add("reserve");
             return new FireService.AmmoReservation() {
@@ -97,15 +105,15 @@ class PyrocitorGameplayTest {
             @Override public boolean admit(PyrocitorFlame.Sample candidate) { return current.get(); }
             @Override public void discard(PyrocitorFlame.Sample discarded) { events.add("discard"); }
         }, admitted -> {
-            if (admitted.deliver(current::get)) events.add("presentation");
+            if (admitted.deliver(exactPull)) events.add("presentation");
         }));
-        assertEquals(List.of("reserve", "commit", "grounded crate", "falling crate"), events);
+        assertEquals(List.of("reserve", "commit", "grounded reward", "falling callback"), events);
     }
 
     @Test void staleBeforeDeliveryOrInvalidatedByTheLastHurtSuppressesPresentation() {
         var current = new AtomicBoolean(false);
         var hits = new ArrayList<String>();
-        var sample = sample(List.of(() -> {
+        var sample = sample(List.of(ignored -> {
             hits.add("hurt");
             current.set(false);
         }));
@@ -116,7 +124,7 @@ class PyrocitorGameplayTest {
         assertEquals(List.of("hurt"), hits);
     }
 
-    private static PyrocitorFlame.Sample sample(List<Runnable> contacts) {
+    private static PyrocitorFlame.Sample sample(List<Consumer<BooleanSupplier>> contacts) {
         var end = new Vec3(0, 0, 4);
         return new PyrocitorFlame.Sample(Vec3.ZERO, Vec3.ZERO, end,
                 new AABB(Vec3.ZERO, end), contacts);

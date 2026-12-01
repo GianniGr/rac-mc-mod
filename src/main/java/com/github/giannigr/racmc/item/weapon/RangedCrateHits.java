@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
@@ -75,8 +76,13 @@ public final class RangedCrateHits {
 
     /** Caller supplies a contact already selected by an accepted, paid server-side attack. */
     public static boolean groundedOrdinary(ServerPlayer owner, ServerLevel level, BlockPos pos) {
+        return groundedOrdinary(owner, level, pos, () -> true);
+    }
+
+    /** A held attack must still own its contact when the protection callback returns. */
+    public static boolean groundedOrdinary(ServerPlayer owner, ServerLevel level, BlockPos pos, BooleanSupplier current) {
         pos = pos.immutable();
-        if (!activeOwner(owner, level, pos)) return false;
+        if (!activeOwner(owner, level, pos) || !current.getAsBoolean()) return false;
         var state = level.getBlockState(pos);
         if (!ordinary(state) || !(level.getBlockEntity(pos) instanceof Rac1CrateBlockEntity crate)
                 || crate.isRemoved() || crate.rewardConsumed()) return false;
@@ -86,15 +92,22 @@ public final class RangedCrateHits {
                 || NeoForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, owner)).isCanceled()) return false;
         if (!activeOwner(owner, level, pos) || level.getBlockState(pos) != state
                 || level.getBlockEntity(pos) != crate || crate.isRemoved() || crate.rewardConsumed()
-                || !id.equals(crate.rewardId()) || !ordinary(state)) return false;
+                || !id.equals(crate.rewardId()) || !ordinary(state) || !current.getAsBoolean()) return false;
         Rac1CrateRewards.destroy(level, pos, state, owner);
         return level.getBlockEntity(pos) != crate;
     }
 
     /** Falling crates carry the same reward incarnation; the carrier's cell is protection context only. */
     public static boolean airborneOrdinary(ServerPlayer owner, ServerLevel level, FallingBlockEntity carrier) {
+        return airborneOrdinary(owner, level, carrier, () -> true);
+    }
+
+    /** A held attack must still own its contact when the protection callback returns. */
+    public static boolean airborneOrdinary(ServerPlayer owner, ServerLevel level, FallingBlockEntity carrier,
+                                          BooleanSupplier current) {
         var pos = carrier.blockPosition();
-        if (!activeOwner(owner, level, pos) || carrier.level() != level || carrier.isRemoved()) return false;
+        if (!activeOwner(owner, level, pos) || carrier.level() != level || carrier.isRemoved()
+                || !current.getAsBoolean()) return false;
         var state = carrier.getBlockState();
         var data = carrier.blockData;
         if (!ordinary(state) || data == null || !data.hasUUID("BoltRewardId")
@@ -106,7 +119,7 @@ public final class RangedCrateHits {
         if (!activeOwner(owner, level, pos) || carrier.isRemoved() || carrier.level() != level
                 || carrier.getBlockState() != state || carrier.blockData != data || !position.equals(carrier.position())
                 || !data.hasUUID("BoltRewardId") || !id.equals(data.getUUID("BoltRewardId"))
-                || data.getBoolean("BoltRewardConsumed") || !ordinary(state)) return false;
+                || data.getBoolean("BoltRewardConsumed") || !ordinary(state) || !current.getAsBoolean()) return false;
         Rac1CrateRewards.destroy(level, carrier, owner);
         return carrier.isRemoved();
     }

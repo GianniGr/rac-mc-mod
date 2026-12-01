@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
@@ -30,7 +31,7 @@ final class PyrocitorFlame {
     private static final double WALL_CLEARANCE = .25;
     static final float DAMAGE = 1f * 5f * 1.5f;
 
-    record Sample(Vec3 eye, Vec3 muzzle, Vec3 end, AABB bounds, List<Runnable> contacts) {
+    record Sample(Vec3 eye, Vec3 muzzle, Vec3 end, AABB bounds, List<Consumer<BooleanSupplier>> contacts) {
         Sample {
             contacts = List.copyOf(contacts);
         }
@@ -45,7 +46,7 @@ final class PyrocitorFlame {
         boolean deliver(BooleanSupplier current) {
             for (var hit : contacts) {
                 if (!current.getAsBoolean()) return false;
-                hit.run();
+                hit.accept(current);
             }
             return current.getAsBoolean();
         }
@@ -69,29 +70,29 @@ final class PyrocitorFlame {
         boolean blocked = terminal.getType() != HitResult.Type.MISS;
         Vec3 cutoff = blocked ? terminal.getLocation() : far;
         Vec3 end = blocked ? muzzle.add(forward.scale(Math.max(0, muzzle.distanceTo(cutoff) - WALL_CLEARANCE))) : far;
-        var contacts = new ArrayList<Runnable>();
+        var contacts = new ArrayList<Consumer<BooleanSupplier>>();
         if (blocked) captureGrounded(contacts, owner, level, muzzle, far, terminal.getBlockPos());
         captureEntities(contacts, owner, level, muzzle, cutoff);
         return new Sample(eye, muzzle, end, bounds, contacts);
     }
 
-    private static void captureGrounded(List<Runnable> contacts, ServerPlayer owner, ServerLevel level,
+    private static void captureGrounded(List<Consumer<BooleanSupplier>> contacts, ServerPlayer owner, ServerLevel level,
                                         Vec3 muzzle, Vec3 far, BlockPos pos) {
         var state = level.getBlockState(pos);
         if (!RangedCrateHits.ordinary(state) || !(level.getBlockEntity(pos) instanceof Rac1CrateBlockEntity crate)) return;
         var reward = crate.rewardId();
-        contacts.add(() -> {
+        contacts.add(current -> {
             if (level.getBlockState(pos) == state && level.getBlockEntity(pos) == crate
                     && !crate.isRemoved() && !crate.rewardConsumed() && Objects.equals(reward, crate.rewardId())) {
                 var terminal = clip(level, owner, muzzle, far);
                 if (terminal.getType() == HitResult.Type.BLOCK && terminal.getBlockPos().equals(pos)) {
-                    RangedCrateHits.groundedOrdinary(owner, level, pos);
+                    RangedCrateHits.groundedOrdinary(owner, level, pos, current);
                 }
             }
         });
     }
 
-    private static void captureEntities(List<Runnable> contacts, ServerPlayer owner, ServerLevel level,
+    private static void captureEntities(List<Consumer<BooleanSupplier>> contacts, ServerPlayer owner, ServerLevel level,
                                         Vec3 muzzle, Vec3 cutoff) {
         var source = new DamageSource(level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE)
                 .getHolderOrThrow(DamageTypes.IN_FIRE), owner);
@@ -105,14 +106,14 @@ final class PyrocitorFlame {
             if (entity instanceof FallingBlockEntity carrier) {
                 captureFalling(contacts, owner, level, carrier, stillInContact);
             } else if (entity instanceof LivingEntity living && canHurt(owner, level, living)) {
-                contacts.add(() -> {
+                contacts.add(ignored -> {
                     if (stillInContact.getAsBoolean() && canHurt(owner, level, living)) living.hurt(source, DAMAGE);
                 });
             }
         }
     }
 
-    private static void captureFalling(List<Runnable> contacts, ServerPlayer owner, ServerLevel level,
+    private static void captureFalling(List<Consumer<BooleanSupplier>> contacts, ServerPlayer owner, ServerLevel level,
                                        FallingBlockEntity carrier, BooleanSupplier stillInContact) {
         var state = carrier.getBlockState();
         var data = carrier.blockData;
@@ -120,11 +121,11 @@ final class PyrocitorFlame {
                 || data.getBoolean("BoltRewardConsumed")) return;
         var reward = data.getUUID("BoltRewardId");
         var position = carrier.position();
-        contacts.add(() -> {
+        contacts.add(current -> {
             if (carrier.getBlockState() == state && carrier.blockData == data && carrier.position().equals(position)
                     && data.hasUUID("BoltRewardId") && reward.equals(data.getUUID("BoltRewardId"))
                     && !data.getBoolean("BoltRewardConsumed") && stillInContact.getAsBoolean()) {
-                RangedCrateHits.airborneOrdinary(owner, level, carrier);
+                RangedCrateHits.airborneOrdinary(owner, level, carrier, current);
             }
         });
     }
