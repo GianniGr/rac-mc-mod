@@ -36,15 +36,18 @@ import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingShieldBlockEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
@@ -208,39 +211,104 @@ public final class WrenchGroundGameTests {
         var level = h.getLevel();
         var pos = origin(h);
         var actor = account(level, pos, true);
-        var target = EntityType.ZOMBIE.create(level);
-        target.setNoAi(true);
-        target.setNoGravity(true);
+        var target = spawnNativeReceiver(h, pos.add(0, 0, 1.1));
         target.getAttribute(Attributes.KNOCKBACK_RESISTANCE).setBaseValue(1);
-        target.moveTo(pos.x, pos.y, pos.z + 1.1, 180, 0);
-        level.addFreshEntity(target);
-        var attempts = new AtomicInteger();
-        var afterExternalHit = new float[1];
+        var priming = level.damageSources().generic();
+        var attempts = new ArrayList<Long>();
+        var raw = new ArrayList<Float>();
+        var primingDamage = new ArrayList<Float>();
+        var wrenchDamage = new ArrayList<Float>();
+        var unexpected = new ArrayList<String>();
+        float fullHealth = target.getHealth();
+        var afterPriming = new float[1];
+        var timerAtB = new int[1];
         Consumer<AttackEntityEvent> guard = event -> {
-            if (event.getTarget() == target && event.getEntity() == actor.player
-                    && attempts.incrementAndGet() == 1) {
-                target.hurt(level.damageSources().generic(), 6);
-                afterExternalHit[0] = target.getHealth();
+            if (event.getTarget() != target || event.getEntity() != actor.player) return;
+            attempts.add(h.getTick());
+            if (attempts.size() == 1) {
+                h.assertTrue(target.hurt(priming, 6), "receiver rejected the native priming hit");
+                afterPriming[0] = target.getHealth();
                 target.invulnerableTime = 12; // Expires within A's remaining contact samples.
+            } else if (attempts.size() == 2) {
+                timerAtB[0] = target.invulnerableTime;
+            }
+        };
+        Consumer<LivingIncomingDamageEvent> incoming = event -> {
+            if (event.getEntity() != target) return;
+            var source = event.getSource();
+            if (source.is(DamageTypes.PLAYER_ATTACK) && source.getDirectEntity() == actor.player) {
+                raw.add(event.getAmount());
+            } else if (source != priming) {
+                unexpected.add(source.getMsgId());
+            }
+        };
+        Consumer<LivingDamageEvent.Post> dealt = event -> {
+            if (event.getEntity() != target) return;
+            var source = event.getSource();
+            if (source == priming) primingDamage.add(event.getNewDamage());
+            else if (source.is(DamageTypes.PLAYER_ATTACK) && source.getDirectEntity() == actor.player) {
+                wrenchDamage.add(event.getNewDamage());
             }
         };
         NeoForge.EVENT_BUS.addListener(guard);
+        NeoForge.EVENT_BUS.addListener(incoming);
+        NeoForge.EVENT_BUS.addListener(dealt);
+        Runnable cleanup = () -> {
+            NeoForge.EVENT_BUS.unregister(guard);
+            NeoForge.EVENT_BUS.unregister(incoming);
+            NeoForge.EVENT_BUS.unregister(dealt);
+            target.discard();
+        };
         press(actor, 1);
         simulate(h, actor, 21, tick -> {
-            if (tick == 6) press(actor, 2);
-            if (tick == 9) h.assertTrue(attempts.get() == 1 && target.getHealth() == afterExternalHit[0],
-                    "A retried or bypassed native immunity");
-            if (tick == 21) {
-                try {
-                    h.assertTrue(attempts.get() == 2 && target.getHealth() < afterExternalHit[0],
-                            "B did not make its own native attempt after immunity");
-                    h.succeed();
-                } finally {
-                    target.discard();
-                    NeoForge.EVENT_BUS.unregister(guard);
+            try {
+                if (tick == 6) press(actor, 2);
+                if (tick == 9 || tick == 21) {
+                    assertNativeReceiver(h, target);
+                    h.assertTrue(unexpected.isEmpty() && primingDamage.equals(List.of(6.0F))
+                                    && afterPriming[0] == fullHealth - 6,
+                            "receiver was not cleanly primed: damage=" + primingDamage + ", other=" + unexpected);
                 }
+                if (tick == 9) {
+                    h.assertTrue(attempts.size() == 1, "A retried against the same receiver: " + attempts);
+                    h.assertTrue(raw.equals(List.of(5.1F)) && wrenchDamage.isEmpty()
+                                    && target.getHealth() == afterPriming[0],
+                            "A was not denied by native immunity: raw=" + raw + ", post=" + wrenchDamage);
+                }
+                if (tick == 21) {
+                    h.assertTrue(attempts.size() == 2 && timerAtB[0] <= 10 && raw.equals(List.of(5.1F, 5.1F)),
+                            "B did not make one native attempt after immunity: " + attempts + ", raw="
+                                    + raw + ", timer at B=" + timerAtB[0]);
+                    h.assertTrue(wrenchDamage.size() == 1 && wrenchDamage.getFirst() > 0
+                                    && Math.abs(afterPriming[0] - target.getHealth() - wrenchDamage.getFirst()) < .0001F,
+                            "B's native damage did not account for the health change: " + wrenchDamage);
+                    h.succeed();
+                }
+            } catch (RuntimeException | Error failure) {
+                cleanup.run();
+                throw failure;
             }
+            if (tick == 21) cleanup.run();
         });
+    }
+
+    static Zombie spawnNativeReceiver(GameTestHelper h, Vec3 feet) {
+        var level = h.getLevel();
+        // A husk keeps the zombie's dimensions and native hurt logic without random daylight ignition.
+        var receiver = EntityType.HUSK.create(level);
+        receiver.setNoAi(true);
+        receiver.setNoGravity(true);
+        receiver.setPersistenceRequired();
+        receiver.moveTo(feet.x, feet.y, feet.z, 180, 0);
+        h.assertTrue(level.addFreshEntity(receiver), "could not spawn the native receiver");
+        assertNativeReceiver(h, receiver);
+        return receiver;
+    }
+
+    static void assertNativeReceiver(GameTestHelper h, Zombie receiver) {
+        var level = h.getLevel();
+        h.assertTrue(level.getEntity(receiver.getId()) == receiver && receiver.isAlive() && !receiver.isOnFire(),
+                "native receiver must be tracked, alive and not burning: " + receiver.getUUID());
     }
 
     @GameTest(template = "empty", batch = "ground_crates", timeoutTicks = 35)

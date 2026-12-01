@@ -39,9 +39,12 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
@@ -163,46 +166,123 @@ public final class WrenchArsenalGameTests {
 
     @GameTest(template = "empty", batch = "arsenal_native", timeoutTicks = 160)
     public static void nativeFallbackCannotDamageAfterMidAttackGoldAcceptance(GameTestHelper h) {
+        float legacyDamage = unlockedNativeWrenchDamage(h);
         var actor = actor(h, 4, 4, false);
         var player = actor.player;
-        var target = EntityType.ZOMBIE.create(h.getLevel());
-        target.setNoAi(true);
-        target.setNoGravity(true);
-        target.moveTo(actor.feet.add(0, 0, 1.1));
-        h.getLevel().addFreshEntity(target);
-        var attempts = new AtomicInteger();
-        var damage = new AtomicInteger();
-        Consumer<LivingIncomingDamageEvent> pickup = event -> {
-            if (event.getEntity() == target && event.getSource().getEntity() == player
-                    && attempts.incrementAndGet() == 1) collect(h, actor);
+        prepareNativeWrench(h, actor);
+        var target = WrenchGroundGameTests.spawnNativeReceiver(h, actor.feet.add(0, 0, 1.1));
+        float fullHealth = target.getHealth();
+        var hits = new NativeMeleeTrace(player, target, () -> collect(h, actor));
+        Runnable cleanup = () -> {
+            hits.close();
+            target.discard();
+            actor.close();
         };
-        Consumer<LivingDamageEvent.Post> positive = event -> {
-            if (event.getEntity() == target && event.getSource().getEntity() == player
-                    && event.getNewDamage() > 0) damage.incrementAndGet();
-        };
-        NeoForge.EVENT_BUS.addListener(pickup);
-        NeoForge.EVENT_BUS.addListener(positive);
-        player.attack(target);
-        h.assertTrue(attempts.get() == 1 && damage.get() == 0 && Rac1GoldBoltStage.blocks(player),
-                "Gold acceptance during native incoming damage failed to veto it");
-        h.runAfterDelay(5, () -> {
+        try {
             player.attack(target);
-            h.assertTrue(attempts.get() == 1 && damage.get() == 0, "locked old peer entered native hurt");
+            h.assertTrue(hits.raw.equals(List.of(5.1F)) && hits.positive.isEmpty() && target.getHealth() == fullHealth
+                            && Rac1GoldBoltStage.blocks(player),
+                    "Gold acceptance during calibrated native incoming damage failed to veto it: " + hits.raw);
+        } catch (RuntimeException | Error failure) {
+            cleanup.run();
+            throw failure;
+        }
+        h.runAfterDelay(5, () -> {
+            try {
+                WrenchGroundGameTests.assertNativeReceiver(h, target);
+                h.assertTrue(Rac1GoldBoltStage.blocks(player), "old peer left the stage before the locked attack");
+                player.attack(target);
+                h.assertTrue(hits.raw.equals(List.of(5.1F)) && hits.positive.isEmpty() && target.getHealth() == fullHealth,
+                        "locked old peer entered native hurt: " + hits.raw);
+            } catch (RuntimeException | Error failure) {
+                cleanup.run();
+                throw failure;
+            }
         });
         h.runAfterDelay(140, () -> {
             try {
+                WrenchGroundGameTests.assertNativeReceiver(h, target);
+                h.assertTrue(target.getHealth() == fullHealth && target.invulnerableTime == 0 && hits.other.isEmpty(),
+                        "receiver accumulated ambient damage or immunity: " + hits.other);
                 target.moveTo(actor.feet.add(0, 0, 1.1));
                 h.assertTrue(WrenchActions.normalAttackAllowed(player), "native admission did not resume");
                 player.attack(target);
-                h.assertTrue(attempts.get() == 2 && damage.get() == 1, "old peer lost native melee after the stage");
+                h.assertTrue(hits.raw.equals(List.of(5.1F, 5.1F)),
+                        "resumed old peer did not enter calibrated native hurt exactly once: " + hits.raw);
+                h.assertTrue(hits.positive.equals(List.of(legacyDamage)) && hits.other.isEmpty()
+                                && target.getHealth() == fullHealth - legacyDamage,
+                        "resumed old peer differed from the unlocked native control: " + hits.positive);
                 h.succeed();
             } finally {
-                NeoForge.EVENT_BUS.unregister(pickup);
-                NeoForge.EVENT_BUS.unregister(positive);
-                target.discard();
-                actor.close();
+                cleanup.run();
             }
         });
+    }
+
+    private static float unlockedNativeWrenchDamage(GameTestHelper h) {
+        var actor = actor(h, 8, 8, false);
+        try {
+            prepareNativeWrench(h, actor);
+            var target = WrenchGroundGameTests.spawnNativeReceiver(h, actor.feet.add(0, 0, 1.1));
+            try (var hits = new NativeMeleeTrace(actor.player, target, () -> { })) {
+                float fullHealth = target.getHealth();
+                actor.player.attack(target);
+                h.assertTrue(hits.raw.equals(List.of(5.1F)) && hits.positive.size() == 1
+                                && hits.other.isEmpty() && target.getHealth() < fullHealth,
+                        "unlocked old-peer control did not land one calibrated native hit: "
+                                + hits.raw + " / " + hits.positive);
+                return hits.positive.getFirst();
+            } finally {
+                target.discard();
+            }
+        } finally {
+            actor.close();
+        }
+    }
+
+    private static void prepareNativeWrench(GameTestHelper h, Actor actor) {
+        var player = actor.player;
+        // The in-process connection is not ticked. Run vanilla's equipment update before the first attack.
+        player.doTick();
+        player.moveTo(actor.feet, 0, 0);
+        player.setDeltaMovement(Vec3.ZERO);
+        player.setOnGround(true);
+        h.assertTrue(Math.abs(player.getAttributeValue(Attributes.ATTACK_DAMAGE) - 5.1) < .000001,
+                "fixture OmniWrench did not receive its native main-hand attribute");
+    }
+
+    private static final class NativeMeleeTrace implements AutoCloseable {
+        final List<Float> raw = new ArrayList<>();
+        final List<Float> positive = new ArrayList<>();
+        final List<String> other = new ArrayList<>();
+        private final Consumer<LivingIncomingDamageEvent> incoming;
+        private final Consumer<LivingDamageEvent.Post> dealt;
+
+        NativeMeleeTrace(ServerPlayer owner, Zombie receiver, Runnable firstIncoming) {
+            incoming = event -> {
+                if (event.getEntity() != receiver) return;
+                var source = event.getSource();
+                if (source.is(DamageTypes.PLAYER_ATTACK) && source.getDirectEntity() == owner) {
+                    raw.add(event.getAmount());
+                    if (raw.size() == 1) firstIncoming.run();
+                } else {
+                    other.add(source.getMsgId());
+                }
+            };
+            dealt = event -> {
+                if (event.getEntity() == receiver && event.getSource().is(DamageTypes.PLAYER_ATTACK)
+                        && event.getSource().getDirectEntity() == owner && event.getNewDamage() > 0) {
+                    positive.add(event.getNewDamage());
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(incoming);
+            NeoForge.EVENT_BUS.addListener(dealt);
+        }
+
+        @Override public void close() {
+            NeoForge.EVENT_BUS.unregister(incoming);
+            NeoForge.EVENT_BUS.unregister(dealt);
+        }
     }
 
     @GameTest(template = "empty", batch = "arsenal_ammo", timeoutTicks = 174)
