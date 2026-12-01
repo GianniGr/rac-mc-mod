@@ -35,14 +35,14 @@ public final class Rac1BoltHud {
         playerIdentity = null;
     }
 
-    public static void clearTransient() { VISIBILITY.clearTransient(); }
+    public static void focusLost() { VISIBILITY.focusLost(); }
 
     public static void observeScreen(Minecraft mc) { refresh(mc, System.nanoTime()); }
 
     public static void observeTab(Minecraft mc, int action) {
         long now = System.nanoTime();
         refresh(mc, now);
-        if (mc.isWindowActive()) VISIBILITY.tab(action, now);
+        VISIBILITY.tab(action, mc.isWindowActive(), now);
     }
 
     private static boolean commerce(Screen screen) {
@@ -78,12 +78,18 @@ public final class Rac1BoltHud {
             var screen = event.getScreen();
             if (screen != mc.screen || mc.player == null || mc.level == null) return;
             if (!commerce(screen) && mc.options.hideGui) return;
+            var graphics = event.getGuiGraphics();
             if (screen instanceof Rac1PdaScreen
-                    || screen instanceof Rac1PdaOriginalScreen pda && pda.ownsPinnedBolts()) return;
+                    || screen instanceof Rac1PdaOriginalScreen pda && pda.ownsPinnedBolts(graphics)) return;
 
             long now = System.nanoTime();
             refresh(mc, now);
-            if (VISIBILITY.visible(now)) drawPinned(event.getGuiGraphics(), mc, now);
+            if (!VISIBILITY.visible(now)) return;
+            if (screen instanceof Rac1PdaOriginalScreen) {
+                drawPinnedText(graphics, mc, mc.player.getPersistentData().getLong("racmcBolts"));
+            } else {
+                drawPinned(graphics, mc, now);
+            }
         }
     }
 
@@ -95,12 +101,28 @@ public final class Rac1BoltHud {
     private static void drawPinned(GuiGraphics graphics, Minecraft mc, long now) {
         long balance = mc.player.getPersistentData().getLong("racmcBolts");
         var content = boltArt();
-        if (content != null) {
+        if (content != null && Rac1BoltHudLayout.fits(content.hud().properties(), balance,
+                graphics.guiWidth(), graphics.guiHeight())) {
             draw(graphics, content, mc.options.languageCode, now, balance, PINNED);
-        } else {
-            String text = "Bolts: " + balance;
-            graphics.drawString(mc.font, text, Math.max(4, graphics.guiWidth() - mc.font.width(text) - 8), 8, 0xffffff);
+            return;
         }
+        drawPinnedText(graphics, mc, balance);
+    }
+
+    private static void drawPinnedText(GuiGraphics graphics, Minecraft mc, long balance) {
+        int width = graphics.guiWidth(), height = graphics.guiHeight();
+        String text = "Bolts: " + balance;
+        int textWidth = mc.font.width(text);
+        int margin = Math.min(8, Math.min(width, height) / 4);
+        float scale = Math.min(1F, Math.min((width-2*margin)/(float)textWidth,
+                (height-2*margin)/(float)mc.font.lineHeight));
+        if (scale <= 0) return;
+        graphics.pose().pushPose();
+        try {
+            graphics.pose().translate(width-margin-textWidth*scale, margin, 0);
+            graphics.pose().scale(scale, scale, 1);
+            graphics.drawString(mc.font, text, 0, 0, 0xffffff);
+        } finally { graphics.pose().popPose(); }
     }
 
     private static void renderPickup(GuiGraphics graphics, Minecraft mc, long now, boolean drawPickup) {

@@ -10,6 +10,25 @@ class Rac1PdaOriginalWiringTest {
     private String source(String path) throws Exception {
         return Files.readString(root.resolve("src/main/java/com/github/giannigr/racmc/"+path+".java"));
     }
+    @Test void originalClaimsOnlyTheCurrentDrawAndSharedCounterCoversTheHandoff() throws Exception {
+        var screen=source("client/pda/Rac1PdaOriginalScreen");
+        var status=screen.substring(screen.indexOf("String status="),screen.indexOf("public boolean ownsPinnedBolts"));
+        assertFalse(status.contains("racmcBolts"));
+        int reset=screen.indexOf("pinnedBoltsFrame=null;");
+        assertTrue(reset>=0 && reset<screen.indexOf("drawPinnedBolts(graphics,y+h);"));
+        assertTrue(screen.contains("return pinnedBoltsFrame==graphics;"));
+        var drawing=screen.substring(screen.indexOf("private void drawPinnedBolts"),screen.indexOf("private ResourceLocation upload"));
+        int assetGuard=drawing.indexOf("Rac1BoltHudDefinition.complete");
+        int fitGuard=drawing.indexOf("Rac1BoltHudLayout.fits");
+        int claim=drawing.indexOf("pinnedBoltsFrame=graphics;");
+        assertTrue(assetGuard>=0 && fitGuard>assetGuard && claim>fitGuard);
+
+        var hud=source("client/Rac1BoltHud");
+        assertTrue(hud.contains("instanceof Rac1PdaScreen"));
+        assertTrue(hud.contains("pda.ownsPinnedBolts(graphics)) return;"));
+        assertTrue(hud.contains("drawPinnedText(graphics, mc, mc.player.getPersistentData().getLong(\"racmcBolts\"))"));
+        assertTrue(source("client/pda/Rac1PdaScreen").contains("screen.racmc.pda.balance"));
+    }
     @Test void originalScreenInstalledWithoutModernWidgetOrSpokenVendorFallback() throws Exception {
         assertTrue(source("client/pda/Rac1PdaClientPackets").contains("new Rac1PdaOriginalScreen(packet.token(),packet.hand())"));
         var screen=source("client/pda/Rac1PdaOriginalScreen");
