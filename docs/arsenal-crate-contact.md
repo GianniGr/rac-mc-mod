@@ -14,21 +14,24 @@ same reward incarnation. Class 502 and unregistered blocks are outside this scop
 | Pyrocitor | Flame / flame | Solid obstruction / no mutation | Existing paid flame contact; short fuse. No new fire or splash. |
 | Tesla Claw | Beam / beam | Obstruction / obstruction | First accepted paid beam contact; short fuse. |
 | Mine Glove | Impact/wave / impact/wave | Short / short | Preserve the existing accepted mine fuse policy and wave geometry. |
-| Glove of Doom | Agent's blast / agent's blast | No mutation / no mutation | Existing Doom Agent blast, short fuse; use the same contact/range/line checks. Compose after P93. |
-| Decoy Glove | No mutation / no mutation | No mutation / no mutation | **Minecraft adaptation:** one direct contact of the paid thrown decoy, short fuse. The base decoy has no damaging burst; no Gold behavior. Compose after P93. |
+| Glove of Doom | Agent's blast / agent's blast | No mutation / no mutation | Existing Doom Agent blast, short fuse, and the same contact/range/line checks. |
+| Decoy Glove | No mutation / no mutation | No mutation / no mutation | **Minecraft adaptation:** one direct swept contact of the paid thrown decoy, short fuse. The base decoy has no damaging burst; no Gold behavior. |
 | Drone Device | No mutation / no mutation | No mutation / no mutation | **Minecraft adaptation:** one drone may intercept the explicitly aimed crate from a paid deployment, short fuse on physical contact. No automatic crate sweeps, splash, or changes to hostile targeting. |
 | Suck Cannon | Fired creature / fired creature | Obstruction / obstruction | Direct launched creature only; impact fuse. Vacuum remains capture-only. |
-| Visibomb Gun | Missile blast / missile blast | No mutation / no mutation | Existing missile blast candidate envelope, impact fuse. Compose after P94. |
+| Visibomb Gun | Missile blast / missile blast | No mutation / no mutation | Existing missile blast candidate envelope, impact fuse. |
 | R.Y.N.O. | Missile / missile | Obstruction / obstruction | Direct launch/flight collision, impact fuse. No splash. |
-| Walloper | Punch / punch | Impact / impact | Preserve punch volume, line and existing 1-tick idle / short long-fuse rule. Movement producer P93 owns its sweep inputs. |
+| Walloper | Punch / punch | Impact / impact | Preserve punch volume, line and existing 1-tick idle / short long-fuse rule. |
 | Taunter | Pulse / pulse | Short / short | Already implemented: preserve one selected visible crate per pulse and its short fuse. |
-| Morph-o-Ray | Obstruction / obstruction | Obstruction / obstruction | **Minecraft adaptation:** stable contact with the first crate stopping the actual held beam; short fuse. Crates cannot be converted into chickens. Compose after P92. |
+| Morph-o-Ray | Obstruction / obstruction | Obstruction / obstruction | **Minecraft adaptation:** three consecutive admitted samples on the same visible crate stopping the held beam; short fuse. Crates cannot be converted into chickens. |
 
 “Short” is the existing 2–5 loaded tick hit adaptation. “Impact” loads one
 tick if idle and shortens a still-long fuse. A terminal, already-short or
 Bomb Glove-owned fuse retains its existing state. Arming pays nothing; the
 existing fuse/blast lifecycle alone owns red crate consumption, effects and
-rewards. The receiver mask is evidence for admitted original hits, not
+rewards. An attributed fuse rechecks its owner's permission at detonation;
+its normal crate-only chain also checks each candidate. The Bomb Glove keeps
+its distinct attributed full fuse and self-only crate detonation. The receiver
+mask is evidence for admitted original hits, not
 permission to create extra hit geometry.
 
 ## Evidence and integration
@@ -56,7 +59,7 @@ permission to create extra hit geometry.
   service remains their entry point. This server-only work needs no fresh
   retail media read.
 
-For producer composition, capture `RangedCrateHits.Contact` before any
+Capture `RangedCrateHits.Contact` before any
 projectile/receiver callback can replace the selected crate; then call
 `contact.commit(owner, fuse, current)` after the paid action is admitted.
 `current` is rechecked after `BreakEvent`; it must include the same

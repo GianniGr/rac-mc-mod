@@ -28,13 +28,14 @@ Eye-to-nozzle collision rejects admission.
 The first solid surface limits the sweep, and a second collision check to each
 target point prevents the stream's width from reaching around a wall. It renders
 short of the wall. A directly contacted ordinary registered crate, grounded or
-falling, uses the shared protected reward path, including `BreakEvent`.
+falling, uses the shared protected reward path, including `BreakEvent`. The
+same accepted contact starts or shortens the normal short red-crate fuse.
 Each sample captures its contacts before callbacks. Delivery checks that the
 same pull is still current and that each original target remains valid and
 visible. A callback that ends the pull stops further contacts and suppresses
 that sample's presentation; the committed fuel charge stands.
-Contact never arms an explosive crate, alters generic terrain, or ignites
-blocks. Living contact uses attributed native fire damage, with the
+Contact leaves generic terrain and vanilla TNT alone. Living contact uses
+attributed native fire damage, with the
 original base value **1 × 5 × 1.5 = 7.5 HP** applied once before vanilla defenses,
 hurt cooldown and damage events. The owner is excluded; other players must
 pass the server PvP and team checks. As a Minecraft adaptation, an accepted

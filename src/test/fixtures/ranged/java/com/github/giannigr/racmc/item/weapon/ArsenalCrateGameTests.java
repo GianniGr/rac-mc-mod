@@ -98,6 +98,16 @@ public final class ArsenalCrateGameTests {
     }
 
     @GameTest(template = "empty", timeoutTicks = 55)
+    public static void morphHeldBeamBreaksGroundedBoltsWithoutAChicken(GameTestHelper h) throws Exception {
+        exercise(h, RacMcItems.MORPH_O_RAY.get(), null, Rac1Crates.BOLT, false, false, 0);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 55)
+    public static void morphHeldBeamArmsFallingRedWithoutAChicken(GameTestHelper h) throws Exception {
+        exercise(h, RacMcItems.MORPH_O_RAY.get(), null, Rac1Crates.EXPLOSIVE, true, false, 1);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 55)
     public static void nativeAdventureProtectionDeniesGroundedDrone(GameTestHelper h) throws Exception {
         exercise(h, RacMcItems.DRONE_DEVICE.get(), RacMcItems.DRONE_DEVICE_AMMO.get(), Rac1Crates.AMMO, false, true, 0);
     }
@@ -257,6 +267,8 @@ public final class ArsenalCrateGameTests {
                                  boolean falling, boolean restricted, int redFuseMinimum) throws Exception {
         var level = h.getLevel();
         boolean nearLaunch = weapon == RacMcItems.RYNO.get();
+        boolean firedCreature = weapon == RacMcItems.SUCK_CANNON.get();
+        boolean morph = weapon == RacMcItems.MORPH_O_RAY.get();
         var position = h.absolutePos(new BlockPos(4, 5, nearLaunch ? 5 : 7));
         var base = h.absolutePos(new BlockPos(4, 4, 4));
         var crate = place(level, position, definition);
@@ -290,7 +302,7 @@ public final class ArsenalCrateGameTests {
         var held = new ItemStack(weapon);
         owner.setItemInHand(InteractionHand.MAIN_HAND, held);
         if (ammo != null) owner.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(ammo, 1));
-        else held.set(RacMcItems.SUCK_CANNON_MAGAZINE.get(),
+        else if (firedCreature) held.set(RacMcItems.SUCK_CANNON_MAGAZINE.get(),
                 new SuckCannonMagazine(List.of(SuckCannonMagazine.Creature.CHICKEN)));
         var observedFuse = new int[]{Rac1ExplosiveFuse.IDLE};
         for (int tick = 1; tick <= 35; tick++) {
@@ -304,6 +316,11 @@ public final class ArsenalCrateGameTests {
                 owner.doTick();
                 int fuse = carrier instanceof Rac1FallingExplosive explosive
                         ? explosive.fuse.remaining() : crate.fuse.remaining();
+                if (morph && now == 10) {
+                    h.assertTrue(fuse == Rac1ExplosiveFuse.IDLE && (carrier == null
+                            ? level.getBlockEntity(position) == crate : !carrier.isRemoved()),
+                            "Morph crate contact skipped the held sample gate");
+                }
                 if (observedFuse[0] == Rac1ExplosiveFuse.IDLE && fuse >= redFuseMinimum)
                     observedFuse[0] = fuse;
                 if (now != 35) return;
@@ -311,13 +328,16 @@ public final class ArsenalCrateGameTests {
                     boolean gone = carrier == null ? level.getBlockEntity(position) != crate : carrier.isRemoved();
                     h.assertTrue(gone != restricted, weapon + " unexpected destruction: " + gone + ", fuse=" + fuse);
                     if (definition == Rac1Crates.EXPLOSIVE) {
-                        h.assertTrue(restricted ? observedFuse[0] == Rac1ExplosiveFuse.IDLE
-                                : nearLaunch || ammo == null ? observedFuse[0] == 1
-                                        : observedFuse[0] >= 2 && observedFuse[0] <= 5,
-                                "Red contact skipped or changed the fuse: " + observedFuse[0]);
+                        int first = observedFuse[0];
+                        boolean expectedFuse = nearLaunch || firedCreature ? first == 1 : first >= 2 && first <= 5;
+                        h.assertTrue(restricted ? first == Rac1ExplosiveFuse.IDLE : expectedFuse,
+                                "Red contact skipped or changed the fuse: " + first);
                     }
-                    h.assertTrue(ammo == null ? !held.has(RacMcItems.SUCK_CANNON_MAGAZINE.get())
-                            : owner.getOffhandItem().isEmpty(), "Use must spend exactly its one available round");
+                    if (firedCreature) {
+                        h.assertTrue(!held.has(RacMcItems.SUCK_CANNON_MAGAZINE.get()), "Use must spend one stored creature");
+                    } else {
+                        h.assertTrue(owner.getOffhandItem().isEmpty(), "Use must spend exactly its one available round");
+                    }
                     h.assertTrue(level.getBlockState(tnt).is(Blocks.TNT) && level.getBlockState(terrain).is(Blocks.STONE),
                             "Weapon-triggered crate effects modified non-RaC terrain");
                     if (definition == Rac1Crates.AMMO && !restricted) {
@@ -328,6 +348,10 @@ public final class ArsenalCrateGameTests {
                     } else if (definition == Rac1Crates.HEALTH) {
                         h.assertTrue(Rac1NanotechLedger.get(level).released(reward) != restricted,
                                 "Native health crate did not use the single cluster ledger");
+                    }
+                    if (morph) {
+                        h.assertTrue(level.getEntitiesOfClass(net.minecraft.world.entity.animal.Chicken.class,
+                                new AABB(position).inflate(8)).isEmpty(), "A crate became a chicken");
                     }
                 } finally {
                     fixture.close();

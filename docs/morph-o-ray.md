@@ -21,8 +21,12 @@ unlock.
   must still see it on every accepted tick. RaC1's short native lock can keep
   draining after a missed search; the mod loses the lock immediately when
   the target goes behind terrain, a RaC crate, or an intervening living entity.
-  Crates and terrain are unchanged. The beam spends no inventory and restores
-  normal walking input during native use.
+  The beam spends no inventory and restores normal walking input during
+  native use.
+- As a Minecraft adaptation, three consecutive admitted contact samples on
+  the same crate can break an ordinary crate or start the short red-crate
+  fuse. The crate must stop the beam and remain visible from both eye and
+  muzzle. This is separate from the creature meter and never spawns a chicken.
 - RaC1 uses creature target records with a current-health meter and drains
   three units per second; its weak records can morph in one sample. The mod
   admits ordinary, unprotected vanilla zombies, husks, creepers, spiders,

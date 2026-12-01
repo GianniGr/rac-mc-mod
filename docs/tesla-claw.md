@@ -35,10 +35,10 @@ the claw itself counts only its dedicated ammo, offhand then main inventory.
   target-record quick branch and a conditional timeout for a lost target;
   Minecraft has no matching target records and drops invalid targets immediately.
   An admitted target hit is **15 HP** before native mitigation (`2 × 5 × 1.5`).
-- Terrain and falling RaC crates can stop the ray; only ordinary registered
-  RaC crates can receive the protected grounded/airborne hit on a paid wake.
-  A protection veto still blocks the beam. The contact does not create an
-  explosion, light a fuse, spread fire, or sweep nearby terrain or entities.
+- Terrain and falling RaC crates can stop the ray. A registered crate can
+  receive the protected grounded/airborne hit on a paid wake, breaking an
+  ordinary crate or starting the short red-crate fuse. A veto still blocks
+  the beam. The contact does not sweep nearby terrain or entities.
 
 ## Original local media
 

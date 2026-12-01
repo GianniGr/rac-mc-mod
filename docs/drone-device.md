@@ -34,8 +34,8 @@ camera-dependent stuck teleport is omitted.
 Living candidates are hostile mobs or mobs attacking the owner within
 4 blocks. An opposing player must have recently hurt the owner and
 still pass server PvP, team, spectator and invulnerability checks.
-Owned pets, allies, passive bystanders, blocks and falling crates
-are not contact receivers. Within 6 blocks the guard can intercept
+Owned pets, allies and passive bystanders are not hostile receivers.
+Within 6 blocks the guard can intercept
 vanilla arrows, spectral arrows, fireballs, small fireballs, shulker
 bullets and wither skulls actually travelling toward the owner from an
 eligible attacker. The query admits at most 48 candidates; no more than
@@ -47,7 +47,10 @@ living receivers take at most **7.5 pre-mitigation HP** (`1 × 5 × 1.5`)
 via vanilla attributed thrown damage; shield, invulnerability, PvP
 and damage hooks retain their normal behavior. An allowed intercepted
 projectile is removed without its impact action. The strike's visual
-burst deals no area damage or block damage.
+burst deals no area damage. As a Minecraft adaptation, one newly deployed
+drone may intercept the explicitly aimed, visible RaC crate within the
+same six-block guard envelope. It must physically contact the crate in
+flight before protected removal or short-fuse arming.
 
 ## Original local media and economy
 

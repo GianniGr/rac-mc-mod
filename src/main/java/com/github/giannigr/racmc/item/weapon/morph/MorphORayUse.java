@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.morph;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -23,6 +24,7 @@ import static com.github.giannigr.racmc.item.weapon.morph.MorphORayAction.Kind.*
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 final class MorphORayUse {
     private static final int DRAW_TICKS = 12; // Original draw key time 6 at ten keys per second.
+    private static final int CRATE_CONTACT_TICKS = 3; // Minecraft adaptation; crate contact never uses morph damage.
     private static final Map<ServerPlayer, Pull> PULLS = new IdentityHashMap<>();
     private static final Map<ServerPlayer, Equipped> EQUIPPED = new IdentityHashMap<>();
     private static final Set<ServerPlayer> STARTING = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -41,6 +43,8 @@ final class MorphORayUse {
         Mob target;
         int ticks;
         int needed;
+        RangedCrateHits.Contact crate;
+        int crateTicks;
 
         Pull(ServerPlayer owner, ItemStack stack) {
             this.level = owner.serverLevel();
@@ -60,6 +64,12 @@ final class MorphORayUse {
             target = candidate;
             ticks = 0;
             needed = candidate == null ? 0 : MorphORayConversion.contactTicks(candidate);
+        }
+
+        boolean touchCrate(RangedCrateHits.Contact candidate) {
+            if (crate == null || !crate.sameTarget(candidate)) crateTicks = 0;
+            crate = candidate;
+            return candidate != null && crateTicks < CRATE_CONTACT_TICKS && ++crateTicks == CRATE_CONTACT_TICKS;
         }
     }
 
@@ -97,17 +107,36 @@ final class MorphORayUse {
         }
         long now = pull.level.getGameTime();
         if (now == pull.lastSample) return;
-        if (pull.lastSample != Long.MIN_VALUE && now != pull.lastSample + 1) pull.target(null);
+        if (pull.lastSample != Long.MIN_VALUE && now != pull.lastSample + 1) {
+            pull.target(null);
+            pull.touchCrate(null);
+        }
         pull.lastSample = now;
         if (now < observeEquipped(owner).readyAt()) return;
         var contact = MorphORayAim.resolve(owner, pull.target);
         if (contact == null || (contact.target() == null && contact.start().distanceToSqr(contact.end()) < .0001)) {
             pull.target(null);
+            pull.touchCrate(null);
             stopBeam(owner, pull);
             return;
         }
         var target = contact.target();
         pull.target(target);
+        if (pull.touchCrate(contact.crate())) {
+            var selected = contact;
+            selected.crate().commit(owner, RangedCrateHits.Fuse.SHORT, () -> {
+                if (!pull.current(owner) || pull.level.getGameTime() != now) return false;
+                var recheck = MorphORayAim.resolve(owner, null);
+                return recheck != null && selected.crate().sameTarget(recheck.crate())
+                        && selected.start().equals(recheck.start()) && selected.end().equals(recheck.end());
+            });
+            if (!pull.current(owner)) return;
+            contact = MorphORayAim.resolve(owner, null);
+            if (contact == null || contact.start().distanceToSqr(contact.end()) < .0001) {
+                stopBeam(owner, pull);
+                return;
+            }
+        }
         int charge = 0;
         if (target != null && now >= pull.retryAfter) {
             pull.ticks++;

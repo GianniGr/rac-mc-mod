@@ -66,9 +66,10 @@ offer is **10**, separate from the retail item number.
   scaled to 45 HP before native defenses (`6 × 5 × 1.5`). It excludes the
   owner, allies and non-admitted PvP. Ordinary registered crate contacts
   follow the protected `BreakEvent` and reward path for grounded and falling
-  crates. A callback that invalidates the owner, missile, target or crate
-  cannot authorize subsequent stale contacts. The blast leaves normal blocks,
-  Gadgetron vendors and red crate fuses alone.
+  crates. The same candidate geometry applies to red crates, which use their
+  own deferred impact fuse. A callback that invalidates the owner, missile,
+  target or crate cannot authorize subsequent stale contacts. The blast leaves
+  normal blocks, vanilla TNT and Gadgetron vendors alone.
 - The owner client only binds a fresh acknowledged Use to a live, owned,
   tracked missile in its local level. Observer frames cannot bind a camera.
   Camera renewals cannot replay START. The view and local piloting inputs
