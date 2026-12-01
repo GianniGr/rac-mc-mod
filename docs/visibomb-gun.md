@@ -126,6 +126,8 @@ leaves. The client does not queue one-shot cues while original media loads.
   `--offline --console=plain --max-workers=1 -x downloadAssets test --rerun --tests "*Visibomb*Test"`.
   Run separately with `RACMC_P81_IMAGE` and `RACMC_P81_REVISION` set for
   `NTSC_U_V1_00` and `PAL_V2_00`. The image is read in place only.
+  On the integrated catalog, also set `RACMC_P81_WIRING=1` to exercise the
+  original Gadgetron preview importer and both independent offer tiles.
 - Integrated/disposable headless checks:
   `--offline --no-configuration-cache -x downloadAssets -I src/test/fixtures/visibomb.init.gradle "-PvisibombTestDirectory=<fresh-private-directory>" runGameTestServer`.
   The fixture requires the item, network and entity registration wiring,

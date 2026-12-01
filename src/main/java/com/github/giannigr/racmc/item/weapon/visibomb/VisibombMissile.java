@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.item.weapon.visibomb.VisibombNetwork.Kind;
 import java.util.ArrayList;
 import java.util.Comparator;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
@@ -17,6 +18,8 @@ import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -158,51 +161,78 @@ public final class VisibombMissile extends Projectile {
         try {
             var bounds = new AABB(point, point).inflate(VisibombMotion.BLAST_RADIUS);
             // A partial/unknown blast volume cannot authorize contact beyond a chunk boundary.
-            if (loaded(level, bounds)) deliverBlast(level, bounds, contact);
-            if (flight.active()) VisibombNetwork.nearby(flight.owner, level, this, Kind.BLAST, point);
+            if (loaded(level, bounds)) deliverBlast(level, point, bounds, contact);
+            if (flight.active() && position().equals(point)) VisibombNetwork.nearby(flight.owner, level, this, Kind.BLAST, point);
         } finally {
             VisibombServer.end(flight);
         }
     }
 
-    private record Crate(BlockPos position, net.minecraft.world.level.block.state.BlockState state,
-                         net.minecraft.world.level.block.entity.BlockEntity incarnation) {}
+    private record Crate(BlockPos position, BlockState state, BlockEntity incarnation) {}
 
-    private void deliverBlast(ServerLevel level, AABB bounds, HitResult contact) {
-        var creatures = level.getEntities(this, bounds, e -> e instanceof LivingEntity || e instanceof FallingBlockEntity);
-        creatures.sort(Comparator.comparingInt(Entity::getId));
+    private record Contact(Entity entity, boolean direct, BlockState state, CompoundTag carrierData, java.util.UUID reward) {
+        static Contact capture(Entity entity, boolean direct) {
+            if (!(entity instanceof FallingBlockEntity carrier)) return new Contact(entity, direct, null, null, null);
+            var data = carrier.blockData;
+            if (data == null || !data.hasUUID("BoltRewardId") || data.getBoolean("BoltRewardConsumed")) return null;
+            return new Contact(carrier, direct, carrier.getBlockState(), data, data.getUUID("BoltRewardId"));
+        }
+
+        boolean sameCarrier(FallingBlockEntity carrier) {
+            return carrier.getBlockState() == state && carrier.blockData == carrierData
+                    && carrierData.hasUUID("BoltRewardId") && reward.equals(carrierData.getUUID("BoltRewardId"));
+        }
+    }
+
+    private void deliverBlast(ServerLevel level, Vec3 point, AABB bounds, HitResult hit) {
+        var entities = level.getEntities(this, bounds, e -> e instanceof LivingEntity || e instanceof FallingBlockEntity);
+        entities.sort(Comparator.comparingInt(Entity::getId));
+        var contacts = new ArrayList<Contact>();
+        for (var entity : entities) {
+            boolean direct = hit instanceof EntityHitResult contact && contact.getEntity() == entity;
+            if (!eligibleForBlast(level, entity, direct)) continue;
+            var captured = Contact.capture(entity, direct);
+            if (captured != null) contacts.add(captured);
+        }
         var crates = new ArrayList<Crate>();
         for (var pos : BlockPos.betweenClosed(BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ),
                 BlockPos.containing(bounds.maxX, bounds.maxY, bounds.maxZ))) {
             var state = level.getBlockState(pos);
-            if (RangedCrateHits.ordinary(state) && inRadius(new AABB(pos))) {
+            if (RangedCrateHits.ordinary(state) && inRadius(new AABB(pos)) && visible(level, Vec3.atCenterOf(pos), pos)) {
                 crates.add(new Crate(pos.immutable(), state, level.getBlockEntity(pos)));
             }
         }
-        for (var entity : creatures) {
-            if (!flight.active() || !loaded(level, bounds)) return;
-            boolean direct = contact instanceof EntityHitResult hit && hit.getEntity() == entity;
-            if (entity.isRemoved() || entity.level() != level
-                    || !inRadius(entity.getBoundingBox()) || !direct && !visible(level, entity.getBoundingBox().getCenter(), null)) {
-                continue;
-            }
-            if (entity instanceof LivingEntity living && mayHurt(living)) {
+        for (var contact : contacts) {
+            if (!blastCurrent(level, point, bounds)) return;
+            var entity = contact.entity();
+            if (!eligibleForBlast(level, entity, contact.direct())) continue;
+            if (entity instanceof LivingEntity living) {
                 living.hurt(damageSources().explosion(this, flight.owner), VisibombMotion.DAMAGE);
-            } else if (entity instanceof FallingBlockEntity carrier && RangedCrateHits.ordinary(carrier.getBlockState())) {
+            } else if (entity instanceof FallingBlockEntity carrier && contact.sameCarrier(carrier)) {
                 RangedCrateHits.airborneOrdinary(flight.owner, level, carrier,
-                        () -> flight.active() && loaded(level, bounds) && inRadius(carrier.getBoundingBox())
-                                && (direct || visible(level, carrier.getBoundingBox().getCenter(), null)));
+                        () -> blastCurrent(level, point, bounds) && eligibleForBlast(level, carrier, contact.direct()));
             }
         }
         for (var crate : crates) {
-            if (!flight.active() || !loaded(level, bounds)) return;
+            if (!blastCurrent(level, point, bounds)) return;
             var pos = crate.position;
             if (level.getBlockState(pos) == crate.state && level.getBlockEntity(pos) == crate.incarnation
                     && visible(level, Vec3.atCenterOf(pos), pos)) {
                 RangedCrateHits.groundedOrdinary(flight.owner, level, pos,
-                        () -> flight.active() && loaded(level, bounds) && visible(level, Vec3.atCenterOf(pos), pos));
+                        () -> blastCurrent(level, point, bounds) && visible(level, Vec3.atCenterOf(pos), pos));
             }
         }
+    }
+
+    private boolean eligibleForBlast(ServerLevel level, Entity entity, boolean direct) {
+        if (entity.isRemoved() || entity.level() != level || !inRadius(entity.getBoundingBox())
+                || !direct && !visible(level, entity.getBoundingBox().getCenter(), null)) return false;
+        if (entity instanceof LivingEntity living) return mayHurt(living);
+        return entity instanceof FallingBlockEntity carrier && RangedCrateHits.ordinary(carrier.getBlockState());
+    }
+
+    private boolean blastCurrent(ServerLevel level, Vec3 point, AABB bounds) {
+        return flight.active() && position().equals(point) && loaded(level, bounds);
     }
 
     private boolean inRadius(AABB box) {

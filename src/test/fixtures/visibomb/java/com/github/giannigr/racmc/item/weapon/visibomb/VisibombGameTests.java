@@ -119,6 +119,8 @@ public final class VisibombGameTests {
         var terrain = crate.east();
         var red = crate.east(2);
         var explosive = RacMcBlocks.crates().get("explosive_crate").get();
+        h.getLevel().setBlockAndUpdate(crate.below(), Blocks.STONE.defaultBlockState());
+        h.getLevel().setBlockAndUpdate(red.below(), Blocks.STONE.defaultBlockState());
         h.getLevel().setBlockAndUpdate(crate, block.defaultBlockState());
         h.getLevel().setBlockAndUpdate(red, explosive.defaultBlockState());
         h.getLevel().setBlockAndUpdate(terrain, Blocks.STONE.defaultBlockState());
@@ -141,7 +143,7 @@ public final class VisibombGameTests {
         h.runAfterDelay(17, () -> {
             NeoForge.EVENT_BUS.unregister(impact);
             NeoForge.EVENT_BUS.unregister(protect);
-            h.assertTrue(seen[0] == 1 && seen[1] == 1, "Real impact and ordinary crate protection were each consulted");
+            h.assertTrue(seen[0] == 1 && seen[1] == 1, "Expected one real impact and BreakEvent; got " + seen[0] + "/" + seen[1]);
             h.assertTrue(missile.isRemoved() && !missile.flight().camera, "Contact terminates the paid lease immediately");
             h.assertTrue(h.getLevel().getBlockState(crate).is(block) && h.getLevel().getBlockState(terrain).is(Blocks.STONE)
                     && h.getLevel().getBlockState(red).is(explosive), "Veto, generic terrain, and red crate preserved");
@@ -167,6 +169,27 @@ public final class VisibombGameTests {
         });
     }
 
+    @GameTest(template = "empty", batch = "visibomb_detonation", timeoutTicks = 48)
+    public static void anArmedSecondPressClosesTheMatchingLease(GameTestHelper h) {
+        var owner = player(h, 4, 3);
+        launch(h, owner);
+        var missile = single(h, owner);
+        for (int tick = 2; tick < 23; tick++) h.runAfterDelay(tick, () ->
+                VisibombServer.control(owner, new Control(missile.getUUID(), 0, 0, 0)));
+        h.runAfterDelay(23, () -> {
+            h.assertTrue(missile.armed() && missile.flight().camera, "Lease survives only while real controls arrive");
+            VisibombServer.control(owner, new Control(missile.getUUID(), 0, 0, 0));
+            VisibombServer.control(owner, new Control(missile.getUUID(), 0, 0, VisibombNetwork.DETONATE));
+            h.assertTrue(missile.flight().detonate, "An armed press is preserved behind a same-tick steer sample");
+        });
+        h.runAfterDelay(25, () -> {
+            h.assertTrue(missile.isRemoved() && !missile.flight().camera && owner.getCamera() == owner,
+                    "The missile, not the player, receives the terminal action");
+            h.assertTrue(owner.getInventory().getItem(7).getCount() == 2, "Detonation is not another purchase");
+            end(h, owner);
+        });
+    }
+
     @GameTest(template = "empty", batch = "visibomb_stock", timeoutTicks = 35)
     public static void catalogAndOrdinaryAmmoCrateUseDedicatedStock(GameTestHelper h) {
         var owner = player(h, 4, 3);
@@ -180,6 +203,7 @@ public final class VisibombGameTests {
                 "The stable Minecraft offer must point to the source-backed ammunition and pricing");
         var crate = owner.blockPosition().above().south(2);
         var block = RacMcBlocks.crates().get("ammo_crate").get();
+        h.getLevel().setBlockAndUpdate(crate.below(), Blocks.STONE.defaultBlockState());
         h.getLevel().setBlockAndUpdate(crate, block.defaultBlockState());
         launch(h, owner);
         var missile = single(h, owner);
@@ -189,7 +213,8 @@ public final class VisibombGameTests {
             var drops = h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
                     new AABB(crate).inflate(3), drop -> drop.getItem().is(item("visibomb_ammo")));
             h.assertTrue(!h.getLevel().getBlockState(crate).is(block) && drops.size() == 1
-                    && drops.getFirst().getItem().getCount() == 1, "The ordinary crate drops exactly one dedicated round");
+                    && drops.getFirst().getItem().getCount() == 1, "Expected one dedicated round; crate intact="
+                    + h.getLevel().getBlockState(crate).is(block) + ", matching drops=" + drops.size());
             end(h, owner);
         });
     }
