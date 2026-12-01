@@ -103,6 +103,13 @@ class Rac1PdaOriginalWiringTest {
         assertEquals(2,screen.split(java.util.regex.Pattern.quote(cursor),-1).length-1);
     }
 
+    @Test void browseFocusDoesNotInvalidateTheScene() throws Exception {
+        var screen=source("client/pda/Rac1PdaOriginalScreen");
+        var move=screen.substring(screen.indexOf("private void moveCatalog("),screen.indexOf("@Override public boolean keyPressed"));
+        assertFalse(move.contains("dirty=true"),"Arrow focus must not schedule a full scene rebuild on the next draw");
+        assertTrue(screen.contains("browseScenes.frame(row"),"Browse draw must use the prepared owned-row scenes");
+    }
+
     @Test void transactionCueDispatchFollowsAcceptedNonClosingReceipt() throws Exception {
         var screen=source("client/pda/Rac1PdaOriginalScreen");
         var reply=screen.substring(screen.indexOf("public void reply("),screen.indexOf("public boolean isPauseScreen()"));

@@ -32,7 +32,8 @@ public final class Rac1PdaOriginalScreen extends Screen {
     private final long generation;
     private CompletableFuture<Rac1PdaOriginalSource> loading;
     private Rac1PdaOriginalSource source;
-    private ResourceLocation scene,presenterImage,tickerImage;
+    private final Rac1PdaBrowseScenes<ResourceLocation> browseScenes=new Rac1PdaBrowseScenes<>();
+    private ResourceLocation transactionScene,presenterImage,tickerImage;
     private Rac1PdaOriginalPanels panels;
     private final Rac1ShopMouseConfirmation consent=new Rac1ShopMouseConfirmation();
     private final List<Rac1PdaOriginalSound> sounds=new ArrayList<>();
@@ -143,12 +144,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
         pinnedBoltsFrame=null;
         if (!context()) return;
         if (source!=null && error==null) try {
-            if (dirty || scene==null) {
-                graphics.flush(); // raw offscreen GL must not overtake queued GUI work
-                scene=upload(scene,Rac1ShopPreviewDrawing.renderRemote(source.graphics(),presentation(),commerce.row()),
-                        "pda_remote_scene");
-                dirty=false;
-            }
+            var scene=sceneForDraw(graphics);
             var footer=Rac1PdaOfferFooter.lines(font,width,commerce);
             int footerHeight=footerHeight(footer);
             int sh=source.graphics().pal() ? 448:416;
@@ -178,6 +174,25 @@ public final class Rac1PdaOriginalScreen extends Screen {
                 +(flow.outcome()==Rac1ShopPurchases.Status.STALE_OFFER ? " | Requires selected weapon; or inventory changed. Backspace: browse":"");
         graphics.drawString(font,status,4,height-font.lineHeight-2,0xffffff);
     }
+    private ResourceLocation sceneForDraw(GuiGraphics graphics) {
+        var ui=presentation();
+        var row=commerce.row();
+        if (ui.mode()==Rac1ShopClientFlow.Mode.BROWSE) {
+            // Prepare both source selections when the owned row changes. Focus only swaps the prepared texture.
+            return browseScenes.frame(row,candidate -> {
+                graphics.flush(); // raw offscreen GL must not overtake queued GUI work
+                return upload(null,Rac1ShopPreviewDrawing.renderRemote(source.graphics(),ui,candidate),"pda_remote_scene");
+            },minecraft.getTextureManager()::release);
+        }
+        if (dirty || transactionScene==null) {
+            graphics.flush();
+            transactionScene=upload(transactionScene,
+                    Rac1ShopPreviewDrawing.renderRemote(source.graphics(),presentation(),commerce.row()),"pda_remote_scene");
+            dirty=false;
+        }
+        return transactionScene;
+    }
+
     public boolean ownsPinnedBolts(GuiGraphics graphics) { return pinnedBoltsFrame==graphics; }
     private void drawPinnedBolts(GuiGraphics graphics,int sceneBottom) {
         var content=RacMcClient.assets().content().orElse(null);
@@ -257,7 +272,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
     private void moveCatalog(int direction) {
         if (!switchable() || source==null || error!=null || !commerce.move(direction)) return;
         held=heldTicks=0;
-        consent.clear(); catalogPresented=false; deliberateQuote=false; dirty=true;
+        consent.clear(); catalogPresented=false; deliberateQuote=false;
         play(Role.CURSOR);
     }
     @Override public boolean keyPressed(int key,int scan,int modifiers) {
@@ -329,8 +344,11 @@ public final class Rac1PdaOriginalScreen extends Screen {
         if (removed) return;
         removed=true; Rac1PdaClientPackets.send(flow.close()); stopSounds();
         if (panels!=null) { panels.close(); panels=null; }
-        if (minecraft!=null) for (var texture:new ResourceLocation[]{scene,presenterImage,tickerImage})
-            if (texture!=null) minecraft.getTextureManager().release(texture);
-        source=null; scene=presenterImage=tickerImage=null;
+        if (minecraft!=null) {
+            browseScenes.clear(minecraft.getTextureManager()::release);
+            for (var texture:new ResourceLocation[]{transactionScene,presenterImage,tickerImage})
+                if (texture!=null) minecraft.getTextureManager().release(texture);
+        }
+        source=null; transactionScene=presenterImage=tickerImage=null;
     }
 }

@@ -138,13 +138,18 @@ class RealDiscPdaOriginalGraphicsTest {
         int monitor=Rac1PdaAmmoRow.MONITOR;
         var single=Rac1ShopPreviewDrawing.monitor(source,monitor,1);
         var pair=Rac1ShopPreviewDrawing.monitor(source,monitor,2);
+        long start=System.nanoTime();
         var left=Rac1ShopPreviewDrawing.renderRemote(source,browse,new Rac1PdaAmmoRow(offers,0));
+        long middle=System.nanoTime();
         var right=Rac1ShopPreviewDrawing.renderRemote(source,browse,new Rac1PdaAmmoRow(offers,1));
+        System.out.printf("PDA remote full composition (hidden GPU, ms): Blaster %.2f, Bomb Glove %.2f%n",
+                (middle-start)/1e6,(System.nanoTime()-middle)/1e6);
         assertTrue(changedPixels(left,right,pair,8,2,56,56)>0,"Blaster cell loses focus");
         assertTrue(changedPixels(left,right,pair,64,2,56,56)>0,"Bomb Glove cell gains focus");
         var panel=Rac1ShopPreviewDrawing.monitor(source,1,2);
         assertTrue(changedPixels(left,right,panel,0,0,(int)panel.width(),(int)panel.height())>100,
                 "The selected source product and price change in monitor 1");
+        assertOnlyMonitorsChange(left,right,panel,pair);
         var bombOnly=new Rac1PdaAmmoRow(List.of(Rac1ShopOffer.BOMB_AMMO),0);
         var bomb=Rac1ShopPreviewDrawing.renderRemote(source,browse,bombOnly);
         var review=Rac1ShopPreviewDrawing.renderRemote(source,
@@ -153,6 +158,21 @@ class RealDiscPdaOriginalGraphicsTest {
         assertTrue(changedPixels(bomb,review,popup,0,0,(int)popup.width(),(int)popup.height())>100,
                 "The original quantity popup presents the selected Bomb quote");
         assertEquals(0,changedPixels(bomb,review,single,8,2,56,56),"The single ammo cell persists during review");
+    }
+
+    private static void assertOnlyMonitorsChange(Rac1ShopOrderedGpu.Readback left, Rac1ShopOrderedGpu.Readback right,
+                                                 Rac1ShopLayout.Rectangle product, Rac1ShopLayout.Rectangle row) {
+        byte[] before=left.rgba(),after=right.rgba();
+        for (int y=0;y<left.height();y++) for (int x=0;x<left.width();x++) {
+            if (inMonitor(x,y,product) || inMonitor(x,y,row)) continue;
+            int i=(y*left.width()+x)*4;
+            if (!Arrays.equals(before,i,i+4,after,i,i+4)) fail("Unrelated remote scene pixel changed at "+x+","+y);
+        }
+    }
+
+    private static boolean inMonitor(int x, int y, Rac1ShopLayout.Rectangle monitor) {
+        return x+.5>=monitor.x() && x+.5<monitor.x()+monitor.width()
+                && y+.5>=monitor.y() && y+.5<monitor.y()+monitor.height();
     }
 
     private static int changedPixels(Rac1ShopOrderedGpu.Readback before,Rac1ShopOrderedGpu.Readback after,
