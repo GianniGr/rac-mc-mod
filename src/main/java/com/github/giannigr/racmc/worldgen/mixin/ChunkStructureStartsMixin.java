@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.worldgen.mixin;
 
+import com.github.giannigr.racmc.worldgen.NaturalGoldBolts;
 import com.github.giannigr.racmc.worldgen.StructureSupplies;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.server.level.GenerationChunkHolder;
@@ -20,5 +21,12 @@ abstract class ChunkStructureStartsMixin {
             StaticCache2D<GenerationChunkHolder> cache, ChunkAccess chunk,
             CallbackInfoReturnable<CompletableFuture<ChunkAccess>> callback) {
         StructureSupplies.structureStartsGenerated(context.level(), chunk);
+    }
+
+    @Inject(method = "generateFeatures", at = @At("RETURN"))
+    private static void racmc$markNaturalGoldBolts(WorldGenContext context, ChunkStep step,
+            StaticCache2D<GenerationChunkHolder> cache, ChunkAccess chunk,
+            CallbackInfoReturnable<CompletableFuture<ChunkAccess>> callback) {
+        NaturalGoldBolts.featuresGenerated(context.level(), cache, chunk);
     }
 }

@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -47,8 +48,8 @@ import net.neoforged.neoforge.registries.NeoForgeRegistries;
 
 /** Bridges generated structure starts to one server-thread decision in their owning chunk. */
 public final class StructureSupplies {
-    private static final TagKey<Structure> ELIGIBLE = tag("structure_supplies");
-    private static final TagKey<Structure> VILLAGES = tag("structure_supplies_villages");
+    static final TagKey<Structure> ELIGIBLE = tag("structure_supplies");
+    static final TagKey<Structure> VILLAGES = tag("structure_supplies_villages");
     private static final TagKey<Structure> AQUATIC = tag("structure_supplies_aquatic");
     private static final TagKey<Structure> NEAR_SURFACE = tag("structure_supplies_near_surface");
     private static final int CHUNKS_PER_TICK = 8;
@@ -76,6 +77,7 @@ public final class StructureSupplies {
     private StructureSupplies() {}
 
     public static void register(IEventBus modBus) {
+        NaturalGoldBolts.register(ATTACHMENTS);
         ATTACHMENTS.register(modBus);
         NeoForge.EVENT_BUS.addListener(StructureSupplies::chunkLoaded);
         NeoForge.EVENT_BUS.addListener(StructureSupplies::chunkUnloaded);
@@ -85,6 +87,7 @@ public final class StructureSupplies {
 
     /** Generation hook: metadata on the task's own protochunk only; no block or level writes. */
     public static void structureStartsGenerated(ServerLevel level, ChunkAccess chunk) {
+        NaturalGoldBolts.structureStartsGenerated(level, chunk);
         if (level.dimension() != Level.OVERWORLD || !chunk.getPersistedStatus().isBefore(ChunkStatus.STRUCTURE_STARTS)
                 || chunk.isUpgrading() || chunk.getAllStarts().isEmpty()
                 || !level.getServer().getWorldData().worldGenOptions().generateStructures()) {
@@ -109,7 +112,9 @@ public final class StructureSupplies {
     private static void chunkLoaded(ChunkEvent.Load event) {
         // This event runs before FULL promotion completes. Queue, never query the level here.
         if (event.getLevel() instanceof ServerLevel level && level.dimension() == Level.OVERWORLD
-                && event.getChunk() instanceof LevelChunk chunk && chunk.hasData(PENDING.get())) {
+                && event.getChunk() instanceof LevelChunk chunk
+                && (awaitingPlacement(chunk) || NaturalGoldBolts.hasPending(chunk)
+                        || NaturalGoldBoltQueue.observes(level, chunk.getPos()))) {
             QUEUED.computeIfAbsent(level, unused -> new LinkedHashMap<>()).put(chunk.getPos(), chunk);
         }
     }
@@ -118,15 +123,24 @@ public final class StructureSupplies {
         if (event.getLevel() instanceof ServerLevel level) {
             var queued = QUEUED.get(level);
             if (queued != null) queued.remove(event.getChunk().getPos(), event.getChunk());
+            if (event.getChunk() instanceof LevelChunk chunk) NaturalGoldBoltQueue.unloaded(level, chunk);
         }
     }
 
     private static void levelUnloaded(LevelEvent.Unload event) {
-        if (event.getLevel() instanceof ServerLevel level) QUEUED.remove(level);
+        if (event.getLevel() instanceof ServerLevel level) {
+            QUEUED.remove(level);
+            NaturalGoldBoltQueue.unloadLevel(level);
+        }
     }
 
     private static void tick(LevelTickEvent.Post event) {
         if (!(event.getLevel() instanceof ServerLevel level)) return;
+        drain(level);
+        NaturalGoldBoltQueue.tick(level);
+    }
+
+    private static void drain(ServerLevel level) {
         var queued = QUEUED.get(level);
         if (queued == null) return;
         // Do not retain an iterator across block mutations or spin on a not-yet-promoted chunk.
@@ -140,6 +154,7 @@ public final class StructureSupplies {
                 continue;
             }
             place(level, chunk);
+            NaturalGoldBoltQueue.available(level, pos);
         }
         if (queued.isEmpty()) QUEUED.remove(level, queued);
     }
@@ -147,9 +162,16 @@ public final class StructureSupplies {
     private record Placement(Cell pos, BlockState block) {}
     private record CrateJob(StructureSupplyPlan.Draw draw, List<Slot> candidates) {}
 
+    static boolean awaitingPlacement(LevelChunk chunk) {
+        return chunk.hasData(PENDING.get());
+    }
+
     private static void place(ServerLevel level, LevelChunk chunk) {
         var jobs = chunk.getExistingDataOrNull(PENDING.get());
-        if (jobs == null) return;
+        if (jobs == null) {
+            NaturalGoldBolts.suppliesReady(level, chunk, Set.of());
+            return;
+        }
         var terrain = new LocalTerrain(chunk);
         var vendors = new ArrayList<Slot>();
         var blocks = new ArrayList<Placement>();
@@ -200,6 +222,8 @@ public final class StructureSupplies {
                 RacMcMod.LOGGER.warn("Could not write natural structure supply at {} in chunk {}", pos, chunk.getPos());
             }
         }
+        NaturalGoldBolts.suppliesReady(level, chunk,
+                NaturalGoldBolts.hasPending(chunk) ? packing.reservations() : Set.of());
     }
 
     private static void planGroup(StructureCratePacking packing, CrateJob job,
