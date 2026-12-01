@@ -15,19 +15,23 @@ class Rac1PdaOriginalWiringTest {
         var status=screen.substring(screen.indexOf("String status="),screen.indexOf("public boolean ownsPinnedBolts"));
         assertFalse(status.contains("racmcBolts"));
         int reset=screen.indexOf("pinnedBoltsFrame=null;");
-        assertTrue(reset>=0 && reset<screen.indexOf("drawPinnedBolts(graphics,y+h);"));
+        assertTrue(reset>=0 && reset<screen.indexOf("drawPinnedBolts(graphics,walletBottom());"));
         assertTrue(screen.contains("return pinnedBoltsFrame==graphics;"));
         var drawing=screen.substring(screen.indexOf("private void drawPinnedBolts"),screen.indexOf("private ResourceLocation upload"));
         int assetGuard=drawing.indexOf("Rac1BoltHudDefinition.complete");
         int fitGuard=drawing.indexOf("Rac1BoltHudLayout.fits");
         int claim=drawing.indexOf("pinnedBoltsFrame=graphics;");
-        assertTrue(assetGuard>=0 && fitGuard>assetGuard && claim>fitGuard);
+        int companion=drawing.indexOf("Rac1BoltHud.drawGoldBelowImported");
+        assertTrue(assetGuard>=0 && fitGuard>assetGuard && claim>fitGuard && companion>claim);
 
         var hud=source("client/Rac1BoltHud");
         assertTrue(hud.contains("instanceof Rac1PdaScreen"));
         assertTrue(hud.contains("pda.ownsPinnedBolts(graphics)) return;"));
-        assertTrue(hud.contains("drawPinnedText(graphics, mc, mc.player.getPersistentData().getLong(\"racmcBolts\"))"));
-        assertTrue(source("client/pda/Rac1PdaScreen").contains("screen.racmc.pda.balance"));
+        assertTrue(hud.contains("drawPinnedText(graphics, mc, mc.player.getPersistentData().getLong(\"racmcBolts\"),"));
+        var nativeScreen=source("client/pda/Rac1PdaScreen");
+        int balance=nativeScreen.indexOf("screen.racmc.pda.balance");
+        int nativeCompanion=nativeScreen.indexOf("Rac1BoltHud.drawGoldBelowNative");
+        assertTrue(balance>=0 && nativeCompanion>balance && nativeCompanion<nativeScreen.indexOf("screen.racmc.pda.ammo"));
     }
     @Test void originalScreenInstalledWithoutModernWidgetOrSpokenVendorFallback() throws Exception {
         assertTrue(source("client/pda/Rac1PdaClientPackets").contains("new Rac1PdaOriginalScreen(packet.token(),packet.hand())"));
