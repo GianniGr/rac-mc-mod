@@ -21,26 +21,35 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.CollisionGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/** Server-thread entry and return for the isolated Novalis test route. */
+/** Server-thread entry and return for the isolated Novalis room. */
 public final class NovalisRoomVisit {
     private static final String ANCHOR_TAG = RacMcConstants.MOD_ID + ":novalis_test_return";
     private static final TicketType<UUID> ORIGIN_TICKET =
             TicketType.create("racmc_novalis_test_return", Comparator.<UUID>naturalOrder());
+    private static final TicketType<ChunkPos> PREPARATION_TICKET =
+            TicketType.create("racmc_novalis_room_prepare", Comparator.comparingLong(ChunkPos::toLong));
+    private static final ChunkPos ROOM_CENTER_CHUNK = new ChunkPos(0, 0);
     private static final int TICKET_RADIUS = 2;
     private static final double SUPPORT_DEPTH = 1.0 / 32;
     // Admission lasts only through our synchronous native transfer, including its event callbacks.
     private static final Set<ServerPlayer> ENTERING = Collections.newSetFromMap(new IdentityHashMap<>());
+    private static final Set<ServerLevel> PREPARING = Collections.newSetFromMap(new IdentityHashMap<>());
 
     private NovalisRoomVisit() {}
 
     /** True when the authoritative fixture can be checked without preparing or loading it. */
     public static boolean isReady(MinecraftServer server) {
-        return server.isSameThread() && hasLayout(server.getLevel(NovalisGoldRoom.LEVEL), false);
+        if (!server.isSameThread()) {
+            return false;
+        }
+        ServerLevel level = server.getLevel(NovalisGoldRoom.LEVEL);
+        NovalisCollisionBlock block = NovalisCollisionBlock.registeredBlock();
+        return level != null && block != null && !PREPARING.contains(level)
+                && NovalisRoomInstallation.ready(block, chunk -> loaded(level, chunk), level::getBlockState);
     }
 
     /** Operator test seam. The source player, anchor and target are decided on the server. */
@@ -111,36 +120,26 @@ public final class NovalisRoomVisit {
     }
 
     private static boolean prepareRoom(ServerLevel level) {
-        if (level == null) {
+        NovalisCollisionBlock block = NovalisCollisionBlock.registeredBlock();
+        if (level == null || block == null || !PREPARING.add(level)) {
             return false;
         }
-        level.getChunk(0, 0); // The only deliberately loaded chunk, before visit admission.
-        return hasLayout(level, true) && isReady(level.getServer());
+        var chunks = level.getChunkSource();
+        chunks.addRegionTicket(PREPARATION_TICKET, ROOM_CENTER_CHUNK, TICKET_RADIUS, ROOM_CENTER_CHUNK);
+        try {
+            for (ChunkPos pos : NovalisRoomLayout.CHUNKS) {
+                level.getChunk(pos.x, pos.z);
+            }
+            return NovalisRoomInstallation.install(block, chunk -> loaded(level, chunk), level::getBlockState,
+                    (pos, state) -> level.setBlock(pos, state, Block.UPDATE_CLIENTS));
+        } finally {
+            chunks.removeRegionTicket(PREPARATION_TICKET, ROOM_CENTER_CHUNK, TICKET_RADIUS, ROOM_CENTER_CHUNK);
+            PREPARING.remove(level);
+        }
     }
 
-    private static boolean hasLayout(ServerLevel level, boolean install) {
-        NovalisCollisionBlock block = NovalisCollisionBlock.registeredBlock();
-        if (block == null || level == null || level.getChunkSource().getChunkNow(0, 0) == null) {
-            return false;
-        }
-        for (var entry : NovalisRoomLayout.CELLS.entrySet()) {
-            var actual = level.getBlockState(entry.getKey());
-            var expected = NovalisRoomLayout.PIECES.get(entry.getValue()).collision().isEmpty()
-                    ? Blocks.AIR.defaultBlockState() : block.stateFor(entry.getValue());
-            if (actual != expected && !(install && actual.isAir())) {
-                return false;
-            }
-        }
-        if (install) {
-            for (var entry : NovalisRoomLayout.CELLS.entrySet()) {
-                if (!NovalisRoomLayout.PIECES.get(entry.getValue()).collision().isEmpty()
-                        && level.getBlockState(entry.getKey()).isAir()
-                        && !level.setBlock(entry.getKey(), block.stateFor(entry.getValue()), Block.UPDATE_CLIENTS)) {
-                    return false;
-                }
-            }
-        }
-        return true;
+    private static boolean loaded(ServerLevel level, ChunkPos pos) {
+        return level.getChunkSource().getChunkNow(pos.x, pos.z) != null;
     }
 
     private static boolean canStand(ServerPlayer player) {
@@ -155,7 +154,7 @@ public final class NovalisRoomVisit {
     private static boolean isSafeDestination(ServerPlayer player, ServerLevel level, Vec3 feet) {
         AABB body = standingBody(player, feet);
         return !overlapsPlayer(player, level, body)
-                && safeShape(level, player, body, pos -> level.getChunkSource().getChunkNow(pos.x, pos.z) != null);
+                && safeShape(level, player, body, pos -> loaded(level, pos));
     }
 
     private static boolean overlapsPlayer(ServerPlayer player, ServerLevel level, AABB body) {
@@ -221,9 +220,8 @@ public final class NovalisRoomVisit {
             return false;
         }
         ServerLevel room = player.serverLevel();
-        // A saved visitor can log in before their single room chunk has completed loading.
-        room.getChunk(0, 0);
-        return player.serverLevel() == room && !player.isRemoved() && isReady(player.server)
+        // A saved lane visitor may log in before any operator prepares this version of the room.
+        return prepareRoom(room) && player.serverLevel() == room && !player.isRemoved() && isReady(player.server)
                 && NovalisRoomLayout.admits(player.getBoundingBox()) && room.noCollision(player)
                 && !overlapsPlayer(player, room, player.getBoundingBox());
     }

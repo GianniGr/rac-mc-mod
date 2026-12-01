@@ -12,7 +12,9 @@ import com.mojang.serialization.JsonOps;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -32,6 +34,7 @@ import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -84,7 +87,7 @@ class NovalisRoomTest {
     }
 
     @Test
-    void nativeBlocksSupportArrivalWholeLaneAndStepOntoPad() {
+    void nativeBlocksSupportArrivalCenterToPadAndStepOntoPad() {
         RoomFixture room = new RoomFixture();
         Vec3 from = NovalisRoomLayout.ARRIVAL;
         assertTrue(NovalisRoomLayout.admits(body(from)));
@@ -152,16 +155,110 @@ class NovalisRoomTest {
     }
 
     @Test
-    void laneSidesAndEndStopNativeMotionWithoutAProxyPerimeter() {
+    void opensOldLaneAndKeepsTheWholeShellClosedInAllFourChunks() {
         RoomFixture room = new RoomFixture();
         AABB center = body(NovalisRoomLayout.ARRIVAL);
-        assertTrue(slide(room, center, Direction.Axis.X, -4) > -2);
-        assertTrue(slide(room, center, Direction.Axis.X, 4) < 2);
-        assertTrue(slide(room, center, Direction.Axis.Z, -4) > -2);
-        assertFalse(NovalisRoomLayout.admits(body(new Vec3(9, FLOOR, 4))));
+        for (Direction.Axis axis : List.of(Direction.Axis.X, Direction.Axis.Z)) {
+            for (int sign : List.of(-1, 1)) {
+                assertEquals(sign * 3, slide(room, center, axis, sign * 3), EPSILON);
+                assertTrue(Math.abs(slide(room, center, axis, sign * 12)) < 6.5);
+            }
+        }
+        assertTrue(room.noCollision(body(new Vec3(9, FLOOR, 4))));
         assertFalse(NovalisRoomLayout.admits(body(new Vec3(8, 70, 8))));
         assertFalse(NovalisRoomLayout.admits(body(new Vec3(500, FLOOR, 500))));
-        assertTrue(NovalisRoomLayout.CELLS.keySet().stream().allMatch(pos -> new ChunkPos(pos).equals(new ChunkPos(0, 0))));
+        assertEquals(Set.of(new ChunkPos(-1, -1), new ChunkPos(-1, 0), new ChunkPos(0, -1), new ChunkPos(0, 0)),
+                NovalisRoomLayout.CHUNKS);
+        for (var entry : NovalisRoomLayout.CELLS.entrySet()) {
+            BlockPos pos = entry.getKey();
+            var shape = room.getBlockState(pos).getCollisionShape(room, pos);
+            if (pos.getX() == NovalisRoomProfile.MIN_X) assertCovered(shape, Shapes.box(0, 0, 0, .0625, 1, 1), pos);
+            if (pos.getX() == NovalisRoomProfile.MAX_X - 1) assertCovered(shape, Shapes.box(.9375, 0, 0, 1, 1, 1), pos);
+            if (pos.getZ() == NovalisRoomProfile.MIN_Z) assertCovered(shape, Shapes.box(0, 0, 0, 1, 1, .0625), pos);
+            if (pos.getZ() == NovalisRoomProfile.MAX_Z - 1) assertCovered(shape, Shapes.box(0, 0, .9375, 1, 1, 1), pos);
+            if (pos.getY() == NovalisRoomProfile.BASE_Y || pos.getY() == NovalisRoomProfile.TOP_Y - 1) {
+                assertCovered(shape, Shapes.block(), pos);
+            }
+        }
+    }
+
+    @Test
+    void caseBasesBlockIndividuallyAndSteveCanWalkTheRaisedRimAndCrossTheSeam() {
+        RoomFixture room = new RoomFixture();
+        for (var display : NovalisRoomProfile.CASES) {
+            assertFalse(room.noCollision(body(new Vec3(display.x(), FLOOR, display.z()))));
+            AABB capProbe = new AABB(display.x() - .02, 66.65, display.z() - .02,
+                    display.x() + .02, 66.7, display.z() + .02);
+            double drop = slide(room, capProbe, Direction.Axis.Y, -1);
+            assertTrue(drop <= -.18 && drop >= -.32, "case cap at " + display);
+        }
+
+        AABB betweenCases = body(new Vec3(6.4375, FLOOR, 1));
+        AABB outsideSeam = walk(room, betweenCases, Direction.Axis.Z, -2.25);
+        assertEquals(-1.25, outsideSeam.getCenter().z, EPSILON);
+        assertTrue(outsideSeam.minY > FLOOR);
+        assertTrue(outsideSeam.minY <= FLOOR + .1875 + EPSILON);
+        assertTrue(room.noCollision(outsideSeam));
+        AABB crouched = new AABB(outsideSeam.minX, outsideSeam.minY, outsideSeam.minZ,
+                outsideSeam.maxX, outsideSeam.minY + 1.5, outsideSeam.maxZ);
+        assertTrue(room.noCollision(crouched));
+        double crouchRise = slide(room, crouched, Direction.Axis.Y, 1.25);
+        double standingRise = slide(room, outsideSeam, Direction.Axis.Y, 1.25);
+        assertTrue(crouchRise < 1.25);
+        assertEquals(.3, crouchRise - standingRise, EPSILON);
+        assertTrue(slide(room, body(new Vec3(6.4375, FLOOR, -.6)), Direction.Axis.Y, 1.25) > .6);
+        assertEquals(1, walk(room, outsideSeam, Direction.Axis.Z, 2.25).getCenter().z, EPSILON);
+    }
+
+    @Test
+    void migratesKnownLaneAcrossAllChunksAndRefusesForeignOrIncompleteLayouts() {
+        RoomFixture room = new RoomFixture();
+        var old = new HashMap<BlockPos, BlockState>();
+        NovalisRoomLayout.LEGACY_CELLS.forEach((pos, piece) ->
+                old.put(pos, NovalisRoomInstallation.expected(room.block, piece)));
+        assertEquals(240, old.size());
+        var saved = new HashMap<>(old);
+        java.util.function.Function<BlockPos, BlockState> read =
+                pos -> saved.getOrDefault(pos, Blocks.AIR.defaultBlockState());
+        java.util.function.BiPredicate<BlockPos, BlockState> write = (pos, state) -> {
+            saved.put(pos, state);
+            return true;
+        };
+        assertFalse(NovalisRoomInstallation.ready(room.block, pos -> true, read));
+        assertFalse(NovalisRoomInstallation.install(room.block, pos -> pos.x >= 0, read, write));
+        assertEquals(old, saved, "A missing chunk must fail before any mutation");
+        BlockPos foreign = new BlockPos(-1, 65, -1);
+        saved.put(foreign, Blocks.STONE.defaultBlockState());
+        assertFalse(NovalisRoomInstallation.install(room.block, pos -> true, read, write));
+        assertEquals(old.size() + 1, saved.size());
+        assertEquals(Blocks.STONE.defaultBlockState(), saved.remove(foreign));
+        assertEquals(old, saved);
+
+        var limit = new java.util.concurrent.atomic.AtomicInteger(5);
+        assertFalse(NovalisRoomInstallation.install(room.block, pos -> true, read,
+                (pos, state) -> limit.getAndDecrement() > 0 && write.test(pos, state)));
+        assertFalse(NovalisRoomInstallation.ready(room.block, pos -> true, read));
+        assertTrue(NovalisRoomInstallation.install(room.block, pos -> true, read, write));
+        assertFalse(NovalisRoomInstallation.ready(room.block, pos -> pos.z >= 0, read));
+        assertTrue(NovalisRoomInstallation.ready(room.block, pos -> true, read));
+        assertTrue(NovalisRoomInstallation.install(room.block, pos -> true, read, (pos, value) -> {
+            throw new AssertionError("Current layout must be idempotent");
+        }));
+        BlockPos oldWall = new BlockPos(9, 65, 4);
+        assertFalse(old.get(oldWall).isAir());
+        assertTrue(read.apply(oldWall).isAir());
+    }
+
+    @Test
+    void invisibleBlockstateCoversEveryPalettePieceWithoutModelGeometry() throws Exception {
+        var variants = resource("/assets/racmc/blockstates/novalis_route_collision.json").getAsJsonObject("variants");
+        assertEquals(Set.of(""), variants.keySet());
+        assertEquals("racmc:block/novalis_route_collision", variants.getAsJsonObject("").get("model").getAsString());
+        assertTrue(resource("/assets/racmc/models/block/novalis_route_collision.json")
+                .getAsJsonArray("elements").isEmpty());
+        var room = new RoomFixture();
+        assertTrue(room.block.getStateDefinition().getPossibleStates().stream()
+                .allMatch(state -> state.getRenderShape() == net.minecraft.world.level.block.RenderShape.INVISIBLE));
     }
 
     @Test
@@ -173,8 +270,8 @@ class NovalisRoomTest {
         room.entities = List.of(Shapes.create(arrival));
         assertFalse(NovalisRoomVisit.safeShape(room, null, arrival, pos -> true));
         room.entities = List.of();
-        assertFalse(NovalisRoomVisit.safeShape(room, null, body(new Vec3(9, FLOOR, 4)), pos -> true));
-        assertFalse(NovalisRoomVisit.safeShape(room, null, body(new Vec3(1, FLOOR, 1)), pos -> true));
+        assertFalse(NovalisRoomVisit.safeShape(room, null, body(new Vec3(12.4375, FLOOR, 5.375)), pos -> true));
+        assertFalse(NovalisRoomVisit.safeShape(room, null, body(new Vec3(-4, FLOOR, -4)), pos -> true));
         List<ChunkPos> checked = new ArrayList<>();
         assertFalse(NovalisRoomVisit.safeShape(room, null, body(new Vec3(16, FLOOR, 16)), pos -> {
             checked.add(pos);
@@ -215,6 +312,34 @@ class NovalisRoomTest {
         return EntityType.PLAYER.getDimensions().makeBoundingBox(feet);
     }
 
+    private static void assertCovered(VoxelShape cover, VoxelShape required, BlockPos pos) {
+        assertFalse(Shapes.joinIsNotEmpty(required, cover, BooleanOp.ONLY_FIRST), "Shell leak at " + pos);
+    }
+
+    private static AABB walk(RoomFixture room, AABB body, Direction.Axis axis, double amount) {
+        int steps = (int) Math.ceil(Math.abs(amount) * 8);
+        double advance = amount / steps;
+        for (int i = 0; i < steps; i++) {
+            AABB moving = body;
+            double use = slide(room, body, axis, advance);
+            if (Math.abs(use - advance) > EPSILON) {
+                // Vanilla tries candidate step heights, including a low step below an overhang.
+                double up = slide(room, body, Direction.Axis.Y, 0.6);
+                for (double step = 1.0 / 32; step <= up + EPSILON; step += 1.0 / 32) {
+                    moving = body.move(0, step, 0);
+                    if (Math.abs(slide(room, moving, axis, advance) - advance) <= EPSILON) {
+                        break;
+                    }
+                }
+                assertEquals(advance, slide(room, moving, axis, advance), EPSILON, "step " + i);
+            }
+            moving = axis == Direction.Axis.X ? moving.move(advance, 0, 0) : moving.move(0, 0, advance);
+            body = moving.move(0, slide(room, moving, Direction.Axis.Y, -.65), 0);
+            assertTrue(NovalisRoomVisit.safeShape(room, null, body, pos -> true), "support at step " + i);
+        }
+        return body;
+    }
+
     private static double slide(RoomFixture room, AABB body, Direction.Axis axis, double amount) {
         var swept = switch (axis) {
             case X -> body.expandTowards(amount, 0, 0);
@@ -234,13 +359,14 @@ class NovalisRoomTest {
         }
 
         @Override public WorldBorder getWorldBorder() { return border; }
-        @Override public CollisionGetter getChunkForCollisions(int x, int z) { return x == 0 && z == 0 ? this : null; }
+        @Override public CollisionGetter getChunkForCollisions(int x, int z) {
+            return NovalisRoomLayout.CHUNKS.contains(new ChunkPos(x, z)) ? this : null;
+        }
         @Override public List<VoxelShape> getEntityCollisions(Entity ignored, AABB box) { return entities; }
         @Override public BlockEntity getBlockEntity(BlockPos pos) { return null; }
         @Override public BlockState getBlockState(BlockPos pos) {
             Integer piece = NovalisRoomLayout.CELLS.get(pos);
-            return piece == null || NovalisRoomLayout.PIECES.get(piece).collision().isEmpty()
-                    ? Blocks.AIR.defaultBlockState() : block.stateFor(piece);
+            return piece == null ? Blocks.AIR.defaultBlockState() : NovalisRoomInstallation.expected(block, piece);
         }
         @Override public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
         @Override public int getHeight() { return 128; }
