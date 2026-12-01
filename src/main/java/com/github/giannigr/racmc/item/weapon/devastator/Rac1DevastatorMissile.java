@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -25,6 +27,8 @@ import org.jetbrains.annotations.Nullable;
 
 /** Class 153: a transient, accelerating missile with one contact-triggered blast. */
 public final class Rac1DevastatorMissile extends Projectile {
+    private static final EntityDataAccessor<Boolean> ACCEPTED = SynchedEntityData.defineId(
+            Rac1DevastatorMissile.class, EntityDataSerializers.BOOLEAN);
     private static final double BLAST_RADIUS = 2;
     private static final float ORIGINAL_DIRECT_DAMAGE = 3;
     private static final float ORIGINAL_SPLASH_DAMAGE = 3;
@@ -35,7 +39,6 @@ public final class Rac1DevastatorMissile extends Projectile {
     private DevastatorActionEvent.EquipIdentity equip;
     private int flightTicks;
     private long lastFlightTick;
-    private boolean committed;
     private boolean terminal;
     private boolean ticking;
 
@@ -43,7 +46,12 @@ public final class Rac1DevastatorMissile extends Projectile {
         super(type, level);
     }
 
-    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {}
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        builder.define(ACCEPTED, false);
+    }
+
+    /** Server-authored flight acceptance, synchronized for presentation. */
+    public boolean isAccepted() { return entityData.get(ACCEPTED); }
 
     @Override public boolean isPushedByFluid() { return false; }
 
@@ -63,8 +71,9 @@ public final class Rac1DevastatorMissile extends Projectile {
     }
 
     void commit(ServerLevel level) {
-        committed = true;
+        if (isAccepted() || isRemoved() || !validOwner(level)) return;
         lastFlightTick = level.getGameTime();
+        entityData.set(ACCEPTED, true);
         DevastatorActionEvent.missile(DevastatorActionEvent.Kind.LAUNCH, level, equip, getUUID(), position(),
                 getDeltaMovement().normalize(), null, null);
     }
@@ -75,7 +84,7 @@ public final class Rac1DevastatorMissile extends Projectile {
             return;
         }
         if (terminal || ticking || isRemoved()) return;
-        if (!committed) {
+        if (!isAccepted()) {
             if (shooter == null) discard(); // summon or unresolved load, never an accepted missile
             return;
         }
@@ -96,7 +105,8 @@ public final class Rac1DevastatorMissile extends Projectile {
     }
 
     private boolean validOwner(ServerLevel level) {
-        return DevastatorLauncher.validOwner(shooter, level) && getOwner() == shooter;
+        return shooter != null && level() == level && DevastatorLauncher.validOwner(shooter, level)
+                && getOwner() == shooter;
     }
 
     private void fly(ServerLevel level) {
