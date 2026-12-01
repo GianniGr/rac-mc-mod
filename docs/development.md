@@ -296,10 +296,13 @@ headless, not which launcher or JVM component initialized it first. The mod no l
 changes the process-wide setting or assumes that the desktop chooser can open.
 
 `Rac1MediaManager` holds the state of the media and does all of its work on a worker thread, so
-neither the verification of a 4.2 GB image nor the reading of its digest blocks the screen. The
-file chooser of the system runs on the Java event thread when available and hands the
-outcome back to the game thread. Duplicate launches are blocked; a callback for a departed
-screen does not submit a new verification.
+neither the verification of a 4.2 GB image nor the reading of its digest blocks the screen. On
+Windows, the file chooser uses Minecraft's LWJGL TinyFD 3.3.3 binding and Windows native library on
+a separate worker. It checks that TinyFD is in graphical mode before opening, without changing
+AWT or TinyFD settings. TinyFD reports no selection for both cancellation and certain native
+errors. On other platforms, Swing still runs on the Java event thread when available. Both hand
+the outcome back to the game thread. Only one chooser can be open at a time; a callback for a
+departed screen does not submit a new verification.
 
 The path of the verified image and a few facts about it - the revision, the size, the digest and
 the time the file was changed - are written to `config/racmc/racmc-media.properties`, in the
