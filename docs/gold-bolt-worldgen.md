@@ -20,50 +20,80 @@ available. Cave chunks cannot have a valid start or vanilla structure
 reference. Each roll uses the world seed and chunk coordinates; a structure
 roll also uses the structure ID. The rolls use their own random stream.
 
-These are roll rates. A winner places at most one bolt and only if a safe site
-exists in its search area. A failed search is final. In particular:
+These are roll rates. A winner places at most one bolt, conditional on a safe
+site. Both sources require free space, headroom and stable support, and respect
+structure supplies and pod blocks.
 
-- A structure start selects one destination chunk from its piece footprints.
-  Villages favor larger, rigid building pieces. Placement checks actual
-  decorated piece bounds in that chunk, prioritizing roofed interior space
-  with a dry approach. Enclosed rooms rank ahead of roofed open spaces such
-  as porches. A site may instead be outdoors if the search finds no usable
-  roofed site and the outdoor site is still reachable and inside a piece.
-  Local entry signals are walkable open ground, a usable wooden doorway, or
-  a walkable corridor continuing across the edge of a piece's chunk.
-- The cave search follows a bounded dry walking route from an opening to the
-  sky in the same chunk. The position itself must be covered, away from
-  daylight, and on natural ground (`racmc:natural_gold_bolt_cave_floor`).
-  Sealed pockets, wet routes and openings that would require reading another
-  chunk can be skipped. Both sources require free space, headroom and stable
-  support; they respect existing structure supplies and pod blocks.
+### Structure search and ordinary exploration
 
-Only new Overworld generation creates work. A structure start or unfinished
-chunk from before this feature cannot create a placement; a decorated chunk
-is never searched again.
-After decoration, the destination's pending decision is consumed on the server
-thread through the structure-supplies queue. The pending record and the block
-are saved in the destination chunk. Collection, removal and ordinary restart
-do not rerun the decision. No neighboring chunks are requested for a site
-search.
+The start records a deterministic order of up to **48 piece chunks** within
+vanilla's eight-chunk reference radius, considering up to **1,024 pieces**.
+Rank uses usable piece footprint and height; villages favor rigid building
+pieces. The site still has to be in an actual post-decoration piece, at
+least two blocks inside its candidate chunk. An
+enclosed village room also needs a building floor, so grass under an overlapping
+structure footprint does not outrank a house.
+
+A candidate is checked after it and its eight neighboring chunks are already
+FULL and any queued supplies have been placed. The mod takes no chunk tickets
+for this. It looks for a continuous dry route from exposed natural ground,
+through actual supported steps and doorways. A piece boundary or doorway by
+itself does not prove access. Each scan uses at most **12,288 piece-cell
+checks**, with a walking search limited to **8,192 expanded cells** and
+**64 steps** from exposed ground.
+
+An enclosed room wins after every higher-ranked candidate has reported. A
+reachable porch or open-air site can win only after **all** candidates have
+reported and no room was confirmed. A truncated piece/chunk search or exhausted
+cell budget suppresses outdoor fallback. Ordinary exploration can complete the
+reports in different orders, without keeping the whole structure loaded
+together. The same candidate reports select the same site regardless of
+arrival order. If needed chunks never become available, the decision can stay
+pending; there is no timeout that substitutes an outdoor bolt.
+
+Only new Overworld starts and fresh candidate chunks create offers. Old
+chunks can supply walking terrain, but cannot receive a placement. Waiting
+offers and supply reservations are held in their candidate chunks. Evaluated
+reports survive normal saves, unload and restart; a loaded offer reactivates
+the search. If the chosen site's neighborhood unloads, placement waits for it
+to be available again. The site is checked again and the start's one attempt
+is saved as spent before any block write. If the site has become unsafe,
+the decision ends without another attempt. The destination consumes its offer
+in the same chunk save as the placement. An interrupted write can lose a bolt,
+but collection, removal and restart do not respawn it.
+
+### Cave search
+
+The cave search is unchanged: it follows a dry walking route from a sky
+opening in the same chunk, with up to 4,096 expanded cells and at most 48
+blocks below each column's top. The site itself has to be covered, away from
+daylight and on natural ground (`racmc:natural_gold_bolt_cave_floor`).
+Sealed pockets, water or lava routes, and openings that require reading
+another chunk can be skipped. The cave decision is consumed in the same
+chunk and is never rerun on an already decorated chunk.
 
 ## Verification
 
 The usual Gradle `test` task covers the draws, placement ordering, bounds,
 reservations, terrain eligibility and pending-record codec. The opt-in native
 fixture uses a disposable seed-0 Overworld and no network listener or disc
-image. Its `write` stage checks a routed indoor village placement, a cave
-placement and an overlapping cave roll that must be skipped. Its `read` stage
-reopens the same save after removal and checks the retained placement. Its
-`legacy` stage uses a separate world with a pre-feature protochunk control.
+image. It tests a real open and blocked chunk seam. `write` checks the plains
+village that previously chose outdoors despite a reachable house, a cave
+placement, and a suppressed overlapping cave roll. `read` checks the same
+save after removal and replays a stale target offer against the spent start.
+`early` and `resume` start with the better room's chunk
+unloaded, then restart with partial reports and load in reverse rank order.
+`legacy` tests a pre-feature protochunk control in a separate world.
 
 With the project's Gradle dependencies cached, run from the mod root using
-two new absolute scratch paths:
+three new absolute scratch paths:
 
 ```powershell
 $fixture = @('--offline', '--no-configuration-cache', '-x', 'downloadAssets',
     '-I', 'src/test/fixtures/natural-gold-bolts.init.gradle', 'runGameTestServer')
 .\gradlew.bat @fixture "-PnaturalGoldDirectory=$fresh" -PnaturalGoldStage=write
 .\gradlew.bat @fixture "-PnaturalGoldDirectory=$fresh" -PnaturalGoldStage=read
+.\gradlew.bat @fixture "-PnaturalGoldDirectory=$arrival" -PnaturalGoldStage=early
+.\gradlew.bat @fixture "-PnaturalGoldDirectory=$arrival" -PnaturalGoldStage=resume
 .\gradlew.bat @fixture "-PnaturalGoldDirectory=$legacy" -PnaturalGoldStage=legacy
 ```

@@ -2,15 +2,21 @@ package com.github.giannigr.racmc.worldgen;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.block.RacMcBlocks;
+import com.github.giannigr.racmc.worldgen.NaturalGoldBoltStart.Search;
 import com.github.giannigr.racmc.worldgen.StructureSupplyPlan.Cell;
+import com.mojang.datafixers.util.Either;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.GenerationChunkHolder;
@@ -25,6 +31,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -35,21 +42,33 @@ public final class NaturalGoldBolts {
     private static final long CAVE_SALT = 0x676f6c645f637631L;
     // Matches the vanilla reference resolver's radius; destinations outside it cannot see this start.
     private static final int REFERENCE_RADIUS = 8;
-    private static final Codec<ChunkPos> CHUNK_POS_CODEC = Codec.LONG.xmap(ChunkPos::new, ChunkPos::toLong);
+    static final int MAX_PIECES = 1024;
+    private static final Codec<NaturalGoldBoltSites.Piece> PIECE_CODEC = Codec.either(
+            RecordCodecBuilder.<NaturalGoldBoltSites.Piece>create(
+            instance -> instance.group(
+                    BoundingBox.CODEC.fieldOf("bounds").forGetter(NaturalGoldBoltSites.Piece::bounds),
+                    Codec.BOOL.fieldOf("room").forGetter(NaturalGoldBoltSites.Piece::allowsRoom),
+                    Codec.BOOL.optionalFieldOf("building_floor", false).forGetter(NaturalGoldBoltSites.Piece::needsBuildingFloor)
+            ).apply(instance, NaturalGoldBoltSites.Piece::new)), BoundingBox.CODEC).xmap(
+                    piece -> piece.map(value -> value, box -> new NaturalGoldBoltSites.Piece(box, false)), Either::left);
 
-    record StructureSite(ResourceLocation id, ChunkPos origin, List<BoundingBox> pieces) {
+    record StructureSite(ResourceLocation id, ChunkPos origin, List<NaturalGoldBoltSites.Piece> pieces, Search search) {
         static final Codec<StructureSite> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 ResourceLocation.CODEC.fieldOf("id").forGetter(StructureSite::id),
-                CHUNK_POS_CODEC.fieldOf("origin").forGetter(StructureSite::origin),
-                BoundingBox.CODEC.listOf().fieldOf("pieces").forGetter(StructureSite::pieces)
+                NaturalGoldBoltStart.CHUNK_POS_CODEC.fieldOf("origin").forGetter(StructureSite::origin),
+                PIECE_CODEC.sizeLimitedListOf(MAX_PIECES).fieldOf("pieces").forGetter(StructureSite::pieces),
+                Search.CODEC.optionalFieldOf("search", Search.NONE).forGetter(StructureSite::search)
         ).apply(instance, StructureSite::new));
+
+        NaturalGoldBoltDecisions.Key key() { return new NaturalGoldBoltDecisions.Key(id, origin); }
     }
 
-    record Pending(boolean cave, List<StructureSite> structures) {
-        static final Pending NONE = new Pending(false, List.of());
+    record Pending(boolean cave, List<StructureSite> structures, List<BlockPos> reservations) {
+        static final Pending NONE = new Pending(false, List.of(), List.of());
         static final Codec<Pending> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 Codec.BOOL.fieldOf("cave").forGetter(Pending::cave),
-                StructureSite.CODEC.listOf().fieldOf("structures").forGetter(Pending::structures)
+                StructureSite.CODEC.listOf().fieldOf("structures").forGetter(Pending::structures),
+                BlockPos.CODEC.listOf().optionalFieldOf("reservations", List.of()).forGetter(Pending::reservations)
         ).apply(instance, Pending::new));
     }
 
@@ -78,7 +97,8 @@ public final class NaturalGoldBolts {
                 holder.unwrapKey().ifPresent(key -> {
                     boolean village = holder.is(StructureSupplies.VILLAGES);
                     if (structureRoll(level.getSeed(), key.location(), chunk.getPos(), village)) {
-                        ((NaturalGoldBoltStart) (Object) start).racmc$setGoldBoltDestination(destination(start, village));
+                        var search = search(start, village);
+                        if (!search.chunks().isEmpty()) ((NaturalGoldBoltStart) (Object) start).racmc$setGoldBoltSearch(search);
                     }
                 });
             });
@@ -92,7 +112,7 @@ public final class NaturalGoldBolts {
         boolean cave = Boolean.TRUE.equals(chunk.removeData(freshChunkType.get()));
         var references = chunk.getAllReferences();
         if (references.isEmpty() && chunk.getAllStarts().values().stream().noneMatch(StructureStart::isValid)) {
-            if (cave) chunk.setData(pendingType.get(), new Pending(true, List.of()));
+            if (cave) chunk.setData(pendingType.get(), new Pending(true, List.of(), List.of()));
             return;
         }
         if (!level.getServer().getWorldData().worldGenOptions().generateStructures()) return;
@@ -110,22 +130,25 @@ public final class NaturalGoldBolts {
                 ChunkAccess startChunk = startPos.equals(chunk.getPos()) ? chunk
                         : cache.get(startPos.x, startPos.z).getChunkIfPresentUnchecked(ChunkStatus.STRUCTURE_STARTS);
                 var start = startChunk == null ? null : startChunk.getStartForStructure(type);
-                if (start == null || !start.isValid()
-                        || !chunk.getPos().equals(((NaturalGoldBoltStart) (Object) start).racmc$goldBoltDestination())) {
-                    continue;
+                if (start == null || !start.isValid()) continue;
+                var search = ((NaturalGoldBoltStart) (Object) start).racmc$goldBoltSearch();
+                if (search == null || !search.chunks().contains(chunk.getPos())) continue;
+                boolean village = holder.is(StructureSupplies.VILLAGES);
+                var pieces = new ArrayList<NaturalGoldBoltSites.Piece>();
+                for (var piece : start.getPieces().stream().limit(MAX_PIECES).toList()) {
+                    var box = piece.getBoundingBox();
+                    if (footprintScore(box, chunk.getPos(), false) == 0) continue;
+                    var bounds = new BoundingBox(box.minX(), box.minY(), box.minZ(),
+                            box.maxX(), box.maxY(), box.maxZ());
+                    pieces.add(new NaturalGoldBoltSites.Piece(bounds, !village || villageRoom(piece), village));
                 }
-                var pieces = start.getPieces().stream().map(piece -> piece.getBoundingBox())
-                        .filter(box -> box.intersects(chunk.getPos().getMinBlockX(), chunk.getPos().getMinBlockZ(),
-                                chunk.getPos().getMaxBlockX(), chunk.getPos().getMaxBlockZ()))
-                        .map(box -> new BoundingBox(box.minX(), box.minY(), box.minZ(),
-                                box.maxX(), box.maxY(), box.maxZ())).toList();
-                if (!pieces.isEmpty()) sites.add(new StructureSite(id, startPos, pieces));
+                sites.add(new StructureSite(id, startPos, List.copyOf(pieces), search));
             }
         });
         if (!sites.isEmpty()) {
             sites.sort(Comparator.comparing(StructureSite::id).thenComparingInt(site -> site.origin().x)
                     .thenComparingInt(site -> site.origin().z));
-            chunk.setData(pendingType.get(), new Pending(false, List.copyOf(sites)));
+            chunk.setData(pendingType.get(), new Pending(false, List.copyOf(sites), List.of()));
         }
     }
 
@@ -134,21 +157,33 @@ public final class NaturalGoldBolts {
                 && !chunk.isUpgrading() && !chunk.isOldNoiseGeneration();
     }
 
-    private static ChunkPos destination(StructureStart start, boolean village) {
-        ChunkPos destination = start.getChunkPos();
-        int best = 0;
-        for (var piece : start.getPieces()) {
+    static Search search(StructureStart start, boolean village) {
+        ChunkPos origin = start.getChunkPos();
+        var ranks = new HashMap<ChunkPos, Integer>();
+        var pieces = start.getPieces();
+        for (var piece : pieces.stream().limit(MAX_PIECES).toList()) {
             var box = piece.getBoundingBox();
-            var center = new ChunkPos(box.getCenter());
-            boolean building = village && piece instanceof PoolElementStructurePiece pool
-                    && pool.getElement().getProjection() == StructureTemplatePool.Projection.RIGID;
-            int score = footprintScore(box, center, building);
-            if (score > best && center.getChessboardDistance(start.getChunkPos()) <= REFERENCE_RADIUS) {
-                best = score;
-                destination = center;
+            boolean room = village && villageRoom(piece);
+            for (int x = Math.max(origin.x - REFERENCE_RADIUS, box.minX() >> 4);
+                     x <= Math.min(origin.x + REFERENCE_RADIUS, box.maxX() >> 4); x++) {
+                for (int z = Math.max(origin.z - REFERENCE_RADIUS, box.minZ() >> 4);
+                         z <= Math.min(origin.z + REFERENCE_RADIUS, box.maxZ() >> 4); z++) {
+                    var chunk = new ChunkPos(x, z);
+                    int score = footprintScore(box, chunk, room);
+                    if (score > 0) ranks.merge(chunk, score, Math::max);
+                }
             }
         }
-        return destination;
+        var ranked = ranks.entrySet().stream().sorted(Map.Entry.<ChunkPos, Integer>comparingByValue().reversed()
+                .thenComparingInt(entry -> origin.getChessboardDistance(entry.getKey()))
+                .thenComparingInt(entry -> entry.getKey().x).thenComparingInt(entry -> entry.getKey().z))
+                .limit(NaturalGoldBoltStart.MAX_CHUNKS).map(Map.Entry::getKey).toList();
+        return new Search(ranked, ranks.size() == ranked.size() && pieces.size() <= MAX_PIECES);
+    }
+
+    private static boolean villageRoom(StructurePiece piece) {
+        return piece instanceof PoolElementStructurePiece pool && piece.getBoundingBox().getYSpan() >= 4
+                && pool.getElement().getProjection() == StructureTemplatePool.Projection.RIGID;
     }
 
     static int footprintScore(BoundingBox box, ChunkPos chunk, boolean villageBuilding) {
@@ -178,26 +213,51 @@ public final class NaturalGoldBolts {
         return chunk.hasData(pendingType.get());
     }
 
-    static void place(ServerLevel level, LevelChunk chunk, Predicate<Cell> supplyReserved) {
-        // Removal and all writes share this chunk save. A missing site or failed write is final.
-        if (!hasPending(chunk)) return;
-        var pending = chunk.removeData(pendingType.get());
-        var terrain = new NaturalGoldBoltSites.ChunkTerrain(chunk);
-        var placed = new ArrayList<Cell>();
-        Predicate<Cell> reserved = cell -> supplyReserved.test(cell) || placed.stream().anyMatch(other ->
-                Math.abs(other.x() - cell.x()) <= 2 && Math.abs(other.y() - cell.y()) <= 2
-                        && Math.abs(other.z() - cell.z()) <= 2);
-        for (var site : pending.structures()) {
-            Cell cell = NaturalGoldBoltSites.structure(terrain, chunk.getPos(), site.pieces(), reserved);
-            if (write(level, terrain, cell)) placed.add(cell);
-        }
-        if (pending.cave()) write(level, terrain, NaturalGoldBoltSites.cave(terrain, reserved));
+    static Pending pending(LevelChunk chunk) {
+        var pending = chunk.getExistingDataOrNull(pendingType.get());
+        return pending == null ? Pending.NONE : pending;
     }
 
-    private static boolean write(ServerLevel level, NaturalGoldBoltSites.ChunkTerrain terrain, Cell cell) {
+    static void suppliesReady(ServerLevel level, LevelChunk chunk, Set<Cell> supplyReserved) {
+        var pending = pending(chunk);
+        if (pending == Pending.NONE) return;
+        var offers = pending.structures().stream().filter(site -> !site.search().chunks().isEmpty()).toList();
+        var terrain = new NaturalGoldBoltSites.ChunkTerrain(chunk);
+        if (offers.isEmpty()) {
+            chunk.removeData(pendingType.get());
+        } else if (!supplyReserved.isEmpty() || pending.cave() || offers.size() != pending.structures().size()) {
+            var reservations = supplyReserved.isEmpty() ? pending.reservations()
+                    : supplyReserved.stream().map(terrain::worldPos).sorted().toList();
+            chunk.setData(pendingType.get(), new Pending(false, offers, reservations));
+        }
+        if (pending.cave() && offers.isEmpty()) write(level, chunk, NaturalGoldBoltSites.cave(terrain, supplyReserved::contains));
+        if (!offers.isEmpty()) NaturalGoldBoltQueue.offer(level, chunk);
+    }
+
+    static void discard(LevelChunk chunk, NaturalGoldBoltDecisions.Key key) {
+        var pending = pending(chunk);
+        var remaining = pending.structures().stream().filter(site -> !site.key().equals(key)).toList();
+        if (remaining.size() == pending.structures().size()) return;
+        if (remaining.isEmpty()) chunk.removeData(pendingType.get());
+        else chunk.setData(pendingType.get(), new Pending(false, remaining, pending.reservations()));
+    }
+
+    static Predicate<Cell> reservations(LevelChunk chunk) {
+        var reserved = Set.copyOf(pending(chunk).reservations());
+        var bolts = chunk.getBlockEntities().entrySet().stream()
+                .filter(entry -> entry.getValue().getBlockState().is(RacMcBlocks.GOLD_BOLT.get()))
+                .map(Map.Entry::getKey).toList();
+        return cell -> {
+            var pos = chunk.getPos().getBlockAt(cell.x(), cell.y(), cell.z());
+            return reserved.contains(pos) || bolts.stream().anyMatch(bolt -> Math.abs(bolt.getX() - pos.getX()) <= 2
+                    && Math.abs(bolt.getY() - pos.getY()) <= 2 && Math.abs(bolt.getZ() - pos.getZ()) <= 2);
+        };
+    }
+
+    static boolean write(ServerLevel level, LevelChunk chunk, Cell cell) {
         if (cell == null) return false;
-        var pos = terrain.worldPos(cell);
-        return terrain.air(cell) && level.setBlock(pos, RacMcBlocks.GOLD_BOLT.get().defaultBlockState(),
+        var pos = chunk.getPos().getBlockAt(cell.x(), cell.y(), cell.z());
+        return chunk.getBlockState(pos).isAir() && level.setBlock(pos, RacMcBlocks.GOLD_BOLT.get().defaultBlockState(),
                 Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
     }
 }

@@ -1,10 +1,17 @@
 package com.github.giannigr.racmc.worldgen;
 
+import com.github.giannigr.racmc.worldgen.NaturalGoldBoltDecisions.Finding;
+import com.github.giannigr.racmc.worldgen.NaturalGoldBoltDecisions.Progress;
+import com.github.giannigr.racmc.worldgen.NaturalGoldBoltSites.Kind;
+import com.github.giannigr.racmc.worldgen.NaturalGoldBoltSites.Piece;
+import com.github.giannigr.racmc.worldgen.NaturalGoldBoltStart.Search;
 import com.github.giannigr.racmc.worldgen.StructureSupplyPlan.Cell;
 import com.mojang.serialization.JsonOps;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.ChunkPos;
@@ -52,19 +59,19 @@ class NaturalGoldBoltWorldgenTest {
         var terrain = new Terrain();
         terrain.house();
         var pieces = List.of(YARD, HOUSE);
-        var interior = NaturalGoldBoltSites.structure(terrain, CHUNK, pieces, unused -> false);
+        var interior = scan(terrain, pieces, unused -> false).cell();
         assertNotNull(interior);
         assertTrue(interior.x() > 7 && interior.x() < 13 && interior.z() > 5 && interior.z() < 12);
-        assertEquals(interior, NaturalGoldBoltSites.structure(terrain, CHUNK, pieces, unused -> false));
+        assertEquals(interior, scan(terrain, pieces, unused -> false).cell());
 
-        var fallback = NaturalGoldBoltSites.structure(terrain, CHUNK, pieces, cell -> cell.x() >= 7);
+        var fallback = scan(terrain, pieces, cell -> cell.x() >= 7).cell();
         assertNotNull(fallback);
         assertTrue(fallback.x() >= 2 && fallback.x() < 7 && fallback.z() >= 5 && fallback.z() <= 12);
-        assertNull(NaturalGoldBoltSites.structure(terrain, CHUNK, List.of(HOUSE), unused -> true));
+        assertNull(scan(terrain, List.of(HOUSE), unused -> true).cell());
 
         terrain.wallAtDoor();
-        assertNull(NaturalGoldBoltSites.structure(terrain, CHUNK, List.of(HOUSE), unused -> false));
-        assertEquals(fallback, NaturalGoldBoltSites.structure(terrain, CHUNK, pieces, unused -> false));
+        assertNull(scan(terrain, List.of(HOUSE), unused -> false).cell());
+        assertEquals(fallback, scan(terrain, pieces, unused -> false).cell());
     }
 
     @Test
@@ -75,7 +82,7 @@ class NaturalGoldBoltWorldgenTest {
             for (int z = 7; z <= 9; z++) terrain.set(x, 4, z, Material.ROCK);
         }
         var porch = new BoundingBox(4, 0, 7, 6, 4, 9);
-        var site = NaturalGoldBoltSites.structure(terrain, CHUNK, List.of(YARD, porch, HOUSE), unused -> false);
+        var site = scan(terrain, List.of(YARD, porch, HOUSE), unused -> false).cell();
         assertNotNull(site);
         assertTrue(site.x() > 7 && site.x() < 13);
     }
@@ -106,21 +113,54 @@ class NaturalGoldBoltWorldgenTest {
         var terrain = new Terrain();
         terrain.house();
         terrain.set(10, 1, 8, Material.WATER);
-        assertNull(NaturalGoldBoltSites.structure(terrain, CHUNK, List.of(HOUSE),
-                cell -> !cell.equals(new Cell(10, 1, 9))));
-        assertNull(NaturalGoldBoltSites.structure(terrain, CHUNK,
-                List.of(new BoundingBox(0, 1, 0, 15, 120, 15)), unused -> false));
+        assertNull(scan(terrain, List.of(HOUSE), cell -> !cell.equals(new Cell(10, 1, 9))).cell());
+        assertEquals(Kind.INCOMPLETE, scan(terrain, List.of(new BoundingBox(0, 1, 0, 15, 120, 15)),
+                unused -> false).kind());
     }
 
     @Test
     void pendingHasAnExactRoundTripIncludingNegativeOriginsAndPieceBounds() {
-        var request = new NaturalGoldBolts.Pending(false, List.of(
-                new NaturalGoldBolts.StructureSite(VILLAGE, new ChunkPos(-71, 8), List.of(HOUSE, YARD))));
+        var plan = new Search(List.of(new ChunkPos(-71, 8), CHUNK), false);
+        var request = new NaturalGoldBolts.Pending(false, List.of(new NaturalGoldBolts.StructureSite(
+                VILLAGE, new ChunkPos(-71, 8), List.of(new Piece(HOUSE, true), new Piece(YARD, false)), plan)),
+                List.of(new BlockPos(-1121, 71, 137)));
         var saved = NaturalGoldBolts.Pending.CODEC.encodeStart(JsonOps.INSTANCE, request).getOrThrow();
         assertEquals(request, NaturalGoldBolts.Pending.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow());
-        var cave = new NaturalGoldBolts.Pending(true, List.of());
+        var cave = new NaturalGoldBolts.Pending(true, List.of(), List.of());
         assertEquals(cave, NaturalGoldBolts.Pending.CODEC.parse(JsonOps.INSTANCE,
                 NaturalGoldBolts.Pending.CODEC.encodeStart(JsonOps.INSTANCE, cave).getOrThrow()).getOrThrow());
+    }
+
+    @Test
+    void startPriorityDoesNotDependOnWhichChunkReportsFirst() {
+        var top = new ChunkPos(-622, 662);
+        var next = new ChunkPos(-623, 663);
+        var last = new ChunkPos(-621, 664);
+        var search = new Search(List.of(top, next, last), true);
+        var outdoor = new Finding(Kind.OUTDOOR, new BlockPos(-9950, 81, 10597));
+        var indoor = new Finding(Kind.INDOOR, new BlockPos(-9955, 82, 10612));
+        var progress = new Progress();
+        progress.findings.put(top, outdoor);
+        assertNull(progress.decide(search));
+        progress.findings.put(next, indoor);
+        assertEquals(indoor, progress.decide(search));
+
+        var reversed = new Progress();
+        reversed.findings.put(last, Finding.NONE);
+        reversed.findings.put(next, indoor);
+        assertNull(reversed.decide(search));
+        reversed.findings.put(top, outdoor);
+        assertEquals(indoor, reversed.decide(search));
+
+        reversed.findings.put(next, Finding.NONE);
+        assertEquals(outdoor, reversed.decide(search));
+        reversed.findings.put(next, NaturalGoldBoltDecisions.Finding.INCOMPLETE);
+        assertEquals(Finding.NONE, reversed.decide(search));
+    }
+
+    private static NaturalGoldBoltSites.Scan scan(Terrain terrain, List<BoundingBox> boxes, Predicate<Cell> reserved) {
+        return NaturalGoldBoltSites.structure(terrain, CHUNK, boxes.stream().map(box -> new Piece(box, true)).toList(),
+                reserved);
     }
 
     private enum Material { AIR, ROCK, DOOR, WATER }

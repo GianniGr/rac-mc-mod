@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -112,7 +113,8 @@ public final class StructureSupplies {
         // This event runs before FULL promotion completes. Queue, never query the level here.
         if (event.getLevel() instanceof ServerLevel level && level.dimension() == Level.OVERWORLD
                 && event.getChunk() instanceof LevelChunk chunk
-                && (chunk.hasData(PENDING.get()) || NaturalGoldBolts.hasPending(chunk))) {
+                && (awaitingPlacement(chunk) || NaturalGoldBolts.hasPending(chunk)
+                        || NaturalGoldBoltQueue.observes(level, chunk.getPos()))) {
             QUEUED.computeIfAbsent(level, unused -> new LinkedHashMap<>()).put(chunk.getPos(), chunk);
         }
     }
@@ -121,15 +123,24 @@ public final class StructureSupplies {
         if (event.getLevel() instanceof ServerLevel level) {
             var queued = QUEUED.get(level);
             if (queued != null) queued.remove(event.getChunk().getPos(), event.getChunk());
+            if (event.getChunk() instanceof LevelChunk chunk) NaturalGoldBoltQueue.unloaded(level, chunk);
         }
     }
 
     private static void levelUnloaded(LevelEvent.Unload event) {
-        if (event.getLevel() instanceof ServerLevel level) QUEUED.remove(level);
+        if (event.getLevel() instanceof ServerLevel level) {
+            QUEUED.remove(level);
+            NaturalGoldBoltQueue.unloadLevel(level);
+        }
     }
 
     private static void tick(LevelTickEvent.Post event) {
         if (!(event.getLevel() instanceof ServerLevel level)) return;
+        drain(level);
+        NaturalGoldBoltQueue.tick(level);
+    }
+
+    private static void drain(ServerLevel level) {
         var queued = QUEUED.get(level);
         if (queued == null) return;
         // Do not retain an iterator across block mutations or spin on a not-yet-promoted chunk.
@@ -143,6 +154,7 @@ public final class StructureSupplies {
                 continue;
             }
             place(level, chunk);
+            NaturalGoldBoltQueue.available(level, pos);
         }
         if (queued.isEmpty()) QUEUED.remove(level, queued);
     }
@@ -150,10 +162,14 @@ public final class StructureSupplies {
     private record Placement(Cell pos, BlockState block) {}
     private record CrateJob(StructureSupplyPlan.Draw draw, List<Slot> candidates) {}
 
+    static boolean awaitingPlacement(LevelChunk chunk) {
+        return chunk.hasData(PENDING.get());
+    }
+
     private static void place(ServerLevel level, LevelChunk chunk) {
         var jobs = chunk.getExistingDataOrNull(PENDING.get());
         if (jobs == null) {
-            NaturalGoldBolts.place(level, chunk, unused -> false);
+            NaturalGoldBolts.suppliesReady(level, chunk, Set.of());
             return;
         }
         var terrain = new LocalTerrain(chunk);
@@ -206,7 +222,8 @@ public final class StructureSupplies {
                 RacMcMod.LOGGER.warn("Could not write natural structure supply at {} in chunk {}", pos, chunk.getPos());
             }
         }
-        NaturalGoldBolts.place(level, chunk, packing::reservedForSupplies);
+        NaturalGoldBolts.suppliesReady(level, chunk,
+                NaturalGoldBolts.hasPending(chunk) ? packing.reservations() : Set.of());
     }
 
     private static void planGroup(StructureCratePacking packing, CrateJob job,

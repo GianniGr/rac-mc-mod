@@ -4,11 +4,9 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.worldgen.StructureSupplyPlan.Cell;
 import java.util.ArrayDeque;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -30,10 +28,12 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
-/** Bounded site searches over already decorated blocks in one chunk. */
+/** Bounded site searches over already decorated blocks. Only structures may inspect adjacent chunks. */
 final class NaturalGoldBoltSites {
     static final int MAX_PIECE_VOLUME = 12_288;
     static final int MAX_CAVE_STEPS = 4_096;
+    private static final int MAX_STRUCTURE_STEPS = 8_192;
+    private static final int MAX_STRUCTURE_ROUTE = 64;
     private static final int MAX_ROOM_ROOF = 8;
     private static final int MAX_ROOM_WALL = 4;
     private static final int MIN_CAVE_COVER = 5;
@@ -46,6 +46,7 @@ final class NaturalGoldBoltSites {
     private NaturalGoldBoltSites() {}
 
     interface Terrain {
+        default boolean contains(Cell cell) { return cell.inside(0); }
         int minY();
         int maxY();
         int surface(int x, int z);
@@ -54,60 +55,82 @@ final class NaturalGoldBoltSites {
         boolean support(Cell cell);
         boolean roof(Cell cell);
         boolean natural(Cell floor);
+        default boolean buildingFloor(Cell floor) { return !natural(floor); }
         boolean hazard(Cell cell);
         Direction door(Cell cell);
     }
 
-    static Cell structure(Terrain terrain, ChunkPos chunk, List<BoundingBox> pieces, Predicate<Cell> reserved) {
-        // The value is the highest roof we may inspect in an actual piece containing that cell.
-        var scope = new LinkedHashMap<Cell, Integer>();
-        var seams = new HashSet<Cell>();
+    enum Kind { NONE, INCOMPLETE, OUTDOOR, SHELTERED, INDOOR }
+
+    record Scan(Kind kind, Cell cell) {
+        static final Scan NONE = new Scan(Kind.NONE, null);
+        static final Scan INCOMPLETE = new Scan(Kind.INCOMPLETE, null);
+    }
+
+    record Piece(BoundingBox bounds, boolean allowsRoom, boolean needsBuildingFloor) {
+        Piece(BoundingBox bounds, boolean allowsRoom) { this(bounds, allowsRoom, false); }
+    }
+    private record Ceiling(int any, int room) {
+        Ceiling combine(Ceiling other) {
+            return new Ceiling(Math.max(any, other.any), Math.max(room, other.room));
+        }
+    }
+
+    static Scan structure(Terrain terrain, ChunkPos chunk, List<Piece> pieces, Predicate<Cell> reserved) {
+        var scope = new LinkedHashMap<Cell, Ceiling>();
         int budget = MAX_PIECE_VOLUME;
         int west = chunk.getMinBlockX();
         int north = chunk.getMinBlockZ();
-        for (BoundingBox box : pieces) {
+        for (Piece piece : pieces) {
+            var box = piece.bounds();
             int minY = Math.max(box.minY(), terrain.minY() + 1);
             int maxY = Math.min(box.maxY(), terrain.maxY() - 2);
-            for (int x = Math.max(0, box.minX() - west); x <= Math.min(15, box.maxX() - west); x++) {
-                for (int z = Math.max(0, box.minZ() - north); z <= Math.min(15, box.maxZ() - north); z++) {
-                    boolean seam = (x == 0 && box.minX() < west) || (x == 15 && box.maxX() > west + 15)
-                            || (z == 0 && box.minZ() < north) || (z == 15 && box.maxZ() > north + 15);
+            for (int x = Math.max(2, box.minX() - west); x <= Math.min(13, box.maxX() - west); x++) {
+                for (int z = Math.max(2, box.minZ() - north); z <= Math.min(13, box.maxZ() - north); z++) {
                     for (int y = minY; y <= maxY; y++) {
-                        if (--budget < 0) return null;
+                        if (--budget < 0) return Scan.INCOMPLETE;
                         var cell = new Cell(x, y, z);
-                        scope.merge(cell, box.maxY(), Math::max);
-                        if (seam && y < box.maxY()) seams.add(cell);
+                        if (site(terrain, cell, reserved) && walkable(terrain, cell)) {
+                            boolean room = piece.allowsRoom() && (!piece.needsBuildingFloor()
+                                    || terrain.buildingFloor(cell.offset(0, -1, 0)));
+                            var ceiling = new Ceiling(box.maxY(), room ? box.maxY() : Integer.MIN_VALUE);
+                            scope.merge(cell, ceiling, Ceiling::combine);
+                        }
                     }
                 }
             }
         }
+        if (scope.isEmpty()) return Scan.NONE;
 
         var paths = new Paths();
-        for (Cell cell : scope.keySet()) {
-            if (!walkable(terrain, cell)) continue;
-            Direction door = terrain.door(cell);
-            boolean groundEntry = exposed(terrain, cell) && terrain.natural(cell.offset(0, -1, 0));
-            if ((door != null && step(terrain, cell, door) != null && step(terrain, cell, door.getOpposite()) != null)
-                    || ((groundEntry || seams.contains(cell)) && hasApproach(terrain, cell))) {
-                paths.add(cell, 0);
+        // Seed actual sky-exposed natural ground. A seam or door is a possible step, never a seed.
+        for (int x = -16; x < 32; x++) {
+            for (int z = -16; z < 32; z++) {
+                if (!terrain.contains(new Cell(x, 0, z))) continue;
+                var cell = new Cell(x, terrain.surface(x, z), z);
+                if (walkable(terrain, cell) && terrain.natural(cell.offset(0, -1, 0))
+                        && hasApproach(terrain, cell)) paths.add(cell, 0);
             }
         }
-        paths.expand(terrain, scope::containsKey, MAX_PIECE_VOLUME);
+        boolean exhaustive = paths.expand(terrain, unused -> true, MAX_STRUCTURE_STEPS, MAX_STRUCTURE_ROUTE, true);
 
         Cell sheltered = null;
         Cell outdoor = null;
         for (var entry : scope.entrySet()) {
             Cell cell = entry.getKey();
-            if (!paths.depth.containsKey(cell) || !site(terrain, cell, reserved)) continue;
+            if (!paths.depth.containsKey(cell)) continue;
             if (exposed(terrain, cell)) {
                 if (outdoor == null) outdoor = cell;
-            } else if (roomRoof(terrain, cell, entry.getValue())) {
-                // A room outranks a porch or other roofed but mostly open space.
-                if (enclosed(terrain, cell)) return cell;
+            } else if (roomRoof(terrain, cell, entry.getValue().any)) {
+                if (roomRoof(terrain, cell, entry.getValue().room) && enclosed(terrain, cell)) {
+                    return new Scan(Kind.INDOOR, cell);
+                }
                 if (sheltered == null) sheltered = cell;
             }
         }
-        return sheltered != null ? sheltered : outdoor;
+        if (!exhaustive) return Scan.INCOMPLETE;
+        if (sheltered != null) return new Scan(Kind.SHELTERED, sheltered);
+        return outdoor != null ? new Scan(Kind.OUTDOOR, outdoor) : Scan.NONE;
     }
 
     static Cell cave(Terrain terrain, Predicate<Cell> reserved) {
@@ -119,7 +142,8 @@ final class NaturalGoldBoltSites {
                 if (walkable(terrain, cell)) paths.add(cell, 0);
             }
         }
-        paths.expand(terrain, cell -> terrain.surface(cell.x(), cell.z()) - cell.y() <= 48, MAX_CAVE_STEPS);
+        paths.expand(terrain, cell -> terrain.surface(cell.x(), cell.z()) - cell.y() <= 48,
+                MAX_CAVE_STEPS, Integer.MAX_VALUE, false);
         for (var entry : paths.depth.entrySet()) {
             Cell cell = entry.getKey();
             if (entry.getValue() < MIN_CAVE_ROUTE || !site(terrain, cell, reserved)
@@ -145,16 +169,24 @@ final class NaturalGoldBoltSites {
             if (depth.putIfAbsent(cell, distance) == null) queue.addLast(cell);
         }
 
-        void expand(Terrain terrain, Predicate<Cell> inScope, int budget) {
+        boolean expand(Terrain terrain, Predicate<Cell> inScope, int budget, int maxDistance, boolean respectDoors) {
             while (!queue.isEmpty() && budget-- > 0) {
                 Cell cell = queue.removeFirst();
                 int distance = depth.get(cell) + 1;
+                if (distance > maxDistance) continue;
                 for (Direction side : SIDES) {
                     Cell next = step(terrain, cell, side);
-                    if (next != null && inScope.test(next)) add(next, distance);
+                    if (next != null && inScope.test(next) && (!respectDoors
+                            || (doorAllows(terrain, cell, side) && doorAllows(terrain, next, side)))) add(next, distance);
                 }
             }
+            return queue.isEmpty();
         }
+    }
+
+    private static boolean doorAllows(Terrain terrain, Cell cell, Direction step) {
+        Direction door = terrain.door(cell);
+        return door == null || door.getAxis() == step.getAxis();
     }
 
     private static boolean roomRoof(Terrain terrain, Cell foot, int pieceTop) {
@@ -169,7 +201,7 @@ final class NaturalGoldBoltSites {
         for (Direction side : SIDES) {
             for (int distance = 1; distance <= MAX_ROOM_WALL; distance++) {
                 Cell cell = foot.offset(side.getStepX() * distance, 0, side.getStepZ() * distance);
-                if (!cell.inside(0) || exposed(terrain, cell)) break;
+                if (!terrain.contains(cell) || exposed(terrain, cell)) break;
                 if (terrain.door(cell) != null || (!terrain.passable(cell)
                         && !terrain.passable(cell.offset(0, 1, 0)))) {
                     if (++walls == 3) return true;
@@ -203,7 +235,7 @@ final class NaturalGoldBoltSites {
 
     private static Cell step(Terrain terrain, Cell from, Direction direction) {
         Cell next = from.offset(direction.getStepX(), 0, direction.getStepZ());
-        if (!next.inside(0)) return null;
+        if (!terrain.contains(next)) return null;
         if (walkable(terrain, next)) return next;
         // A one-block ascent/descent also needs head clearance over the lower position.
         Cell up = next.offset(0, 1, 0);
@@ -213,7 +245,7 @@ final class NaturalGoldBoltSites {
     }
 
     private static boolean walkable(Terrain terrain, Cell foot) {
-        return foot.y() > terrain.minY() && foot.y() < terrain.maxY() - 1
+        return terrain.contains(foot) && foot.y() > terrain.minY() && foot.y() < terrain.maxY() - 1
                 && terrain.passable(foot) && terrain.passable(foot.offset(0, 1, 0))
                 && terrain.support(foot.offset(0, -1, 0));
     }
@@ -221,11 +253,24 @@ final class NaturalGoldBoltSites {
     static final class ChunkTerrain implements Terrain {
         private final LevelChunk chunk;
         private final ChunkPos pos;
+        private final LevelChunk[] adjacent;
         private final Map<Cell, BlockState> states = new HashMap<>();
 
         ChunkTerrain(LevelChunk chunk) {
             this.chunk = chunk;
             this.pos = chunk.getPos();
+            this.adjacent = null;
+        }
+
+        ChunkTerrain(LevelChunk chunk, Map<ChunkPos, LevelChunk> region) {
+            this.chunk = chunk;
+            this.pos = chunk.getPos();
+            this.adjacent = new LevelChunk[9];
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    adjacent[(dx + 1) * 3 + dz + 1] = region.get(new ChunkPos(pos.x + dx, pos.z + dz));
+                }
+            }
         }
 
         BlockPos worldPos(Cell cell) {
@@ -233,16 +278,36 @@ final class NaturalGoldBoltSites {
         }
 
         private BlockState state(Cell cell) {
-            return states.computeIfAbsent(cell, key -> key.inside(0) && key.y() >= minY() && key.y() < maxY()
-                    ? chunk.getBlockState(worldPos(key)) : Blocks.BEDROCK.defaultBlockState());
+            return states.computeIfAbsent(cell, key -> {
+                var owner = owner(key);
+                return owner != null && key.y() >= minY() && key.y() < maxY()
+                        ? owner.getBlockState(worldPos(key)) : Blocks.BEDROCK.defaultBlockState();
+            });
         }
 
+        private LevelChunk owner(Cell cell) {
+            if (cell.inside(0)) return chunk;
+            if (adjacent == null || cell.x() < -16 || cell.x() >= 32 || cell.z() < -16 || cell.z() >= 32) return null;
+            int x = (cell.x() >> 4) + 1;
+            int z = (cell.z() >> 4) + 1;
+            return adjacent[x * 3 + z];
+        }
+
+        @Override public boolean contains(Cell cell) { return owner(cell) != null; }
         @Override public int minY() { return chunk.getMinBuildHeight(); }
         @Override public int maxY() { return chunk.getMaxBuildHeight(); }
-        @Override public int surface(int x, int z) { return chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) + 1; }
-        // Read a fresh state on the final write check, including after any earlier placement.
-        @Override public boolean air(Cell cell) { return chunk.getBlockState(worldPos(cell)).isAir(); }
+        @Override public int surface(int x, int z) {
+            var owner = owner(new Cell(x, 0, z));
+            return owner == null ? maxY() : owner.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15) + 1;
+        }
+        @Override public boolean air(Cell cell) { return state(cell).isAir(); }
         @Override public boolean natural(Cell floor) { return state(floor).is(CAVE_FLOOR); }
+        @Override public boolean buildingFloor(Cell floor) {
+            var block = state(floor);
+            return !block.is(Blocks.DIRT_PATH) && !block.is(Blocks.SNOW_BLOCK)
+                    && (!natural(floor) || block.is(BlockTags.TERRACOTTA)
+                            || block.is(Blocks.SANDSTONE) || block.is(Blocks.RED_SANDSTONE));
+        }
         @Override public boolean hazard(Cell cell) { return unsafe(state(cell)); }
 
         @Override
@@ -260,15 +325,15 @@ final class NaturalGoldBoltSites {
                     && Math.abs((long) world.getZ()) < Level.MAX_LEVEL_SIZE
                     && !unsafe(floor) && !floor.is(BlockTags.LEAVES) && !floor.hasBlockEntity()
                     && !(floor.getBlock() instanceof FallingBlock)
-                    && (floor.isFaceSturdy(chunk, world, Direction.UP)
+                    && (floor.isFaceSturdy(owner(cell), world, Direction.UP)
                             || floor.getBlock() instanceof StairBlock || floor.is(Blocks.DIRT_PATH));
         }
 
         @Override
         public boolean roof(Cell cell) {
             BlockState roof = state(cell);
-            return cell.y() < maxY() && !unsafe(roof) && !roof.is(BlockTags.LEAVES)
-                    && !roof.getCollisionShape(chunk, worldPos(cell)).isEmpty();
+            return contains(cell) && cell.y() < maxY() && !unsafe(roof) && !roof.is(BlockTags.LEAVES)
+                    && !roof.getCollisionShape(owner(cell), worldPos(cell)).isEmpty();
         }
 
         @Override

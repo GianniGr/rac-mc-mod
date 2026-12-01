@@ -4,11 +4,19 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.RacMcMod;
 import com.github.giannigr.racmc.block.RacMcBlocks;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltBlockEntity;
+import com.github.giannigr.racmc.worldgen.NaturalGoldBoltDecisions.Key;
+import com.github.giannigr.racmc.worldgen.NaturalGoldBoltSites.ChunkTerrain;
+import com.github.giannigr.racmc.worldgen.NaturalGoldBoltSites.Kind;
+import com.github.giannigr.racmc.worldgen.NaturalGoldBoltSites.Piece;
+import com.github.giannigr.racmc.worldgen.NaturalGoldBoltStart.Search;
+import com.github.giannigr.racmc.worldgen.StructureSupplyPlan.Cell;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
@@ -18,15 +26,20 @@ import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -38,8 +51,14 @@ import net.neoforged.neoforge.registries.NeoForgeRegistries;
 @PrefixGameTestTemplate(false)
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class NaturalGoldBoltGameTests {
-    private static final String DESTINATION_TAG = "racmc:natural_gold_bolt_destination";
-    private static final ChunkPos VILLAGE_ORIGIN = new ChunkPos(818, 987);
+    private static final String SEARCH_TAG = "racmc:natural_gold_bolt_search";
+    private static final ResourceLocation PLAINS_VILLAGE = ResourceLocation.withDefaultNamespace("village_plains");
+    private static final ChunkPos VILLAGE_ORIGIN = new ChunkPos(-622, 664);
+    private static final ChunkPos OLD_DESTINATION = new ChunkPos(-622, 662);
+    private static final BlockPos KNOWN_ROOM = new BlockPos(-9955, 82, 10612);
+    private static final BlockPos SELECTED_ROOM = new BlockPos(-9940, 74, 10660);
+    private static final ChunkPos ROOM_CHUNK = new ChunkPos(KNOWN_ROOM);
+    private static final ChunkPos OVERLAP = new ChunkPos(818, 987);
     private static final ChunkPos CAVE = new ChunkPos(-83, 37);
     private static final TicketType<ChunkPos> FIXTURE_TICKET =
             TicketType.create("racmc_natural_gold_fixture", Comparator.comparingLong(ChunkPos::toLong), 220);
@@ -83,58 +102,102 @@ public final class NaturalGoldBoltGameTests {
             BlockPos cave = BlockPos.of(saved.getLong("removed"));
             BlockPos village = BlockPos.of(saved.getLong("retained"));
             var caveChunk = load(level, new ChunkPos(cave));
-            var villageChunk = load(level, new ChunkPos(village));
-            h.assertTrue(new ChunkPos(village).equals(destination(start(level))), "Saved start lost its routed chunk");
-            h.runAfterDelay(10, () -> {
+            var search = search(start(level));
+            var villageChunks = loadCandidates(level, search.chunks().reversed());
+            h.assertTrue(progress(level).durable && progress(level).spent && BlockPos.of(saved.getLong("retained")).equals(
+                    progress(level).choice.pos()), "Saved start lost its durable choice");
+            h.runAfterDelay(60, () -> {
                 h.assertTrue(level.getBlockState(cave).isAir() && bolts(caveChunk).isEmpty(),
                         "A native Gold Bolt reappeared in the cave chunk after restart");
-                h.assertTrue(bolts(villageChunk).equals(List.of(village)),
+                h.assertTrue(search.chunks().stream().flatMap(pos -> bolts(villageChunks.get(pos)).stream()).toList()
+                                .equals(List.of(village)),
                         "Uncollected native Gold Bolt did not survive restart");
-                h.succeed();
+                // Emulate a chunk snapshot from before consumption alongside the saved spent start.
+                level.removeBlock(village, false);
+                var target = villageChunks.get(new ChunkPos(village));
+                restoreOffer(target, saved);
+                NaturalGoldBolts.suppliesReady(level, target, Set.of());
+                h.runAfterDelay(10, () -> {
+                    h.assertTrue(bolts(target).isEmpty() && !NaturalGoldBolts.hasPending(target),
+                            "A stale chunk offer replayed a spent start");
+                    h.succeed();
+                });
             });
             return;
         }
 
-        h.assertTrue(stage.equals("write"), "Unknown natural Gold Bolt fixture stage");
         var start = start(level);
-        var destination = destination(start);
+        var search = search(start);
+        h.assertTrue(search.chunks().containsAll(List.of(ROOM_CHUNK, OLD_DESTINATION)),
+                "The start-wide search did not consider the counterexample chunks");
+        load(level, VILLAGE_ORIGIN);
+        if (stage.equals("early")) {
+            var first = search.chunks().reversed().stream()
+                    .filter(pos -> pos.getChessboardDistance(ROOM_CHUNK) > 1).findFirst().orElseThrow();
+            var early = loadCandidates(level, List.of(first));
+            var previous = load(level, OLD_DESTINATION);
+            h.succeedWhen(() -> {
+                h.assertTrue(progress(level).findings.containsKey(first), "Waiting for a candidate report");
+                h.assertTrue(level.getChunkSource().getChunkNow(ROOM_CHUNK.x, ROOM_CHUNK.z) == null,
+                        "A not-yet-explored room chunk was loaded");
+                h.assertTrue(progress(level).choice == null && bolts(previous).isEmpty()
+                        && early.values().stream().allMatch(chunk -> bolts(chunk).isEmpty()),
+                        "The undecided start placed a premature bolt");
+                RacMcMod.LOGGER.info("Native Gold Bolt before restart: {} unchanged reports", progress(level).findings.size());
+            });
+            return;
+        }
+
+        h.assertTrue(stage.equals("write") || stage.equals("resume"), "Unknown natural Gold Bolt fixture stage");
+        if (stage.equals("resume")) {
+            h.assertTrue(progress(level).choice == null && !progress(level).findings.isEmpty(),
+                    "Pending structure reports did not survive restart");
+        }
+        var region = loadCandidates(level, stage.equals("resume") ? search.chunks().reversed() : search.chunks());
         var caveChunk = load(level, CAVE);
-        var villageChunk = load(level, destination);
-        var originChunk = load(level, VILLAGE_ORIGIN);
-        RacMcMod.LOGGER.info("Natural Gold Bolt fixture: start={}, village={}, cave={}",
-                start.getChunkPos(), destination, caveChunk.getPos());
-        h.assertTrue(NaturalGoldBolts.caveRoll(level.getSeed(), VILLAGE_ORIGIN)
-                && !originChunk.getAllReferences().isEmpty(), "Fixture did not exercise a structure/cave overlap");
+        var overlap = load(level, OVERLAP);
+        h.assertTrue(NaturalGoldBolts.caveRoll(level.getSeed(), OVERLAP)
+                && !overlap.getAllReferences().isEmpty(), "Fixture did not exercise a structure/cave overlap");
         var context = StructurePieceSerializationContext.fromLevel(level);
         var vanillaStart = start.createTag(context, start.getChunkPos());
-        h.assertTrue(vanillaStart.contains(DESTINATION_TAG), "New start was not marked by native generation");
-        vanillaStart.remove(DESTINATION_TAG);
+        h.assertTrue(vanillaStart.contains(SEARCH_TAG), "New start was not marked by native generation");
+        vanillaStart.remove(SEARCH_TAG);
         var legacy = StructureStart.loadStaticStart(context, vanillaStart, level.getSeed());
-        h.assertTrue(legacy != null && destination(legacy) == null,
-                "A start saved before the feature became eligible again");
+        h.assertTrue(legacy != null && search(legacy) == null, "A legacy start became eligible again");
+        var room = region.get(ROOM_CHUNK);
+        var offer = NaturalGoldBolts.pending(room).structures().stream()
+                .filter(site -> site.key().equals(villageKey())).findFirst().orElseThrow();
+        var local = new Cell(KNOWN_ROOM.getX() & 15, KNOWN_ROOM.getY(), KNOWN_ROOM.getZ() & 15);
+        var known = NaturalGoldBoltSites.structure(new ChunkTerrain(room, region), ROOM_CHUNK, offer.pieces(),
+                cell -> !cell.equals(local));
+        h.assertTrue(known.kind() == Kind.INDOOR, "T45's exact cross-chunk room could not be confirmed: " + known);
+        var oldOffer = NaturalGoldBolts.pending(region.get(new ChunkPos(SELECTED_ROOM)));
+        h.assertTrue(oldOffer.structures().stream().anyMatch(site -> site.key().equals(villageKey())),
+                "Missing pre-consumption offer for the stale-snapshot check");
 
         h.succeedWhen(() -> {
-            var villageBolts = bolts(villageChunk);
+            var villageBolts = search.chunks().stream().flatMap(pos -> bolts(region.get(pos)).stream()).toList();
             var caveBolts = bolts(caveChunk);
             h.assertTrue(villageBolts.size() == 1 && caveBolts.size() == 1,
                     "Expected one natural Gold Bolt each: village=" + villageBolts
-                    + " cave=" + caveBolts + " pending=" + NaturalGoldBolts.hasPending(villageChunk) + "/"
-                    + NaturalGoldBolts.hasPending(caveChunk));
+                    + " cave=" + caveBolts + " selected=" + progress(level).choice);
             BlockPos village = villageBolts.getFirst();
             BlockPos cave = caveBolts.getFirst();
             h.assertTrue(start.getPieces().stream().anyMatch(piece -> piece.getBoundingBox().isInside(village)),
                     "Village placement is outside its start's pieces");
-            h.assertTrue(village.getX() >= 13096 && village.getX() <= 13099 && village.getY() == 67
-                    && village.getZ() >= 15735 && village.getZ() <= 15737, "Expected inside the snowy toolsmith");
-            h.assertTrue(!level.canSeeSky(village) && !level.canSeeSky(cave), "Expected an indoor village and covered cave");
-            h.assertTrue(caveChunk.getAllReferences().isEmpty() && bolts(originChunk).isEmpty()
-                    && !NaturalGoldBolts.hasPending(caveChunk) && !NaturalGoldBolts.hasPending(villageChunk)
-                    && !NaturalGoldBolts.hasPending(originChunk), "Structure/cave overlap or unconsumed jobs");
+            h.assertTrue(progress(level).durable && progress(level).spent && progress(level).choice.kind() == Kind.INDOOR
+                    && !level.canSeeSky(village) && !level.canSeeSky(cave), "Expected an indoor village and covered cave");
+            var floor = level.getBlockState(village.below());
+            h.assertTrue(SELECTED_ROOM.equals(village) && (floor.is(BlockTags.PLANKS) || floor.is(Blocks.COBBLESTONE)),
+                    "Expected the same real village room regardless of arrival order: " + village + " on " + floor);
+            h.assertTrue(caveChunk.getAllReferences().isEmpty() && bolts(overlap).isEmpty()
+                    && !NaturalGoldBolts.hasPending(caveChunk), "Structure/cave overlap or unconsumed cave work");
             RacMcMod.LOGGER.info("Native Gold Bolts: village={}, cave={}", village, cave);
             level.removeBlock(cave, false);
             var saved = new CompoundTag();
             saved.putLong("removed", cave.asLong());
             saved.putLong("retained", village.asLong());
+            saved.put("old_offer", NaturalGoldBolts.Pending.CODEC.encodeStart(NbtOps.INSTANCE, oldOffer).getOrThrow());
             try {
                 NbtIo.writeCompressed(saved, marker);
             } catch (IOException e) {
@@ -143,17 +206,73 @@ public final class NaturalGoldBoltGameTests {
         });
     }
 
+    @SuppressWarnings("unchecked")
+    private static void restoreOffer(LevelChunk chunk, CompoundTag saved) {
+        var type = (AttachmentType<NaturalGoldBolts.Pending>) NeoForgeRegistries.ATTACHMENT_TYPES.get(
+                ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "pending_natural_gold_bolts"));
+        chunk.setData(type, NaturalGoldBolts.Pending.CODEC.parse(NbtOps.INSTANCE, saved.get("old_offer")).getOrThrow());
+    }
+
+    @GameTest(template = "empty")
+    public static void blockedSeam(GameTestHelper h) {
+        var west = new LevelChunk(h.getLevel(), new ChunkPos(10_031, 11_032));
+        var east = new LevelChunk(h.getLevel(), new ChunkPos(10_032, 11_032));
+        int y = 168;
+        for (var chunk : List.of(west, east)) {
+            for (int x = 0; x < 16; x++) {
+                for (int z = 0; z < 16; z++) {
+                    stone(chunk, x, y - 1, z);
+                    if (chunk == east) continue;
+                    stone(chunk, x, y + 6, z);
+                    if (z == 0 || z == 15 || x == 0 || x == 15 && z != 8) {
+                        for (int height = y; height < y + 6; height++) stone(chunk, x, height, z);
+                    }
+                }
+            }
+        }
+        var piece = new Piece(new BoundingBox(west.getPos().getMinBlockX(), y - 1, west.getPos().getMinBlockZ(),
+                east.getPos().getMinBlockX(), y + 6, west.getPos().getMaxBlockZ()), true);
+        var across = Map.of(west.getPos(), west, east.getPos(), east);
+        h.assertTrue(NaturalGoldBoltSites.structure(new ChunkTerrain(west, across), west.getPos(),
+                List.of(piece), unused -> false).cell() != null, "Open cross-chunk control was not walkable");
+        stone(east, 0, y, 8);
+        stone(east, 0, y + 1, 8);
+        h.assertTrue(NaturalGoldBoltSites.structure(new ChunkTerrain(west, across), west.getPos(),
+                List.of(piece), unused -> false).cell() == null, "Solid far side still counted as a route");
+        h.assertTrue(NaturalGoldBoltSites.structure(new ChunkTerrain(west), west.getPos(),
+                List.of(piece), unused -> false).cell() == null, "Unloaded side still counted as a route");
+        h.succeed();
+    }
+
+    private static void stone(LevelChunk chunk, int x, int y, int z) {
+        chunk.setBlockState(chunk.getPos().getBlockAt(x, y, z), Blocks.STONE.defaultBlockState(), false);
+    }
+
     private static StructureStart start(ServerLevel level) {
         var registry = level.registryAccess().registryOrThrow(Registries.STRUCTURE);
         return level.getChunk(VILLAGE_ORIGIN.x, VILLAGE_ORIGIN.z, ChunkStatus.STRUCTURE_STARTS)
                 .getAllStarts().values().stream().filter(StructureStart::isValid)
-                .filter(start -> registry.wrapAsHolder(start.getStructure()).is(StructureSupplies.VILLAGES))
-                .filter(start -> destination(start) != null).findFirst()
+                .filter(start -> PLAINS_VILLAGE.equals(registry.getKey(start.getStructure())))
+                .filter(start -> search(start) != null).findFirst()
                 .orElseThrow(() -> new IllegalStateException("Pinned village start did not win"));
     }
 
-    private static ChunkPos destination(StructureStart start) {
-        return ((NaturalGoldBoltStart) (Object) start).racmc$goldBoltDestination();
+    private static Search search(StructureStart start) {
+        return ((NaturalGoldBoltStart) (Object) start).racmc$goldBoltSearch();
+    }
+
+    private static Key villageKey() { return new Key(PLAINS_VILLAGE, VILLAGE_ORIGIN); }
+
+    private static NaturalGoldBoltDecisions.Progress progress(ServerLevel level) {
+        return NaturalGoldBoltDecisions.get(level, villageKey()).progress(villageKey());
+    }
+
+    private static Map<ChunkPos, LevelChunk> loadCandidates(ServerLevel level, List<ChunkPos> candidates) {
+        var region = new LinkedHashMap<ChunkPos, LevelChunk>();
+        for (var center : candidates) {
+            ChunkPos.rangeClosed(center, 1).forEach(pos -> region.computeIfAbsent(pos, p -> load(level, p)));
+        }
+        return region;
     }
 
     private static LevelChunk load(ServerLevel level, ChunkPos chunk) {
