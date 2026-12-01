@@ -1,8 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.drone;
 
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
-import java.util.UUID;
-import org.jetbrains.annotations.Nullable;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -14,17 +12,16 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /** Minecraft adaptation: one paid drone may follow a directly aimed crate and strike on contact. */
-record DroneCrateContact(HitResult target, RangedCrateHits.Contact initial, @Nullable UUID fallingReward) {
+record DroneCrateContact(HitResult target, RangedCrateHits.Contact initial) {
     static @Nullable DroneCrateContact aimed(ServerPlayer owner) {
         var eye = owner.getEyePosition();
         var level = owner.serverLevel();
         var hit = trace(level, owner, eye, eye.add(owner.getLookAngle().scale(DroneGeometry.INTERCEPT_RADIUS)));
         var contact = RangedCrateHits.capture(level, hit);
-        if (contact == null) return null;
-        var falling = hit instanceof EntityHitResult direct ? (FallingBlockEntity) direct.getEntity() : null;
-        return new DroneCrateContact(hit, contact, falling == null ? null : falling.blockData.getUUID("BoltRewardId"));
+        return contact == null ? null : new DroneCrateContact(hit, contact);
     }
 
     @Nullable Vec3 aim(ServerLevel level) {
@@ -32,10 +29,7 @@ record DroneCrateContact(HitResult target, RangedCrateHits.Contact initial, @Nul
             return initial.stillCurrent() ? Vec3.atCenterOf(block.getBlockPos()) : null;
         }
         var carrier = (FallingBlockEntity) ((EntityHitResult) target).getEntity();
-        var data = carrier.blockData;
-        return !carrier.isRemoved() && carrier.level() == level && level.getEntity(carrier.getUUID()) == carrier
-                && data != null && data.hasUUID("BoltRewardId") && fallingReward.equals(data.getUUID("BoltRewardId"))
-                && !data.getBoolean("BoltRewardConsumed") ? carrier.getBoundingBox().getCenter() : null;
+        return initial.sameTarget(RangedCrateHits.capture(level, carrier)) ? carrier.getBoundingBox().getCenter() : null;
     }
 
     boolean matches(@Nullable HitResult hit) {

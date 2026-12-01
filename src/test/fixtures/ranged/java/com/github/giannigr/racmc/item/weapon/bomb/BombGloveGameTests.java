@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.bomb;
 
+import com.github.giannigr.racmc.item.weapon.ArsenalCrateGameTests;
+
 import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
 import com.github.giannigr.racmc.block.Rac1ExplosiveFuse;
@@ -309,6 +311,7 @@ public final class BombGloveGameTests {
         var bomb=bomb(level,owner,Vec3.atBottomCenterOf(center).add(0,1.4,0),new Vec3(0,-1,0));
         bomb.commitThrow(new BombGloveTracking.Commit(new BombGloveTracking.Key(
                 owner.getUUID(),level.dimension().location(),UUID.randomUUID(),1),level.getGameTime()));
+        ArsenalCrateGameTests.registerOwner(owner);
         try {
             for (int i=0;i<=BombBallistics.WAVE_STEPS;i++) bomb.tick();
             var fuse=((Rac1CrateBlockEntity)level.getBlockEntity(allowed)).fuse;
@@ -320,6 +323,7 @@ public final class BombGloveGameTests {
             h.succeed();
         } finally {
             NeoForge.EVENT_BUS.unregister(veto);
+            ArsenalCrateGameTests.unregisterOwner(owner);
             bomb.discard();
         }
     }
@@ -388,9 +392,13 @@ public final class BombGloveGameTests {
                 lootVeto.add(e.getPos().immutable());
                 e.setCanceled(true);
             }
+            if (e.getPos().equals(tnt)) e.setCanceled(true);
         };
         NeoForge.EVENT_BUS.addListener(veto);
         var bomb = bomb(level, owner, contact.add(0, 1.4, 0), new Vec3(0, -1, 0));
+        bomb.commitThrow(new BombGloveTracking.Commit(new BombGloveTracking.Key(
+                owner.getUUID(), level.dimension().location(), UUID.randomUUID(), 1), level.getGameTime()));
+        ArsenalCrateGameTests.registerOwner(owner);
         try {
             float start = open.getHealth();
             float shielded = protectedMob.getHealth();
@@ -414,6 +422,7 @@ public final class BombGloveGameTests {
             h.succeed();
         } finally {
             NeoForge.EVENT_BUS.unregister(veto);
+            ArsenalCrateGameTests.unregisterOwner(owner);
             bomb.discard();
             open.discard();
             protectedMob.discard();

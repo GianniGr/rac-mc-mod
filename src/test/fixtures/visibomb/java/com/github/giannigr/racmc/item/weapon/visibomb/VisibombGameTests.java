@@ -154,6 +154,53 @@ public final class VisibombGameTests {
         });
     }
 
+    @GameTest(template = "empty", batch = "visibomb_crate_red", timeoutTicks = 45)
+    public static void directGroundedRedUsesDeferredImpactFuse(GameTestHelper h) {
+        directRed(h, false);
+    }
+
+    @GameTest(template = "empty", batch = "visibomb_crate_red", timeoutTicks = 45)
+    public static void directFallingRedUsesDeferredImpactFuse(GameTestHelper h) {
+        directRed(h, true);
+    }
+
+    private static void directRed(GameTestHelper h, boolean falling) {
+        var owner = player(h, 4, 3);
+        var level = h.getLevel();
+        var pos = owner.blockPosition().above().south(3);
+        var tnt = pos.east();
+        level.setBlockAndUpdate(tnt, Blocks.TNT.defaultBlockState());
+        level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+        var red = RacMcBlocks.crates().get("explosive_crate").get();
+        level.setBlockAndUpdate(pos, red.defaultBlockState());
+        var crate = (com.github.giannigr.racmc.block.Rac1CrateBlockEntity) level.getBlockEntity(pos);
+        final com.github.giannigr.racmc.block.Rac1FallingExplosive carrier;
+        if (falling) {
+            com.github.giannigr.racmc.block.Rac1FallingExplosive.fall(level, pos, crate.getBlockState());
+            carrier = level.getEntitiesOfClass(com.github.giannigr.racmc.block.Rac1FallingExplosive.class,
+                    new AABB(pos)).getFirst();
+            carrier.setNoGravity(true);
+            level.setBlockAndUpdate(pos.below(), Blocks.AIR.defaultBlockState());
+        } else {
+            carrier = null;
+        }
+        var fuse = falling ? carrier.fuse : crate.fuse;
+        launch(h, owner);
+        var missile = single(h, owner);
+        var sawOneTick = new boolean[1];
+        for (int tick = 2; tick < 18; tick++) h.runAfterDelay(tick, () -> {
+            VisibombServer.control(owner, new Control(missile.getUUID(), 0, 0, VisibombNetwork.BOOST));
+            if (fuse.remaining() == 1) sawOneTick[0] = true;
+        });
+        h.runAfterDelay(19, () -> {
+            h.assertTrue(sawOneTick[0] && (falling ? carrier.isRemoved() : level.getBlockState(pos).isAir()),
+                    "Paid missile did not arm and defer to the one-tick red lifecycle");
+            h.assertTrue(level.getBlockState(tnt).is(Blocks.TNT) && owner.getOffhandItem().isEmpty(),
+                    "Terminal contact affected native TNT or refunded payment");
+            end(h, owner);
+        });
+    }
+
     @GameTest(template = "empty", batch = "visibomb_expiry", timeoutTicks = 35)
     public static void staleInputAndEarlyDetonationDoNotKeepAViewAlive(GameTestHelper h) {
         var owner = player(h, 4, 3);

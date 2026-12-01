@@ -10,6 +10,7 @@ import com.github.giannigr.racmc.effect.EffectTriggeredEvent;
 import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonMagazine;
 import com.github.giannigr.racmc.loot.Rac1CrateRewards;
+import com.github.giannigr.racmc.loot.Rac1NanotechLedger;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.Channel;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -40,6 +41,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -60,8 +62,18 @@ public final class ArsenalCrateGameTests {
     }
 
     @GameTest(template = "empty", timeoutTicks = 55)
+    public static void teslaPaidBeamReleasesFallingNanotech(GameTestHelper h) throws Exception {
+        exercise(h, RacMcItems.TESLA_CLAW.get(), RacMcItems.TESLA_CLAW_AMMO.get(), Rac1Crates.HEALTH, true, false, 0);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 55)
     public static void suckCannonSpentCreatureArmsFallingRed(GameTestHelper h) throws Exception {
         exercise(h, RacMcItems.SUCK_CANNON.get(), null, Rac1Crates.EXPLOSIVE, true, false, 1);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 55)
+    public static void rynoInitialObstructionArmsTheDirectGroundedRed(GameTestHelper h) throws Exception {
+        exercise(h, RacMcItems.RYNO.get(), RacMcItems.RYNO_AMMO.get(), Rac1Crates.EXPLOSIVE, false, false, 1);
     }
 
     @GameTest(template = "empty", timeoutTicks = 55)
@@ -114,12 +126,74 @@ public final class ArsenalCrateGameTests {
         }
     }
 
+    @GameTest(template = "empty")
+    public static void rejectedOrReplacedIncarnationGetsNoContact(GameTestHelper h) throws Exception {
+        var level = h.getLevel();
+        var pos = h.absolutePos(new BlockPos(4, 5, 6));
+        var crate = place(level, pos, Rac1Crates.EXPLOSIVE);
+        var held = RangedCrateHits.capture(level, pos);
+        var fixture = new Owner(level, GameType.SURVIVAL);
+        var player = fixture.player;
+        var replacements = new int[1];
+        Consumer<BlockEvent.BreakEvent> replace = event -> {
+            if (event.getPlayer() != player || !event.getPos().equals(pos)) return;
+            replacements[0]++;
+            level.removeBlock(pos, false);
+            place(level, pos, Rac1Crates.EXPLOSIVE);
+        };
+        NeoForge.EVENT_BUS.addListener(replace);
+        try {
+            h.assertTrue(!held.commit(player, RangedCrateHits.Fuse.IMPACT, () -> true)
+                    && !held.commit(player, RangedCrateHits.Fuse.SHORT, () -> true)
+                    && replacements[0] == 1, "Original collision was reinterpreted as a new crate");
+            h.assertTrue(level.getBlockEntity(pos) instanceof Rac1CrateBlockEntity other && other != crate
+                    && other.fuse.remaining() == Rac1ExplosiveFuse.IDLE && crate.fuse.remaining() == Rac1ExplosiveFuse.IDLE,
+                    "A replaced target armed or paid");
+            h.succeed();
+        } finally {
+            fixture.close();
+            NeoForge.EVENT_BUS.unregister(replace);
+        }
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 12)
+    public static void attributedRedBlastRechecksTheNativeActorAndProtectedNeighbors(GameTestHelper h) throws Exception {
+        var level = h.getLevel();
+        var pos = h.absolutePos(new BlockPos(4, 5, 6));
+        var emitter = place(level, pos, Rac1Crates.EXPLOSIVE);
+        var ordinary = place(level, pos.north(), Rac1Crates.AMMO);
+        var chain = place(level, pos.south(), Rac1Crates.EXPLOSIVE);
+        var fixture = new Owner(level, GameType.SURVIVAL);
+        var player = fixture.player;
+        Consumer<BlockEvent.BreakEvent> protect = event -> {
+            if (event.getPlayer() == player && (event.getPos().equals(pos.north()) || event.getPos().equals(pos.south())))
+                event.setCanceled(true);
+        };
+        NeoForge.EVENT_BUS.addListener(protect);
+        h.assertTrue(RangedCrateHits.capture(level, pos).commit(player, RangedCrateHits.Fuse.IMPACT, () -> true)
+                && emitter.fuse.remaining() == 1 && !emitter.isRemoved(),
+                "The contact must only arm its own deferred fuse");
+        h.runAtTickTime(5, () -> {
+            try {
+                h.assertTrue(emitter.isRemoved() && level.getBlockEntity(pos.north()) == ordinary
+                        && level.getBlockEntity(pos.south()) == chain && chain.fuse.remaining() == Rac1ExplosiveFuse.IDLE,
+                        "A weapon's delayed blast bypassed neighbor protection");
+                h.succeed();
+            } finally {
+                fixture.close();
+                NeoForge.EVENT_BUS.unregister(protect);
+            }
+        });
+    }
+
     private static void exercise(GameTestHelper h, Item weapon, Item ammo, Rac1CrateDefinition definition,
                                  boolean falling, boolean restricted, int redFuseMinimum) throws Exception {
         var level = h.getLevel();
-        var position = h.absolutePos(new BlockPos(4, 5, 7));
+        boolean nearLaunch = weapon == RacMcItems.RYNO.get();
+        var position = h.absolutePos(new BlockPos(4, 5, nearLaunch ? 5 : 7));
         var base = h.absolutePos(new BlockPos(4, 4, 4));
         var crate = place(level, position, definition);
+        var reward = crate.rewardId();
         var tnt = position.east();
         var terrain = position.west();
         level.setBlock(tnt, Blocks.TNT.defaultBlockState(), 3);
@@ -141,7 +215,7 @@ public final class ArsenalCrateGameTests {
         }
         var fixture = new Owner(level, restricted ? GameType.ADVENTURE : GameType.SURVIVAL);
         var owner = fixture.player;
-        var feet = Vec3.atBottomCenterOf(base);
+        var feet = Vec3.atBottomCenterOf(base).add(nearLaunch ? .3 : 0, 0, nearLaunch ? .12 : 0);
         owner.setPos(feet);
         owner.setNoGravity(true);
         owner.setYRot(0);
@@ -171,7 +245,8 @@ public final class ArsenalCrateGameTests {
                     h.assertTrue(gone != restricted, weapon + " unexpected destruction: " + gone + ", fuse=" + fuse);
                     if (definition == Rac1Crates.EXPLOSIVE) {
                         h.assertTrue(restricted ? observedFuse[0] == Rac1ExplosiveFuse.IDLE
-                                : observedFuse[0] >= redFuseMinimum && observedFuse[0] <= 5,
+                                : nearLaunch || ammo == null ? observedFuse[0] == 1
+                                        : observedFuse[0] >= 2 && observedFuse[0] <= 5,
                                 "Red contact skipped or changed the fuse: " + observedFuse[0]);
                     }
                     h.assertTrue(ammo == null ? !held.has(RacMcItems.SUCK_CANNON_MAGAZINE.get())
@@ -181,7 +256,11 @@ public final class ArsenalCrateGameTests {
                     if (definition == Rac1Crates.AMMO && !restricted) {
                         var drops = level.getEntitiesOfClass(ItemEntity.class, new AABB(position).inflate(6));
                         h.assertTrue(drops.size() == 1 && drops.getFirst().getItem().is(ammo)
+                                && drops.getFirst().getItem().getCount() >= 1
                                 && drops.getFirst().getItem().getCount() <= 2, "Owned stock must route to one stack");
+                    } else if (definition == Rac1Crates.HEALTH) {
+                        h.assertTrue(Rac1NanotechLedger.get(level).released(reward) != restricted,
+                                "Native health crate did not use the single cluster ledger");
                     }
                 } finally {
                     fixture.close();
@@ -199,13 +278,30 @@ public final class ArsenalCrateGameTests {
         return crate;
     }
 
+    public static void registerOwner(ServerPlayer player) {
+        testPlayers(player).put(player.getUUID(), player);
+    }
+
+    public static void unregisterOwner(ServerPlayer player) {
+        testPlayers(player).remove(player.getUUID(), player);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<UUID, ServerPlayer> testPlayers(ServerPlayer player) {
+        try {
+            var field = PlayerList.class.getDeclaredField("playersByUUID");
+            field.setAccessible(true);
+            return (Map<UUID, ServerPlayer>) field.get(player.server.getPlayerList());
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("Fixture cannot index its in-process owner", failure);
+        }
+    }
+
     private static final class Owner {
         final ServerPlayer player;
         final EmbeddedChannel channel = new EmbeddedChannel();
-        final Map<UUID, ServerPlayer> players;
 
-        @SuppressWarnings("unchecked")
-        Owner(ServerLevel level, GameType mode) throws ReflectiveOperationException {
+        Owner(ServerLevel level, GameType mode) {
             var profile = new GameProfile(UUID.randomUUID(), "p96-crate-probe");
             player = new ServerPlayer(level.getServer(), level, profile, ClientInformation.createDefault());
             var transport = new Connection(PacketFlow.SERVERBOUND) {
@@ -216,17 +312,14 @@ public final class ArsenalCrateGameTests {
                 @Override public boolean isAcceptingMessages() { return true; }
                 @Override public void send(Packet<?> packet) {}
             };
-            var field = PlayerList.class.getDeclaredField("playersByUUID");
-            field.setAccessible(true);
-            players = (Map<UUID, ServerPlayer>) field.get(level.getServer().getPlayerList());
-            players.put(player.getUUID(), player);
+            registerOwner(player);
             player.setGameMode(mode);
         }
 
         void close() {
             player.stopUsingItem();
             NeoForge.EVENT_BUS.post(new PlayerEvent.PlayerLoggedOutEvent(player));
-            players.remove(player.getUUID(), player);
+            unregisterOwner(player);
             channel.finishAndReleaseAll();
         }
     }

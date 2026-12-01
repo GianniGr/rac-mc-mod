@@ -176,11 +176,11 @@ public final class DroneEntity extends Projectile {
     }
 
     private boolean interceptCrate(ServerLevel level) {
-        var aim = crateTarget.aim(level);
+        var target = crateTarget;
+        var aim = target.aim(level);
         var from = position();
-        if (aim == null || !DroneGeometry.within(receiver.position(), aim, DroneGeometry.INTERCEPT_RADIUS)
-                || !crateTarget.matches(DroneCrateContact.trace(level, receiver, receiver.getEyePosition(), aim))
-                || !crateTarget.matches(DroneCrateContact.trace(level, this, from, aim))) {
+        if (aim == null || !crateInSight(level, target, aim)
+                || !target.matches(DroneCrateContact.trace(level, this, from, aim))) {
             crateTarget = null;
             phase(Phase.ORBIT);
             return false;
@@ -189,7 +189,7 @@ public final class DroneEntity extends Projectile {
         var movement = DroneGeometry.chase(from, aim, Vec3.ZERO, 0);
         var end = from.add(movement);
         var hit = DroneCrateContact.trace(level, this, from, end);
-        if (!crateTarget.matches(hit)) {
+        if (!target.matches(hit)) {
             if (hit != null && hit.getType() == HitResult.Type.MISS) moveSafely(level, movement);
             return true;
         }
@@ -200,10 +200,16 @@ public final class DroneEntity extends Projectile {
         if (crate != null && !EventHooks.onProjectileImpact(this, hit)) {
             crate.commit(receiver, RangedCrateHits.Fuse.SHORT, () -> activeOwner(level)
                     && phase() == Phase.FADING && from.equals(position()) && motion.equals(getDeltaMovement())
+                    && crateInSight(level, target, aim)
                     && RangedCrateHits.sameHit(hit, DroneCrateContact.trace(level, this, from, end)));
         }
         if (activeOwner(level)) DroneCue.send(receiver, DroneCue.Kind.STRIKE, hit.getLocation());
         return true;
+    }
+
+    private boolean crateInSight(ServerLevel level, DroneCrateContact target, Vec3 point) {
+        return DroneGeometry.within(receiver.position(), point, DroneGeometry.INTERCEPT_RADIUS)
+                && target.matches(DroneCrateContact.trace(level, receiver, receiver.getEyePosition(), point));
     }
 
     private boolean activeOwner(ServerLevel level) {

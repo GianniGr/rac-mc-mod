@@ -210,6 +210,12 @@ public final class RangedCrateHits {
             return sameIncarnation(rewardId);
         }
 
+        /** A held or homing attack may keep tracking the same crate as its carrier moves. */
+        public boolean sameTarget(@Nullable Contact other) {
+            return other != null && level == other.level && state == other.state && crate == other.crate
+                    && carrier == other.carrier && data == other.data && Objects.equals(rewardId, other.rewardId);
+        }
+
         private boolean sameIncarnation(@Nullable UUID id) {
             if (!level.hasChunkAt(pos)) return false;
             if (crate != null) {

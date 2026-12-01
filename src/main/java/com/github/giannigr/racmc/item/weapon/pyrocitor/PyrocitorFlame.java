@@ -29,13 +29,15 @@ final class PyrocitorFlame {
     private static final double WALL_CLEARANCE = .25;
     static final float DAMAGE = 1f * 5f * 1.5f;
 
-    record Sample(Vec3 eye, Vec3 muzzle, Vec3 end, AABB bounds, List<Consumer<BooleanSupplier>> contacts) {
+    record Sample(Vec3 eye, Vec3 muzzle, Vec3 end, Vec3 direction, HumanoidArm arm, AABB bounds,
+                  List<Consumer<BooleanSupplier>> contacts) {
         Sample {
             contacts = List.copyOf(contacts);
         }
 
         boolean clearMuzzle(ServerPlayer owner, ServerLevel level) {
-            return eye.equals(owner.getEyePosition()) && loaded(level, bounds)
+            return eye.equals(owner.getEyePosition()) && direction.equals(owner.getLookAngle())
+                    && arm == owner.getMainArm() && loaded(level, bounds)
                     && level.getWorldBorder().isWithinBounds(BlockPos.containing(muzzle))
                     && clip(level, owner, eye, muzzle).getType() == HitResult.Type.MISS;
         }
@@ -71,7 +73,7 @@ final class PyrocitorFlame {
         var contacts = new ArrayList<Consumer<BooleanSupplier>>();
         if (blocked) captureGrounded(contacts, owner, level, muzzle, far, terminal.getBlockPos());
         captureEntities(contacts, owner, level, muzzle, cutoff);
-        return new Sample(eye, muzzle, end, bounds, contacts);
+        return new Sample(eye, muzzle, end, forward, owner.getMainArm(), bounds, contacts);
     }
 
     private static void captureGrounded(List<Consumer<BooleanSupplier>> contacts, ServerPlayer owner, ServerLevel level,
