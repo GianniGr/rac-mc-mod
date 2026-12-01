@@ -111,6 +111,13 @@ public final class Rac1FallingExplosive extends FallingBlockEntity {
         return true;
     }
 
+    public boolean devastatorHit() {
+        if (level().isClientSide || isRemoved()
+                || !fuse.devastatorHit(() -> 5 + level().random.nextInt(11), level().getGameTime())) return false;
+        storeFuse();
+        return true;
+    }
+
     @Override
     public void onExplosionHit(@javax.annotation.Nullable net.minecraft.world.entity.Entity source) {
         if (!level().isClientSide) {

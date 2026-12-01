@@ -1,18 +1,30 @@
 package com.github.giannigr.racmc.item.weapon;
 
+import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.block.Rac1CrateBlock;
 import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
+import com.github.giannigr.racmc.block.Rac1ExplosiveFuse;
+import com.github.giannigr.racmc.block.Rac1FallingExplosive;
 import com.github.giannigr.racmc.block.RacMcBlocks;
+import com.github.giannigr.racmc.item.weapon.devastator.Rac1DevastatorMissile;
 import com.github.giannigr.racmc.loot.Rac1CrateRewards;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import org.jetbrains.annotations.Nullable;
 
 /** Authorizes projectile-driven crate mutation, independently of direct impact admission
  * or a verified blast-wave query. Never melee harvest or generic tagged terrain destruction.
@@ -42,6 +54,112 @@ public final class RangedCrateHits {
                 || !level.mayInteract(player, pos)
                 || player.blockActionRestricted(level, pos, player.gameMode.getGameModeForPlayer())) return null;
         return player;
+    }
+
+    public static boolean redCrate(BlockState state) {
+        return state.is(RacMcBlocks.crate(Rac1Crates.EXPLOSIVE).get());
+    }
+
+    /** Captures only the directly contacted red incarnation, before the projectile impact hook. */
+    public static @Nullable DevastatorRedContact captureDevastatorRed(Rac1DevastatorMissile missile, HitResult hit) {
+        var player = missile.acceptedOwner();
+        if (player == null) return null;
+        var level = player.serverLevel();
+        if (hit instanceof BlockHitResult block) {
+            var pos = block.getBlockPos();
+            if (!level.hasChunkAt(pos)) return null;
+            var state = level.getBlockState(pos);
+            if (!redCrate(state) || !(level.getBlockEntity(pos) instanceof Rac1CrateBlockEntity crate)) return null;
+            var id = crate.rewardId();
+            if (id == null || crate.rewardConsumed()) return null;
+            return new DevastatorRedContact(missile, player, pos, state, hit.getLocation(), new GroundedRed(crate, id));
+        }
+        if (hit instanceof EntityHitResult entity && entity.getEntity() instanceof FallingBlockEntity carrier) {
+            var state = carrier.getBlockState();
+            var data = carrier.blockData;
+            if (!redCrate(state) || data == null || !data.hasUUID("BoltRewardId")) return null;
+            var contact = new DevastatorRedContact(missile, player, carrier.blockPosition(), state, hit.getLocation(),
+                    new FallingRed(carrier, data, data.getUUID("BoltRewardId"), carrier.position()));
+            return contact.stillCurrent() ? contact : null;
+        }
+        return null;
+    }
+
+    public static final class DevastatorRedContact {
+        private final Rac1DevastatorMissile missile;
+        private final ServerPlayer player;
+        private final ServerLevel level;
+        private final BlockPos pos;
+        private final BlockState state;
+        private final Vec3 point;
+        private final RedCrate target;
+
+        private DevastatorRedContact(Rac1DevastatorMissile missile, ServerPlayer player, BlockPos pos,
+                                     BlockState state, Vec3 point, RedCrate target) {
+            this.missile = missile;
+            this.player = player;
+            this.level = player.serverLevel();
+            this.pos = pos.immutable();
+            this.state = state;
+            this.point = point;
+            this.target = target;
+        }
+
+        public boolean stillCurrent() {
+            return missile.acceptedOwner() == player && level.hasChunkAt(pos)
+                    && target.stillCurrent(level, pos, state, point);
+        }
+
+        public boolean arm() {
+            if (!authorized()) return false;
+            if (NeoForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, player)).isCanceled()) return false;
+            return authorized() && target.arm(level);
+        }
+
+        private boolean authorized() {
+            return owner(missile, pos) == player && missile.acceptedContactOwner(point) == player && stillCurrent();
+        }
+    }
+
+    private interface RedCrate {
+        boolean stillCurrent(ServerLevel level, BlockPos pos, BlockState state, Vec3 point);
+        boolean arm(ServerLevel level);
+    }
+
+    private record GroundedRed(Rac1CrateBlockEntity crate, UUID rewardId) implements RedCrate {
+        @Override public boolean stillCurrent(ServerLevel level, BlockPos pos, BlockState state, Vec3 point) {
+            return !crate.isRemoved() && level.getBlockState(pos) == state && level.getBlockEntity(pos) == crate
+                    && rewardId.equals(crate.rewardId()) && !crate.rewardConsumed();
+        }
+
+        @Override public boolean arm(ServerLevel level) {
+            if (!crate.fuse.devastatorHit(() -> 5 + level.random.nextInt(11), level.getGameTime())) return false;
+            crate.sync();
+            return true;
+        }
+    }
+
+    private record FallingRed(FallingBlockEntity carrier, CompoundTag data, UUID rewardId, Vec3 position)
+            implements RedCrate {
+        @Override public boolean stillCurrent(ServerLevel level, BlockPos pos, BlockState state, Vec3 point) {
+            return !carrier.isRemoved() && carrier.level() == level && level.getEntity(carrier.getUUID()) == carrier
+                    && carrier.getBlockState() == state && carrier.blockPosition().equals(pos)
+                    && carrier.position().equals(position) && carrier.getBoundingBox().inflate(1.0E-6).contains(point)
+                    && carrier.blockData == data && data.hasUUID("BoltRewardId")
+                    && rewardId.equals(data.getUUID("BoltRewardId"))
+                    && (!data.contains("BoltRewardConsumed") || data.contains("BoltRewardConsumed", Tag.TAG_BYTE)
+                        && !data.getBoolean("BoltRewardConsumed"));
+        }
+
+        @Override public boolean arm(ServerLevel level) {
+            if (carrier instanceof Rac1FallingExplosive explosive) return explosive.devastatorHit();
+            // Migrate on the usual carrier tick or let vanilla transfer the same overlay on landing.
+            var fuse = new Rac1ExplosiveFuse();
+            fuse.load(data);
+            if (!fuse.devastatorHit(() -> 5 + level.random.nextInt(11), level.getGameTime())) return false;
+            fuse.save(data);
+            return true;
+        }
     }
 
     public static boolean grounded(Projectile projectile, BlockPos pos) {

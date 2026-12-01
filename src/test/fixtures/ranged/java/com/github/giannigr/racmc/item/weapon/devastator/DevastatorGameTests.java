@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.asset.Rac1CrateDefinition;
 import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
 import com.github.giannigr.racmc.block.Rac1ExplosiveFuse;
+import com.github.giannigr.racmc.block.Rac1FallingExplosive;
 import com.github.giannigr.racmc.block.RacMcBlocks;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import com.github.giannigr.racmc.item.RacMcItems;
@@ -21,6 +22,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -35,6 +37,7 @@ import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -141,7 +144,8 @@ public final class DevastatorGameTests {
     public static void obstructedMuzzleAndStackSwapDuringInsertionDoNotSpendOrLaunch(GameTestHelper h) {
         var player = player(h);
         player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(RacMcItems.DEVASTATOR_AMMO.get()));
-        use(player, InteractionHand.MAIN_HAND);
+        long equippedAt = player.level().getGameTime();
+        h.assertTrue(use(player, InteractionHand.MAIN_HAND), "Obstruction fixture did not start native use");
         var wall = BlockPos.containing(DevastatorFlight.muzzle(player));
         var proposed = new ArrayList<Rac1DevastatorMissile>();
         var acceptedAtInsertion = new ArrayList<Boolean>();
@@ -159,6 +163,8 @@ public final class DevastatorGameTests {
             NeoForge.EVENT_BUS.addListener(observer);
             NeoForge.EVENT_BUS.addListener(swap);
             try {
+                h.assertTrue(player.level().getGameTime() == equippedAt + DevastatorTiming.READY_TICKS,
+                        "Obstruction must be exercised after the actual ready age");
                 DevastatorLauncher.useTick(player, player.getMainHandItem());
             } finally {
                 NeoForge.EVENT_BUS.unregister(swap);
@@ -187,7 +193,7 @@ public final class DevastatorGameTests {
         });
     }
 
-    @GameTest(template = "empty", batch = "devastator_contact")
+    @GameTest(template = "empty", batch = "devastator_contact", setupTicks = DevastatorTiming.READY_TICKS)
     public static void contactIsDirectOnceAndFlatSplashHonorsWallsAndInvulnerability(GameTestHelper h) {
         var player = player(h);
         Vec3 center = center(h, 6, 4, 6);
@@ -238,7 +244,8 @@ public final class DevastatorGameTests {
         }
     }
 
-    @GameTest(template = "empty", batch = "devastator_contact")
+    @GameTest(template = "empty", batch = "devastator_contact", setupTicks = DevastatorTiming.READY_TICKS,
+            skyAccess = true)
     public static void vetoedSolidAndLifetimeEndRemoveWithoutABlast(GameTestHelper h) {
         var player = player(h);
         Vec3 center = center(h, 6, 4, 6);
@@ -279,7 +286,7 @@ public final class DevastatorGameTests {
         }
     }
 
-    @GameTest(template = "empty", batch = "devastator_crates")
+    @GameTest(template = "empty", batch = "devastator_crates", setupTicks = DevastatorTiming.READY_TICKS)
     public static void directOrdinaryCratePaysOnceWithoutChangingNearbyCratesOrTerrain(GameTestHelper h) {
         var level = h.getLevel();
         var player = player(h);
@@ -297,7 +304,6 @@ public final class DevastatorGameTests {
         try {
             shootAt(player, pos);
             shootAt(player, stone);
-            shootAt(player, explosive.getBlockPos());
             h.assertTrue(level.getBlockState(pos).isAir() && rewardCount(level, ordinary.rewardId()) == 1,
                     "Direct ordinary contact did not break and reward the crate once");
             h.assertTrue(breaks.equals(List.of(pos)) && level.getBlockEntity(nearby.getBlockPos()) == nearby
@@ -306,7 +312,7 @@ public final class DevastatorGameTests {
             h.assertTrue(level.getBlockState(stone).is(Blocks.STONE)
                             && level.getBlockEntity(explosive.getBlockPos()) == explosive
                             && explosive.fuse.remaining() == Rac1ExplosiveFuse.IDLE,
-                    "Terrain changed or direct red-crate contact armed a fuse");
+                    "Terrain or adjacent red crate changed during missile contact");
             h.succeed();
         } finally {
             NeoForge.EVENT_BUS.unregister(observeBreak);
@@ -314,7 +320,7 @@ public final class DevastatorGameTests {
         }
     }
 
-    @GameTest(template = "empty", batch = "devastator_crates")
+    @GameTest(template = "empty", batch = "devastator_crates", setupTicks = DevastatorTiming.READY_TICKS)
     public static void bothProjectileImpactAndPlayerBreakVetoProtectTheContactCrate(GameTestHelper h) {
         var level = h.getLevel();
         var player = player(h);
@@ -359,7 +365,7 @@ public final class DevastatorGameTests {
         }
     }
 
-    @GameTest(template = "empty", batch = "devastator_crates")
+    @GameTest(template = "empty", batch = "devastator_crates", setupTicks = DevastatorTiming.READY_TICKS)
     public static void airborneCrateMustBeTheNearestContactBeforeASolid(GameTestHelper h) {
         var level = h.getLevel();
         var player = player(h);
@@ -393,6 +399,247 @@ public final class DevastatorGameTests {
         }
     }
 
+    @GameTest(template = "empty", batch = "devastator_red", timeoutTicks = 30)
+    public static void realMainHandShotArmsIdleRedOnFirstStepAndDetonatesNextLoadedTick(GameTestHelper h) {
+        var level = h.getLevel();
+        var player = player(h);
+        var pos = h.absolutePos(new BlockPos(6, 4, 6));
+        var red = crate(level, pos, Rac1Crates.EXPLOSIVE);
+        var neighbor = crate(level, pos.east(), Rac1Crates.EXPLOSIVE);
+        player.setPos(pos.getX() + .5, pos.getY() - 1, pos.getZ() - .8);
+        player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(RacMcItems.DEVASTATOR_AMMO.get(), 2));
+        long equippedAt = level.getGameTime();
+        h.assertTrue(use(player, InteractionHand.MAIN_HAND) && player.isUsingItem(), "Native main hand use failed");
+        player.getMainHandItem().onUseTick(level, player, player.getUseItemRemainingTicks());
+        h.assertTrue(player.getOffhandItem().getCount() == 2, "Unready launch spent ammo");
+
+        h.runAfterDelay(DevastatorTiming.READY_TICKS, () -> {
+            var events = new ArrayList<DevastatorActionEvent>();
+            var observer = observe(player, events);
+            NeoForge.EVENT_BUS.addListener(observer);
+            try {
+                h.assertTrue(level.getGameTime() == equippedAt + DevastatorTiming.READY_TICKS,
+                        "Native use fixture must age by eight server-world ticks");
+                player.getMainHandItem().onUseTick(level, player, player.getUseItemRemainingTicks());
+                var launches = eventsOf(events, Kind.LAUNCH);
+                h.assertTrue(launches.size() == 1 && player.getOffhandItem().getCount() == 1,
+                        "Clear launch must commit and charge one round");
+                var missile = (Rac1DevastatorMissile) level.getEntity(launches.getFirst().missileId());
+                h.assertTrue(missile != null && missile.isAccepted(), "Paid missile was not tracked");
+                missile.tick(); // exactly the first clear post-launch sweep
+                var blasts = eventsOf(events, Kind.BLAST);
+                h.assertTrue(missile.isRemoved() && blasts.size() == 1
+                                && blasts.getFirst().contact() instanceof BlockHitResult block
+                                && block.getBlockPos().equals(pos),
+                        "First clear step did not contact the red near face exactly once");
+                Rac1CrateBlockEntity.serverTick(level, pos, red.getBlockState(), red);
+                h.assertTrue(level.getBlockEntity(pos) == red && red.fuse.remaining() == 1
+                                && red.fuse.lastTick() == level.getGameTime() && red.fuse.bombOwner() == null
+                                && rewardCount(level, red.rewardId()) == 0
+                                && neighbor.fuse.remaining() == Rac1ExplosiveFuse.IDLE,
+                        "Contact or same-tick crate update resolved a reward, chained, or changed attribution");
+                player.stopUsingItem();
+                player.setPos(player.position().add(0, 12, 0)); // no negotiated knockback recipient
+            } catch (RuntimeException | AssertionError failure) {
+                remove(player);
+                throw failure;
+            } finally {
+                NeoForge.EVENT_BUS.unregister(observer);
+            }
+        });
+        h.runAfterDelay(DevastatorTiming.READY_TICKS + 1, () -> {
+            try {
+                h.assertTrue(level.getGameTime() == equippedAt + DevastatorTiming.READY_TICKS + 1
+                                && level.getBlockState(pos).isAir() && rewardCount(level, red.rewardId()) == 1,
+                        "The next loaded crate-owned tick did not detonate/pay exactly once");
+                h.assertTrue(level.getBlockEntity(neighbor.getBlockPos()) == neighbor && neighbor.fuse.remaining() == 1,
+                        "Existing crate-owned chain did not start separately on expiry");
+                h.succeed();
+            } finally {
+                remove(player);
+            }
+        });
+    }
+
+    @GameTest(template = "empty", batch = "devastator_red", setupTicks = DevastatorTiming.READY_TICKS)
+    public static void nativeFallingRedNeedsNearestContactAndDetonatesWhileAirborne(GameTestHelper h) {
+        var level = h.getLevel();
+        var player = player(h);
+        var pos = h.absolutePos(new BlockPos(6, 4, 6));
+        var red = crate(level, pos, Rac1Crates.EXPLOSIVE);
+        var id = red.rewardId();
+        level.setBlockAndUpdate(pos.below(), Blocks.AIR.defaultBlockState());
+        Rac1FallingExplosive.fall(level, pos, red.getBlockState());
+        var carrier = level.getEntitiesOfClass(Rac1FallingExplosive.class, new AABB(pos),
+                entity -> entity.blockData.hasUUID("BoltRewardId") && entity.blockData.getUUID("BoltRewardId").equals(id))
+                .getFirst();
+        carrier.setNoGravity(true);
+        var wall = pos.north();
+        level.setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState());
+        try {
+            shootAt(player, wall);
+            h.assertTrue(carrier.fuse.remaining() == Rac1ExplosiveFuse.IDLE && level.getBlockState(wall).is(Blocks.STONE),
+                    "Missile armed a falling red behind solid contact");
+            level.setBlockAndUpdate(wall, Blocks.AIR.defaultBlockState());
+            shootAt(player, pos);
+            h.assertTrue(!carrier.isRemoved() && carrier.fuse.remaining() == 1 && carrier.visualFuse() == 1
+                            && carrier.blockData.getInt("RacFuse") == 1 && rewardCount(level, id) == 0,
+                    "Direct airborne contact did not preserve the carrier and synchronize its one-tick fuse");
+            player.setPos(player.position().add(0, 12, 0));
+        } catch (RuntimeException | AssertionError failure) {
+            remove(player);
+            throw failure;
+        }
+        h.runAfterDelay(1, () -> {
+            try {
+                h.assertTrue(carrier.isRemoved() && level.getBlockState(pos).isAir() && rewardCount(level, id) == 1,
+                        "Native carrier did not detonate once before landing");
+                h.succeed();
+            } finally {
+                remove(player);
+            }
+        });
+    }
+
+    @GameTest(template = "empty", batch = "devastator_red", setupTicks = DevastatorTiming.READY_TICKS)
+    public static void legacyFallOverlaySurvivesMigrationAndSameTickLanding(GameTestHelper h) {
+        var level = h.getLevel();
+        var player = player(h);
+        var pos = h.absolutePos(new BlockPos(6, 4, 6));
+        var red = crate(level, pos, Rac1Crates.EXPLOSIVE);
+        var id = red.rewardId();
+        var data = red.saveWithoutMetadata(level.registryAccess());
+        var legacy = FallingBlockEntity.fall(level, pos, red.getBlockState());
+        legacy.blockData = data;
+        try {
+            long now = level.getGameTime();
+            shootAt(player, pos);
+            h.assertTrue(!legacy.isRemoved() && legacy.blockData == data && data.getInt("RacFuse") == 1
+                            && data.getLong("RacFuseTick") == now && rewardCount(level, id) == 0,
+                    "Legacy direct contact failed to update only the existing overlay");
+            var carrier = Rac1FallingExplosive.migrate(level, legacy);
+            h.assertTrue(carrier != null && legacy.isRemoved() && carrier.fuse.remaining() == 1
+                            && carrier.fuse.lastTick() == now && carrier.blockData.getUUID("BoltRewardId").equals(id),
+                    "Native migration lost the armed clock or reward incarnation");
+            carrier.setDeltaMovement(0, -.2, 0);
+            carrier.tick(); // onLand precedes the BE overlay, still within the contact tick
+            h.assertTrue(carrier.isRemoved() && level.getBlockEntity(pos) instanceof Rac1CrateBlockEntity landed
+                            && landed.rewardId().equals(id) && landed.fuse.remaining() == 1
+                            && landed.fuse.lastTick() == now && rewardCount(level, id) == 0,
+                    "Landing lost or resolved the original fuse at the contact tick");
+            player.setPos(player.position().add(0, 12, 0));
+        } catch (RuntimeException | AssertionError failure) {
+            remove(player);
+            throw failure;
+        }
+        h.runAfterDelay(1, () -> {
+            try {
+                h.assertTrue(level.getBlockState(pos).isAir() && rewardCount(level, id) == 1,
+                        "Migrated and landed incarnation failed to resolve exactly once");
+                h.succeed();
+            } finally {
+                remove(player);
+            }
+        });
+    }
+
+    @GameTest(template = "empty", batch = "devastator_red", setupTicks = DevastatorTiming.READY_TICKS)
+    public static void redProtectionAndReentrantReplacementNeverArmTheWrongCrate(GameTestHelper h) {
+        var level = h.getLevel();
+        var player = player(h);
+        var pos = h.absolutePos(new BlockPos(6, 4, 6));
+        try {
+            for (int step = 0; step < 5; step++) {
+                int attempt = step;
+                var red = crate(level, pos, Rac1Crates.EXPLOSIVE);
+                var id = red.rewardId();
+                var splash = attempt == 4 ? pig(h, Vec3.atBottomCenterOf(pos).add(1.3, 0, -.8)) : null;
+                var callbacks = new ArrayList<String>();
+                Consumer<ProjectileImpactEvent> impact = e -> {
+                    if (e.getProjectile().getOwner() != player
+                            || !(e.getRayTraceResult() instanceof BlockHitResult block)
+                            || !pos.equals(block.getBlockPos())) return;
+                    callbacks.add("impact");
+                    if (attempt == 0) e.setCanceled(true);
+                    if (attempt == 1) replaceRed(level, pos);
+                };
+                Consumer<BlockEvent.BreakEvent> protection = e -> {
+                    if (e.getPlayer() != player || !pos.equals(e.getPos())) return;
+                    callbacks.add("break");
+                    if (attempt == 2) e.setCanceled(true);
+                    if (attempt == 3) replaceRed(level, pos);
+                };
+                Consumer<LivingIncomingDamageEvent> damage = e -> {
+                    if (e.getEntity() == splash && e.getSource().getDirectEntity() instanceof Rac1DevastatorMissile) {
+                        callbacks.add("damage");
+                        replaceRed(level, pos);
+                    }
+                };
+                NeoForge.EVENT_BUS.addListener(impact);
+                NeoForge.EVENT_BUS.addListener(protection);
+                NeoForge.EVENT_BUS.addListener(damage);
+                try {
+                    shootAt(player, pos);
+                    var current = (Rac1CrateBlockEntity) level.getBlockEntity(pos);
+                    var expected = switch (attempt) {
+                        case 2, 3 -> List.of("impact", "break");
+                        case 4 -> List.of("impact", "damage");
+                        default -> List.of("impact");
+                    };
+                    h.assertTrue(callbacks.equals(expected) && current.fuse.remaining() == Rac1ExplosiveFuse.IDLE
+                                    && red.fuse.remaining() == Rac1ExplosiveFuse.IDLE && rewardCount(level, id) == 0,
+                            "Veto or stale replacement changed a fuse at step " + attempt + ": " + callbacks);
+                } finally {
+                    NeoForge.EVENT_BUS.unregister(impact);
+                    NeoForge.EVENT_BUS.unregister(protection);
+                    NeoForge.EVENT_BUS.unregister(damage);
+                    if (splash != null) splash.discard();
+                }
+            }
+            h.succeed();
+        } finally {
+            remove(player);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "devastator_red", setupTicks = DevastatorTiming.READY_TICKS)
+    public static void movingFallingRedDuringImpactCannotArmItOrTheCrateBehind(GameTestHelper h) {
+        var level = h.getLevel();
+        var player = player(h);
+        var pos = h.absolutePos(new BlockPos(6, 4, 6));
+        var red = crate(level, pos, Rac1Crates.EXPLOSIVE);
+        var data = red.saveWithoutMetadata(level.registryAccess());
+        var carrier = FallingBlockEntity.fall(level, pos, red.getBlockState());
+        carrier.blockData = data;
+        var behind = crate(level, pos.south(), Rac1Crates.EXPLOSIVE);
+        var contacts = new ArrayList<Entity>();
+        Consumer<ProjectileImpactEvent> move = e -> {
+            if (e.getProjectile().getOwner() == player
+                    && e.getRayTraceResult() instanceof EntityHitResult hit && hit.getEntity() == carrier) {
+                contacts.add(carrier);
+                carrier.setPos(carrier.position().add(.1, 0, 0));
+            }
+        };
+        NeoForge.EVENT_BUS.addListener(move);
+        try {
+            shootAt(player, pos);
+            h.assertTrue(contacts.equals(List.of(carrier)) && !carrier.isRemoved()
+                            && carrier.blockPosition().equals(pos) && data.getInt("RacFuse") == Rac1ExplosiveFuse.IDLE
+                            && behind.fuse.remaining() == Rac1ExplosiveFuse.IDLE && rewardCount(level, red.rewardId()) == 0,
+                    "A moved carrier in the same cell or the crate behind it was re-targeted");
+            h.succeed();
+        } finally {
+            NeoForge.EVENT_BUS.unregister(move);
+            carrier.discard();
+            remove(player);
+        }
+    }
+
+    private static void replaceRed(ServerLevel level, BlockPos pos) {
+        level.removeBlock(pos, false);
+        crate(level, pos, Rac1Crates.EXPLOSIVE);
+    }
+
     private static Rac1CrateBlockEntity crate(ServerLevel level, BlockPos pos, Rac1CrateDefinition definition) {
         level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
         level.setBlockAndUpdate(pos, RacMcBlocks.crate(definition).get().defaultBlockState());
@@ -424,6 +671,7 @@ public final class DevastatorGameTests {
         player.connection = new ServerGamePacketListenerImpl(level.getServer(), new Connection(PacketFlow.SERVERBOUND),
                 player, CommonListenerCookie.createInitial(profile, false)) {
             @Override public void send(Packet<?> packet) {}
+            @Override public boolean hasChannel(ResourceLocation id) { return false; }
         };
         player.setGameMode(GameType.SURVIVAL);
         player.setNoGravity(true);
@@ -457,7 +705,8 @@ public final class DevastatorGameTests {
     private static Rac1DevastatorMissile prepare(ServerPlayer shooter, Vec3 from, Vec3 heading) {
         var level = shooter.serverLevel();
         var missile = new Rac1DevastatorMissile(RacMcEntities.DEVASTATOR_MISSILE.get(), level);
-        var equip = new DevastatorActionEvent.EquipIdentity(shooter.getUUID(), UUID.randomUUID(), level.getGameTime());
+        var equip = new DevastatorActionEvent.EquipIdentity(shooter.getUUID(), UUID.randomUUID(),
+                level.getGameTime() - DevastatorTiming.READY_TICKS);
         missile.prepare(shooter, equip, new DevastatorFlight.Launch(from, heading, null));
         level.addFreshEntity(missile);
         return missile;
