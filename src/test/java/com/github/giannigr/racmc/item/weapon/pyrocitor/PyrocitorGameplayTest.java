@@ -221,7 +221,8 @@ class PyrocitorGameplayTest {
 
     private static PyrocitorFlame.Sample sample(List<Consumer<BooleanSupplier>> contacts) {
         var end = new Vec3(0, 0, PyrocitorFlame.RANGE);
-        return new PyrocitorFlame.Sample(Vec3.ZERO, Vec3.ZERO, end,
+        return new PyrocitorFlame.Sample(Vec3.ZERO, Vec3.ZERO, end, new Vec3(0, 0, 1),
+                net.minecraft.world.entity.HumanoidArm.RIGHT,
                 new AABB(Vec3.ZERO, end), contacts);
     }
 
