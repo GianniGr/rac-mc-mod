@@ -3,8 +3,10 @@ package com.github.giannigr.racmc.client.screen;
 import java.awt.AWTError;
 import java.awt.HeadlessException;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.RejectedExecutionException;
 import javax.swing.JFileChooser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -25,7 +27,37 @@ class Rac1IsoInputTest {
         assertEquals(CANCELLED,Rac1IsoChooser.outcome(JFileChooser.CANCEL_OPTION,file).status());
         assertEquals(FAILED,Rac1IsoChooser.outcome(JFileChooser.ERROR_OPTION,file).status());
         assertEquals(FAILED,Rac1IsoChooser.outcome(JFileChooser.APPROVE_OPTION,null).status());
+        assertEquals(FAILED,Rac1IsoChooser.outcome(JFileChooser.APPROVE_OPTION,Path.of("relative.iso")).status());
         assertEquals(new Rac1IsoInput.Result(SELECTED,file),Rac1IsoChooser.outcome(JFileChooser.APPROVE_OPTION,file));
+    }
+
+    @Test void windowsChooserRequiresAGraphicalBackendAndPreservesTheSelectedPath() {
+        var file = temp.resolve("Disc with spaces & 日本語 é.iso");
+        assertEquals(UNAVAILABLE, Rac1IsoChooser.windowsOutcome(() -> false,
+                () -> fail("A console chooser must never open")).status());
+        assertEquals(CANCELLED, Rac1IsoChooser.windowsOutcome(() -> true, () -> null).status());
+        assertEquals(FAILED, Rac1IsoChooser.windowsOutcome(() -> true, () -> "relative.iso").status());
+        assertEquals(FAILED, Rac1IsoChooser.windowsOutcome(() -> true, () -> file + "\0").status());
+        assertEquals(new Rac1IsoInput.Result(SELECTED, file),
+                Rac1IsoChooser.windowsOutcome(() -> true, file::toString));
+    }
+
+    @Test void repeatedOpensShareOneDialogAndReleaseItAfterErrors() {
+        var pending = new ArrayDeque<Runnable>();
+        var statuses = new ArrayList<Rac1IsoInput.Status>();
+        Rac1IsoChooser.open(pending::add, () -> { throw new UnsatisfiedLinkError("Missing native library"); },
+                result -> statuses.add(result.status()));
+        Rac1IsoChooser.open(pending::add, () -> fail("Another screen already opened a chooser"),
+                result -> statuses.add(result.status()));
+        assertEquals(1, pending.size());
+        pending.remove().run();
+
+        Rac1IsoChooser.open(task -> { throw new RejectedExecutionException(); },
+                () -> fail("The chooser task was not scheduled"), result -> statuses.add(result.status()));
+        Rac1IsoChooser.open(pending::add, () -> Rac1IsoInput.Result.of(CANCELLED),
+                result -> statuses.add(result.status()));
+        pending.remove().run();
+        assertEquals(List.of(BUSY, UNAVAILABLE, FAILED, CANCELLED), statuses);
     }
 
     @Test void onlyCurrentSuccessfulSelectionSubmitsExactlyOnce() {
