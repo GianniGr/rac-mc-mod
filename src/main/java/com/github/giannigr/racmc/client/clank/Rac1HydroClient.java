@@ -135,7 +135,11 @@ public final class Rac1HydroClient {
             if(step.displacement().length()>.54){motion.cancel();break;}
             controlled=true;var before=player.position();
             player.move(MoverType.SELF,Rac1HydroRuntime.vec(step.displacement()));
-            motion.resolved(Rac1HydroRuntime.vector(player.position().subtract(before)));dive=false;
+            if(motion.resolved(Rac1HydroRuntime.vector(player.position().subtract(before)))) {
+                boost=Rac1HydroBoost.BLOCKED.sample(keys,true);
+                break;
+            }
+            dive=false;
         }
         if(controlled){
             player.setDeltaMovement(Rac1HydroRuntime.vec(motion.velocity()).scale(1.0/20));

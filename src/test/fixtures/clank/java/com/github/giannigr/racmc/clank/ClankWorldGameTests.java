@@ -113,6 +113,44 @@ public final class ClankWorldGameTests {
         for(var p:players){Rac1HydroRuntime.forget(p);Rac1ClankRuntime.invalidate(p);p.discard();}
         h.succeed();
     }
+    @GameTest(template="empty",batch="clank_01_creative_flight_priority",timeoutTicks=24)
+    public static void nativeCreativeFlightImmediatelyTakesPacketAndTravelOwnership(GameTestHelper h) {
+        var base=platform(h);
+        var creative=player(h,base.add(3,5,3));
+        var survival=player(h,base.add(7,5,3));
+        creative.setGameMode(GameType.CREATIVE);
+        for(var p:new ServerPlayer[]{creative,survival}) {
+            equip(h,p,"heli");
+            p.setOnGround(false);
+        }
+        var flying=new net.minecraft.world.entity.player.Abilities();
+        flying.flying=true;
+        var abilities=new net.minecraft.network.protocol.game.ServerboundPlayerAbilitiesPacket(flying);
+        h.runAtTickTime(1,()->{
+            for(var p:new ServerPlayer[]{creative,survival})frame(p,1,true,false,false);
+            h.assertTrue(Rac1ClankRuntime.ownsTravel(creative)&&Rac1ClankRuntime.ownsTravel(survival),
+                    "A deliberate airborne held Jump did not admit the pack");
+            creative.connection.handlePlayerAbilities(abilities);
+            survival.connection.handlePlayerAbilities(abilities);
+            var raw=new net.minecraft.network.protocol.game.ServerboundMovePlayerPacket.PosRot(
+                    creative.getX()+.05,creative.getY(),creative.getZ(),0,0,false);
+            h.assertTrue(creative.getAbilities().flying&&!Rac1ClankRuntime.ownsTravel(creative)
+                    &&Rac1ClankRuntime.authoritativePacket(creative,raw)==raw,
+                    "The accepted abilities packet left a same-tick Clank position redirect");
+            h.assertTrue(!survival.getAbilities().flying&&Rac1ClankRuntime.ownsTravel(survival),
+                    "The native permission check or Survival glide was bypassed");
+        });
+        h.runAtTickTime(2,()->{
+            frame(creative,2,true,false,false);
+            frame(survival,2,true,false,false);
+            h.assertTrue(creative.getAbilities().flying
+                    &&Rac1ClankServer.session(creative).motion().action()==Rac1ClankCapability.Action.IDLE
+                    &&!Rac1ClankRuntime.ownsTravel(creative),"Old intent or glide survived native flight");
+            h.assertTrue(Rac1ClankServer.session(survival).motion().action()==Rac1ClankCapability.Action.GLIDE,
+                    "Survival lost held glide");
+            done(h,creative,survival);
+        });
+    }
     /** Native packet-side fall processing for fixture-owned ordinary travel only. */
     private static void fallFrame(ServerPlayer p,long serial,boolean jump) {
         Vec3 before=p.position();
@@ -333,7 +371,7 @@ public final class ClankWorldGameTests {
             System.out.println("HYDRO_THRUST pitch/air/collision/freshness/dry PASS");done(h,players);
         });
     }
-    @GameTest(template="empty",batch="clank_23_hydro_coexist",timeoutTicks=60)
+    @GameTest(template="empty",batch="clank_23_hydro_coexist",timeoutTicks=80)
     public static void hydroYieldsToNativeWaterModifiersAndStopsAtWall(GameTestHelper h) {
         var base=pool(h);var p=player(h,base.add(5,9,5));
         equip(h,p,"heli");hydro(h,p,true);p.setPos(base.add(5,2,5));p.setOnGround(false);
@@ -368,19 +406,42 @@ public final class ClankWorldGameTests {
         var origin=BlockPos.containing(base);
         for(int x=3;x<=7;x++)for(int y=0;y<=6;y++)
             h.getLevel().setBlock(origin.offset(x,y,7),Blocks.STONE.defaultBlockState(),3);
-        for(int tick=1;tick<=22;tick++) {
+        boolean[] hitWall={false};
+        for(int tick=1;tick<=65;tick++) {
             final int t=tick;
             h.runAtTickTime(t,()->{
-                hydroFrame(p,t,t>=2,false,false);
+                if(t==61) {
+                    h.assertTrue(hitWall[0]&&!Rac1HydroRuntime.ownsTravel(p),"Hydro still owned travel at the wall");
+                    p.move(MoverType.SELF,new Vec3(0,0,-1.2));
+                    h.assertTrue(Rac1HydroWater.observe(p).propulsion(),"Retreat must stay eligible");
+                }
+                boolean sprint=t>=2&&t<=62||t==64;
+                boolean forward=t<61||t==62||t==65;
+                hydroFrame(p,t,sprint,forward,false,false);
                 h.assertTrue(p.getZ()<=base.z+7-.8+1e-5,
                         "Controlled Hydro crossed native wall: "+p.position());
-                if(t==22) {
-                    h.assertTrue(p.horizontalCollision,"Hydro never reached wall");
-                    var state=Rac1HydroRuntime.snapshot(p);
+                var state=Rac1HydroRuntime.snapshot(p);
+                var clank=Rac1ClankServer.session(p).snapshot(h.getLevel().getGameTime());
+                boolean fresh=Rac1HydroPresentation.fresh(clank,state,state.tick(),state.tick());
+                boolean jets=Rac1ClankAv.select(clank,state,fresh,0).hydroJets();
+                if(!hitWall[0]&&t>=2&&state.boost()==Rac1HydroBoost.BLOCKED) {
+                    h.assertTrue(state.controlled()&&p.horizontalCollision,"Hydro reset without a native wall hit");
                     h.assertTrue(Math.abs(state.motion().effective().z())<1e-6,"Collision retained requested velocity");
+                    hitWall[0]=true;
+                }
+                if(hitWall[0]&&t<=62) {
+                    h.assertTrue(fresh&&!jets&&state.motion().stage()==Rac1HydroMotion.Stage.NATIVE
+                            &&state.boost()==Rac1HydroBoost.BLOCKED,"Blocked Hydro advertised or resumed power at "+t);
+                } else if(t==63||t==64) {
+                    h.assertTrue(!jets&&!state.controlled()&&state.boost()==
+                            (t==63?Rac1HydroBoost.READY:Rac1HydroBoost.ARMED_DOWN),"Bad release/re-arm at "+t);
+                }
+                if(t==65) {
+                    h.assertTrue(jets&&state.controlled()&&state.boost().armed(),"Fresh W after re-arm did not thrust");
                     Rac1ClankServer.logout(new net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent(p));
                     h.assertTrue(!Rac1HydroRuntime.snapshot(p).access(),"Logout retained Hydro");
-                    System.out.println("HYDRO_COEXIST modifiers/bubbles/native-wall/logout PASS");done(h,p);
+                    System.out.println("HYDRO_COEXIST modifiers/native-wall/held-stop/native-retreat/fresh-retry/logout PASS");
+                    done(h,p);
                 }
             });
         }
