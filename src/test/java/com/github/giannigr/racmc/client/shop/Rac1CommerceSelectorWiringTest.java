@@ -57,27 +57,15 @@ class Rac1CommerceSelectorWiringTest {
         assertTrue(accepted>=0 && denied>accepted && denied<presenterStockFilter);
         assertTrue(reply.substring(0,accepted).contains("long denied=flow.deniedOpening();"));
     }
-    @Test void tabOnlyRevealsLiveOwnerBalanceInReservedFooter() throws Exception {
+    @Test void sharedHudOwnsTheKioskBalance() throws Exception {
         var screen=source("shop/Rac1ShopPreviewScreen");
-        var pressed=screen.substring(screen.indexOf("boolean keyPressed"),screen.indexOf("if (key==GLFW.GLFW_KEY_ESCAPE)"));
-        assertTrue(pressed.contains("if (key==GLFW.GLFW_KEY_TAB)"));
-        assertTrue(pressed.contains("boltsHeld=true"));
-        assertTrue(pressed.contains("return true;"));
-        assertFalse(pressed.contains("activate()"));
-        assertFalse(pressed.contains("moveCatalog"));
-        assertFalse(pressed.contains("send("));
-        assertTrue(screen.contains("if (key==GLFW.GLFW_KEY_TAB) { boltsHeld=false; return true; }"));
-        assertTrue(screen.replace("\r\n","\n").contains("if (!minecraft.isWindowActive()) {\n            boltsHeld=false;"));
-        assertTrue(screen.contains("reveal ? player.getPersistentData().getLong(\"racmcBolts\"):0"));
-        assertTrue(screen.contains("footer-2*font.lineHeight-4"));
-        assertEquals("Hold Tab: show bolts",Rac1ShopPreviewScreen.boltLabel(false,42));
-        assertEquals("Bolts: 0",Rac1ShopPreviewScreen.boltLabel(true,0));
-        assertEquals("Bolts: 9223372036854775807",Rac1ShopPreviewScreen.boltLabel(true,Long.MAX_VALUE));
-        assertEquals("Bolts: 41",Rac1ShopPreviewScreen.boltLabel(true,41));
-        assertEquals(.5f,Rac1ShopPreviewScreen.boltScale(200,100));
-        assertEquals(1f,Rac1ShopPreviewScreen.boltScale(100,200));
+        assertFalse(screen.contains("GLFW.GLFW_KEY_TAB"));
+        assertFalse(screen.contains("boltsHeld"));
+        assertFalse(screen.contains("Bolts:"));
         var hud=source("Rac1BoltHud");
-        assertTrue(hud.contains("if (mc.screen instanceof com.github.giannigr.racmc.client.shop.Rac1ShopPreviewScreen) return;"));
+        assertTrue(hud.contains("return screen instanceof Rac1ShopPreviewScreen"));
+        assertTrue(hud.contains("render(ScreenEvent.Render.Post event)"));
+        assertTrue(hud.contains("drawPinned(graphics, mc, now)"));
     }
     @Test void supplementalCatalogCannotSubstituteBlasterProductArtOrSpeech() throws Exception {
         var draw=source("shop/Rac1ShopPreviewDrawing");

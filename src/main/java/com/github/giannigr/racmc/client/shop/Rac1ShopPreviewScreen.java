@@ -4,7 +4,6 @@ import com.github.giannigr.racmc.block.Rac1VendorBlockEntity;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.asset.pda.Rac1PdaRemoteAudio.Role;
 import com.github.giannigr.racmc.sound.Rac1AudioCatalog;
-import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphics;
@@ -50,7 +49,6 @@ public final class Rac1ShopPreviewScreen extends Screen {
     private final Rac1ShopClientFlow flow;
     private final Rac1CommerceSelection catalog;
     private boolean catalogPresented;
-    private boolean boltsHeld;
     private final Rac1ShopMouseConfirmation mouseConfirmation=new Rac1ShopMouseConfirmation();
     private final Rac1ShopVoicePlayback voice;
     private Rac1ShopPresenter presenter;
@@ -166,16 +164,11 @@ public final class Rac1ShopPreviewScreen extends Screen {
         if (flow.mode()!=Rac1ShopClientFlow.Mode.CONFIRM && flow.mode()!=Rac1ShopClientFlow.Mode.WAIT_QUOTE
                 && flow.mode()!=Rac1ShopClientFlow.Mode.WAIT_BUY) quantity.clear();
         if (!minecraft.isWindowActive()) {
-            boltsHeld=false;
             stopCues();
             voice.cancel();
             pendingVoiceReceipt=false;
             if (presenter!=null) presenter.suspend();
             held=0; heldFrames=0; mouseConfirmation.clear(); mouseConfirmation.release();
-        } else if (!InputConstants.isKeyDown(minecraft.getWindow().getWindow(),GLFW.GLFW_KEY_TAB)) {
-            // A release outside the window need not deliver a key event to this screen.
-            boltsHeld=false;
-            flow.release(GLFW.GLFW_KEY_TAB);
         }
         if (held!=0) for (int i=0;i<3;i++) {
             heldFrames++;
@@ -303,10 +296,6 @@ public final class Rac1ShopPreviewScreen extends Screen {
         if (commerce.adjust(delta)) { textureQuote=null; mouseConfirmation.clear(); dirty=true; }
     }
     @Override public boolean keyPressed(int key,int scan,int modifiers) {
-        if (key==GLFW.GLFW_KEY_TAB) {
-            if (flow.activationDown(key) && minecraft.isWindowActive()) boltsHeld=true;
-            return true;
-        }
         if (key==GLFW.GLFW_KEY_ESCAPE) { onClose(); return true; }
         if (key==GLFW.GLFW_KEY_ENTER || key==GLFW.GLFW_KEY_KP_ENTER || key==GLFW.GLFW_KEY_SPACE) {
             if (flow.activationDown(key)) activate();
@@ -325,7 +314,6 @@ public final class Rac1ShopPreviewScreen extends Screen {
     }
     @Override public boolean keyReleased(int key,int scan,int modifiers) {
         flow.release(key);
-        if (key==GLFW.GLFW_KEY_TAB) { boltsHeld=false; return true; }
         if (key==GLFW.GLFW_KEY_LEFT || key==GLFW.GLFW_KEY_RIGHT) { held=0; heldFrames=0; }
         return true;
     }
@@ -465,26 +453,10 @@ public final class Rac1ShopPreviewScreen extends Screen {
                 : quantity.active() && !quantity.matches(flow.quote()) ? "Updating quantity quote; Yes disabled"
                 : flow.mode()+(flow.outcome()==null ? "":" / "+flow.outcome())
                 +(flow.mode()==Rac1ShopClientFlow.Mode.UNCERTAIN ? ": await receipt or close; do not repurchase":"");
-        int balanceY=height-font.lineHeight-2;
-        int statusY=balanceY-font.lineHeight;
+        int statusY=height-2*font.lineHeight-2;
         if (statusY>=height-footer) font.split(Component.literal(status),Math.max(1,width-8)).stream().findFirst()
                 .ifPresent(line -> graphics.drawString(font,line,4,statusY,0xffffff));
-        if (balanceY>=height-footer && width>8) {
-            var player=minecraft.player;
-            boolean reveal=boltsHeld && minecraft.isWindowActive() && player!=null;
-            String balance=boltLabel(reveal,reveal ? player.getPersistentData().getLong("racmcBolts"):0);
-            graphics.pose().pushPose();
-            try {
-                graphics.pose().translate(4,balanceY,0);
-                graphics.pose().scale(boltScale(font.width(balance),width-8),1,1);
-                graphics.drawString(font,balance,0,0,0xffffff);
-            } finally { graphics.pose().popPose(); }
-        }
     }
-    static String boltLabel(boolean reveal,long balance) {
-        return reveal ? "Bolts: "+balance:"Hold Tab: show bolts";
-    }
-    static float boltScale(int textWidth,int available) { return Math.min(1,available/(float)Math.max(1,textWidth)); }
     private void renderStockPulse(GuiGraphics graphics,int sceneX,int sceneY,double scaleX,double scaleY) {
         // Draw only the two-pixel edge at the same projected monitor-5 pixels as the icon RTT.
         var strip=scene.monitor(5);
@@ -519,7 +491,6 @@ public final class Rac1ShopPreviewScreen extends Screen {
         if (texture!=null) { minecraft.getTextureManager().release(texture); texture=null; }
     }
     @Override public void removed() {
-        boltsHeld=false;
         stopCues();
         if (presenter!=null) { presenter.close(); presenter=null; }
         pendingVoiceReceipt=false;
@@ -538,7 +509,6 @@ public final class Rac1ShopPreviewScreen extends Screen {
         loading=null; // Shared CPU preparation belongs to the selected generation, never this screen.
     }
     @Override public void onClose() {
-        boltsHeld=false;
         stopCues();
         voice.close();
         super.onClose();
