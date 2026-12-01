@@ -59,9 +59,8 @@ The class, overlay, boot, HUD and bank records below agree on both discs:
   particle definition **12** entries 0–7 (textures **12–19**) plus definition
   **24** entry 0 (texture **32**) for its additive puff. No vanilla flame
   substitutes for those textures. The handheld model uses the normal mesh;
-  its two source metal packets and retail pilot texture scrolling are outside
-  this renderer. Minecraft's hand fit and flame interpolation are local
-  presentation adaptations.
+   its two source metal packets and retail pilot texture scrolling are outside
+   this renderer.
 - For kiosk art, item 16's monitor (stride `0x30`) draws class 176 at rotation
   `(0, −1.57, −3)`, offset `(−3.4, −2.15, −0.15)` and weapon-row Z adjustment
   `0.12`. The independent above-pad weapon actor (stride `0x30`) uses post
@@ -88,6 +87,35 @@ session. World, resource or media changes stop voices and clear pending graphics
 Decode runs on a bounded worker under the local verified media lease and neither
 audio nor graphic data are sent by the server.
 
+## Held fit and visible flame
+
+The class-176 idle mesh has a forward `+Z` bore. Ratchet's Pyrocitor stance
+(`ratchet_sequence_51`, grip joint 56) maps local `+X` upright and local `+Z`
+forward. In the converted idle mesh, nozzle joint 17 is at
+`(.196024, .000010, 1.120049)`; indexed barrel-face vertices reach `Z=1.221313`.
+Keep the class-179 pilot at the joint and start the active stream at the barrel
+face, `0.101264` source units farther along the bore.
+
+The hand-camera fit places the lip at normalized screen coordinates
+`(±.41, −.44)` before vanilla bob and look lag. It fits the rear housing
+against the lower corner for each physical arm using the current hand
+projection. The third-person fit seats the grip at the animated palm,
+restores the measured grip roll, and points along the player's interpolated
+aim. Its native standing length is about `0.804` blocks. With an empty or
+fuel-only offhand the player uses a two-arm hold; other offhand items keep
+their own pose.
+
+The world pass lifts the first-person lip and bore using the hand and world
+projections, or uses the nozzle captured from the third-person item draw.
+The short visual join then follows the paid line to its accepted endpoint.
+An obstructed or unsuitable join uses the accepted line directly. Overlapping
+depth-tested cards use the original eight flame textures and additive glow,
+with an open four-block span covered on its first visible frame. Texture
+motion is paced from the original `16/3` units per second; a seven-tick
+visual lifetime bounds the fade. Client collision can shorten the accepted
+span and suppress obstructed cards. Reach and contacts still come from the
+server, and missing art still produces no substitute jet.
+
 ## Headless checks
 
 `PyrocitorGameplayTest` covers the shipping constructor signature, wrong
@@ -97,9 +125,16 @@ timeout, retry, STOP ordering, reload fence and the repeated equip slot. The
 optional `RealDiscPyrocitorTest` uses `RACMC_P66_IMAGE` and
 `RACMC_P66_REVISION` to verify one exact release, import the shipping product,
 check source placement/economy/HUD/equip records, and read the original PCM
-intro and loop seam in memory. Rendering, audible playback, actual native item
-use, protected world contacts, and two-client playback require an integrated
-world with shared registration and independent runtime verification.
+intro and loop seam in memory. `PyrocitorJetTest` checks coverage, timing, wall
+limits and muzzle projection; `RealDiscPyrocitorViewTest` checks the measured
+source geometry and textures on that same release. It projects indexed
+triangles for both hands at 60°, 70° and 90° across 4:3, 16:9 and 21:9: the
+held mesh occupies 4.35–7.06% of the viewport and leaves the aim center open.
+It also checks the standing third-person wrist on both player models and
+verifies that both perspectives join the open accepted span at the posed lip.
+Live framing, texture blending and occlusion, audible playback, actual native
+item use, protected world contacts, and two-client playback require independent
+runtime verification in an integrated world.
 
 [openrac]: https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/visibomb_and_pyrocitor.c#L2354-L2537
 [rerac]: https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hero/pyrocitor.rs

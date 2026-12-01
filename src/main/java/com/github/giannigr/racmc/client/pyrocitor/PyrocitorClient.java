@@ -69,7 +69,7 @@ public final class PyrocitorClient {
         PyrocitorClientMedia.update();
         if (world == null || minecraft.player == null) return;
         long now = world.getGameTime();
-        FLAMES.removeIf(sample -> now - sample.tick() > PyrocitorDrawing.LIFE);
+        FLAMES.removeIf(sample -> now - sample.tick() > PyrocitorJet.LIFE);
         var manager = minecraft.getSoundManager();
         ONE_SHOTS.removeIf(voice -> {
             if (manager.isActive(voice)) return false;
@@ -146,6 +146,8 @@ public final class PyrocitorClient {
         PRESENTATION.clear(fence);
         SPRINT.clear();
         PyrocitorDrawing.clear();
+        PyrocitorJetDrawing.clear();
+        PyrocitorView.beginFrame(null);
     }
 
     @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
@@ -154,10 +156,19 @@ public final class PyrocitorClient {
     }
 
     @SubscribeEvent public static void render(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES || world == null
-                || FLAMES.isEmpty()) return;
-        var media = PyrocitorClientMedia.current();
-        if (media != null) PyrocitorDrawing.flames(event, media, FLAMES, world.getGameTime());
+        boolean currentWorld = world != null && world == Minecraft.getInstance().level;
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
+            PyrocitorView.beginFrame(currentWorld && !FLAMES.isEmpty() ? event.getCamera().getPosition() : null);
+        } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
+            try {
+                var media = PyrocitorClientMedia.current();
+                if (media != null && currentWorld && !FLAMES.isEmpty()) {
+                    PyrocitorJetDrawing.render(event, media, FLAMES, world.getGameTime());
+                }
+            } finally {
+                PyrocitorView.beginFrame(null);
+            }
+        }
     }
 
     @SubscribeEvent public static void movement(MovementInputUpdateEvent event) {
