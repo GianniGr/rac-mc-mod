@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.block;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltBlockEntity;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.neoforged.bus.api.IEventBus;
@@ -36,6 +37,10 @@ public final class RacMcBlockEntities {
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<Rac1VendorBlockEntity>>
             VENDOR = BLOCK_ENTITIES.register("gadgetron_vendor", () -> BlockEntityType.Builder
                     .of(Rac1VendorBlockEntity::new, RacMcBlocks.VENDOR.get()).build(null));
+
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<Rac1GoldBoltBlockEntity>>
+            GOLD_BOLT = BLOCK_ENTITIES.register("gold_bolt", () -> BlockEntityType.Builder
+                    .of(Rac1GoldBoltBlockEntity::new, RacMcBlocks.GOLD_BOLT.get()).build(null));
 
     /**
      * Registers the kinds of block entity of the mod.

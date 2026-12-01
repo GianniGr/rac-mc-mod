@@ -2,6 +2,8 @@ package com.github.giannigr.racmc.client;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.block.RacMcBlockEntities;
+import com.github.giannigr.racmc.client.gold.Rac1GoldBoltClient;
+import com.github.giannigr.racmc.client.gold.Rac1GoldBoltRendering;
 import com.github.giannigr.racmc.client.render.BlasterItemRenderer;
 import com.github.giannigr.racmc.client.render.Rac1WrenchItemRenderer;
 import com.github.giannigr.racmc.client.render.Rac1BlasterArrowRenderer;
@@ -32,6 +34,7 @@ import net.minecraft.world.item.ItemStack;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
@@ -88,6 +91,7 @@ public final class RacMcClientRegistration {
                 Rac1BlasterArrowRenderer::new);
         event.registerBlockEntityRenderer(RacMcBlockEntities.CRATE.get(), Rac1CrateRenderer::new);
         event.registerBlockEntityRenderer(RacMcBlockEntities.VENDOR.get(), Rac1VendorRenderer::new);
+        event.registerBlockEntityRenderer(RacMcBlockEntities.GOLD_BOLT.get(), Rac1GoldBoltRendering::new);
         // The crates of the game fall like the sand of the game of blocks, so they are carried
         // by the falling block of the game of blocks. Its renderer draws the model of the block
         // that falls, and the crate of the game has no model, so the renderer is replaced by one
@@ -105,6 +109,15 @@ public final class RacMcClientRegistration {
      */
     @SubscribeEvent
     public static void onRegisterClientExtensions(RegisterClientExtensionsEvent event) {
+        event.registerItem(new IClientItemExtensions() {
+            private Rac1GoldBoltRendering.Item goldBolt;
+
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                if (goldBolt == null) goldBolt = new Rac1GoldBoltRendering.Item();
+                return goldBolt;
+            }
+        }, RacMcItems.GOLD_BOLT.get());
         event.registerItem(new IClientItemExtensions() {
             private com.github.giannigr.racmc.client.render.BlasterAmmoItemRenderer ammo;
 
@@ -219,7 +232,14 @@ public final class RacMcClientRegistration {
     }
 
     @SubscribeEvent
+    public static void onClientSetup(FMLClientSetupEvent event) {
+        event.enqueueWork(Rac1GoldBoltClient::install);
+    }
+
+    @SubscribeEvent
     public static void onReloadListeners(RegisterClientReloadListenersEvent event) {
+        event.registerReloadListener((ResourceManagerReloadListener) manager ->
+                Rac1GoldBoltClient.reload());
         event.registerReloadListener((ResourceManagerReloadListener) manager ->
                 Rac1VendorDrawing.clear());
         event.registerReloadListener((ResourceManagerReloadListener) manager ->

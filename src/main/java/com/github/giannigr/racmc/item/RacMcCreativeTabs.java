@@ -62,6 +62,7 @@ public final class RacMcCreativeTabs {
                         weaponRows().forEach(item -> output.accept(item.get()));
                         output.accept(RacMcItems.PDA.get());
                         output.accept(RacMcItems.VENDOR.get());
+                        output.accept(RacMcItems.GOLD_BOLT.get());
                         RacMcItems.BOLTS.values().forEach(item -> output.accept(item.get()));
                         output.accept(RacMcItems.OMNIWRENCH.get());
                         output.accept(RacMcItems.CLANK_HELI_PACK.get());
