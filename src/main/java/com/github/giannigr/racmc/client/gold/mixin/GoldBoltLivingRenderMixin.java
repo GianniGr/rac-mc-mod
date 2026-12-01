@@ -27,7 +27,7 @@ abstract class GoldBoltLivingRenderMixin {
     }
 
     @ModifyArg(method = RACMC_RENDER, index = 3, at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/renderer/entity/LivingEntityRenderer;setupRotations(Lnet/minecraft/world/entity/LivingEntity;Lcom/mojang/blaze3d/vertex/PoseStack;FFF)V"))
+            target = "Lnet/minecraft/client/renderer/entity/LivingEntityRenderer;setupRotations(Lnet/minecraft/world/entity/LivingEntity;Lcom/mojang/blaze3d/vertex/PoseStack;FFFF)V"))
     private float racmc$goldBodyYaw(float bodyYaw) {
         return Rac1GoldBoltPlayerRendering.bodyYaw(bodyYaw);
     }

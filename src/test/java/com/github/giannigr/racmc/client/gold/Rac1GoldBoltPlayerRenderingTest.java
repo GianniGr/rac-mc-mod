@@ -4,10 +4,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import java.lang.invoke.MethodType;
+import java.nio.charset.StandardCharsets;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.builders.CubeDeformation;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
+import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -90,6 +94,19 @@ class Rac1GoldBoltPlayerRenderingTest {
             var nativeSocket = poses.last().pose().transformPosition(new Vector3f(pixel).div(16));
             Vec3 guided = new Vec3(stageSocket.x, stageSocket.y, stageSocket.z).yRot(yaw);
             assertEquals(0, nativeSocket.distance((float) guided.x, (float) guided.y, (float) guided.z), 1e-5);
+        }
+    }
+
+    @Test
+    void bodyYawMixinUsesThePinnedNativeMethodDescriptor() throws Exception {
+        var nativeMethod = LivingEntityRenderer.class.getDeclaredMethod("setupRotations", LivingEntity.class,
+                PoseStack.class, float.class, float.class, float.class, float.class);
+        String target = "L" + LivingEntityRenderer.class.getName().replace('.', '/') + ";setupRotations"
+                + MethodType.methodType(nativeMethod.getReturnType(), nativeMethod.getParameterTypes()).descriptorString();
+        // Read class bytes without asking Mixin to load a class from its owned package.
+        try (var bytes = getClass().getResourceAsStream("mixin/GoldBoltLivingRenderMixin.class")) {
+            assertNotNull(bytes);
+            assertTrue(new String(bytes.readAllBytes(), StandardCharsets.ISO_8859_1).contains(target));
         }
     }
 
