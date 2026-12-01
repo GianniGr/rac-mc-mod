@@ -117,6 +117,7 @@ public final class Rac1BlockDebris {
 
         @Override public boolean addDestroyEffects(BlockState state, Level world, BlockPos pos, ParticleEngine engine) {
             if (!(world instanceof ClientLevel level) || !state.shouldSpawnTerrainParticles()) return true;
+            // Legacy peers retain both the native grid and any compatible wood effect packet.
             if (state.getBlock() instanceof Rac1CrateBlock crate
                     && crate.definition().classNumber() == Rac1Crates.AMMO.classNumber()
                     && Rac1EffectClient.hasConfirmedAmmoBreaks(level)) return true;

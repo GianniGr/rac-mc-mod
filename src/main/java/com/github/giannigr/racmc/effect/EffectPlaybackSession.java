@@ -16,7 +16,6 @@ public final class EffectPlaybackSession {
     private final Map<UUID, Rac1BlasterVisuals> shots = new HashMap<>();
     private final Map<UUID, Long> terminal = new HashMap<>();
     private final Map<UUID, Launch> births = new HashMap<>();
-    private final Queue<EffectSignal> ammoBreaks = new ArrayDeque<>();
     private long generation;
     private Rac1ProceduralEffects procedural;
     private EffectAssetRef ammoBreakDust;
@@ -46,7 +45,6 @@ public final class EffectPlaybackSession {
         shots.values().forEach(Rac1BlasterVisuals::close);
         shots.clear();
         births.clear();
-        ammoBreaks.clear();
         terminal.clear();
         runtime.clear();
         if (procedural != null) procedural.clear();
@@ -114,8 +112,10 @@ public final class EffectPlaybackSession {
                                     ? 348 : Rac1ProceduralEffects.CRATE_SHARD);
             }
             case CRATE_BREAK_AMMO -> {
-                if (late || !ammoBreakReady() || ammoBreaks.size() >= 128) return false;
-                ammoBreaks.add(signal);
+                if (late || !ammoBreakReady()) return false;
+                Rac1BlastVisuals.dust(runtime, ammoBreakDust, signal.lifecycle(), signal.anchor(),
+                        new Random(signal.seed()));
+                procedural.ammoDebris(signal.lifecycle(), signal.anchor(), signal.seed());
             }
             case BLASTER_SHOT -> {
                 if (!terminal.containsKey(signal.lifecycle()) && births.size() < 4096)
@@ -182,17 +182,6 @@ public final class EffectPlaybackSession {
             // Discard historical one-shots, but a currently tracked authoritative projectile
             // is not historical. Re-admit its imported graphics in this same rendered frame.
             for (Source source : sources) admitProjectile(source);
-        }
-        // Admit after catch-up/clear, so a fresh packet shows its initial pose on this frame.
-        // Recheck age here: a genuinely stale packet must not play after a render stall.
-        if (!paused) {
-            for (EffectSignal signal : ammoBreaks) {
-                if (tick - signal.serverTick() > 5 || !ammoBreakReady()) continue;
-                Rac1BlastVisuals.dust(runtime, ammoBreakDust, signal.lifecycle(), signal.anchor(),
-                        new Random(signal.seed()));
-                procedural.ammoDebris(signal.lifecycle(), signal.anchor(), signal.seed());
-            }
-            ammoBreaks.clear();
         }
         return advance;
     }

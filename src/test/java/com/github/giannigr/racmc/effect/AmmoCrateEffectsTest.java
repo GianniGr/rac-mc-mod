@@ -49,9 +49,9 @@ class AmmoCrateEffectsTest {
         var session = ready(2048);
         advance(session, 100);
         var signal = signal(110);
+        assertTrue(advance(session, 110).discontinuity());
         assertTrue(session.receive(signal, 110, CAMERA));
         assertFalse(session.receive(signal, 110, CAMERA));
-        assertTrue(advance(session, 110).discontinuity());
         var initial = session.runtime().snapshot(CAMERA, 1);
         assertEquals(14, initial.size());
         var large = initial.stream().filter(d -> d.asset().sourceId() == 357).toList();
@@ -84,7 +84,7 @@ class AmmoCrateEffectsTest {
         assertEquals(0, session.runtime().size());
     }
 
-    @Test void missingTablesOrDustAndOldWorldPacketsCannotStartABurst() {
+    @Test void missingTablesOrDustAndInvalidWorldOrAgeCannotStartABurst() {
         var session = new EffectPlaybackSession(SHA1, EffectClock.Profile.PAL, 2048);
         session.beginWorld(OVERWORLD, 1);
         session.ammoBreakDust(DUST);
@@ -96,21 +96,19 @@ class AmmoCrateEffectsTest {
         assertFalse(session.receive(signal(101), 101, CAMERA));
         session.ammoBreakDust(DUST);
         assertTrue(session.ammoBreakReady());
-        assertTrue(session.receive(signal(102), 102, CAMERA));
         session.beginWorld("minecraft:the_nether", 2);
         assertFalse(session.receive(signal(102), 102, CAMERA));
         advance(session, 102);
         assertEquals(0, session.runtime().size());
         session.beginWorld(OVERWORLD, 3);
-        assertTrue(session.receive(signal(103), 103, CAMERA));
-        advance(session, 109);
-        assertEquals(0, session.runtime().size(), "Never replay an aged queued event");
+        assertFalse(session.receive(signal(103), 109, CAMERA));
+        assertEquals(0, session.runtime().size());
     }
 
     @Test void limitedPoolStillEmitsBoundedDustAndShardsWithoutFlash() {
         var session = ready(10);
-        assertTrue(session.receive(signal(100), 100, CAMERA));
         advance(session, 100);
+        assertTrue(session.receive(signal(100), 100, CAMERA));
         var draws = session.runtime().snapshot(CAMERA, 1);
         assertEquals(7, draws.size());
         assertEquals(6, draws.stream().filter(d -> d.asset().equals(DUST)).count());

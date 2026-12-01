@@ -19,6 +19,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.neoforged.api.distmarker.Dist;
@@ -64,8 +65,7 @@ public final class Rac1EffectClient {
     private static long requestGeneration;
     private static EffectGpuCatalog catalog;
     private static EffectPlaybackSession session;
-    private static final EffectEventGate ammoBreakGate = new EffectEventGate();
-    private static Object world;
+    private static final PendingAmmoBreaks ammoBreaks = new PendingAmmoBreaks();
     private static boolean installed;
     private static boolean failed;
     private static boolean projectileUnavailableReported;
@@ -86,6 +86,45 @@ public final class Rac1EffectClient {
                     : Rac1NanotechVisuals.attracting(base, target, age, seed);
         }
     }
+
+    /** World-owned confirmations awaiting their first draw; a media reload owns only drawn effects. */
+    static final class PendingAmmoBreaks {
+        private final EffectEventGate gate = new EffectEventGate();
+        private final Queue<EffectSignal> pending = new ArrayDeque<>();
+        private Object world;
+
+        boolean isCurrentWorld(Object level) { return level == world; }
+
+        void beginWorld(Object level, String dimension) {
+            world = level;
+            pending.clear();
+            gate.beginWorld(dimension, 0);
+        }
+
+        boolean enqueue(Object level, EffectSignal signal, long tick) {
+            if (level == null || !isCurrentWorld(level) || !fresh(signal, tick)
+                    || !gate.accept(signal, tick, 0)) return false;
+            pending.removeIf(queued -> !fresh(queued, tick));
+            if (pending.size() >= 128) return false;
+            pending.add(signal);
+            return true;
+        }
+
+        void present(Object level, long tick, boolean originalReady, Consumer<EffectSignal> original,
+                     Consumer<EffectSignal> fallback) {
+            if (!isCurrentWorld(level)) return;
+            Consumer<EffectSignal> draw = originalReady ? original : fallback;
+            EffectSignal signal;
+            while ((signal = pending.poll()) != null) {
+                if (fresh(signal, tick)) draw.accept(signal);
+            }
+        }
+
+        private static boolean fresh(EffectSignal signal, long tick) {
+            return tick - signal.serverTick() <= 5 && signal.serverTick() - tick <= 20;
+        }
+    }
+
     private Rac1EffectClient() {}
 
     @SubscribeEvent public static void tick(ClientTickEvent.Post event) {
@@ -100,14 +139,11 @@ public final class Rac1EffectClient {
             selected = path;
             failed = false;
         }
-        if (minecraft.level != world) {
+        if (!ammoBreaks.isCurrentWorld(minecraft.level)) {
             health.clear();
             nanoStep = -1;
-            world = minecraft.level;
-            // Keep the ammo lifecycle gate across media reloads so switching between
-            // original and fallback graphics cannot play the same accepted break twice.
-            ammoBreakGate.beginWorld(minecraft.level == null ? null
-                    : minecraft.level.dimension().location().toString(), 0);
+            ammoBreaks.beginWorld(minecraft.level, minecraft.level == null ? null
+                    : minecraft.level.dimension().location().toString());
             if (session != null) {
                 if (minecraft.level == null) session.clear();
                 else session.beginWorld(minecraft.level.dimension().location().toString(), generation);
@@ -282,7 +318,7 @@ public final class Rac1EffectClient {
     public static boolean hasConfirmedAmmoBreaks(ClientLevel level) {
         var minecraft = Minecraft.getInstance();
         var connection = minecraft.getConnection();
-        return level == minecraft.level && level == world && minecraft.player != null
+        return level == minecraft.level && ammoBreaks.isCurrentWorld(level) && minecraft.player != null
                 && connection != null && connection.hasChannel(Rac1EffectNetwork.AmmoBreakPacket.TYPE);
     }
 
@@ -321,16 +357,20 @@ public final class Rac1EffectClient {
         if (!minecraft.level.dimension().location().toString().equals(signal.dimension())) return;
         long tick = minecraft.level.getGameTime();
         if (signal.semantic() == EffectSignal.Semantic.CRATE_BREAK_AMMO) {
-            if (!hasConfirmedAmmoBreaks(minecraft.level) || tick - signal.serverTick() > 5
-                    || !ammoBreakGate.accept(signal, tick, 0)) return;
-            if (!ammoBreakReady()) {
-                Rac1BlockDebris.addConfirmedAmmoEffects(minecraft.level, signal.anchor(), minecraft.particleEngine);
-                return;
-            }
+            if (hasConfirmedAmmoBreaks(minecraft.level)) ammoBreaks.enqueue(minecraft.level, signal, tick);
+            return;
         }
         if (session == null) return;
         session.receive(signal, tick,
                 Rac1EffectTriggers.point(minecraft.gameRenderer.getMainCamera().getPosition()));
+    }
+
+    private static void presentAmmoBreaks(Minecraft minecraft, ClientLevel level, long tick) {
+        if (minecraft.isPaused()) return;
+        ammoBreaks.present(level, tick, ammoBreakReady(),
+                signal -> session.receive(signal, tick,
+                        Rac1EffectTriggers.point(minecraft.gameRenderer.getMainCamera().getPosition())),
+                signal -> Rac1BlockDebris.addConfirmedAmmoEffects(level, signal.anchor(), minecraft.particleEngine));
     }
     public static boolean ownsProjectile(Rac1BlasterArrow arrow) {
         return catalog != null && session != null && Minecraft.getInstance().level == arrow.level()
@@ -359,13 +399,18 @@ public final class Rac1EffectClient {
             health.put(pos.immutable(), level.getGameTime());
     }
     @SubscribeEvent public static void render(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES || session == null || catalog == null) return;
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
         var minecraft = Minecraft.getInstance();
-        if (minecraft.level == null || minecraft.player == null) return;
+        var level = minecraft.level;
+        if (level == null || minecraft.player == null || !ammoBreaks.isCurrentWorld(level)) return;
+        long tick = level.getGameTime();
+        if (session == null || catalog == null) {
+            presentAmmoBreaks(minecraft, level, tick);
+            return;
+        }
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         List<EffectPlaybackSession.Source> sources = new ArrayList<>();
         List<EffectPlaybackSession.Source> localShots = new ArrayList<>();
-        long tick = minecraft.level.getGameTime();
         for (var entity : minecraft.level.entitiesForRendering()) {
             if (sources.size() >= 512) break;
             if (entity instanceof Rac1BlasterArrow arrow && arrow.visualFlying()) {
@@ -463,6 +508,8 @@ public final class Rac1EffectClient {
             }
         });
         if (advance.discontinuity()) nanoStep = (long) updates;
+        // After catch-up/clear, so a fresh confirmation shows its initial pose on this frame.
+        presentAmmoBreaks(minecraft, level, tick);
         PoseStack pose = new PoseStack();
         // AFTER_PARTICLES already has the camera/frustum matrix installed in RenderSystem.
         // Vertices are camera-relative world coordinates; multiplying it here would rotate twice.
