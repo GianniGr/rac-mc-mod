@@ -6,6 +6,7 @@ import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
+import com.github.giannigr.racmc.item.weapon.RangedPlayerPose;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
@@ -17,6 +18,8 @@ import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 
 /** Held launcher/pose and independent class-204 ammo item. Vanilla handles world-item motion. */
 final class DevastatorItemRenderer extends BlockEntityWithoutLevelRenderer {
@@ -24,6 +27,8 @@ final class DevastatorItemRenderer extends BlockEntityWithoutLevelRenderer {
     private final Rac1ItemTextureLease<ResourceLocation> textures;
     private Rac1AnimatedAsset sampledLauncher;
     private DevastatorPose.Sample idle;
+    private final Matrix4f[] cameraFit = new Matrix4f[2];
+    private float focalX, focalY;
 
     DevastatorItemRenderer(boolean ammo) {
         super(Minecraft.getInstance().getBlockEntityRenderDispatcher(), Minecraft.getInstance().getEntityModels());
@@ -35,6 +40,7 @@ final class DevastatorItemRenderer extends BlockEntityWithoutLevelRenderer {
         textures.clear();
         sampledLauncher = null;
         idle = null;
+        java.util.Arrays.fill(cameraFit, null);
     }
 
     @Override public void renderByItem(ItemStack stack, ItemDisplayContext context, PoseStack pose,
@@ -63,10 +69,6 @@ final class DevastatorItemRenderer extends BlockEntityWithoutLevelRenderer {
     private void launcher(DevastatorMedia source, ItemDisplayContext context, PoseStack pose,
                           MultiBufferSource buffers, int light) {
         var launcher = source.models().launcher();
-        if (sampledLauncher != launcher) {
-            sampledLauncher = launcher;
-            idle = DevastatorPose.sample(launcher, -1, source.timing().hz());
-        }
         var locations = textures.get(launcher, Rac1ImportedItemDrawing.epoch(), launcher.textures())
                 .toArray(ResourceLocation[]::new);
         var mc = Minecraft.getInstance();
@@ -76,30 +78,77 @@ final class DevastatorItemRenderer extends BlockEntityWithoutLevelRenderer {
                 || context == ItemDisplayContext.FIRST_PERSON_LEFT_HAND;
         Player player = context.firstPerson() ? mc.player
                 : third && Rac1BlasterClient.current() instanceof Player other ? other : null;
-        var held = player != null && (player.getMainArm() == HumanoidArm.LEFT) == left
-                ? DevastatorClient.held(player) : null;
-        double now = mc.level == null ? 0
-                : mc.level.getGameTime() + (double) mc.getTimer().getGameTimeDeltaPartialTick(false);
-        var drawn = held == null ? idle : DevastatorPose.takeOut(launcher, idle, held.equipAge(now),
-                held.readyPoseAge(now), source.timing().hz());
+        var main = player != null && (player.getMainArm() == HumanoidArm.LEFT) == left ? player : null;
+        DevastatorPose.Sample drawn;
         if (context.firstPerson()) {
-            pose.mulPose(DevastatorPose.firstPerson(RenderSystem.getProjectionMatrix(), left, idle.muzzle()));
+            drawn = firstPerson(source, RenderSystem.getProjectionMatrix(), main, left, pose);
         } else if (third) {
-            // Native player arm socket, same handed basis as the other imported forward-Z weapon.
+            drawn = thirdPerson(source, player, main, left, pose);
+        } else {
+            drawn = idle(source);
+            if (context == ItemDisplayContext.GUI || context == ItemDisplayContext.FIXED)
+                Rac1ImportedItemDrawing.fitGui(pose, drawn.vertices());
+        }
+        Rac1MeshRenderer.render(pose, buffers, launcher.mesh(), drawn.vertices(), drawn.normals(),
+                locations, light, false);
+    }
+
+    private DevastatorPose.Sample thirdPerson(DevastatorMedia source, Player player, Player main,
+                                              boolean left, PoseStack pose) {
+        if (player == null) {
             pose.mulPose(Axis.XP.rotationDegrees(180));
             pose.mulPose(Axis.ZP.rotationDegrees(left ? 90 : -90));
             pose.scale(.70f, .70f, .70f);
-        } else if (context == ItemDisplayContext.GUI || context == ItemDisplayContext.FIXED) {
-            Rac1ImportedItemDrawing.fitGui(pose, drawn.vertices());
+            return idle(source);
         }
+        var look = RangedPlayerPose.look(player, Rac1BlasterClient.renderPartial(player));
+        pose.mulPose(DevastatorPose.thirdPerson(pose.last().pose(), look.bodyYaw() + look.headYaw(), look.pitch()));
+        // Cancel the player renderer's model-to-block factor once; retain player attribute scale.
+        float scale = DevastatorPose.HELD_SCALE / .9375f;
+        pose.scale(scale, scale, scale);
+        var drawn = articulate(source, main, pose);
+        if (main != null) DevastatorClient.captureSocket(main, pose.last().pose(), drawn);
+        return drawn;
+    }
+
+    DevastatorPose.Sample firstPerson(DevastatorMedia source, Matrix4fc projection, Player player,
+                                     boolean left, PoseStack pose) {
+        var neutral = idle(source);
+        if (focalX != projection.m00() || focalY != projection.m11()) {
+            focalX = projection.m00();
+            focalY = projection.m11();
+            java.util.Arrays.fill(cameraFit, null);
+        }
+        int side = left ? 0 : 1;
+        if (cameraFit[side] == null) cameraFit[side] = DevastatorPose.firstPerson(projection, left, neutral);
+        pose.mulPose(cameraFit[side]);
+        return articulate(source, player, pose);
+    }
+
+    private DevastatorPose.Sample articulate(DevastatorMedia source, Player player, PoseStack pose) {
+        var neutral = idle(source);
+        var held = player == null ? null : DevastatorClient.held(player);
         if (held != null) {
+            var mc = Minecraft.getInstance();
+            double now = mc.level.getGameTime() + (double) mc.getTimer().getGameTimeDeltaPartialTick(false);
             var hero = RacMcClient.assets().content().orElse(null);
             if (hero != null) {
                 pose.mulPose(DevastatorPose.recoil(hero.animatedAsset(), hero.handJoint(),
                         held.launchAge(now), held.running()));
             }
+            return DevastatorPose.takeOut(sampledLauncher, neutral, held.equipAge(now),
+                    held.readyPoseAge(now), source.timing().hz());
         }
-        Rac1MeshRenderer.render(pose, buffers, launcher.mesh(), drawn.vertices(), drawn.normals(),
-                locations, light, false);
+        return neutral;
+    }
+
+    private DevastatorPose.Sample idle(DevastatorMedia source) {
+        var launcher = source.models().launcher();
+        if (sampledLauncher != launcher) {
+            sampledLauncher = launcher;
+            idle = DevastatorPose.sample(launcher, -1, source.timing().hz());
+            java.util.Arrays.fill(cameraFit, null);
+        }
+        return idle;
     }
 }

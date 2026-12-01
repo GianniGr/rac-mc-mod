@@ -11,7 +11,9 @@ import java.util.UUID;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
@@ -96,6 +98,132 @@ class DevastatorPresentationTest {
             assertEquals(direction.y, nose.y, 1e-5);
             assertEquals(direction.z, nose.z, 1e-5);
         }
+    }
+
+    @Test void projectedHandLipAndNativeLaunchDifferAndJoinWithoutPrediction() {
+        var aim = Vec3.directionFromRotation(-22, 38).normalize();
+        var eye = ORIGIN;
+        var forward = new Vector3f((float) aim.x, (float) aim.y, (float) aim.z);
+        var launch = eye.add(aim.scale(.55)).add(.18, -.22, .10);
+        for (int hand : new int[]{-1, 1}) {
+            var handProjection = new Matrix4f().perspective(.98f, 4f / 3, .05f, 128);
+            var handPose = new Matrix4f().rotateX(.041f).rotateY(-.033f).rotateZ(.025f)
+                    .translate(hand * .43f, -.31f, -2.35f)
+                    .rotate(DevastatorPose.aimedBasis(180, 0)).rotateY(.031f);
+            var lip = handPose.transformPosition(new Vector3f());
+            var bore = handPose.transformDirection(new Vector3f(0, 0, 1));
+            var worldClip = new Matrix4f().perspective(1.43f, 21f / 9, .05f, 128)
+                    .rotateZ(-.026f).lookAlong(forward, new Vector3f(0, 1, 0));
+            var socket = DevastatorMuzzleView.lift(handProjection, new Matrix4f(worldClip).invert(),
+                    lip, bore, eye, aim, launch);
+            assertNotNull(socket);
+            assertTrue(socket.lip().distanceTo(launch) > .05);
+            var screen = handProjection.transformProject(new Vector3f(lip));
+            var relative = socket.lip().subtract(eye);
+            var worldScreen = worldClip.transformProject(vector(relative));
+            assertEquals(screen.x, worldScreen.x, 1e-5);
+            assertEquals(screen.y, worldScreen.y, 1e-5);
+            assertEquals(launch.subtract(eye).dot(aim), relative.dot(aim), 1e-5);
+            assertTrue(socket.bore().dot(aim) > .98);
+
+            var start = DevastatorLaunchVisual.join(launch, aim, launch, aim, socket, eye, 0,
+                    (a, b) -> true, bounds -> true);
+            assertNotNull(start);
+            assertTrue(start.scale() < .5f);
+            assertEquals(0, start.exhaust().distanceTo(socket.lip()), 1e-7);
+            assertEquals(0, start.center().subtract(start.heading().scale(DevastatorLaunchVisual.TAIL * start.scale()))
+                    .distanceTo(socket.lip()), 1e-7);
+            double lastOffset = start.center().distanceTo(launch);
+            double lastForward = start.center().subtract(eye).dot(aim);
+            float lastScale = start.scale();
+            for (double travel = .03; travel < 4.35; travel += .03) {
+                var nativeCenter = launch.add(aim.scale(travel));
+                var joined = DevastatorLaunchVisual.join(launch, aim, nativeCenter, aim, socket, eye, 1,
+                        (a, b) -> true, bounds -> true);
+                var center = joined == null ? nativeCenter : joined.center();
+                double correction = center.distanceTo(nativeCenter);
+                double depth = center.subtract(eye).dot(aim);
+                assertTrue(lastOffset >= correction - 1e-8);
+                assertTrue(depth > lastForward && depth - lastForward < .06, "Smooth forward-only join");
+                float scale = joined == null ? 1 : joined.scale();
+                assertTrue(scale >= lastScale);
+                lastOffset = correction;
+                lastForward = depth;
+                lastScale = scale;
+            }
+            assertEquals(0, lastOffset, 1e-8);
+            assertEquals(1, lastScale);
+            assertNull(DevastatorLaunchVisual.join(launch, aim, launch, aim, socket, eye,
+                    DevastatorLaunchVisual.TICKS, (a, b) -> true, bounds -> true));
+            assertNull(DevastatorLaunchVisual.join(launch, aim, launch, aim, socket, eye, 0,
+                    (a, b) -> !b.equals(socket.lip()), bounds -> true));
+            assertNull(DevastatorLaunchVisual.join(launch, aim, launch, aim, socket, eye, 0,
+                    (a, b) -> true, bounds -> false));
+        }
+    }
+
+    @Test void nativeThirdPersonPalmRetainsPositionButBoreFollowsHeadForBothArms() {
+        float rad = (float) Math.PI / 180;
+        for (boolean left : new boolean[]{true, false}) {
+            int side = left ? -1 : 1;
+            for (float pitch : new float[]{-70, 0, 65}) {
+                for (boolean crouch : new boolean[]{false, true}) {
+                    float body = 41, relativeHead = crouch ? -44 : 0;
+                    float yaw = body + relativeHead;
+                    float movementRoll = crouch ? side * .14f : 0;
+                    // ItemInHandLayer, ModelPart and PlayerRenderer transform order: the
+                    // crouch/arm-roll cases alter the actual palm without reusing a fixed origin.
+                    var palm = new Matrix4f().translation(0, crouch ? -.125f : 0, 0)
+                            .rotateY((180 - body) * rad).scale(-.9375f, -.9375f, .9375f)
+                            .translate(0, -1.501f, 0)
+                            .translate(-side * 5f / 16, (crouch ? 5.2f : 2f) / 16, 0)
+                            .rotateZYX(movementRoll, relativeHead * rad - side * .3f,
+                                    pitch * rad - 90 * rad + .1f)
+                            .rotateX(-90 * rad).rotateY(180 * rad).translate(side / 16f, .125f, -.625f);
+                    var aim = Vec3.directionFromRotation(pitch, yaw).normalize();
+                    var nativeBore = new Matrix4f(palm).rotateX(180 * rad).rotateZ(-side * 90 * rad)
+                            .transformDirection(new Vector3f(0, 0, 1)).normalize();
+                    if (pitch == 0 && !crouch) assertEquals(.9506, nativeBore.dot(vector(aim)), 1e-4);
+                    var corrected = new Matrix4f(palm).rotate(DevastatorPose.thirdPerson(palm, yaw, pitch))
+                            .scale(DevastatorPose.HELD_SCALE / .9375f);
+                    assertEquals(palm.getTranslation(new Vector3f()), corrected.getTranslation(new Vector3f()));
+                    assertTrue(corrected.determinant3x3() > 0, "Both hands keep the source mesh unmirrored");
+                    var bore = DevastatorMuzzleView.vec(corrected.transformDirection(new Vector3f(0, 0, 1))).normalize();
+                    assertEquals(1, bore.dot(aim), 1e-6);
+                    var lip = DevastatorMuzzleView.vec(corrected.transformPosition(new Vector3f(.213378f, 0, 1.07562f)));
+                    var eye = new Vec3(0, crouch ? 1.27 : 1.62, 0);
+                    var sideStep = new Vec3(Math.cos(yaw * rad), 0, Math.sin(yaw * rad)).scale(-side * .26);
+                    var launch = eye.add(aim.scale(.55)).add(sideStep).add(0, -.22, 0);
+                    assertTrue(launch.subtract(eye).dot(aim) > 0);
+                    if (pitch == -70) assertTrue(launch.add(aim.scale(-DevastatorLaunchVisual.TAIL))
+                            .subtract(eye).dot(aim) < 0, "Native tail can be behind the eye plane, center stays ahead");
+                    var correctedFlight = DevastatorLaunchVisual.join(launch, aim, launch, aim,
+                            new DevastatorMuzzleView.Socket(lip, bore), eye, 0, (a, b) -> true, bounds -> true);
+                    assertNotNull(correctedFlight, () -> "Join did not cover native palm: side=" + side
+                            + ", pitch=" + pitch + ", crouch=" + crouch + ", lip distance=" + lip.distanceTo(launch));
+                    assertEquals(0, correctedFlight.exhaust().distanceTo(lip), 1e-8);
+                    var firstNativeStep = launch.add(aim.scale(.514));
+                    var next = DevastatorLaunchVisual.join(launch, aim, firstNativeStep, aim,
+                            new DevastatorMuzzleView.Socket(lip, bore), eye, 1, (a, b) -> true, bounds -> true);
+                    assertNotNull(next);
+                    assertTrue(next.center().subtract(correctedFlight.center()).dot(aim) > 0);
+                }
+            }
+        }
+    }
+
+    @Test void launchClearanceIncludesTheNativeNoseAndRadialMeshBeyondItsCenter() {
+        var noseWall = new AABB(-1, -1, .32, 1, 1, .48);
+        var sideWall = new AABB(.15, -1, -.5, .3, 1, .5);
+        var hull = DevastatorLaunchVisual.bounds(Vec3.ZERO, HEADING, 1);
+        assertTrue(hull.intersects(noseWall));
+        assertTrue(hull.intersects(sideWall));
+        assertFalse(DevastatorLaunchVisual.bounds(Vec3.ZERO, HEADING, .25f).intersects(noseWall));
+        assertFalse(DevastatorLaunchVisual.bounds(Vec3.ZERO, HEADING, .25f).intersects(sideWall));
+    }
+
+    private static Vector3f vector(Vec3 point) {
+        return new Vector3f((float) point.x, (float) point.y, (float) point.z);
     }
 
     private static DevastatorPresentationSignal held(Kind kind, long tick) {

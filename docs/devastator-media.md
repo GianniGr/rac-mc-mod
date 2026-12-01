@@ -15,16 +15,55 @@ Invalid or unavailable original presentation does not affect gameplay or commerc
 | Tracked live missile | Core class **153**, source **+X** nose, drawn at twice its class scale as at original spawn |
 | Shop icon | Item **11**, unsigned HUD icon **60011**: frame **0** for weapon, **2** for ammo. The original ammo HUD uses **3**. |
 
-The class-157 idle muzzle is at approximately `(0.213378, 0.000053, 0.968142)`
-in imported Y-up axes with bore along **+Z**. First person uses this socket to
-fit both physical hands in camera space. Third person uses Minecraft's native
-arm socket and two-handed hold when the off hand is free. An accepted launch
-or owner-observed dry attempt can blend from take-out into the held pose. The local item-only
-recoil uses Ratchet's authored standing sequence **54** or the moving layer's
-single authored key **73**, retargeted through the original hand attachment
-(list 0, joint 56). It does not replace the Minecraft player skeleton. The fit,
-movement selection and blend are Minecraft adaptations. They do not determine the
-missile spawn point, path or collision.
+## Held scale and muzzle
+
+The two verified regional leases produced the same measurements, using indexed
+vertices of the neutral hero and the held launcher poses:
+
+| Measurement | NTSC-U v1.00 and PAL v2.00 |
+|---|---|
+| Hero class 0, sequence 0, sole-to-crown Y | −0.030035725 to 1.378160357; height **1.408196092** source units |
+| Hero list 0, joint 56, neutral position | `(−0.011198, 0.524391, 0.313043)` |
+| Class 157, held extents X/Y/Z | `0.731606 × 0.570952 × 1.218761` source units |
+| Class 157, X/Y/Z at Minecraft held scale | `0.974126 × 0.760217 × 1.622769` blocks |
+| Class 153, doubled mesh about native flight origin | X **−0.412657…+0.435554**; maximum radial extent **0.178539** blocks |
+
+Neutral Steve is **1.875 blocks** sole-to-crown, giving **1.331491 blocks per
+source unit**. This matches the Blaster's effective first-person scale:
+its `.55` item transform is multiplied by `1.875 / 1.408195999 / .55` in the
+hand pass. Devastator applies that stature ratio directly; third person also
+cancels the vanilla player model-to-block factor `.9375` once, retaining the
+player's attribute scale. The hand-camera placement separately fits the
+measured receiver at fixed scale, using retail look-mode ray proportions
+`(right .15, down .30, forward .75)` with screen insets.
+
+The class-157 idle attachment (joint 21) is `(0.213378, 0.000053, 0.968142)`.
+The joint's local +X points along the mesh's **+Z**. Indexed ring vertices
+near that axis reach Z **1.07562…1.07563**, about **0.10748** ahead of the
+joint. That positive-Z circular face is the muzzle. The visible lip follows
+the posed joint and bore; the colored marking alone does not identify it.
+Standing recoil sequence 54 at its first key maps the grip +X almost straight
+up in the hero frame (Y component **0.99490**) and grip +Z nearly forward
+(X component **0.99395**).
+
+On `c334f68` the first-person hand transform turned the bore **+Z** into camera
+**−Z** (forward), but put grip +X sideways instead of up. The old neutral
+third-person crossbow carry bore still had an aim dot product of about **0.9506**
+(about 18° off), so the front-facing third-person view could show the correct
+end without the bore matching the shot. First person now carries the mesh
+upright. Third person retains the exact rendered `ItemInHandLayer` palm from
+either physical arm and takes the unmirrored bore basis from the resolved
+head yaw/pitch. Both views apply the same authored take-out blend and local
+recoil (Ratchet standing sequence **54** or moving sequence **73**), including
+their effect on the lip.
+
+The native missile center starts **0.33–0.77 blocks ahead of the eye plane**
+along view aim, with no first-frame interpolation setback. Its doubled mesh
+tail can still extend behind that plane on a steep upward shot. Body-forward
+projection can also differ from eye-forward when head and body yaw disagree.
+The source pivot and authoritative spawn therefore stay where tracking puts
+them; neither the screenshot nor the tail extent establishes a server-origin
+error.
 
 ## Accepted audio and effects
 
@@ -57,9 +96,24 @@ update ordering has not been traced.
 The world presentation uses the imported smoke and spark references for muzzle
 and flight (types **44**, **23** and **21**), accepted blast streaks, rings and
 puffs (types **15**, **11** and **8**), and original flash shell class **112**.
-The trail samples only positions between tracked entity frames. Block blast
-streaks use the accepted contact plane, and every blast starts at the accepted
-contact point. The existing effect renderer supplies projection, filtering and
+The brief launch join requires both an accepted `LAUNCH` and its accepted,
+live tracked missile. First person lifts the hand-pass lip and bore into
+world space at native launch depth with the actual hand/world projections,
+bob, look lag and item transform. Initial apparent missile scale follows that
+projection and eases to the original doubled mesh. Third person and nearby
+observers use the actual posed lip from that frame's held draw and retain the
+doubled scale. At zero native travel the rocket tail touches the lip; its
+visible center, heading and exhaust ease to unmodified native tracking within
+six ticks and the bounded measured launch segment. If the socket is hidden or
+the connecting path is blocked, presentation falls back to native tracking.
+A launch-frame mesh whose bounds intersect solid blocks is suppressed along
+with its trail sample, including when falling back. Close launch particles use
+world depth and their motion stops at a blocking segment.
+The large muzzle smoke remains third-person only. Audio and blast cues retain
+their accepted locations.
+
+Block blast streaks use the accepted contact plane, and every blast starts at
+the accepted contact point. The existing effect renderer supplies projection, filtering and
 blend states. Ring and puff colors come from verified overlay rows: the original
 Devastator rows on NTSC, with byte-identical shared effect rows on PAL. Local
 RNG, particle limits, source-to-client time, and render distance are presentation
@@ -73,9 +127,12 @@ adaptations.
 - Original dynamic lighting, secondary smoke/splitting, camera shake, class-122
   fireball and lock-marker composition are not implemented. Frame 3 of 60011
   is identified, without a new HUD binding in this slice.
-- Live first-/third-person fit, GPU appearance, audible playback and two-client
-  event delivery need the project's independent and owner checks. CPU pose and
-  original-media tests do not establish those outcomes.
+- Live owner retest: compare both physical hands in first person with varied
+  FOV/aspect, bob and recoil. In both third-person cameras and on a nearby
+  client, check the lip and first missile/trail segment while stationary,
+  moving, crouched and pitching steeply. Include a shot by a wall and an
+  immediate block hit. Regional asset and transform checks are headless; they
+  do not establish GPU appearance, perspective feel or peer timing.
 
 ## Sources
 

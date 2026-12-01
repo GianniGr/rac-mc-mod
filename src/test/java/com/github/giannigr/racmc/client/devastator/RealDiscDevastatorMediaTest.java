@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.github.giannigr.racmc.asset.MobyClassReader;
 import com.github.giannigr.racmc.asset.Rac1AssetExtractor;
+import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 import com.github.giannigr.racmc.asset.devastator.Rac1DevastatorModels;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.client.shop.Rac1ShopActorDrawing;
@@ -112,25 +113,61 @@ class RealDiscDevastatorMediaTest {
         assertEquals(.213378, idle.muzzle().x, 1e-5);
         assertEquals(.000053, idle.muzzle().y, 1e-5);
         assertEquals(.968142, idle.muzzle().z, 1e-5);
+        assertTrue(idle.bore().dot(0, 0, 1) > .99999f);
+        var launcherSize = extents(idle.vertices(), model.mesh().indices());
+        assertArrayEquals(new float[]{.731606f, .570952f, 1.218761f}, launcherSize, 1e-5f);
+        int lipVertices = 0;
+        for (int vertex : model.mesh().indices()) {
+            var p = vertex(idle.vertices(), vertex);
+            float radius = (float) Math.hypot(p.x - idle.muzzle().x, p.y - idle.muzzle().y);
+            if (radius < .16f && Math.abs(p.z - idle.lip().z) < .00002f) lipVertices++;
+        }
+        assertTrue(lipVertices >= 20, "Indexed front ring is beyond joint 21 in the +Z bore direction");
         assertFalse(java.util.Arrays.equals(idle.vertices(), DevastatorPose.sample(model, 0, 60).vertices()));
         assertSame(idle, DevastatorPose.takeOut(model, idle, 10, 2, media.timing().hz()));
         assertNotSame(idle, DevastatorPose.takeOut(model, idle, 8.5, .5, media.timing().hz()));
         var ratchet = Rac1AssetExtractor.readAnimatedAsset(level, 0);
         assertEquals(56, ratchet.attachmentChain(0)[ratchet.attachmentChain(0).length - 1]);
+        var neutral = java.util.Arrays.stream(ratchet.animations())
+                .filter(clip -> clip.name().equals("ratchet_sequence_0")).findFirst().orElseThrow();
+        var posedHero = new float[ratchet.mesh().positions().length];
+        Rac1AnimationEvaluator.pose(ratchet.mesh(), Rac1AnimationEvaluator.evaluate(ratchet.skeleton(), neutral, 0, 1),
+                posedHero, new float[posedHero.length]);
+        assertEquals(1.875, extents(posedHero, ratchet.mesh().indices())[1] * DevastatorPose.HELD_SCALE, 1e-6);
+        var firing = java.util.Arrays.stream(ratchet.animations())
+                .filter(clip -> clip.name().equals("ratchet_sequence_54")).findFirst().orElseThrow();
+        var hand = new Matrix4f().set(Rac1AnimationEvaluator.evaluateChain(ratchet.skeleton(), firing, 0), 56 * 16);
+        assertTrue(hand.m01() > .99f, "Source hand sends launcher +X up");
+        assertTrue(hand.m20() > .99f, "Source hand sends launcher +Z forward");
         var standing = DevastatorPose.recoil(ratchet, 56, 4, false);
         var running = DevastatorPose.recoil(ratchet, 56, 4, true);
         assertTrue(standing.isFinite() && running.isFinite());
         assertNotEquals(standing, running);
         assertEquals(2, DevastatorMissileRenderer.SPAWN_SCALE);
+        var rocket = models.missile().mesh();
+        double rear = 0, front = 0, radial = 0;
+        for (int vertex : rocket.indices()) {
+            var p = vertex(rocket.positions(), vertex).mul(DevastatorMissileRenderer.SPAWN_SCALE);
+            rear = Math.min(rear, p.x);
+            front = Math.max(front, p.x);
+            radial = Math.max(radial, Math.hypot(p.y, p.z));
+        }
+        assertEquals(-DevastatorLaunchVisual.TAIL, rear, 1e-6);
+        assertEquals(DevastatorLaunchVisual.NOSE, front, 1e-6);
+        assertEquals(DevastatorLaunchVisual.RADIUS, radial, 1e-6);
         for (float aspect : new float[]{4f / 3, 16f / 9, 21f / 9}) {
             for (float fov : new float[]{60, 70, 90}) {
                 var projection = new Matrix4f().perspective((float) Math.toRadians(fov), aspect, .05f, 100);
                 for (boolean left : new boolean[]{false, true}) {
-                    var fit = DevastatorPose.firstPerson(projection, left, idle.muzzle());
+                    var fit = DevastatorPose.firstPerson(projection, left, idle);
                     var ndc = new Matrix4f(projection).mul(fit);
-                    var muzzle = ndc.transformProject(new Vector3f(idle.muzzle()));
-                    assertEquals(left ? -.48 : .48, muzzle.x, 1e-5);
-                    assertEquals(-.22, muzzle.y, 1e-5);
+                    var muzzle = ndc.transformProject(idle.lip());
+                    var tangent = ndc.transformProject(idle.lip().fma(.3f, idle.bore()));
+                    assertTrue(left ? muzzle.x < 0 : muzzle.x > 0);
+                    assertTrue(muzzle.y < 0);
+                    assertTrue(Math.hypot(tangent.x, tangent.y) < Math.hypot(muzzle.x, muzzle.y));
+                    var bore = fit.transformDirection(new Vector3f(idle.bore())).normalize();
+                    assertTrue(bore.dot(0, 0, -1) > .99999f);
                     for (int age : new int[]{0, 6, 12, 19, 20}) {
                         var vertices = DevastatorPose.sample(model, age, media.timing().hz()).vertices();
                         assertTrue(inFrame(ndc, vertices), () -> "Launcher projection clips: left=" + left
@@ -139,6 +176,24 @@ class RealDiscDevastatorMediaTest {
                 }
             }
         }
+    }
+
+    private static float[] extents(float[] vertices, int[] indices) {
+        float[] low = {Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY};
+        float[] high = {Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY};
+        for (int index : indices) {
+            for (int axis = 0; axis < 3; axis++) {
+                float component = vertices[index * 3 + axis];
+                low[axis] = Math.min(low[axis], component);
+                high[axis] = Math.max(high[axis], component);
+            }
+        }
+        return new float[]{high[0] - low[0], high[1] - low[1], high[2] - low[2]};
+    }
+
+    private static Vector3f vertex(float[] vertices, int index) {
+        int i = index * 3;
+        return new Vector3f(vertices[i], vertices[i + 1], vertices[i + 2]);
     }
 
     private static boolean inFrame(Matrix4f projection, float[] vertices) {
@@ -162,17 +217,29 @@ class RealDiscDevastatorMediaTest {
         var camera = Vec3.ZERO;
         var p = new Vec3(0, 1, -8);
         var forward = new Vec3(0, 0, -1);
-        assertTrue(fx.frame(0, false, List.of(new DevastatorFx.Flight(id, p, forward)), camera).isEmpty(),
+        assertTrue(fx.frame(0, false, List.of(new DevastatorFx.Flight(id, p, forward, false)),
+                        camera, (a, b) -> true).isEmpty(),
                 "Late tracking does not replay a launch");
-        var trail = fx.frame(.05, false, List.of(new DevastatorFx.Flight(id, p.add(forward), forward)), camera);
+        var trail = fx.frame(.05, false, List.of(new DevastatorFx.Flight(id, p.add(forward), forward, false)),
+                camera, (a, b) -> true);
         assertFalse(trail.isEmpty());
         assertTrue(trail.stream().noneMatch(draw -> draw.geometry() == EffectRuntime.Geometry.MESH));
-        var quiet = fx.frame(.10, false, List.of(), camera);
+        var quiet = fx.frame(.10, false, List.of(), camera, (a, b) -> true);
         assertTrue(quiet.stream().noneMatch(draw -> draw.geometry() == EffectRuntime.Geometry.MESH),
                 "Untrack cannot generate a blast");
         fx.blast(p, forward, new Vec3(0, 1, 0), p.length(), 4);
-        assertTrue(fx.frame(.10, false, List.of(), camera).stream()
+        assertTrue(fx.frame(.10, false, List.of(), camera, (a, b) -> true).stream()
                 .anyMatch(draw -> draw.geometry() == EffectRuntime.Geometry.MESH && draw.position().z() == p.z));
+        var close = new Vec3(.22, -.12, -.55);
+        var launch = new DevastatorFx(source, media.timing());
+        launch.frame(0, false, List.of(), camera, (a, b) -> true);
+        launch.muzzle(close, forward, 10, true);
+        var launchDraws = launch.frame(.02, false, List.of(new DevastatorFx.Flight(id, close, forward, true)),
+                camera, (a, b) -> true);
+        assertTrue(launchDraws.size() >= 6);
+        assertTrue(launchDraws.stream().allMatch(draw -> draw.near() == .05 && draw.position().z() == close.z));
+        assertTrue(launch.frame(.06, false, List.of(), camera, (a, b) -> false).isEmpty(),
+                "Corrected muzzle particles cannot drift through a blocked segment");
     }
 
     private static void verifyShop(Rac1LevelAssets level, byte[] overlay, boolean pal) throws Exception {

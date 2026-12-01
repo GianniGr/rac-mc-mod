@@ -13,8 +13,13 @@ import org.joml.Vector3f;
 final class DevastatorPose {
     static final double EQUIP_TICKS = 20;
     static final double RECOIL_TICKS = 10;
-    static final float FIRST_PERSON_SCALE = .46f;
-    record Sample(float[] vertices, float[] normals, Vector3f muzzle) {}
+    // Same neutral sole-to-crown comparison as the Blaster, measured from both regional leases.
+    static final float HELD_SCALE = (float) (1.875 / 1.408196092);
+    static final float LIP_FROM_JOINT = .10748f;
+    private static final float FRAME_EDGE = .86f;
+    record Sample(float[] vertices, float[] normals, Vector3f muzzle, Vector3f bore) {
+        Vector3f lip() { return new Vector3f(muzzle).fma(LIP_FROM_JOINT, bore); }
+    }
 
     private DevastatorPose() {}
 
@@ -33,7 +38,9 @@ final class DevastatorPose {
         Rac1AnimationEvaluator.pose(launcher.mesh(), skin, points, normals);
         var chain = Rac1AnimationEvaluator.evaluateChain(launcher.skeleton(), clip, time);
         int joint = launcher.attachmentChain(0)[2] * 16;
-        return new Sample(points, normals, new Vector3f(chain[joint + 12], chain[joint + 13], chain[joint + 14]));
+        var muzzle = new Vector3f(chain[joint + 12], chain[joint + 13], chain[joint + 14]);
+        var bore = new Vector3f(chain[joint], chain[joint + 1], chain[joint + 2]).normalize();
+        return new Sample(points, normals, muzzle, bore);
     }
 
     static Sample takeOut(Rac1AnimatedAsset launcher, Sample idle, double equipAge, double readyAge, float hz) {
@@ -48,6 +55,7 @@ final class DevastatorPose {
             draw.normals()[i] += (idle.normals()[i] - draw.normals()[i]) * weight;
         }
         draw.muzzle().lerp(idle.muzzle(), weight);
+        draw.bore().lerp(idle.bore(), weight).normalize();
         return draw;
     }
 
@@ -73,13 +81,38 @@ final class DevastatorPose {
                 new Matrix4f().set(chain, joint * Rac1AnimationEvaluator.MATRIX_SIZE));
     }
 
-    static Matrix4f firstPerson(Matrix4fc projection, boolean left, Vector3f muzzle) {
+    static Matrix4f firstPerson(Matrix4fc projection, boolean left, Sample idle) {
         float focalX = projection.m00(), focalY = projection.m11();
-        // Place the imported socket in frame at a depth that clears the full launcher body.
-        // This camera-only placement has no input into the server's world muzzle.
-        float depth = Math.max(1.24f, .80f * focalY);
-        float side = left ? -1 : 1;
-        return new Matrix4f().translation(side * .48f * depth / focalX, -.22f * depth / focalY, -depth)
-                .rotateY((float) Math.PI).scale(FIRST_PERSON_SCALE).translate(-muzzle.x, -muzzle.y, -muzzle.z);
+        // Retail look muzzle: (right .15, down .30, forward .75). Inset wide-angle views
+        // and back the camera-only model off enough for the measured receiver, at fixed scale.
+        float screenX = Math.min(.32f, .15f / .75f * focalX) * (left ? -1 : 1);
+        float screenY = -Math.min(.42f, .30f / .75f * focalY);
+        var lip = idle.lip();
+        // X is up in the grip frame; +Z points away from the Minecraft hand camera.
+        var rotation = aimedBasis(180, 0);
+        var vertex = new Vector3f();
+        float depth = .75f * HELD_SCALE;
+        for (int i = 0; i < idle.vertices().length; i += 3) {
+            vertex.set(idle.vertices()[i], idle.vertices()[i + 1], idle.vertices()[i + 2])
+                    .sub(lip).mul(HELD_SCALE).rotate(rotation);
+            float x = vertex.x * focalX, y = vertex.y * focalY, z = vertex.z * FRAME_EDGE;
+            depth = Math.max(depth, Math.max((x + z) / (FRAME_EDGE - screenX),
+                    (-x + z) / (FRAME_EDGE + screenX)));
+            depth = Math.max(depth, Math.max((y + z) / (FRAME_EDGE - screenY),
+                    (-y + z) / (FRAME_EDGE + screenY)));
+        }
+        return new Matrix4f().translation(screenX * depth / focalX, screenY * depth / focalY, -depth)
+                .rotate(rotation).scale(HELD_SCALE).translate(-lip.x, -lip.y, -lip.z);
+    }
+
+    static Quaternionf aimedBasis(float yaw, float pitch) {
+        return new Quaternionf().rotateY((float) Math.toRadians(-yaw))
+                .rotateX((float) Math.toRadians(pitch)).rotateZ((float) (Math.PI / 2));
+    }
+
+    static Quaternionf thirdPerson(Matrix4fc itemSocket, float yaw, float pitch) {
+        // Keep the real ItemInHandLayer palm (including arm motion), but replace its
+        // carry rotation with a proper grip basis aligned to the resolved head look.
+        return new Quaternionf().setFromUnnormalized(itemSocket).normalize().invert().mul(aimedBasis(yaw, pitch));
     }
 }

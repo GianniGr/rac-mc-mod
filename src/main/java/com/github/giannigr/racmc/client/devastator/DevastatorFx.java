@@ -12,9 +12,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.UUID;
+import java.util.function.BiPredicate;
 import net.minecraft.world.phys.Vec3;
 
-/** Client-only particles from accepted events or observed live flight. No collision or aim queries. */
+/** Client-only particles from accepted events or observed live flight. */
 final class DevastatorFx {
     private static final int CAPACITY = 1024;
     private static final Vec3 UP = new Vec3(0, 1, 0);
@@ -23,8 +24,8 @@ final class DevastatorFx {
             true, false, true, EffectMaterial.Address.REPEAT);
     private static final int ORANGE = 0x4f007fff, LIGHT = 0x1fffffff, DARK_RED = 0x1f00007f;
     private enum Shape { SMOKE, SPARK, STREAK, PUFF, RING, SHELL }
-    record Flight(UUID id, Vec3 point, Vec3 heading) {}
-    private final Map<UUID, Vec3> last = new LinkedHashMap<>();
+    record Flight(UUID id, Vec3 point, Vec3 heading, boolean joined) {}
+    private final Map<UUID, Flight> last = new LinkedHashMap<>();
     private final List<Particle> pool = new ArrayList<>();
     private final EffectClock clock;
     private final DevastatorFxAssets assets;
@@ -39,6 +40,7 @@ final class DevastatorFx {
         Vec3 position, previous, velocity;
         final Vec3 rotation;
         int age;
+        boolean nearLaunch;
 
         Particle(Shape shape, int texture, Vec3 point, Vec3 velocity, int life, float size,
                  float growth, float spin, double damping, double gravity, int start, int end,
@@ -73,21 +75,23 @@ final class DevastatorFx {
         this.clock = new EffectClock(profile);
     }
 
-    void muzzle(Vec3 at, Vec3 heading, long seed, boolean showSmoke) {
-        // Retail omits the third-person muzzle burst in look mode. Keep the world launch cue either way.
-        if (!showSmoke) return;
+    void muzzle(Vec3 at, Vec3 heading, long seed, boolean firstPerson) {
+        int first = pool.size();
         var rng = new SplittableRandom(seed);
-        for (int i = 0; i < 24; i++) {
+        // Keep the large third-person smoke burst out of the first-person view.
+        for (int i = 0; !firstPerson && i < 24; i++) {
             Vec3 v = around(heading, (i + rng.nextDouble(-.5, .5)) * Math.TAU / 24)
                     .scale(rng.nextDouble(.05, .1));
             puff(at, v, DevastatorFxAssets.SMOKE, 60_000, 3000, rng.nextInt(30, 91), .85, -.001,
                     0x1effffff, EffectMaterial.ADDITIVE, rng);
         }
-        for (int i = 0; i < 6; i++) {
+        int sparks = firstPerson ? 3 : 6;
+        for (int i = 0; i < sparks; i++) {
             Vec3 v = around(heading, i * Math.TAU / 6 + rng.nextDouble(0, Math.PI / 4))
                     .scale(rng.nextDouble(.05, .1));
             spark(Shape.SPARK, at, v, 10_000, rng.nextInt(20, 61), ORANGE, LIGHT, rng);
         }
+        nearLaunch(first);
     }
 
     void blast(Vec3 at, Vec3 tangent, Vec3 normal, double cameraDistance, long seed) {
@@ -117,26 +121,33 @@ final class DevastatorFx {
         shell(at, 2, 19, 0x20ffffff, rng);
     }
 
-    List<EffectRuntime.Draw> frame(double seconds, boolean paused, List<Flight> flights, Vec3 camera) {
+    List<EffectRuntime.Draw> frame(double seconds, boolean paused, List<Flight> flights, Vec3 camera,
+                                   BiPredicate<Vec3, Vec3> clear) {
         var update = clock.advance(seconds, paused);
         if (update.discontinuity()) {
             last.clear();
             pool.clear();
         }
         for (int index = 0; index < update.steps(); index++) {
-            pool.removeIf(Particle::advance);
+            pool.removeIf(particle -> particle.advance() || particle.nearLaunch
+                    && !clear.test(particle.previous, particle.position));
             ++step;
             for (var flight : flights) {
                 var previous = last.get(flight.id());
-                if (previous != null && previous.distanceToSqr(flight.point()) < 4
-                        && previous.distanceToSqr(flight.point()) > 1e-10)
-                    trail(flight, previous.lerp(flight.point(), (index + 1.0) / update.steps()));
+                if (previous == null) {
+                    if (index == 0 && flight.joined()) trail(flight, flight.point());
+                    continue;
+                }
+                double distance = previous.point().distanceToSqr(flight.point());
+                if (distance < 4 && distance > 1e-10
+                        && (!(flight.joined() || previous.joined()) || clear.test(previous.point(), flight.point())))
+                    trail(flight, previous.point().lerp(flight.point(), (index + 1.0) / update.steps()));
             }
         }
-        var current = new LinkedHashMap<UUID, Vec3>();
+        var current = new LinkedHashMap<UUID, Flight>();
         for (var flight : flights) {
             var previous = last.get(flight.id());
-            current.put(flight.id(), update.steps() == 0 && !paused && previous != null ? previous : flight.point());
+            current.put(flight.id(), update.steps() == 0 && !paused && previous != null ? previous : flight);
         }
         last.clear();
         last.putAll(current);
@@ -151,6 +162,7 @@ final class DevastatorFx {
     }
 
     private void trail(Flight flight, Vec3 at) {
+        int first = pool.size();
         var rng = new SplittableRandom(flight.id().getLeastSignificantBits() ^ step);
         var drift = randomDirection(rng).scale(rng.nextDouble(.1, .2) / 60)
                 .subtract(flight.heading().scale(rng.nextDouble(.1, 1) / 60));
@@ -160,6 +172,11 @@ final class DevastatorFx {
                 0x7fb0b0b0, EffectMaterial.ADDITIVE, rng);
         spark(Shape.SPARK, at, around(flight.heading(), rng.nextDouble(0, Math.TAU)).scale(.02),
                 25_000, 15, ORANGE, LIGHT, rng);
+        if (flight.joined()) nearLaunch(first);
+    }
+
+    private void nearLaunch(int first) {
+        for (int i = first; i < pool.size(); i++) pool.get(i).nearLaunch = true;
     }
 
     private void puff(Vec3 at, Vec3 v, int texture, float size, float growth, int lifetime,
@@ -213,7 +230,7 @@ final class DevastatorFx {
                 || Math.abs(position.z) > 30_000_000) return null;
         return new EffectRuntime.Draw(0, ref, shell ? EffectRuntime.Geometry.MESH : EffectRuntime.Geometry.BILLBOARD,
                 point(position), (float) frame, point(rot),
-                EffectMaterial.rgba(tween(p.start, p.end, colorTime)), p.material, 1, 128);
+                EffectMaterial.rgba(tween(p.start, p.end, colorTime)), p.material, p.nearLaunch ? .05 : 1, 128);
     }
 
     private void add(Particle particle) {

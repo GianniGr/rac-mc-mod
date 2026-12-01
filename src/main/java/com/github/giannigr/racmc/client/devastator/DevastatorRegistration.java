@@ -25,6 +25,11 @@ public final class DevastatorRegistration {
     private static DevastatorItemRenderer launcher, pickup;
     private DevastatorRegistration() {}
 
+    static DevastatorItemRenderer launcher() {
+        if (launcher == null) launcher = new DevastatorItemRenderer(false);
+        return launcher;
+    }
+
     @SubscribeEvent public static void entities(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(RacMcEntities.DEVASTATOR_MISSILE.get(), DevastatorMissileRenderer::new);
     }
@@ -32,8 +37,7 @@ public final class DevastatorRegistration {
     @SubscribeEvent public static void items(RegisterClientExtensionsEvent event) {
         event.registerItem(new IClientItemExtensions() {
             @Override public BlockEntityWithoutLevelRenderer getCustomRenderer() {
-                if (launcher == null) launcher = new DevastatorItemRenderer(false);
-                return launcher;
+                return launcher();
             }
 
             @Override public boolean applyForgeHandTransform(PoseStack pose, LocalPlayer player,
