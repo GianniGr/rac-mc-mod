@@ -13,6 +13,8 @@ import com.github.giannigr.racmc.worldgen.StructureSupplyPlan.Cell;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -241,6 +243,62 @@ public final class NaturalGoldBoltGameTests {
                 List.of(piece), unused -> false).cell() == null, "Solid far side still counted as a route");
         h.assertTrue(NaturalGoldBoltSites.structure(new ChunkTerrain(west), west.getPos(),
                 List.of(piece), unused -> false).cell() == null, "Unloaded side still counted as a route");
+        h.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void structureRouteCutoff(GameTestHelper h) {
+        var center = new ChunkPos(10_042, 11_034);
+        var region = new HashMap<ChunkPos, LevelChunk>();
+        ChunkPos.rangeClosed(center, 1).forEach(pos -> region.put(pos, new LevelChunk(h.getLevel(), pos)));
+        int floorY = 170;
+        int feetY = floorY + 1;
+        var tunnel = new HashSet<Cell>();
+        for (int x = -14; x <= 28; x++) tunnel.add(new Cell(x, feetY, -14));
+        for (int z = -14; z <= -9; z++) tunnel.add(new Cell(28, feetY, z));
+        for (int x = 0; x <= 28; x++) tunnel.add(new Cell(x, feetY, -9));
+        for (int z = -9; z <= 8; z++) tunnel.add(new Cell(0, feetY, z));
+        for (int x = 0; x <= 9; x++) tunnel.add(new Cell(x, feetY, 8));
+        for (int x = -16; x < 32; x++) {
+            for (int z = -16; z < 32; z++) {
+                var chunk = region.get(new ChunkPos(center.x + (x >> 4), center.z + (z >> 4)));
+                stone(chunk, x & 15, floorY, z & 15);
+                boolean entrance = x == -14 && z == -14;
+                boolean yard = x >= 2 && x <= 4 && z >= 12 && z <= 14;
+                if (entrance || yard) continue;
+                stone(chunk, x & 15, floorY + 4, z & 15);
+                if (!tunnel.contains(new Cell(x, feetY, z))) {
+                    for (int y = feetY; y < floorY + 4; y++) stone(chunk, x & 15, y, z & 15);
+                }
+            }
+        }
+        var pieces = List.of(
+                new Piece(new BoundingBox(center.getBlockX(7), floorY, center.getBlockZ(8),
+                        center.getBlockX(8), floorY + 4, center.getBlockZ(8)), true),
+                new Piece(new BoundingBox(center.getBlockX(2), floorY, center.getBlockZ(12),
+                        center.getBlockX(4), floorY + 4, center.getBlockZ(14)), false));
+        var target = region.get(center);
+        var longRoute = NaturalGoldBoltSites.structure(new ChunkTerrain(target, region), center, pieces, unused -> false);
+        h.assertTrue(longRoute.kind() == Kind.INCOMPLETE, "An open route beyond 64 steps allowed fallback: " + longRoute);
+
+        // The turning corridor reaches x=11 at step 64. Seal x=10; x=12 is already visited.
+        var north = region.get(new ChunkPos(center.x, center.z - 1));
+        stone(north, 10, feetY, 7);
+        stone(north, 10, feetY + 1, 7);
+        var deadEnd = NaturalGoldBoltSites.structure(new ChunkTerrain(target, region), center, pieces, unused -> false);
+        h.assertTrue(deadEnd.kind() == Kind.OUTDOOR, "A capped dead end suppressed a valid fallback: " + deadEnd);
+        north.setBlockState(north.getPos().getBlockAt(10, feetY, 7), Blocks.AIR.defaultBlockState(), false);
+        north.setBlockState(north.getPos().getBlockAt(10, feetY + 1, 7), Blocks.AIR.defaultBlockState(), false);
+
+        // This entrance moves 36 steps into the existing route. The room at x=8 is now exactly
+        // 64 steps away, and the still-open x=9 beyond it cannot veto that confirmed room.
+        var northeast = region.get(new ChunkPos(center.x + 1, center.z - 1));
+        northeast.setBlockState(northeast.getPos().getBlockAt(6, floorY + 4, 2), Blocks.AIR.defaultBlockState(), false);
+        var room = new Cell(8, feetY, 8);
+        var shortcut = NaturalGoldBoltSites.structure(new ChunkTerrain(target, region), center, pieces,
+                cell -> !room.equals(cell));
+        h.assertTrue(shortcut.kind() == Kind.INDOOR && room.equals(shortcut.cell()),
+                "The cutoff vetoed a room reached at exactly 64 steps: " + shortcut);
         h.succeed();
     }
 

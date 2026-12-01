@@ -45,8 +45,11 @@ checks**, with a walking search limited to **8,192 expanded cells** and
 An enclosed room wins after every higher-ranked candidate has reported. A
 reachable porch or open-air site can win only after **all** candidates have
 reported and no room was confirmed. A truncated piece/chunk search or exhausted
-cell budget suppresses outdoor fallback. Ordinary exploration can complete the
-reports in different orders, without keeping the whole structure loaded
+cell budget suppresses fallback. The route limit also suppresses fallback
+when a legal step would reach an unvisited cell. A dead end at the limit
+does not suppress fallback, and a room already reached within the limit
+can still win. Ordinary exploration can complete the reports in different
+orders without keeping the whole structure loaded
 together. The same candidate reports select the same site regardless of
 arrival order. If needed chunks never become available, the decision can stay
 pending; there is no timeout that substitutes an outdoor bolt.
@@ -77,10 +80,12 @@ chunk and is never rerun on an already decorated chunk.
 The usual Gradle `test` task covers the draws, placement ordering, bounds,
 reservations, terrain eligibility and pending-record codec. The opt-in native
 fixture uses a disposable seed-0 Overworld and no network listener or disc
-image. It tests a real open and blocked chunk seam. `write` checks the plains
-village that previously chose outdoors despite a reachable house, a cave
-placement, and a suppressed overlapping cave roll. `read` checks the same
-save after removal and replays a stale target offer against the spent start.
+image. It tests an open and blocked chunk seam and a folded route with a
+walkable, blocked, or already visited frontier at the 64-step limit.
+`write` checks the plains village that previously chose outdoors despite a
+reachable house, a cave placement, and a suppressed overlapping cave roll.
+`read` checks the same save after removal and replays a stale target offer
+against the spent start.
 `early` and `resume` start with the better room's chunk
 unloaded, then restart with partial reports and load in reverse rank order.
 `legacy` tests a pre-feature protochunk control in a separate world.

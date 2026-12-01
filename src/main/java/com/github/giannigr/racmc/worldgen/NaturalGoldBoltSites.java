@@ -173,11 +173,18 @@ final class NaturalGoldBoltSites {
             while (!queue.isEmpty() && budget-- > 0) {
                 Cell cell = queue.removeFirst();
                 int distance = depth.get(cell) + 1;
-                if (distance > maxDistance) continue;
                 for (Direction side : SIDES) {
                     Cell next = step(terrain, cell, side);
                     if (next != null && inScope.test(next) && (!respectDoors
-                            || (doorAllows(terrain, cell, side) && doorAllows(terrain, next, side)))) add(next, distance);
+                            || (doorAllows(terrain, cell, side) && doorAllows(terrain, next, side)))) {
+                        if (distance <= maxDistance) {
+                            add(next, distance);
+                        } else if (!depth.containsKey(next)) {
+                            // FIFO order has already discovered every cell reachable within the limit.
+                            // A legal step to anything else is a truncated route, not a dead end.
+                            return false;
+                        }
+                    }
                 }
             }
             return queue.isEmpty();
