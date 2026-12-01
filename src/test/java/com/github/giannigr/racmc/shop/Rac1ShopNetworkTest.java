@@ -31,7 +31,7 @@ class Rac1ShopNetworkTest {
     }
     @Test void malformedUnknownEnumTruncationQuantityAndSequenceAreRejectedBeforeDispatch() {
         UUID token=UUID.randomUUID();
-        for (int qty:new int[]{0,201,65535}) assertThrows(IllegalArgumentException.class,() ->
+        for (int qty:new int[]{0,241,65535}) assertThrows(IllegalArgumentException.class,() ->
                 new Rac1ShopNetwork.Command(token,1,Rac1ShopNetwork.Action.QUOTE,qty,null));
         assertThrows(IllegalArgumentException.class,() -> new Rac1ShopNetwork.Command(token,0,Rac1ShopNetwork.Action.BUY,0,UUID.randomUUID()));
         assertThrows(IllegalArgumentException.class,() -> new Rac1ShopNetwork.Command(token,258,Rac1ShopNetwork.Action.BUY,0,UUID.randomUUID()));
@@ -42,6 +42,29 @@ class Rac1ShopNetworkTest {
             b.writeShort(1); b.writeByte(255);
             assertThrows(IllegalArgumentException.class,() -> Rac1ShopNetwork.Command.CODEC.decode(b));
             b.clear(); assertThrows(IndexOutOfBoundsException.class,() -> Rac1ShopNetwork.Command.CODEC.decode(b));
+        } finally { b.release(); }
+    }
+    @Test void arsenalIdsKeepDevastatorReservedAndSupportFullCapOnBothChannels() {
+        UUID token=UUID.randomUUID();
+        var offers=Rac1ShopOffer.values();
+        assertArrayEquals(new int[]{0,1,2,4,5},Arrays.stream(offers).mapToInt(Rac1ShopOffer::wireId).toArray());
+        var b=new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            for (var stock:List.of(Rac1ShopOffer.PYROCITOR,Rac1ShopOffer.TESLA_CLAW)) {
+                var command=new Rac1ShopNetwork.Command(token,1,Rac1ShopNetwork.Action.QUOTE,240,null,stock);
+                Rac1ShopNetwork.Command.CODEC.encode(b,command);
+                assertEquals(stock.wireId(),b.getUnsignedByte(b.writerIndex()-1));
+                assertEquals(command,Rac1PdaNetwork.Command.CODEC.decode(b).intent());
+                b.setReaderIndex(0);
+                b.setByte(b.writerIndex()-1,3);
+                assertThrows(IllegalArgumentException.class,() -> Rac1PdaNetwork.Command.CODEC.decode(b));
+                b.clear();
+                var quote=new Rac1ShopPurchases.Quote(UUID.randomUUID(),Rac1ShopDelivery.Kind.AMMO,240,
+                        240L*stock.stock().unitPrice(true),0,240,200,stock);
+                var reply=new Rac1PdaNetwork.Reply(token,1,
+                        new Rac1ShopPurchases.Result(Rac1ShopPurchases.Status.QUOTED,quote,false));
+                assertEquals(reply,roundtrip(Rac1PdaNetwork.Reply.CODEC,reply));
+            }
         } finally { b.release(); }
     }
     @Test void bombQuotesBindOneStockWithPaidWeaponAndAmmoKindsAndRejectLegacyFreeClaim() {

@@ -118,4 +118,37 @@ class Rac1BombCommerceTest {
         assertEquals(40,a.bombs()); assertEquals(64,a.inventory.getItem(2).getCount());
         assertEquals(5,a.balance);
     }
+
+    @Test void arsenalStarterFloorsAndFullRefillsUseCompleteMultiStackDelivery() {
+        for (var stock:java.util.List.of(PYROCITOR,TESLA_CLAW)) {
+            var inventory=new Inventory(null);
+            inventory.setItem(1,new ItemStack(Items.EGG,64));
+            inventory.setItem(40,new ItemStack(Items.PAPER,9));
+            var unowned=Rac1ShopDelivery.stageStock(inventory,Items.SPYGLASS,Items.PAPER,stock,AMMO,1,9,true);
+            assertEquals(Rac1ShopDelivery.Failure.STALE_OFFER,unowned.failure());
+
+            var starter=Rac1ShopDelivery.stageStock(inventory,Items.SPYGLASS,Items.PAPER,stock,WEAPON,1,9,false).delivery();
+            assertEquals(111,starter.grantedArrows());
+            assertEquals(stock==PYROCITOR ? 2500:40000,starter.price());
+            assertEquals(9,Rac1AmmoPolicy.count(inventory,Items.PAPER)); // staging did not mutate
+            Rac1ShopDelivery.install(inventory,starter.replacements());
+            assertEquals(120,Rac1AmmoPolicy.count(inventory,Items.PAPER));
+            assertEquals(64,Rac1AmmoPolicy.count(inventory,Items.EGG));
+            assertTrue(Rac1AmmoPolicy.owns(inventory,Items.SPYGLASS));
+
+            var refill=Rac1ShopDelivery.stageStock(inventory,Items.SPYGLASS,Items.PAPER,stock,AMMO,120,120,true).delivery();
+            assertEquals(stock==PYROCITOR ? 600:1200,refill.price());
+            Rac1ShopDelivery.install(inventory,refill.replacements());
+            assertEquals(240,Rac1AmmoPolicy.count(inventory,Items.PAPER));
+            assertTrue(inventory.items.stream().allMatch(item -> item.getCount()<=item.getMaxStackSize()));
+            assertEquals(Rac1ShopDelivery.Failure.STOCK_CAP,
+                    Rac1ShopDelivery.stageStock(inventory,Items.SPYGLASS,Items.PAPER,stock,AMMO,1,240,false).failure());
+
+            inventory.setItem(0,ItemStack.EMPTY);
+            var reacquire=Rac1ShopDelivery.stageStock(inventory,Items.SPYGLASS,Items.PAPER,stock,WEAPON,1,240,false).delivery();
+            assertEquals(0,reacquire.grantedArrows());
+            Rac1ShopDelivery.install(inventory,reacquire.replacements());
+            assertEquals(240,Rac1AmmoPolicy.count(inventory,Items.PAPER));
+        }
+    }
 }

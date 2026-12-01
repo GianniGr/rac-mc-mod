@@ -28,11 +28,11 @@ public final class Rac1ShopNetwork {
         public static final StreamCodec<FriendlyByteBuf,Command> CODEC=codec(b -> {
             UUID token=b.readUUID(); long sequence=b.readLong(); Action action=at(Action.values(),b.readUnsignedByte());
             if (action==Action.QUOTE)
-                return new Command(token,sequence,action,b.readUnsignedShort(),null,at(Rac1ShopOffer.values(),b.readUnsignedByte()));
+                return new Command(token,sequence,action,b.readUnsignedShort(),null,Rac1ShopOffer.fromWire(b.readUnsignedByte()));
             return new Command(token,sequence,action,0,action==Action.BUY ? b.readUUID():null);
         },(b,p) -> {
             b.writeUUID(p.token); b.writeLong(p.sequence); b.writeByte(p.action.ordinal());
-            if (p.action==Action.QUOTE) { b.writeShort(p.quantity); b.writeByte(p.offer.ordinal()); }
+            if (p.action==Action.QUOTE) { b.writeShort(p.quantity); b.writeByte(p.offer.wireId()); }
             if (p.action==Action.BUY) b.writeUUID(p.quote);
         });
         public Command {
@@ -62,14 +62,14 @@ public final class Rac1ShopNetwork {
             Rac1ShopPurchases.Quote q=null;
             if (b.readBoolean()) q=new Rac1ShopPurchases.Quote(b.readUUID(),at(Rac1ShopDelivery.Kind.values(),b.readUnsignedByte()),
                     b.readUnsignedShort(),b.readLong(),b.readInt(),b.readUnsignedShort(),b.readLong(),
-                    at(Rac1ShopOffer.values(),b.readUnsignedByte()));
+                    Rac1ShopOffer.fromWire(b.readUnsignedByte()));
             return new Reply(token,sequence,new Rac1ShopPurchases.Result(status,q,replay));
         },(b,p) -> {
             b.writeUUID(p.token); b.writeLong(p.sequence); b.writeByte(p.result.status().ordinal()); b.writeBoolean(p.result.replay());
             var q=p.result.quote(); b.writeBoolean(q!=null);
             if (q!=null) {
                 b.writeUUID(q.id()); b.writeByte(q.kind().ordinal()); b.writeShort(q.quantity()); b.writeLong(q.price());
-                b.writeInt(q.currentArrows()); b.writeShort(q.deliveredArrows()); b.writeLong(q.expires()); b.writeByte(q.offer().ordinal());
+                b.writeInt(q.currentArrows()); b.writeShort(q.deliveredArrows()); b.writeLong(q.expires()); b.writeByte(q.offer().wireId());
             }
         });
         public Reply {

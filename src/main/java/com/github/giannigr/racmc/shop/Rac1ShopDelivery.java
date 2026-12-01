@@ -25,8 +25,7 @@ public final class Rac1ShopDelivery {
     public int grantedArrows() { return grantedArrows; }
     public long price() { return price; }
     public static Kind offer(Inventory inventory,Item weapon) {
-        for (int i=0;i<inventory.getContainerSize();i++) if (inventory.getItem(i).is(weapon)) return Kind.AMMO;
-        return Kind.WEAPON;
+        return Rac1AmmoPolicy.owns(inventory,weapon) ? Kind.AMMO : Kind.WEAPON;
     }
     /** Legacy wire/accessor name only; authoritative dedicated ammo, main inventory plus offhand. */
     public static int arrows(Inventory inventory) {
@@ -70,15 +69,14 @@ public final class Rac1ShopDelivery {
         var before=snapshot(inventory); var after=copy(before);
         int grant=expected==Kind.WEAPON ? Math.max(0,stock.weaponFill()-count):quantity;
         // Stage weapon FIRST. A spare slot that fits only the weapon is not complete capacity.
-        if (expected==Kind.WEAPON && !insert(after,new ItemStack(weapon),inventory))
+        if (expected==Kind.WEAPON && !insert(after,new ItemStack(weapon),1,inventory))
             return new Staged(null,Failure.FULL);
-        if (grant>0 && !insert(after,new ItemStack(ammo,grant),inventory))
+        if (grant>0 && !insert(after,new ItemStack(ammo),grant,inventory))
             return new Staged(null,Failure.FULL);
         return new Staged(new Rac1ShopDelivery(before,after,expected,count,quantity,grant,
                 expected==Kind.WEAPON ? stock.weaponPrice():Math.multiplyExact((long)quantity,stock.unitPrice(portable))),null);
     }
-    private static boolean insert(List<ItemStack> slots,ItemStack delivery,Inventory inventory) {
-        int remaining=delivery.getCount();
+    private static boolean insert(List<ItemStack> slots,ItemStack delivery,int remaining,Inventory inventory) {
         // Merge compatible main/offhand stacks, but never auto-equip into armor or an empty offhand.
         int[] order=new int[37]; for (int i=0;i<36;i++) order[i]=i; order[36]=40;
         for (int slot:order) {
