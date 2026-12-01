@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.LongStream;
@@ -51,6 +52,63 @@ class PyrocitorGameplayTest {
         assertNull(PyrocitorFlame.contact(Vec3.ZERO, terminal, target.move(0, 0, .35)));
         assertNull(PyrocitorFlame.contact(Vec3.ZERO, terminal, target.move(0, 0, -3)));
         assertNull(PyrocitorFlame.contact(Vec3.ZERO, Vec3.ZERO, target));
+    }
+
+    @Test void paidReachEndsAtSixBlocksEvenForAnOffAxisTarget() {
+        var target = new AABB(.25, -.1, 5.96, .4, .1, 6.2);
+        var end = new Vec3(0, 0, PyrocitorFlame.RANGE);
+        assertEquals(6, end.z);
+        assertNotNull(PyrocitorFlame.contact(Vec3.ZERO, end, target));
+        assertNull(PyrocitorFlame.contact(Vec3.ZERO, end, target.move(0, 0, .05)));
+        assertNull(PyrocitorFlame.contact(Vec3.ZERO, new Vec3(0, 0, 5.95), target));
+    }
+
+    @Test void ignitionRequiresOneAcceptedNativeDamageSequenceIncludingAbsorption() {
+        var denied = new PyrocitorDamage.Acceptance();
+        denied.incoming = 1;
+        denied.observe(0, 0);
+        assertFalse(denied.accepted(false)); // Canceled incoming damage.
+        assertFalse(denied.accepted(true));  // A later hook can zero damage despite a true hurt return.
+        var applied = new PyrocitorDamage.Acceptance();
+        applied.incoming = 1;
+        applied.observe(0, 7.5f);
+        assertTrue(applied.accepted(true));
+        assertFalse(applied.accepted(false));
+        applied.incoming++;
+        assertFalse(applied.accepted(true)); // Same-target, same-source nested damage is ambiguous.
+    }
+
+    @Test void onlyAnAcceptedStillValidLivingContactRequestsFortyNativeFireTicks() {
+        var current = new AtomicBoolean(true);
+        var valid = new AtomicBoolean(true);
+        var eligible = new AtomicBoolean(true);
+        var ticks = new AtomicInteger();
+        PyrocitorDamage.deliver(current::get, valid::get, () -> false, eligible::get, ticks::set);
+        assertEquals(0, ticks.get());
+        PyrocitorDamage.deliver(current::get, valid::get, () -> {
+            current.set(false);
+            return true;
+        }, eligible::get, ticks::set);
+        assertEquals(0, ticks.get());
+        current.set(true);
+        PyrocitorDamage.deliver(current::get, valid::get, () -> {
+            valid.set(false); // Target dies, leaves the level, or moves behind a wall during hurt.
+            return true;
+        }, eligible::get, ticks::set);
+        assertEquals(0, ticks.get());
+        valid.set(true);
+        eligible.set(false);
+        PyrocitorDamage.deliver(current::get, valid::get, () -> true, eligible::get, ticks::set);
+        assertEquals(0, ticks.get());
+        PyrocitorDamage.deliver(current::get, valid::get, () -> true, () -> {
+            current.set(false); // The native invulnerability query can also call external code.
+            return true;
+        }, ticks::set);
+        assertEquals(0, ticks.get());
+        current.set(true);
+        eligible.set(true);
+        PyrocitorDamage.deliver(current::get, valid::get, () -> true, eligible::get, ticks::set);
+        assertEquals(40, ticks.get());
     }
 
     @Test void groundedCallbackThatExchangesThePullCannotDeliverAnotherContact() {
@@ -125,7 +183,7 @@ class PyrocitorGameplayTest {
     }
 
     private static PyrocitorFlame.Sample sample(List<Consumer<BooleanSupplier>> contacts) {
-        var end = new Vec3(0, 0, 4);
+        var end = new Vec3(0, 0, PyrocitorFlame.RANGE);
         return new PyrocitorFlame.Sample(Vec3.ZERO, Vec3.ZERO, end,
                 new AABB(Vec3.ZERO, end), contacts);
     }
@@ -133,7 +191,7 @@ class PyrocitorGameplayTest {
     @Test void wireCarriesAcceptedSessionAndClippedEndpointsWithoutMedia() {
         var owner = new UUID(1, 7);
         var dimension = ResourceLocation.withDefaultNamespace("overworld");
-        var to = new Vec3(0, 0, 3.5);
+        var to = new Vec3(0, 0, 6);
         var sample = new PyrocitorSignal(Kind.SAMPLE, owner, dimension, 12, 42, 40, Vec3.ZERO, to);
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
@@ -149,6 +207,6 @@ class PyrocitorGameplayTest {
                 () -> new PyrocitorSignal(Kind.DRY, owner, dimension, 12, 42, 40, Vec3.ZERO, to));
         assertThrows(IllegalArgumentException.class,
                 () -> new PyrocitorSignal(Kind.SAMPLE, owner, dimension, 12, 42, 40,
-                        Vec3.ZERO, new Vec3(0, 0, 4.1)));
+                        Vec3.ZERO, new Vec3(0, 0, 6.01)));
     }
 }

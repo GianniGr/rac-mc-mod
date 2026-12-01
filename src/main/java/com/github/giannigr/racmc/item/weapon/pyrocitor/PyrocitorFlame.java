@@ -26,7 +26,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** One server contact sample. The muzzle, terminal collision and contacts share this sample. */
 final class PyrocitorFlame {
-    static final double RANGE = 4;
+    static final double RANGE = 6;
     private static final double RADIUS = .32;
     private static final double WALL_CLEARANCE = .25;
     static final float DAMAGE = 1f * 5f * 1.5f;
@@ -106,9 +106,8 @@ final class PyrocitorFlame {
             if (entity instanceof FallingBlockEntity carrier) {
                 captureFalling(contacts, owner, level, carrier, stillInContact);
             } else if (entity instanceof LivingEntity living && canHurt(owner, level, living)) {
-                contacts.add(ignored -> {
-                    if (stillInContact.getAsBoolean() && canHurt(owner, level, living)) living.hurt(source, DAMAGE);
-                });
+                contacts.add(current -> PyrocitorDamage.deliver(living, source, current,
+                        () -> stillInContact.getAsBoolean() && canHurt(owner, level, living)));
             }
         }
     }

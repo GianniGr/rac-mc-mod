@@ -85,14 +85,15 @@ class RealDiscPyrocitorViewTest {
                     var worldProjection = new Matrix4f().perspective((float) Math.toRadians(fov + 10), aspect, .05f, 160);
                     var direction = new Vec3(0, 0, -1);
                     var from = new Vec3(left ? -.24 : .24, -.32, -.65);
-                    var end = from.add(direction.scale(4));
+                    var end = from.add(direction.scale(6));
                     var socket = PyrocitorView.lift(projection, new Matrix4f(worldProjection).invert(),
                             fit.transformPosition(model.lip()), fit.transformDirection(model.bore()).normalize(),
                             Vec3.ZERO, direction, from);
                     assertNotNull(socket);
                     var jet = PyrocitorJet.fit(from, end, socket, (a, b) -> null);
                     assertNotNull(jet);
-                    assertTrue(socket.lip().distanceTo(jet.at(jet.start())) < 1e-6);
+                    assertTrue(socket.lip().distanceTo(jet.at(0)) < 1e-6);
+                    assertTrue(jet.at(jet.length() / 2).distanceTo(socket.lip().lerp(end, .5)) < 1e-6);
                     assertTrue(end.distanceTo(jet.at(jet.length())) < 1e-6);
                     var vertices = model.vertices();
                     var projected = new Vector3f[vertices.length / 3];
@@ -169,13 +170,14 @@ class RealDiscPyrocitorViewTest {
                     var direction = new Vec3(expected.x, expected.y, expected.z).normalize();
                     var from = new Vec3(-Math.cos(yaw) * .24 * arm, 1.62 - .32, -Math.sin(yaw) * .24 * arm)
                             .add(direction.scale(.65));
-                    var end = from.add(direction.scale(4));
+                    var end = from.add(direction.scale(6));
                     var tip = world.transformPosition(idle.lip());
                     var lip = new Vec3(tip.x, tip.y, tip.z);
                     var jet = PyrocitorJet.fit(from, end, new PyrocitorJet.Socket(lip, direction), (a, b) -> null);
                     assertNotNull(jet);
-                    assertTrue(lip.distanceTo(jet.at(jet.start())) < 1e-6,
+                    assertTrue(lip.distanceTo(jet.at(0)) < 1e-6,
                             "Visible world lip must join the accepted open span");
+                    assertTrue(jet.at(jet.length() / 2).distanceTo(lip.lerp(end, .5)) < 1e-6);
                     assertTrue(jet.at(jet.length()).distanceTo(end) < 1e-6);
                 }
             }

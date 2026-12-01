@@ -7,15 +7,17 @@ import com.github.giannigr.racmc.client.effect.EffectGpuCatalog;
 import com.github.giannigr.racmc.effect.EffectMaterial;
 import com.github.giannigr.racmc.item.weapon.pyrocitor.PyrocitorSignal;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
-import java.util.UUID;
+import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
@@ -23,6 +25,7 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 /** Source texture cards along the jet, rendered in the ordinary depth-tested world pass. */
 final class PyrocitorJetDrawing {
     private static final int MAX_JETS = 12;
+    private static Map<Long, PyrocitorJet.Socket> tailSockets = Map.of();
     private static EffectGpuCatalog gpu;
     private static PyrocitorMedia gpuArt;
 
@@ -32,38 +35,43 @@ final class PyrocitorJetDrawing {
         if (gpu != null) gpu.close();
         gpu = null;
         gpuArt = null;
+        tailSockets = Map.of();
     }
 
     static void render(RenderLevelStageEvent event, PyrocitorMedia media,
-                       Iterable<PyrocitorSignal> samples, long tick) {
+                       Collection<PyrocitorSignal> latestSamples, long tick) {
         var mc = Minecraft.getInstance();
         var camera = event.getCamera();
         Vec3 eye = camera.getPosition();
         double now = tick + (double) event.getPartialTick().getGameTimeDeltaPartialTick(false);
-        var latest = new HashMap<UUID, PyrocitorSignal>();
-        for (var sample : samples) {
-            if (now - sample.tick() >= PyrocitorJet.LIFE || eye.distanceToSqr(sample.from()) > 48 * 48) continue;
-            latest.merge(sample.owner(), sample, (old, next) -> old.revision() > next.revision() ? old : next);
-        }
-        if (latest.isEmpty()) return;
-        var jets = latest.values().stream().sorted(Comparator.comparingDouble(
+        var jets = latestSamples.stream()
+                .filter(sample -> now - sample.tick() < PyrocitorJet.LIFE && eye.distanceToSqr(sample.from()) <= 48 * 48)
+                .sorted(Comparator.comparingDouble(
                         (PyrocitorSignal sample) -> eye.distanceToSqr(sample.from())).thenComparingLong(PyrocitorSignal::revision))
                 .limit(MAX_JETS).toList().reversed();
+        var nextTails = new HashMap<Long, PyrocitorJet.Socket>();
+        if (jets.isEmpty()) {
+            tailSockets = nextTails;
+            return;
+        }
         ensureGpu(media);
         var buffers = mc.renderBuffers().bufferSource();
         for (var sample : jets) {
             Player owner = mc.level.getPlayerByUUID(sample.owner());
-            // New/occluded/out-of-view actors still use the server span. A held socket only
-            // corrects the fresh nozzle segment, never the older tail while a player turns.
+            // Freeze the last visible socket as the sample fades; a tail cannot follow an
+            // unrelated turn or snap back to the native muzzle just because it aged.
             double age = Math.max(0, now - sample.tick());
-            var socket = age < 3 && owner != null
-                    ? PyrocitorView.socket(mc, event, owner, sample.from(), sample.end(), media) : null;
+            PyrocitorJet.Socket socket = null;
+            if (age >= 3) socket = tailSockets.get(sample.revision());
+            else if (owner != null) socket = PyrocitorView.socket(mc, event, owner, sample.from(), sample.end(), media);
             Player context = owner == null ? mc.player : owner;
             var span = PyrocitorJet.fit(sample.from(), sample.end(), socket,
                     (from, to) -> collision(context, from, to));
             if (span == null) continue;
+            if (socket != null && span.from().equals(socket.lip())) nextTails.put(sample.revision(), socket);
             drawJet(buffers, media, context, eye, span, now, age, sample.owner().getLeastSignificantBits());
         }
+        tailSockets = nextTails;
     }
 
     private static void drawJet(MultiBufferSource.BufferSource buffers, PyrocitorMedia media, Player owner,
@@ -71,21 +79,20 @@ final class PyrocitorJetDrawing {
         for (var cell : span.cells(now, age, seed).reversed()) {
             Vec3 from = span.at(cell.begin());
             Vec3 to = span.at(cell.end());
-            if (collision(owner, from, to) != null) continue;
             Vec3 towardEye = eye.subtract(from.lerp(to, .5));
-            Vec3 side = span.axis().cross(towardEye).normalize();
+            Vec3 axis = span.paidAxis();
+            Vec3 side = axis.cross(towardEye).normalize();
             if (side.lengthSqr() < 1e-8) {
-                Vec3 reference = Math.abs(span.axis().y) > .9 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
-                side = span.axis().cross(reference).normalize();
+                Vec3 reference = Math.abs(axis.y) > .9 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
+                side = axis.cross(reference).normalize();
             }
             float startWidth = span.width(cell.begin()), endWidth = span.width(cell.end());
             var texture = gpu.type(ref(media, media.flame().get(cell.frame())), EffectMaterial.NORMAL);
             int green = 141 + cell.frame() * 9;
             card(buffers, texture, owner, eye, from, to, side.scale(startWidth), side.scale(endWidth),
                     green, 96, Math.round(186 * cell.fade()));
-            // A second source pass adds volume when seen along the bore; no transverse extension
-            // can pass the accepted endpoint because both side axes are perpendicular to it.
-            var cross = span.axis().cross(side);
+            // Both widths lie in the paid planes even for a diagonal lip-to-tip line.
+            var cross = axis.cross(side);
             card(buffers, texture, owner, eye, from, to, cross.scale(startWidth), cross.scale(endWidth),
                     green, 96, Math.round(123 * cell.fade()));
             if (texture != null) buffers.endBatch(texture);
@@ -104,9 +111,14 @@ final class PyrocitorJetDrawing {
         if (type == null || alpha == 0) return;
         Vec3 a = from.subtract(startSide), b = from.add(startSide);
         Vec3 c = to.add(endSide), d = to.subtract(endSide);
-        if (collision(owner, from, a) != null || collision(owner, from, b) != null
-                || collision(owner, to, c) != null || collision(owner, to, d) != null
-                || collision(owner, a, d) != null || collision(owner, b, c) != null) return;
+        var corners = List.of(a, b, c, d);
+        // The small pad also queries perfectly axis-aligned, zero-thickness cards.
+        var bounds = new AABB(a, b).minmax(new AABB(c, d)).inflate(1e-7);
+        for (var shape : owner.level().getBlockCollisions(owner, bounds)) {
+            for (var box : shape.toAabbs()) {
+                if (PyrocitorJet.intersectsCard(corners, box)) return;
+            }
+        }
         var vertex = buffers.getBuffer(type);
         vertex.addVertex((float) (a.x - eye.x), (float) (a.y - eye.y), (float) (a.z - eye.z))
                 .setUv(0, 1).setColor(255, green, blue, alpha);

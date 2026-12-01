@@ -10,6 +10,7 @@ import com.github.giannigr.racmc.item.weapon.pyrocitor.PyrocitorSignal.Kind;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
@@ -34,7 +35,7 @@ public final class PyrocitorClient {
     private static final PyrocitorPresentation PRESENTATION = new PyrocitorPresentation();
     private static final Map<UUID, Loop> LOOPS = new HashMap<>();
     private static final ArrayList<PyrocitorVoice> ONE_SHOTS = new ArrayList<>();
-    private static final ArrayDeque<PyrocitorSignal> FLAMES = new ArrayDeque<>();
+    private static final LinkedHashMap<UUID, PyrocitorSignal> FLAMES = new LinkedHashMap<>();
     private static final ArrayDeque<PyrocitorSignal> ONE_SHOT_EDGES = new ArrayDeque<>();
     private static final Rac1BlasterSprint.Trigger SPRINT = new Rac1BlasterSprint.Trigger();
     private static ClientLevel world;
@@ -55,8 +56,8 @@ public final class PyrocitorClient {
         if (minecraft.player == null || world == null || !world.dimension().location().equals(signal.dimension())
                 || !PRESENTATION.accept(signal, world.getGameTime())) return;
         if (signal.kind() == Kind.SAMPLE && PyrocitorClientMedia.current() != null) {
-            if (FLAMES.size() >= 128) FLAMES.removeFirst();
-            FLAMES.addLast(signal);
+            FLAMES.putLast(signal.owner(), signal);
+            if (FLAMES.size() > 128) FLAMES.pollFirstEntry();
         } else if (signal.kind() != Kind.SAMPLE && signal.kind() != Kind.STOP
                 && PyrocitorClientMedia.current() != null && ONE_SHOT_EDGES.size() < 32) {
             ONE_SHOT_EDGES.addLast(signal);
@@ -69,7 +70,7 @@ public final class PyrocitorClient {
         PyrocitorClientMedia.update();
         if (world == null || minecraft.player == null) return;
         long now = world.getGameTime();
-        FLAMES.removeIf(sample -> now - sample.tick() > PyrocitorJet.LIFE);
+        FLAMES.values().removeIf(sample -> now - sample.tick() > PyrocitorJet.LIFE);
         var manager = minecraft.getSoundManager();
         ONE_SHOTS.removeIf(voice -> {
             if (manager.isActive(voice)) return false;
@@ -163,7 +164,7 @@ public final class PyrocitorClient {
             try {
                 var media = PyrocitorClientMedia.current();
                 if (media != null && currentWorld && !FLAMES.isEmpty()) {
-                    PyrocitorJetDrawing.render(event, media, FLAMES, world.getGameTime());
+                    PyrocitorJetDrawing.render(event, media, FLAMES.values(), world.getGameTime());
                 }
             } finally {
                 PyrocitorView.beginFrame(null);

@@ -22,8 +22,9 @@ slot change, death, logout or world change ends its session. The client restores
 normal walking input only while native main-hand Pyrocitor use is active, with
 the Blaster's existing sprint conditions.
 
-Minecraft maps the original short, wall-limited contact to a four-block stream
-with a narrow swept contact region. Eye-to-nozzle collision rejects admission.
+As a Minecraft adaptation, the original short, wall-limited contact is a
+six-block stream from the server muzzle with a narrow swept contact region.
+Eye-to-nozzle collision rejects admission.
 The first solid surface limits the sweep, and a second collision check to each
 target point prevents the stream's width from reaching around a wall. It renders
 short of the wall. A directly contacted ordinary registered crate, grounded or
@@ -33,12 +34,16 @@ same pull is still current and that each original target remains valid and
 visible. A callback that ends the pull stops further contacts and suppresses
 that sample's presentation; the committed fuel charge stands.
 Contact never arms an explosive crate, alters generic terrain, or ignites
-blocks or entities. Living contact uses attributed native fire damage, with the
+blocks. Living contact uses attributed native fire damage, with the
 original base value **1 × 5 × 1.5 = 7.5 HP** applied once before vanilla defenses,
 hurt cooldown and damage events. The owner is excluded; other players must
-pass the server PvP and team checks. The original source includes moving flame
-spheres; Minecraft applies them as paid contact samples and leaves only a brief
-visual tail on release.
+pass the server PvP and team checks. As a Minecraft adaptation, an accepted
+hit that applies damage (including absorbed damage) sets eligible surviving
+targets alight for at least 40 ticks (two seconds), preserving longer fire.
+The exact pull and contact must still be valid after the hurt callbacks.
+Fire-immune, fire-resistant, protected and denied targets do not ignite.
+The original source includes moving flame spheres; Minecraft applies them as
+paid contact samples and leaves only a brief visual tail on release.
 
 ## Source evidence and presentation
 
@@ -107,31 +112,38 @@ their own pose.
 
 The world pass lifts the first-person lip and bore using the hand and world
 projections, or uses the nozzle captured from the third-person item draw.
-The short visual join then follows the paid line to its accepted endpoint.
-An obstructed or unsuitable join uses the accepted line directly. Overlapping
-depth-tested cards use the original eight flame textures and additive glow,
-with an open four-block span covered on its first visible frame. Texture
-motion is paced from the original `16/3` units per second; a seven-tick
-visual lifetime bounds the fade. Client collision can shorten the accepted
-span and suppress obstructed cards. Reach and contacts still come from the
-server, and missing art still produces no substitute jet.
+The jet runs straight from the rendered lip to the accepted endpoint when the
+bore is aligned and both the muzzle-to-lip and lip-to-end paths are open.
+Otherwise it draws the accepted line directly. Client collision can shorten
+that line and suppress any card that intersects a solid. Card widths stay
+within the paid near and far planes, including on an angled lip-to-end line.
+Each shooter displays only the latest accepted sample; its fade keeps the
+last usable socket once the sample stops tracking the pose.
+Overlapping depth-tested cards use the original eight flame textures and
+additive glow, covering an open six-block span on its first visible frame.
+Texture motion is paced from the original `16/3` units per second; a
+seven-tick visual lifetime bounds the fade. Reach and contacts come from the
+server, and missing art produces no substitute jet.
 
 ## Headless checks
 
 `PyrocitorGameplayTest` covers the shipping constructor signature, wrong
-ammo rejection, shared fuel timing, contact geometry and the accepted-action
-codec. `PyrocitorPresentationTest` covers loop refresh/dedup, late observation,
+ammo rejection, shared fuel timing, six-block contact and wire bounds, damage
+acceptance, and the post-hurt ignition guards. `PyrocitorPresentationTest`
+covers loop refresh/dedup, late observation,
 timeout, retry, STOP ordering, reload fence and the repeated equip slot. The
 optional `RealDiscPyrocitorTest` uses `RACMC_P66_IMAGE` and
 `RACMC_P66_REVISION` to verify one exact release, import the shipping product,
 check source placement/economy/HUD/equip records, and read the original PCM
-intro and loop seam in memory. `PyrocitorJetTest` checks coverage, timing, wall
-limits and muzzle projection; `RealDiscPyrocitorViewTest` checks the measured
+intro and loop seam in memory. `PyrocitorJetTest` checks straight coverage,
+fractional timing, wall and card limits and muzzle projection;
+`RealDiscPyrocitorViewTest` checks the measured
 source geometry and textures on that same release. It projects indexed
 triangles for both hands at 60°, 70° and 90° across 4:3, 16:9 and 21:9: the
 held mesh occupies 4.35–7.06% of the viewport and leaves the aim center open.
 It also checks the standing third-person wrist on both player models and
-verifies that both perspectives join the open accepted span at the posed lip.
+verifies that both perspectives draw straight from the posed lip to the end of
+the open paid span.
 Live framing, texture blending and occlusion, audible playback, actual native
 item use, protected world contacts, and two-client playback require independent
 runtime verification in an integrated world.
