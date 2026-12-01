@@ -4,6 +4,10 @@ import com.github.giannigr.racmc.block.Rac1CrateBlock;
 import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
 import com.github.giannigr.racmc.block.RacMcBlocks;
 import com.github.giannigr.racmc.loot.Rac1CrateRewards;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
+import java.util.WeakHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
@@ -14,11 +18,14 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.BlockEvent;
 
-/** Authorizes projectile-driven crate mutation, independently of direct impact admission
+/** Authorizes ranged crate mutation, independently of direct impact admission
  * or a verified blast-wave query. Never melee harvest or generic tagged terrain destruction.
  * Owner must be online/alive in this dimension. Launch payment is not refunded on impact veto.
  */
 public final class RangedCrateHits {
+    private record ContactTick(long tick, Set<UUID> attempted) {}
+    private static final WeakHashMap<ServerLevel, ContactTick> ordinaryContacts = new WeakHashMap<>();
+
     private RangedCrateHits() {}
 
     public static boolean ordinary(BlockState state) {
@@ -36,12 +43,70 @@ public final class RangedCrateHits {
     private static ServerPlayer owner(Projectile projectile, BlockPos pos) {
         if (!(projectile.level() instanceof ServerLevel level) || projectile.isRemoved()
                 || !(projectile.getOwner() instanceof ServerPlayer player)
-                || !player.isAlive() || player.isRemoved() || player.level() != level
-                || player.isSpectator() || !level.hasChunkAt(pos)
-                || level.isOutsideBuildHeight(pos) || !level.getWorldBorder().isWithinBounds(pos)
-                || !level.mayInteract(player, pos)
-                || player.blockActionRestricted(level, pos, player.gameMode.getGameModeForPlayer())) return null;
+                || !mayContact(player, level, pos)) return null;
         return player;
+    }
+
+    private static boolean mayContact(ServerPlayer player, ServerLevel level, BlockPos pos) {
+        return player.isAlive() && !player.isRemoved() && player.level() == level
+                && !player.isSpectator() && level.hasChunkAt(pos)
+                && !level.isOutsideBuildHeight(pos) && level.getWorldBorder().isWithinBounds(pos)
+                && level.mayInteract(player, pos)
+                && !player.blockActionRestricted(level, pos, player.gameMode.getGameModeForPlayer());
+    }
+
+    private static boolean activeOwner(ServerPlayer player, ServerLevel level, BlockPos pos) {
+        return level.getServer().isSameThread() && !player.hasDisconnected()
+                && level.getServer().getPlayerList().getPlayer(player.getUUID()) == player
+                && mayContact(player, level, pos);
+    }
+
+    private static synchronized boolean firstOrdinaryContact(ServerLevel level, UUID rewardId) {
+        var current = ordinaryContacts.get(level);
+        long tick = level.getGameTime();
+        if (current == null || current.tick() != tick) {
+            current = new ContactTick(tick, new HashSet<>());
+            ordinaryContacts.put(level, current);
+        }
+        return current.attempted().add(rewardId);
+    }
+
+    /** Caller supplies a contact already selected by an accepted, paid server-side attack. */
+    public static boolean groundedOrdinary(ServerPlayer owner, ServerLevel level, BlockPos pos) {
+        pos = pos.immutable();
+        if (!activeOwner(owner, level, pos)) return false;
+        var state = level.getBlockState(pos);
+        if (!ordinary(state) || !(level.getBlockEntity(pos) instanceof Rac1CrateBlockEntity crate)
+                || crate.isRemoved() || crate.rewardConsumed()) return false;
+        crate.initializeReward();
+        var id = crate.rewardId();
+        if (id == null || !firstOrdinaryContact(level, id)
+                || NeoForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, owner)).isCanceled()) return false;
+        if (!activeOwner(owner, level, pos) || level.getBlockState(pos) != state
+                || level.getBlockEntity(pos) != crate || crate.isRemoved() || crate.rewardConsumed()
+                || !id.equals(crate.rewardId()) || !ordinary(state)) return false;
+        Rac1CrateRewards.destroy(level, pos, state, owner);
+        return level.getBlockEntity(pos) != crate;
+    }
+
+    /** Falling crates carry the same reward incarnation; the carrier's cell is protection context only. */
+    public static boolean airborneOrdinary(ServerPlayer owner, ServerLevel level, FallingBlockEntity carrier) {
+        var pos = carrier.blockPosition();
+        if (!activeOwner(owner, level, pos) || carrier.level() != level || carrier.isRemoved()) return false;
+        var state = carrier.getBlockState();
+        var data = carrier.blockData;
+        if (!ordinary(state) || data == null || !data.hasUUID("BoltRewardId")
+                || data.getBoolean("BoltRewardConsumed")) return false;
+        var id = data.getUUID("BoltRewardId");
+        var position = carrier.position();
+        if (!firstOrdinaryContact(level, id)
+                || NeoForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, owner)).isCanceled()) return false;
+        if (!activeOwner(owner, level, pos) || carrier.isRemoved() || carrier.level() != level
+                || carrier.getBlockState() != state || carrier.blockData != data || !position.equals(carrier.position())
+                || !data.hasUUID("BoltRewardId") || !id.equals(data.getUUID("BoltRewardId"))
+                || data.getBoolean("BoltRewardConsumed") || !ordinary(state)) return false;
+        Rac1CrateRewards.destroy(level, carrier, owner);
+        return carrier.isRemoved();
     }
 
     public static boolean grounded(Projectile projectile, BlockPos pos) {
