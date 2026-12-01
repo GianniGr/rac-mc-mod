@@ -2,20 +2,28 @@ package com.github.giannigr.racmc.actions;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
+import com.github.giannigr.racmc.item.Rac1WrenchBlockPolicy;
+import com.github.giannigr.racmc.item.Rac1WrenchCrateHits;
+import com.github.giannigr.racmc.item.Rac1WrenchEvents;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -24,8 +32,8 @@ import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 /**
- * Server integration boundary. A lawful, calibrated common sampler must be installed explicitly;
- * absent data disables actions rather than substituting guessed original trajectories.
+ * Shared admission/exclusivity for native fallback, media-free grounded attacks and the
+ * original-data slam/Comet sampler.
  */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class WrenchActions {
@@ -43,7 +51,7 @@ public final class WrenchActions {
     }
 
     /**
-     * Install during server setup, not a render call. Null disables and reconciles all sessions.
+     * Install during server setup, not a render call. Null disables original-data actions.
      * Sampler owns clip clocks/retarget calibration, never damage or inventory.
      */
     public static void installSampler(Sampler value) {
@@ -54,13 +62,29 @@ public final class WrenchActions {
     public static boolean busy(Player player) {
         if (player.level().isClientSide) return false;
         Session session = SESSIONS.get(player.getUUID());
-        return session != null && session.state.presentation().phase()
-                != WrenchActionPresentation.Phase.IDLE;
+        return session != null && (session.ground != null || legacyBusy(session));
+    }
+
+    private static boolean legacyBusy(Session session) {
+        return session.state.presentation().phase() != WrenchActionPresentation.Phase.IDLE;
+    }
+
+    static boolean ownsGround(ServerPlayer player, WrenchGroundAttack attack) {
+        Session session = SESSIONS.get(player.getUUID());
+        return session != null && session.ground == attack;
+    }
+
+    /** A nested Player.attack inside a grounded contact hook is not another native attack. */
+    public static boolean insideGroundContact(Player player) {
+        if (!(player instanceof ServerPlayer) || delivering != player) return false;
+        Session session = SESSIONS.get(player.getUUID());
+        return session != null && session.ground != null;
     }
 
     public static boolean normalAttackAllowed(ServerPlayer player) {
         Session session = SESSIONS.get(player.getUUID());
-        return session == null || session.state.canStartAt(player.serverLevel().getGameTime());
+        return !Rac1GoldBoltStage.blocks(player) && (session == null || session.ground == null
+                && session.state.canStartAt(player.serverLevel().getGameTime()));
     }
 
     /** For P27's hook: allow protection dispatch but do not start a second normal attack here. */
@@ -83,13 +107,34 @@ public final class WrenchActions {
         return session != null && session.meleeAudio.claim(player.server.getTickCount(), target.getUUID());
     }
 
+    private static boolean admitIntent(Session session, long serial, long tick) {
+        // Consume monotonicity even when a request loses the shared receipt budget or is invalid.
+        if (!session.state.consumeIntent(serial) || session.intentTick == tick) return false;
+        session.intentTick = tick;
+        return true;
+    }
+
+    static void groundIntent(ServerPlayer player, long serial) {
+        Session session = SESSIONS.computeIfAbsent(player.getUUID(), id -> new Session(player));
+        long tick = player.serverLevel().getGameTime();
+        if (!admitIntent(session, serial, tick) || legacyBusy(session)) return;
+        if (session.ground != null) {
+            if (session.ground.valid(player)) session.ground.buffer(tick);
+            else endGround(session);
+            return;
+        }
+        if (!WrenchGroundAttack.eligible(player) || !session.state.canStartAt(tick)
+                || player.getAttackStrengthScale(0) < .999F) return;
+        session.ground = new WrenchGroundAttack(player, ++session.groundSerial, tick);
+        session.state.normalAttackAccepted(tick);
+        player.resetAttackStrengthTicker();
+    }
+
     static void intent(ServerPlayer player, long serial, WrenchActionState.Intent intent, boolean slim) {
         Session session = SESSIONS.computeIfAbsent(player.getUUID(), id -> new Session(player));
         long tick = player.serverLevel().getGameTime();
         // Bound packet work before any raycast/sampling; no client coordinates or targets accepted.
-        if (session.intentTick == tick) return;
-        session.intentTick = tick;
-        if (!session.state.freshIntent(serial) || !session.state.canStartAt(tick)
+        if (!admitIntent(session, serial, tick) || session.ground != null || !session.state.canStartAt(tick)
                 || !isWrench(player.getMainHandItem()) || !player.isAlive() || !valid(player)
                 || (intent == WrenchActionState.Intent.THROW) != player.isShiftKeyDown()) return;
         if (sampler == null || !sampler.ready(player)
@@ -101,7 +146,7 @@ public final class WrenchActions {
         Sample initial = sampler.sample(player, WrenchActionPresentation.idle(), 0, slim);
         if (initial == null) return;
         boolean valid = valid(player);
-        boolean accepted = session.state.start(serial, intent, tick,
+        boolean accepted = session.state.startManaged(intent, tick,
                 new WrenchActionState.Eligibility(isWrench(player.getMainHandItem()),
                         player.isAlive(), valid, player.isShiftKeyDown(), session.airTicks,
                         clearance, player.getDeltaMovement().y < 0, true),
@@ -148,10 +193,11 @@ public final class WrenchActions {
         Session session = SESSIONS.computeIfAbsent(player.getUUID(), id -> new Session(player));
         session.airTicks = player.onGround() ? 0 : Math.min(100, session.airTicks + 1);
         long tick = player.serverLevel().getGameTime();
+        tickGround(player, session, tick);
         WrenchActionState.AudioEdge pendingAudio = null;
         if (sampler == null || !sampler.ready(player)) {
             session.state.cancel();
-        } else if (busy(player)) {
+        } else if (legacyBusy(session)) {
             boolean validOwner = valid(player) && player.isAlive()
                     && isWrench(player.getMainHandItem())
                     && session.slot == player.getInventory().selected
@@ -209,7 +255,8 @@ public final class WrenchActions {
                     }
                     WrenchThrowContacts.deliver(player, session.state, sample, session.audit);
                     session.previous = sample;
-                    if (audio != null && player.serverLevel() == audioLevel && player.isAlive()
+                    if (audio != null && !Rac1GoldBoltStage.blocks(player)
+                            && player.serverLevel() == audioLevel && player.isAlive()
                             && session.slot == player.getInventory().selected
                             && session.stack == player.getMainHandItem()) {
                         pendingAudio = audio;
@@ -217,15 +264,37 @@ public final class WrenchActions {
                 }
             }
         }
-        if (busy(player) || session.wasBusy || tick % 20 == 0) broadcast(player, session);
+        if (legacyBusy(session) || session.wasBusy || tick % 20 == 0) broadcast(player, session);
         // The accepted state snapshot precedes the one-time audio edge on the ordered connection.
         if (pendingAudio != null) WrenchActionAudio.dispatch(player, pendingAudio,
                 session.actionSerial, session.state.presentation().phase());
-        if (session.wasBusy && !busy(player)) {
+        if (session.wasBusy && !legacyBusy(session)) {
             com.github.giannigr.racmc.RacMcMod.LOGGER.info("Wrench {} #{} for {}: {}",
                     session.actionType, session.actionSerial, player.getUUID(), session.audit);
         }
-        session.wasBusy = busy(player);
+        session.wasBusy = legacyBusy(session);
+    }
+
+    private static void tickGround(ServerPlayer player, Session session, long tick) {
+        if (session.ground != null) {
+            var attack = session.ground;
+            var swing = attack.swing;
+            if (!attack.advance(player, tick)) endGround(session);
+            else if (attack.swing != swing) session.state.normalAttackAccepted(tick);
+        }
+        // One semantic update per tick with no repeated end messages or idle heartbeats.
+        if (session.lastGroundSnapshot == tick) return;
+        if (session.ground != null || session.closedGround != 0) {
+            session.lastGroundSnapshot = tick;
+            WrenchGroundNetwork.send(player, session.ground, session.closedGround, tick);
+            session.closedGround = 0;
+        }
+    }
+
+    private static void endGround(Session session) {
+        if (session.ground == null) return;
+        session.closedGround = session.ground.id;
+        session.ground = null;
     }
 
     private static void broadcast(ServerPlayer player, Session session) {
@@ -241,26 +310,58 @@ public final class WrenchActions {
     @SubscribeEvent
     public static void attack(AttackEntityEvent event) {
         // Forged vanilla attack packets cannot add normal/critical damage during a managed action.
-        if (busy(event.getEntity()) && delivering != event.getEntity()) event.setCanceled(true);
+        if (!(event.getEntity() instanceof ServerPlayer player) || delivering == player) return;
+        if (busy(player) || event.getTarget() instanceof LivingEntity && useGroundChannel(player)) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void lockedWrenchDamage(LivingIncomingDamageEvent event) {
+        var source = event.getSource();
+        // A synchronous protection/damage callback can accept a Gold Bolt after attack admission.
+        if (source.is(DamageTypes.PLAYER_ATTACK) && source.getDirectEntity() instanceof ServerPlayer player
+                && source.getEntity() == player && isWrench(player.getMainHandItem())
+                && Rac1GoldBoltStage.blocks(player)) event.setCanceled(true);
     }
 
     @SubscribeEvent
     public static void mine(PlayerInteractEvent.LeftClickBlock event) {
-        if (busy(event.getEntity()) && delivering != event.getEntity()) {
+        if (!(event.getEntity() instanceof ServerPlayer player) || delivering == player) return;
+        Session session = SESSIONS.get(player.getUUID());
+        if (session != null && legacyBusy(session)) {
             event.setCanceled(true);
-            if (event.getEntity() instanceof ServerPlayer player
-                    && player.level().hasChunkAt(event.getPos())) {
+            if (player.level().hasChunkAt(event.getPos())) {
                 player.connection.send(new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(
                         player.level(), event.getPos()));
+            }
+        } else if ((session != null && session.ground != null || useGroundChannel(player))
+                && player.level().hasChunkAt(event.getPos())) {
+            var policy = Rac1WrenchEvents.action(player.level().getBlockState(event.getPos()));
+            if (policy == Rac1WrenchBlockPolicy.Action.INSTANT_CRATE
+                    || policy == Rac1WrenchBlockPolicy.Action.EXPLOSIVE_ADAPTER_REQUIRED) {
+                event.setCanceled(true);
+                Rac1WrenchEvents.resync(player, event.getPos());
+            } else if (policy == Rac1WrenchBlockPolicy.Action.NORMAL && session != null
+                    && event.getAction() == PlayerInteractEvent.LeftClickBlock.Action.START
+                    && player.canInteractWithBlock(event.getPos(), 0)) {
+                // Native ordinary mining has priority over the buffered grounded sequence.
+                endGround(session);
             }
         }
     }
 
+    private static boolean useGroundChannel(ServerPlayer player) {
+        return WrenchGroundAttack.eligible(player) && WrenchGroundNetwork.supported(player);
+    }
+
     static boolean attackAllowed(ServerPlayer player, net.minecraft.world.entity.Entity target) {
+        if (Rac1GoldBoltStage.blocks(player)) return false;
         ServerPlayer previous = delivering;
         delivering = player;
         try {
-            return net.neoforged.neoforge.common.CommonHooks.onPlayerAttackTarget(player, target);
+            return net.neoforged.neoforge.common.CommonHooks.onPlayerAttackTarget(player, target)
+                    && !Rac1GoldBoltStage.blocks(player);
         } finally {
             delivering = previous;
         }
@@ -268,6 +369,7 @@ public final class WrenchActions {
 
     static boolean blockContactAllowed(ServerPlayer player, net.minecraft.core.BlockPos pos,
             net.minecraft.core.Direction face) {
+        if (Rac1GoldBoltStage.blocks(player)) return false;
         ServerPlayer previous = delivering;
         delivering = player;
         try {
@@ -275,7 +377,8 @@ public final class WrenchActions {
                     net.minecraft.network.protocol.game.ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK);
             return !event.isCanceled()
                     && event.getUseBlock() != net.neoforged.neoforge.common.util.TriState.FALSE
-                    && event.getUseItem() != net.neoforged.neoforge.common.util.TriState.FALSE;
+                    && event.getUseItem() != net.neoforged.neoforge.common.util.TriState.FALSE
+                    && !Rac1GoldBoltStage.blocks(player);
         } finally {
             delivering = previous;
         }
@@ -288,7 +391,22 @@ public final class WrenchActions {
     static void harvestContact(ServerPlayer player, WrenchSlamBlocks.Candidate candidate,
             ThrowReach ranged) {
         Harvest previous = harvest;
-        harvest = new Harvest(player, candidate, player.getMainHandItem(), ranged);
+        harvest = new Harvest(player, candidate, player.getMainHandItem(), ranged, null);
+        try {
+            player.gameMode.destroyBlock(candidate.pos());
+        } finally {
+            harvest = previous;
+        }
+    }
+
+    static void groundCrateContact(ServerPlayer player, WrenchSlamBlocks.Candidate candidate,
+            BooleanSupplier currentContact) {
+        if (Rac1WrenchEvents.action(candidate.state()) == Rac1WrenchBlockPolicy.Action.EXPLOSIVE_ADAPTER_REQUIRED) {
+            explosiveContact(player, candidate, null, Rac1WrenchCrateHits.ContactKind.HELD, currentContact);
+            return;
+        }
+        Harvest previous = harvest;
+        harvest = new Harvest(player, candidate, player.getMainHandItem(), null, currentContact);
         try {
             player.gameMode.destroyBlock(candidate.pos());
         } finally {
@@ -324,16 +442,23 @@ public final class WrenchActions {
         if (lifecycle == null) return;
         explosiveContact(player, new WrenchSlamBlocks.Candidate(pos, state, lifecycle), null,
                 com.github.giannigr.racmc.item.Rac1WrenchCrateHits.ContactKind.HELD);
-        normalAttackAccepted(player);
-        player.resetAttackStrengthTicker();
+        if (!Rac1GoldBoltStage.blocks(player)) {
+            normalAttackAccepted(player);
+            player.resetAttackStrengthTicker();
+        }
     }
 
     private static void explosiveContact(ServerPlayer player, WrenchSlamBlocks.Candidate candidate,
             ThrowReach ranged, com.github.giannigr.racmc.item.Rac1WrenchCrateHits.ContactKind kind) {
-        if (!com.github.giannigr.racmc.item.Rac1WrenchCrateHits.hasContactHandler()) return;
+        explosiveContact(player, candidate, ranged, kind, null);
+    }
+
+    private static void explosiveContact(ServerPlayer player, WrenchSlamBlocks.Candidate candidate,
+            ThrowReach ranged, Rac1WrenchCrateHits.ContactKind kind, BooleanSupplier currentContact) {
+        if (Rac1GoldBoltStage.blocks(player) || !Rac1WrenchCrateHits.hasContactHandler()) return;
         Harvest previous = harvest;
         ServerPlayer priorDelivery = delivering;
-        harvest = new Harvest(player, candidate, player.getMainHandItem(), ranged);
+        harvest = new Harvest(player, candidate, player.getMainHandItem(), ranged, currentContact);
         delivering = player;
         try {
             var event = net.neoforged.neoforge.common.CommonHooks.fireBlockBreak(player.serverLevel(),
@@ -351,10 +476,13 @@ public final class WrenchActions {
     /** Rechecked by P27's removal seam AFTER native BreakEvent, including with no reward handler. */
     public static boolean validHarvestLifecycle(net.minecraft.world.level.Level level,
             net.minecraft.core.BlockPos pos, Player player) {
+        if (player instanceof ServerPlayer server && Rac1GoldBoltStage.blocks(server)) return false;
         Harvest context = harvest;
         if (context == null) return true; // Ordinary native mining is still P27-owned.
         var expected = context.candidate;
         return context.player == player && player.level() == level && expected.pos().equals(pos)
+                && level.hasChunkAt(pos)
+                && (context.currentContact == null || context.currentContact.getAsBoolean())
                 && player.isAlive() && player.getMainHandItem() == context.held
                 && isWrench(context.held) && valid(context.player)
                 && withinBlockReach(context.player, pos, context.ranged)
@@ -376,7 +504,7 @@ public final class WrenchActions {
 
     record ThrowReach(WrenchContact.Segment path, double maximum) {}
     private record Harvest(ServerPlayer player, WrenchSlamBlocks.Candidate candidate, ItemStack held,
-            ThrowReach ranged) {}
+            ThrowReach ranged, BooleanSupplier currentContact) {}
 
     @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
@@ -412,6 +540,7 @@ public final class WrenchActions {
         Session session = SESSIONS.get(player.getUUID());
         if (session != null) {
             session.state.cancel();
+            endGround(session);
             session.meleeAudio.clear();
             if (sampler != null) sampler.forget(player.getUUID());
             if (player instanceof ServerPlayer server) broadcast(server, session);
@@ -419,7 +548,11 @@ public final class WrenchActions {
     }
 
     public static void cancelForGoldBolt(ServerPlayer player) {
+        Session session = SESSIONS.get(player.getUUID());
+        if (session == null) return;
+        session.airTicks = 0;
         if (busy(player)) cancel(player);
+        else session.meleeAudio.clear();
     }
 
     public static ActionVector vector(Vec3 vector) {
@@ -445,6 +578,10 @@ public final class WrenchActions {
 
     private static final class Session {
         private final WrenchActionState state = new WrenchActionState();
+        private WrenchGroundAttack ground;
+        private long groundSerial;
+        private long closedGround;
+        private long lastGroundSnapshot = Long.MIN_VALUE;
         private long intentTick = Long.MIN_VALUE;
         private int airTicks;
         private int age;

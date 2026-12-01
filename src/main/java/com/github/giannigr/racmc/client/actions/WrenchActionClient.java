@@ -6,12 +6,19 @@ import com.github.giannigr.racmc.actions.WrenchActionPresentation;
 import com.github.giannigr.racmc.actions.WrenchActionState;
 import com.github.giannigr.racmc.actions.WrenchActions;
 import com.github.giannigr.racmc.actions.WrenchActionInput;
+import com.github.giannigr.racmc.actions.WrenchGroundNetwork;
+import com.github.giannigr.racmc.item.Rac1WrenchBlockPolicy;
+import com.github.giannigr.racmc.item.Rac1WrenchEvents;
 import com.github.giannigr.racmc.sound.WrenchAudioGate;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -32,6 +39,7 @@ public final class WrenchActionClient {
 
     static {
         WrenchActionNetwork.clientReceiver(WrenchActionClient::receive);
+        WrenchGroundNetwork.clientReceiver(WrenchGroundClient::receive);
     }
 
     private WrenchActionClient() {}
@@ -48,6 +56,12 @@ public final class WrenchActionClient {
 
     /** P27 renderer consumes this without advancing action time. Idle on stale/missing owner. */
     public static WrenchActionPresentation presentation(Player player) {
+        var ground = WrenchGroundClient.frame(player, 1);
+        if (ground != null) return WrenchGroundRendering.presentation(ground);
+        return legacyPresentation(player);
+    }
+
+    private static WrenchActionPresentation legacyPresentation(Player player) {
         WrenchActionNetwork.Snapshot snapshot = STATES.get(player.getUUID());
         if (snapshot == null || !WrenchActions.isWrench(player.getMainHandItem())
                 || player.level().getGameTime() - snapshot.serverTick() > 40) {
@@ -81,7 +95,9 @@ public final class WrenchActionClient {
 
     /** Interpolation only: never advances clip events, flight, damage or inventory. */
     public static WrenchActionPresentation presentation(Player player, float partialTick) {
-        var current = presentation(player);
+        var ground = WrenchGroundClient.frame(player, partialTick);
+        if (ground != null) return WrenchGroundRendering.presentation(ground);
+        var current = legacyPresentation(player);
         var old = PREVIOUS.get(player.getUUID());
         if (old == null) return current;
         var previous = old.view();
@@ -108,26 +124,70 @@ public final class WrenchActionClient {
     @SubscribeEvent
     public static void input(InputEvent.InteractionKeyMappingTriggered event) {
         Minecraft mc = Minecraft.getInstance();
-        if (!event.isAttack() || mc.player == null || mc.screen != null
-                || !WrenchActions.isWrench(mc.player.getMainHandItem())) return;
+        if (!event.isAttack()) return;
         boolean repeated = pressed;
         pressed = true;
+        if (mc.player == null || mc.screen != null
+                || !WrenchActions.isWrench(mc.player.getMainHandItem())) return;
         WrenchActionNetwork.Snapshot snapshot = STATES.get(mc.player.getUUID());
-        if (snapshot == null || !snapshot.available()) return;
-        boolean busy = presentation(mc.player).phase() != WrenchActionPresentation.Phase.IDLE;
+        boolean legacy = snapshot != null && snapshot.available();
+        boolean legacyBusy = legacyPresentation(mc.player).phase() != WrenchActionPresentation.Phase.IDLE;
+        boolean groundBusy = WrenchGroundClient.frame(mc.player, 1) != null;
         boolean crouching = mc.player.isShiftKeyDown();
-        var target = mc.hitResult == null ? WrenchActionInput.Target.MISS
-                : WrenchActionInput.Target.valueOf(mc.hitResult.getType().name());
-        var route = WrenchActionInput.route(snapshot.available(), mc.player.onGround(),
-                crouching, airTicks, mc.player.getDeltaMovement().y < 0,
-                WrenchActions.groundClearance(mc.player), target);
-        if (!consume(event, route, busy)) return;
-        if (repeated || busy) return;
+        boolean grounded = mc.player.onGround();
+        boolean ground = WrenchGroundClient.supported(mc) && !mc.player.isSpectator()
+                && !mc.player.getAbilities().flying && !mc.player.isPassenger()
+                && !mc.player.isUsingItem() && !mc.player.isAutoSpinAttack() && !mc.player.isInWater()
+                && !mc.player.isInLava() && !mc.player.onClimbable()
+                && !mc.player.getCooldowns().isOnCooldown(mc.player.getMainHandItem().getItem())
+                && mc.gameMode != null && !mc.gameMode.getPlayerMode().isBlockPlacingRestricted();
+        var target = observedTarget(mc);
+        var route = WrenchActionInput.route(legacy, ground, grounded, crouching, airTicks,
+                mc.player.getDeltaMovement().y < 0,
+                legacy && !grounded && !crouching ? WrenchActions.groundClearance(mc.player) : 0, target);
+        boolean nativeMining = route == WrenchActionInput.Route.NATIVE && target == WrenchActionInput.Target.BLOCK;
+        if (!consume(event, route, legacyBusy || groundBusy && !nativeMining)) return;
+        if (repeated || legacyBusy) return;
+        if (route == WrenchActionInput.Route.GROUND) {
+            PacketDistributor.sendToServer(new WrenchGroundNetwork.Press(++intentSerial));
+            return;
+        }
+        if (groundBusy || route == WrenchActionInput.Route.NATIVE) return;
         WrenchActionState.Intent action = route == WrenchActionInput.Route.THROW
                 ? WrenchActionState.Intent.THROW : WrenchActionState.Intent.SLAM;
         PacketDistributor.sendToServer(new WrenchActionNetwork.Intent(++intentSerial,
                 action.ordinal(), mc.player.getSkin().model()
                         == net.minecraft.client.resources.PlayerSkin.Model.SLIM));
+    }
+
+    private static WrenchActionInput.Target observedTarget(Minecraft mc) {
+        if (mc.hitResult instanceof BlockHitResult block && block.getType() == HitResult.Type.BLOCK) {
+            var policy = Rac1WrenchEvents.action(mc.level.getBlockState(block.getBlockPos()));
+            return policy == Rac1WrenchBlockPolicy.Action.INSTANT_CRATE
+                    || policy == Rac1WrenchBlockPolicy.Action.EXPLOSIVE_ADAPTER_REQUIRED
+                    ? WrenchActionInput.Target.CRATE : WrenchActionInput.Target.BLOCK;
+        }
+        if (mc.hitResult instanceof EntityHitResult entity) {
+            return entity.getEntity() instanceof LivingEntity
+                    ? WrenchActionInput.Target.ENTITY : WrenchActionInput.Target.UTILITY_ENTITY;
+        }
+        return WrenchActionInput.Target.MISS;
+    }
+
+    @SubscribeEvent
+    public static void keyReleased(InputEvent.Key event) {
+        if (event.getAction() == org.lwjgl.glfw.GLFW.GLFW_RELEASE
+                && Minecraft.getInstance().options.keyAttack.matches(event.getKey(), event.getScanCode())) {
+            pressed = false;
+        }
+    }
+
+    @SubscribeEvent
+    public static void mouseReleased(InputEvent.MouseButton.Post event) {
+        if (event.getAction() == org.lwjgl.glfw.GLFW.GLFW_RELEASE
+                && Minecraft.getInstance().options.keyAttack.matchesMouse(event.getButton())) {
+            pressed = false;
+        }
     }
 
     public static boolean consume(InputEvent.InteractionKeyMappingTriggered event,
@@ -146,9 +206,12 @@ public final class WrenchActionClient {
             PREVIOUS.clear();
             world = mc.level;
             airTicks = 0;
-            pressed = false;
+            pressed = mc.options.keyAttack.isDown();
         }
         if (!mc.options.keyAttack.isDown()) pressed = false;
+        else if (mc.screen != null || mc.player == null
+                || !WrenchActions.isWrench(mc.player.getMainHandItem())) pressed = true;
+        WrenchGroundClient.tick(mc.level);
         airTicks = mc.player == null || mc.player.onGround() ? 0 : Math.min(100, airTicks + 1);
         if (mc.level != null) {
             long now = mc.level.getGameTime();
@@ -164,5 +227,6 @@ public final class WrenchActionClient {
         pressed = false;
         airTicks = 0;
         world = null;
+        WrenchGroundClient.setWorld(null);
     }
 }

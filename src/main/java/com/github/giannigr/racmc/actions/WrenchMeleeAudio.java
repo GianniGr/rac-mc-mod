@@ -18,7 +18,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
-/** Scoped only to the native primary hurt and subsequent direct feedback call in Player.attack. */
+/** Exact primary hurt witness and scoped direct sound substitution. */
 public final class WrenchMeleeAudio {
     public record Hit(WrenchMeleeSignal.Variant variant, Vec3 position) {}
     public record Attempt(boolean accepted, Hit hit) {}
@@ -41,6 +41,13 @@ public final class WrenchMeleeAudio {
                 || WrenchActions.deliveringContact(owner) || !WrenchActions.claimMeleeAdmission(owner, target)) {
             return new Attempt(nativeHurt.getAsBoolean(), null);
         }
+        return witnessedHurt(owner, target, source, nativeHurt,
+                () -> WrenchActions.isWrench(owner.getMainHandItem()));
+    }
+
+    static Attempt witnessedHurt(ServerPlayer owner, Entity target, DamageSource source,
+            BooleanSupplier nativeHurt, BooleanSupplier validOwner) {
+        if (target instanceof ArmorStand) return new Attempt(nativeHurt.getAsBoolean(), null);
         var witness = new Witness(target, source);
         var at = target.getBoundingBox().getCenter();
         var previous = HURT.get();
@@ -48,7 +55,7 @@ public final class WrenchMeleeAudio {
         try {
             boolean accepted = nativeHurt.getAsBoolean();
             Hit hit = witness.confirmed(accepted) && owner.level() == target.level()
-                    && WrenchActions.isWrench(owner.getMainHandItem())
+                    && validOwner.getAsBoolean()
                     ? new Hit(variant(target.getType()), at) : null;
             return new Attempt(accepted, hit);
         } finally {

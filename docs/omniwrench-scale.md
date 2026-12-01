@@ -11,6 +11,9 @@ amplitude, and GUI/ground/fixed transforms do not scale with the mesh.
 
 ## Contact and action boundaries
 
+The grounded A/B/C sequence uses this same mesh scale, with its own first-person
+camera fit and media-free contact geometry described in [wrench-actions.md](wrench-actions.md#grounded-abc-67).
+
 The visual mesh and server action math still start at the same grip socket.
 The mesh has cosmetic overhang beyond the old attachment offsets. This is
 deliberate: the slam sweep/tip/body queries and native interaction checks
