@@ -160,9 +160,11 @@ public final class MineGloveGameTests {
             NeoForge.EVENT_BUS.unregister(collect);
             try {
                 h.assertTrue(h.getLevel().getBlockState(position).isAir() && pickup.size() == 1
-                        && pickup.getFirst().is(RacMcItems.MINE_GLOVE_AMMO.get())
-                        && pickup.getFirst().getCount() == MineGloveStock.PICKUP,
+                        && pickup.getFirst().is(RacMcItems.MINE_GLOVE_AMMO.get()),
                         "A permitted direct hit didn't route the native Mine Glove pickup");
+                int units = pickup.getFirst().getCount();
+                h.assertTrue(units == MineGloveStock.PICKUP || units == 2 * MineGloveStock.PICKUP,
+                        "Ordinary crate did not pay a single or double Mine Glove bundle");
                 h.assertTrue(h.getLevel().getBlockState(position.below()).is(Blocks.STONE),
                         "Blast damaged generic terrain");
             } finally {

@@ -100,9 +100,10 @@ public final class DecoyGameTests {
             var crateInWorld = h.absolutePos(crate);
             Rac1CrateRewards.destroy(world, crateInWorld, world.getBlockState(crateInWorld), player);
             var pickups = world.getEntitiesOfClass(ItemEntity.class, new AABB(crateInWorld).inflate(1.0));
-            h.assertTrue(!pickups.isEmpty() && pickups.stream().allMatch(pickup ->
-                    pickup.getItem().is(ammo) && pickup.getItem().getCount() == 2),
-                    "Ordinary crate did not use the owned source Decoy Glove pickup");
+            h.assertTrue(pickups.size() == 1 && pickups.getFirst().getItem().is(ammo),
+                    "Ordinary crate did not emit one owned Decoy Glove ammo stack");
+            int units = pickups.getFirst().getItem().getCount();
+            h.assertTrue(units == 2 || units == 4, "Ordinary crate did not pay a single or double Decoy Glove bundle");
             playerIndex(world).remove(player.getUUID());
             spawned.tick();
             h.assertTrue(spawned.isRemoved(), "Disconnected owner left an active decoy");

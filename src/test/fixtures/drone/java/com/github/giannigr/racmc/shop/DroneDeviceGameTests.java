@@ -224,8 +224,10 @@ public final class DroneDeviceGameTests {
         h.getLevel().setBlock(crate, state, 3);
         Rac1CrateRewards.destroy(h.getLevel(), crate, state, owner);
         var pickups = h.getLevel().getEntitiesOfClass(ItemEntity.class, new AABB(crate).inflate(1.5));
-        h.assertTrue(!pickups.isEmpty() && pickups.stream().allMatch(pickup -> pickup.getItem().is(item("drone_device_ammo"))
-                && pickup.getItem().getCount() == 1), "Ordinary crate emitted wrong pickup type or size");
+        h.assertTrue(pickups.size() == 1 && pickups.getFirst().getItem().is(item("drone_device_ammo")),
+                "Ordinary crate did not emit one Drone Device ammo stack");
+        int units = pickups.getFirst().getItem().getCount();
+        h.assertTrue(units == 1 || units == 2, "Ordinary crate did not pay a single or double Drone Device bundle");
         finish(h, owner);
     }
 

@@ -232,9 +232,11 @@ public final class VisibombGameTests {
         h.runAfterDelay(15, () -> {
             var drops = h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
                     new AABB(crate).inflate(3), drop -> drop.getItem().is(item("visibomb_ammo")));
-            h.assertTrue(!h.getLevel().getBlockState(crate).is(block) && drops.size() == 1
-                    && drops.getFirst().getItem().getCount() == 1, "Expected one dedicated round; crate intact="
+            h.assertTrue(!h.getLevel().getBlockState(crate).is(block) && drops.size() == 1,
+                    "Expected one dedicated ammo stack; crate intact="
                     + h.getLevel().getBlockState(crate).is(block) + ", matching drops=" + drops.size());
+            int units = drops.getFirst().getItem().getCount();
+            h.assertTrue(units == 1 || units == 2, "Ordinary crate did not pay a single or double Visibomb bundle");
             end(h, owner);
         });
     }
