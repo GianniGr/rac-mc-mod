@@ -71,9 +71,11 @@ final class WrenchGroundClient {
 
     static Frame frame(Player player, float partialTick) {
         var state = STATES.get(player.getUUID());
-        if (state == null || state.player != player || world != player.level()
-                || state.snapshot.swing() == null || state.stack == null || state.invalid || !state.handMatches()
-                || !state.fresh()) return null;
+        if (state == null || state.player != player || world != player.level()) return null;
+        // A time-sync packet can update the level even when this frame runs no client tick.
+        state.observeTime(world.getGameTime());
+        if (!state.fresh() || state.snapshot.swing() == null || state.stack == null
+                || state.invalid || !state.handMatches()) return null;
         var snapshot = state.snapshot;
         double age = snapshot.age();
         if (state.previous != null && state.previous.action() == snapshot.action()
@@ -130,7 +132,11 @@ final class WrenchGroundClient {
             // Client ticks spend the remaining grace; a forward world sync can spend
             // it faster, but a backward sync cannot extend the presentation deadline.
             if (age >= -MAX_AGE) {
-                lastFreshTick = Math.min(lastFreshTick, WrenchGroundClient.presentationTick + MAX_AGE - age);
+                long now = WrenchGroundClient.presentationTick;
+                // A still-timely snapshot starts its grace on its scheduled tick.
+                // An already stale world timestamp retires it immediately.
+                long anchor = age > MAX_AGE ? now : Math.max(now, presentationTick);
+                lastFreshTick = Math.min(lastFreshTick, anchor + MAX_AGE - age);
             }
         }
 

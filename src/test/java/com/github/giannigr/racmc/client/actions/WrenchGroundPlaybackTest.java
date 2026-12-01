@@ -101,6 +101,36 @@ class WrenchGroundPlaybackTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void expiryBetweenClientTicksSurvivesRollbackAndNewerPacketsCanResume(boolean owner) throws Exception {
+        try (var client = new ClientClock(owner)) {
+            client.accept(100, snapshot(100, WrenchGroundSwing.A, 24));
+            client.tick(100);
+            client.accept(101, snapshot(101, WrenchGroundSwing.B, 2));
+            client.tick(101);
+            client.assertPose(0, WrenchGroundSwing.A, 24);
+            client.assertPose(.5F, WrenchGroundSwing.B, .5);
+            client.assertPose(1, WrenchGroundSwing.B, 2);
+            client.assertPose(.5F, WrenchGroundSwing.B, .5);
+            client.tick(106);
+            client.assertPose(.5F, WrenchGroundSwing.B, 2);
+
+            client.clock.setGameTime(107); // Time-sync packet; no ClientTick.Post.
+            assertNull(client.frame(0));
+            assertNull(client.frame(1));
+            client.clock.setGameTime(105);
+            assertNull(client.frame(.5F));
+            client.accept(105, snapshot(101, WrenchGroundSwing.B, 2));
+            assertNull(client.frame(0));
+            client.accept(105, snapshot(102, WrenchGroundSwing.B, 5));
+            client.assertPose(0, WrenchGroundSwing.B, 5);
+            client.assertPose(.5F, WrenchGroundSwing.B, 5);
+            client.tick(106);
+            client.assertPose(0, WrenchGroundSwing.B, 5);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void sameStepGraceDoesNotGrowAfterAForwardThenBackwardClockCorrection(boolean owner) throws Exception {
         try (var client = new ClientClock(owner)) {
             client.accept(200, snapshot(200, WrenchGroundSwing.A, 9));
@@ -126,6 +156,9 @@ class WrenchGroundPlaybackTest {
             assertNull(client.frame(1));
             client.accept(100, snapshot(95, WrenchGroundSwing.A, 9));
             client.assertPose(1, WrenchGroundSwing.A, 9);
+            client.assertPose(0, WrenchGroundSwing.A, 9);
+            client.tick(100); // Drawing before the scheduled tick didn't spend the remaining grace.
+            client.assertPose(0, WrenchGroundSwing.A, 9);
             client.tick(101);
             assertNull(client.frame(1));
             client.accept(101, snapshot(106, WrenchGroundSwing.A, 15));
