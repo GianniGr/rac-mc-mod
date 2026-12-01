@@ -78,7 +78,7 @@ public final class Rac1ShopPresenter implements AutoCloseable {
         return tick(referenceFrames,focused,true);
     }
     /** Offer switches may suppress NEW dialogue, never masquerade as a focus/lifetime loss. */
-    public Frame tick(int referenceFrames,boolean focused,boolean allowSpeech) {
+    public Frame tick(int referenceFrames,boolean focused,boolean allowNewSpeech) {
         check();
         if (referenceFrames<0 || referenceFrames>3600) throw new IllegalArgumentException("Bounded presenter update required");
         if (closed) return frame();
@@ -87,20 +87,20 @@ public final class Rac1ShopPresenter implements AutoCloseable {
         if (!focused) { suspend(); return frame(); }
         if (speech!=null && seconds>=clocks.get(speech.sequence()).duration() && attempted
                 && voice.state()!=Rac1ShopVoicePlayback.State.PLAYING) idle();
-        if (speech==null && purchasePending) { purchasePending=false; if (allowSpeech) start(6); }
+        if (speech==null && purchasePending) { purchasePending=false; if (allowNewSpeech) start(6); }
         if (speech==null) {
             quietFrames+=referenceFrames;
             float duration=animations.get(2).times()[animations.get(2).keyCount()-1];
             seconds=duration>0 ? (seconds+referenceFrames/60f)%duration:0;
-            if (allowSpeech && quietFrames>=600) start(5); // chosen quiet interval, not native timing certification
+            if (allowNewSpeech && quietFrames>=600) start(5); // chosen quiet interval, not native timing certification
         }
         if (speech!=null) {
             var clock=clocks.get(speech.sequence());
             seconds=Math.min(clock.duration(),seconds+referenceFrames/60f);
             float cursor=clock.cursor(seconds);
             if (!attempted && previousCursor<speech.rawPredicateThreshold() && cursor>=speech.rawPredicateThreshold()) {
-                attempted=true; // one attempt per sequence epoch, even when muted/dropped/failed
-                var request=allowSpeech ? voice.request():null;
+                attempted=true; // The epoch was admitted at start, even if selection changed before its cue.
+                var request=voice.request();
                 if (request!=null) voice.complete(request,clips.get(speech.streamId()-10000),1);
             }
             previousCursor=cursor;

@@ -7,16 +7,18 @@ public final class Rac1ShopHologram {
     private Rac1ShopHologram() {}
     public record Transform(float[] rotation,float[] position) {}
     public static Transform placement(Rac1ShopPreviewSource source,Rac1ShopPreviewOffer offer) {
-        float[] h=source.shop().sceneTables().blasterHolograms();
-        boolean ammo=offer.ammo();
+        return placement(source.shop().sceneTables().blasterHolograms(),offer.ammo(),source.product());
+    }
+    static Transform placement(float[] h,boolean ammo,Rac1ShopPreviewSource.Actor blasterFit) {
         float[] rotation=Arrays.copyOfRange(h,ammo ? 0:12,ammo ? 3:15);
         rotation[2]=0; // Existing first source spin frame.
         float[] position={-1+h[ammo ? 4:16],.05f+h[ammo ? 5:17],1.3f+h[ammo ? 6:18]};
         if (!ammo) {
             var shift=Rac1ShopActorDrawing.rotate(rotation,h[8],h[9],h[10]);
             for (int i=0;i<3;i++) position[i]+=shift[i];
-            var actor=source.product();
-            var mesh=Rac1ShopActorDrawing.pose(actor,Rac1ShopActorDrawing.initial(actor),0);
+        }
+        if (!ammo && blasterFit!=null) {
+            var mesh=Rac1ShopActorDrawing.pose(blasterFit,Rac1ShopActorDrawing.initial(blasterFit),0);
             var used=new BitSet();
             for (var t:mesh.triangles()) if (!Rac1ShopActorDrawing.degenerate(mesh,t)) {
                 used.set(t.a()); used.set(t.b()); used.set(t.c());

@@ -128,7 +128,9 @@ public final class Rac1PdaOriginalScreen extends Screen {
         var q=flow.quote();
         return new Rac1ShopPreviewDrawing.Presentation(mode,q==null ? commerce.quantity():q.quantity(),q==null ? 0:q.price());
     }
+    private GuiGraphics pinnedBoltsFrame;
     @Override public void render(GuiGraphics graphics,int mouseX,int mouseY,float partial) {
+        pinnedBoltsFrame=null;
         if (!context()) return;
         if (source!=null && error==null) try {
             if (dirty || scene==null) {
@@ -149,7 +151,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
                         Math.min(512,(int)Math.ceil(rect.width())),Math.min(128,(int)Math.ceil(rect.height())),512,128);
             }
             com.mojang.blaze3d.systems.RenderSystem.disableBlend();
-            drawPinnedBolts(graphics);
+            drawPinnedBolts(graphics,y+h);
             graphics.fill(0,height-footerHeight(),width,height,0xa0181818);
             catalogPresented=Rac1CommerceCatalogDrawing.drawAt(graphics,font,catalog,flow.quote(),switchable(),
                     height-footerHeight(),footerHeight()-font.lineHeight-4);
@@ -159,16 +161,18 @@ public final class Rac1PdaOriginalScreen extends Screen {
         } catch (RuntimeException failure) { fail(failure); }
         String status=error!=null ? error:source==null ? "Loading verified original PDA; Esc closes"
                 :"MC: live world / private confirmation | "+flow.mode()
-                +(flow.outcome()==null ? "":" / "+flow.outcome())+" | bolts "+minecraft.player.getPersistentData().getLong("racmcBolts")
+                +(flow.outcome()==null ? "":" / "+flow.outcome())
                 +(flow.outcome()==Rac1ShopPurchases.Status.STALE_OFFER ? " | Requires selected weapon; or inventory changed. Backspace: browse":"");
         graphics.drawString(font,status,4,height-font.lineHeight-2,0xffffff);
     }
-    public boolean ownsPinnedBolts() { return source!=null && error==null && context(); }
-    private void drawPinnedBolts(GuiGraphics graphics) {
+    public boolean ownsPinnedBolts(GuiGraphics graphics) { return pinnedBoltsFrame==graphics; }
+    private void drawPinnedBolts(GuiGraphics graphics,int sceneBottom) {
         var content=RacMcClient.assets().content().orElse(null);
         if (content==null || !com.github.giannigr.racmc.asset.hud.Rac1BoltHudDefinition.complete(content.hud())) return;
         var p=content.hud().properties();
-        String value=Long.toString(minecraft.player.getPersistentData().getLong("racmcBolts"));
+        long balance=minecraft.player.getPersistentData().getLong("racmcBolts");
+        if (!com.github.giannigr.racmc.client.Rac1BoltHudLayout.fits(p,balance,graphics.guiWidth(),sceneBottom)) return;
+        String value=Long.toString(balance);
         int width=p.get("digitWidth")*value.length(),x=graphics.guiWidth()*2-32,y=p.get("top"),middle=x-28-width;
         graphics.pose().pushPose(); graphics.pose().scale(.5f,.5f,1);
         try {
@@ -186,6 +190,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
                 com.github.giannigr.racmc.client.render.Rac1HudDrawing.textRight(graphics,content,"regular",dot ? ".":"'",sx,sy,p.get("textOpaque"));
             }
         } finally { graphics.pose().popPose(); }
+        pinnedBoltsFrame=graphics;
     }
     private ResourceLocation upload(ResourceLocation previous,Rac1ShopOrderedGpu.Readback frame,String name) {
         var image=new NativeImage(frame.width(),frame.height(),false);
