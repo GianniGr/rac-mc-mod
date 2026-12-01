@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class BoltHudLifecycleMixin {
     @Inject(method = "setWindowActive", at = @At("HEAD"))
     private void racmc$clearBoltRevealsOnBlur(boolean active, CallbackInfo callback) {
-        if (!active) Rac1BoltHud.clearTransient();
+        if (!active) Rac1BoltHud.focusLost();
     }
 
     @Inject(method = "setScreen", at = @At(value = "FIELD",
