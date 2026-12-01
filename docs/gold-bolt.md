@@ -32,6 +32,8 @@ incarnation or ownership. This collectible is separate from the spendable
   preserved; any incarnation already collected there is globally consumed and
   removed when its chunk loads. Native chunk and ledger saves are separate
   writes.
+- The Gold Bolt v2 network protocol is incompatible with the earlier #65
+  preview. Update both client and server; existing saves can still migrate.
 - Pickup feedback and absolute count snapshots go only to the relevant player.
   Snapshots are silent. Once synced, the Gold Bolt count appears below that
   player's ordinary bolt balance wherever the balance is visible.
@@ -39,7 +41,9 @@ incarnation or ownership. This collectible is separate from the spendable
   server locks movement and combat and protects the player from ordinary damage
   during the stage; looking around remains possible. An overlapping pickup or
   a pickup in an unsuitable state can still grant immediate credit without
-  starting or extending protection.
+  starting or extending protection. For **20 server ticks** after the staged
+  window ends, pickups still grant immediate credit but cannot start another
+  ceremony.
 
 ## Original art and local presentation
 

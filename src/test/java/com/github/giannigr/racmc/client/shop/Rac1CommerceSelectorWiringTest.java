@@ -62,10 +62,29 @@ class Rac1CommerceSelectorWiringTest {
         assertFalse(screen.contains("GLFW.GLFW_KEY_TAB"));
         assertFalse(screen.contains("boltsHeld"));
         assertFalse(screen.contains("Bolts:"));
+        var render=screen.substring(screen.indexOf("private void renderProfiled("),
+                screen.indexOf("private void renderStockPulse("));
+        assertFalse(render.contains("racmcBolts"), "The kiosk render does not read the normal wallet");
+        assertFalse(screen.contains("drawPinned"), "The kiosk screen leaves the pinned wallet to the shared HUD");
+        assertFalse(screen.contains("trustedCount()"), "The kiosk screen does not read the count for a second Gold row");
         var hud=source("Rac1BoltHud");
         assertTrue(hud.contains("return screen instanceof Rac1ShopPreviewScreen"));
-        assertTrue(hud.contains("render(ScreenEvent.Render.Post event)"));
-        assertTrue(hud.contains("drawPinned(graphics, mc, now)"));
+        int post=hud.indexOf("render(ScreenEvent.Render.Post event)");
+        assertTrue(post>=0);
+        var worldLayer=hud.substring(0,post);
+        assertTrue(worldLayer.contains("if (pinned && mc.screen == null)"),
+                "The world pinned route does not also draw on the kiosk screen");
+        int postEnd=hud.indexOf("private static Rac1CacheContent boltArt()",post);
+        assertTrue(postEnd>post);
+        var screenLayer=hud.substring(post,postEnd);
+        int visible=screenLayer.indexOf("if (!VISIBILITY.visible(now)) return;");
+        int gold=screenLayer.indexOf("var gold = Rac1GoldBoltClient.trustedCount();");
+        int bounds=screenLayer.indexOf("screen instanceof Rac1ShopPreviewScreen shop ? shop.walletBottom()");
+        String pinnedCall="drawPinned(graphics, mc, now, gold, bottom);";
+        int pinned=screenLayer.indexOf(pinnedCall);
+        assertTrue(visible>=0 && gold>visible && bounds>gold && pinned>bounds,
+                "The visible shared screen wallet draws the balance and Gold row within the kiosk wallet area");
+        assertEquals(pinned,screenLayer.lastIndexOf(pinnedCall), "The shared screen route draws the pinned wallet once");
     }
     @Test void supplementalCatalogCannotSubstituteBlasterProductArtOrSpeech() throws Exception {
         var draw=source("shop/Rac1ShopPreviewDrawing");
