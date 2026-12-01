@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.asset.pda.*;
 import com.github.giannigr.racmc.client.pda.*;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.iso.*;
+import com.github.giannigr.racmc.shop.Rac1ShopOffer;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
@@ -29,11 +30,13 @@ class RealDiscPdaOriginalGraphicsTest {
             var profile=validator.catalog().profiles().stream().filter(p -> p.revision()==result.revision()).findFirst().orElseThrow();
             String key=Rac1DiscIdentity.key(result.revision(),profile);
             try (var lease=media.lease(path,key)) {
-                var remote=Rac1PdaOriginalSource.load(lease,key,null,temp.resolve("local-cache"));
+                var remote=Rac1PdaOriginalSource.load(lease,key,null,null);
                 var source=remote.graphics();
                 assertNull(source.voice()); assertNull(source.deniedCue());
                 assertEquals(11,source.body().classNumber());
                 assertEquals(5,source.icons().size());
+                assertEquals(176,source.showcase(Rac1ShopOffer.PYROCITOR).product().id());
+                assertEquals(177,source.showcase(Rac1ShopOffer.TESLA_CLAW).product().id());
                 assertNotNull(source.shop().graphics().fonts().get("small"));
                 for (int id:source.ui().required()) assertTrue(source.text().get(id).length>0);
                 var oldFailure=assertThrows(IllegalArgumentException.class,() ->

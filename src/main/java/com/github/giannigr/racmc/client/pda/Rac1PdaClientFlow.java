@@ -33,8 +33,8 @@ public final class Rac1PdaClientFlow {
         return request(quantity,Rac1ShopOffer.BLASTER);
     }
     public Rac1PdaNetwork.Command request(int quantity,Rac1ShopOffer offer) {
-        if (quantity<1 || quantity>200) throw new IllegalArgumentException("Invalid PDA quantity");
         Objects.requireNonNull(offer);
+        if (quantity<1 || quantity>offer.maxRequestQuantity()) throw new IllegalArgumentException("Invalid PDA quantity");
         if (!offer.permitted(true)) throw new IllegalArgumentException("Portable ammo only");
         if (!editable()) return null;
         if (!budget()) return null;

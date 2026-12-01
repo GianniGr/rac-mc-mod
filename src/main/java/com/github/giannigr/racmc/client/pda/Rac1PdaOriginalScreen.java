@@ -42,10 +42,9 @@ public final class Rac1PdaOriginalScreen extends Screen {
     public Rac1PdaOriginalScreen(UUID token,InteractionHand hand) {
         super(Component.literal("Gadgetron PDA"));
         this.hand=hand;
-        var bomb=com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy.BOMB_GLOVE;
-        commerce=new Rac1PdaScreenCommerce(token,bomb.weapon().isPresent() && bomb.ammo().isPresent());
-        flow=commerce.flow(); catalog=commerce.catalog();
         var mc=Minecraft.getInstance();
+        commerce=new Rac1PdaScreenCommerce(token,mc.player.getInventory());
+        flow=commerce.flow(); catalog=commerce.catalog();
         owner=mc.player; level=mc.level; slot=mc.player.getInventory().selected;
         stack=mc.player.getItemInHand(hand); generation=RacMcClient.media().generation();
     }
@@ -92,7 +91,8 @@ public final class Rac1PdaOriginalScreen extends Screen {
         if (!context()) { onClose(); return; }
         var before=flow.mode();
         Rac1PdaClientPackets.send(flow.tick());
-        if (before!=flow.mode()) { dirty=true; consent.clear(); }
+        boolean stockChanged=commerce.refresh();
+        if (before!=flow.mode() || stockChanged) { dirty=true; catalogPresented=false; consent.clear(); }
         if (!minecraft.isWindowActive()) { held=heldTicks=0; stopSounds(); consent.clear(); }
         if (source==null && error==null && loading!=null && loading.isDone()) {
             try {
@@ -135,8 +135,9 @@ public final class Rac1PdaOriginalScreen extends Screen {
         if (source!=null && error==null) try {
             if (dirty || scene==null) {
                 graphics.flush(); // raw offscreen GL must not overtake queued GUI work
-                scene=upload(scene,catalog.blaster() ? Rac1ShopPreviewDrawing.renderRemote(source.graphics(),presentation())
-                        :Rac1ShopPreviewDrawing.renderCatalog(source.graphics(),presentation(),true),"pda_remote_scene"); dirty=false;
+                scene=upload(scene,Rac1ShopPreviewDrawing.renderRemote(source.graphics(),presentation(),commerce.frame()),
+                        "pda_remote_scene");
+                dirty=false;
             }
             int sh=source.graphics().pal() ? 448:416;
             double scale=Math.min(width/512.0,Math.max(1,height-footerHeight())/(double)sh);
@@ -145,7 +146,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
             com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
             graphics.blit(scene,x,y,w,h,0,0,512,sh,512,sh);
             for (int screen:new int[]{0,2}) {
-                var rect=Rac1ShopPreviewDrawing.monitor(source.graphics(),screen);
+                var rect=monitor(screen);
                 graphics.blit(screen==0 ? tickerImage:presenterImage,x+(int)(rect.x()*scale),y+(int)(rect.y()*scale),
                         (int)(rect.width()*scale),(int)(rect.height()*scale),0,0,
                         Math.min(512,(int)Math.ceil(rect.width())),Math.min(128,(int)Math.ceil(rect.height())),512,128);
@@ -155,7 +156,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
             graphics.fill(0,height-footerHeight(),width,height,0xa0181818);
             catalogPresented=Rac1CommerceCatalogDrawing.drawAt(graphics,font,catalog,flow.quote(),switchable(),
                     height-footerHeight(),footerHeight()-font.lineHeight-4);
-            if (catalogPresented && flow.quote()!=null) {
+            if (catalogPresented && flow.quote()!=null && flow.quote().offer()==catalog.offer()) {
                 flow.presented(flow.quote().id()); consent.presented(flow.quote().id(),net.minecraft.Util.getMillis());
             }
         } catch (RuntimeException failure) { fail(failure); }
@@ -211,15 +212,18 @@ public final class Rac1PdaOriginalScreen extends Screen {
         if (source==null || error!=null || !context() || !catalogPresented) return;
         if (flow.mode()==Rac1PdaClientFlow.Mode.FAILURE) { cancelQuote(); return; }
         if (flow.editable()) {
+            var command=commerce.request();
+            if (command==null) return;
             deliberateQuote=true; play(Role.SELECT);
-            Rac1PdaClientPackets.send(commerce.request()); dirty=true;
+            Rac1PdaClientPackets.send(command); dirty=true;
         } else if (flow.canConfirm() && (!mouse || consent.approve(flow.quote().id(),net.minecraft.Util.getMillis()))) {
             Rac1PdaClientPackets.send(commerce.confirm()); dirty=true;
         }
     }
     private void cancelQuote() {
         if (flow.mode()==Rac1PdaClientFlow.Mode.CONFIRM || flow.mode()==Rac1PdaClientFlow.Mode.FAILURE) {
-            play(Role.SELECT); flow.cancelQuote(); consent.clear(); dirty=true;
+            play(Role.SELECT); flow.cancelQuote(); commerce.refresh();
+            consent.clear(); catalogPresented=false; dirty=true;
         }
     }
     private void adjust(int delta) {
@@ -240,6 +244,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
         if (!switchable() || source==null || error!=null || !commerce.move(direction)) return;
         held=heldTicks=0;
         consent.clear(); catalogPresented=false; deliberateQuote=false; dirty=true;
+        play(Role.CURSOR);
     }
     @Override public boolean keyPressed(int key,int scan,int modifiers) {
         if (key==GLFW.GLFW_KEY_ESCAPE) { closeDeliberately(); return true; }
@@ -266,9 +271,12 @@ public final class Rac1PdaOriginalScreen extends Screen {
         if (source==null) return false;
         int sh=source.graphics().pal() ? 448:416;
         double scale=Math.min(width/512.0,Math.max(1,height-footerHeight())/(double)sh);
-        var r=Rac1ShopPreviewDrawing.monitor(source.graphics(),monitor);
+        var r=monitor(monitor);
         double x=(width-512*scale)/2+r.x()*scale,y=(height-footerHeight()-sh*scale)/2+r.y()*scale;
         return mx>=x && my>=y && mx<x+r.width()*scale && my<y+r.height()*scale;
+    }
+    private Rac1ShopLayout.Rectangle monitor(int screen) {
+        return Rac1ShopPreviewDrawing.monitor(source.graphics(),screen,catalog.rows().size());
     }
     @Override public void mouseMoved(double x,double y) {
         if (!inside(3,x,y)) consent.movedOutsideBuy(); super.mouseMoved(x,y);

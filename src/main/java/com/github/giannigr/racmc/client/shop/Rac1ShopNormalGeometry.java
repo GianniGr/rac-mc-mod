@@ -19,14 +19,15 @@ public final class Rac1ShopNormalGeometry {
     private final int[] skin,indices,selectors,multipliers;
 
     public static Rac1ShopNormalGeometry read(Rac1LevelAssets level,int id) throws AssetFormatException {
-        if (level.level()!=1 || !Set.of(11,12,13,168,BombGloveArt.GLOVE_CLASS,BombGloveArt.AMMO_CLASS,1006,1137,1143).contains(id))
+        if (level.level()!=1 || !Set.of(11,12,13,168,176,177,213,214,
+                BombGloveArt.GLOVE_CLASS,BombGloveArt.AMMO_CLASS,1006,1137,1143).contains(id))
             throw new AssetFormatException("Unsupported shop normal identity");
         try {
             var entry=level.coreIndex().mobyClass(id);
-            boolean gadget=id==168 || id==BombGloveArt.GLOVE_CLASS;
+            boolean gadget=id==168 || id==176 || id==177 || id==BombGloveArt.GLOVE_CLASS;
             if (entry==null || !gadget && entry.offset()<=0) throw new AssetFormatException("Missing normal source");
             var reader=MobyClassReader.of(gadget ? level.gadgetClass(id):level.classBlob(entry.offset()));
-            if ((id==1006 || id==BombGloveArt.AMMO_CLASS) && reader.jointCount()!=0)
+            if ((id==1006 || id==213 || id==214 || id==BombGloveArt.AMMO_CLASS) && reader.jointCount()!=0)
                 throw new AssetFormatException("Ammo must use rigid source geometry");
             var metadata=reader.readMaterialMetadata();
             if (id==BombGloveArt.GLOVE_CLASS || id==BombGloveArt.AMMO_CLASS) verifyBombMaterials(id,metadata);

@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.shop.*;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Predicate;
 
@@ -16,6 +17,10 @@ public final class Rac1ShopScreenCommerce {
     public Rac1ShopScreenCommerce(UUID token,boolean bombRegistered) {
         flow=new Rac1ShopClientFlow(token);
         catalog=new Rac1CommerceSelection(false,bombRegistered);
+    }
+    Rac1ShopScreenCommerce(UUID token,List<Rac1ShopOffer> stock) {
+        flow=new Rac1ShopClientFlow(token);
+        catalog=new Rac1CommerceSelection(false,stock);
     }
     public Rac1ShopClientFlow flow() { return flow; }
     public Rac1CommerceSelection catalog() { return catalog; }

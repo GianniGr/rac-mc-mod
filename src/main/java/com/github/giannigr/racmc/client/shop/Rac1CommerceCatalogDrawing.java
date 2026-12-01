@@ -21,7 +21,8 @@ public final class Rac1CommerceCatalogDrawing {
                 text.addAll(details.subList(details.getFirst().equals(selection.label()) ? 1:0,details.size()));
             }
         }
-        text.add(browsing ? "Left/Right: previous/next | Enter: request quote | Esc: close"
+        text.add(selection.offer()==null ? "Esc: close"
+                :browsing ? "Left/Right: previous/next | Enter: request quote | Esc: close"
                 :"Arrows: quantity in quote | Enter: explicit Yes | Backspace: No | Esc: close");
         for (var line:text) lines.addAll(font.split(Component.literal(line),Math.max(1,width-12)));
         return lines;

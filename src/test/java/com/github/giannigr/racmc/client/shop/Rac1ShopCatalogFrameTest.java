@@ -37,6 +37,23 @@ class Rac1ShopCatalogFrameTest {
         assertFalse(single.move(1));
     }
 
+    @Test void arsenalBrowseMaintainsPerStockArtKindAndAdmitsQuantityAboveLegacyLimit() {
+        var offers=List.of(BLASTER,BOMB_AMMO,PYROCITOR,TESLA_CLAW);
+        var shop=new Rac1ShopScreenCommerce(UUID.randomUUID(),offers);
+        for (var offer:offers) {
+            if (offer!=BLASTER) assertTrue(shop.move(1));
+            assertEquals(offer,shop.frame(stock -> stock==TESLA_CLAW,1).selected().stock());
+        }
+        assertFalse(shop.move(1));
+        var frame=shop.frame(stock -> stock==TESLA_CLAW,1);
+        assertEquals(List.of(0,0,0,2),frame.rows().stream().map(Rac1ShopCatalogFrame.Row::iconFrame).toList());
+        var strip=new Rac1ShopLayout.Rectangle(0,0,166,45);
+        assertTrue((frame.frameX()+56)*frame.cellScale(strip)<=strip.width()+.001);
+        var request=shop.flow().request(240,TESLA_CLAW);
+        assertEquals(TESLA_CLAW,request.offer());
+        assertEquals(240,request.quantity());
+    }
+
     @Test void weaponReceiptBridgesEitherInventorySyncOrderingAndKeepsSelectedStock() {
         for (boolean inventoryFirst:new boolean[]{false,true}) {
             var shop=new Rac1ShopScreenCommerce(UUID.randomUUID(),true);

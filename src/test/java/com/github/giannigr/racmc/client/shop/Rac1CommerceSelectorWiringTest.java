@@ -24,7 +24,7 @@ class Rac1CommerceSelectorWiringTest {
         }
         assertTrue(source("shop/Rac1ShopClientPackets").contains("packet.token(),clicked"));
     }
-    @Test void kioskComposesBothRowsInOneTargetAndPdaKeepsItsRemoteRoutes() throws Exception {
+    @Test void kioskComposesAllRowsInOneTargetAndPdaKeepsItsRemoteRoute() throws Exception {
         var kiosk=source("shop/Rac1ShopPreviewScreen");
         assertTrue(kiosk.contains("scene=new Rac1ShopPreviewDrawing.KioskTarget(source,catalog.rows().size())"));
         assertTrue(kiosk.contains("scene.frame(next,ui)"));
@@ -32,8 +32,10 @@ class Rac1CommerceSelectorWiringTest {
         assertFalse(kiosk.contains("Rac1ShopPreviewDrawing.renderRemote("));
 
         var pda=source("pda/Rac1PdaOriginalScreen");
-        assertTrue(pda.contains("catalog.blaster() ? Rac1ShopPreviewDrawing.renderRemote(source.graphics(),presentation())"));
-        assertTrue(pda.contains(":Rac1ShopPreviewDrawing.renderCatalog(source.graphics(),presentation(),true)"));
+        assertTrue(pda.contains("Rac1ShopPreviewDrawing.renderRemote(source.graphics(),presentation(),commerce.frame())"));
+        assertTrue(pda.contains("new Rac1PdaScreenCommerce(token,mc.player.getInventory())"));
+        assertTrue(pda.contains("commerce.refresh()"));
+        assertFalse(pda.contains("Rac1ShopPreviewDrawing.renderCatalog("));
         assertFalse(pda.contains("Rac1ShopPreviewDrawing.KioskTarget"));
         assertFalse(pda.contains("GLFW.GLFW_KEY_TAB"));
     }
@@ -70,7 +72,7 @@ class Rac1CommerceSelectorWiringTest {
     @Test void supplementalCatalogCannotSubstituteBlasterProductArtOrSpeech() throws Exception {
         var draw=source("shop/Rac1ShopPreviewDrawing");
         assertTrue(draw.contains("!remote && !catalog"));
-        assertTrue(draw.contains("catalog && (s==1 || s==5)"));
+        assertTrue(draw.contains("source.showcase(selection)"));
         assertTrue(draw.contains("ui.popup() && !catalog"));
         assertTrue(draw.contains("if (stock==null) drawReferenceAbovePad"));
         assertTrue(draw.contains("compose(gpu,source,offer,ui,layout,surfaces,false,false,stock)"));

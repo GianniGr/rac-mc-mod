@@ -66,8 +66,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
         this.facing=facing;
         this.mediaGeneration=RacMcClient.media().generation();
         this.clickNanos=clickNanos;
-        var bomb=com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy.BOMB_GLOVE;
-        commerce=new Rac1ShopScreenCommerce(token,bomb.weapon().isPresent() && bomb.ammo().isPresent());
+        commerce=new Rac1ShopScreenCommerce(token,Rac1ShopOffer.registered(false));
         flow=commerce.flow(); catalog=commerce.catalog(); quantity=commerce.quantity();
         // Owner-accepted provisional clock; all sound stays owned by this private screen.
         this.presenterSession=new Rac1ShopPresenterSession(() -> minecraft!=null && minecraft.screen==this
@@ -237,8 +236,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
             }
             var inventory=minecraft.player.getInventory();
             var q=flow.quote();
-            var next=commerce.frame(key -> key.stock().weapon()
-                    .filter(weapon -> Rac1ShopDelivery.offer(inventory,weapon)==Rac1ShopDelivery.Kind.AMMO).isPresent(),
+            var next=commerce.frame(key -> key.stock().owns(inventory),
                     quantityTicks);
             if (error==null && (!next.equals(drawnCatalog) || dirty)) {
                 var uiMode=quantity.active() && flow.mode()==Rac1ShopClientFlow.Mode.WAIT_QUOTE
@@ -460,11 +458,12 @@ public final class Rac1ShopPreviewScreen extends Screen {
     private void renderStockPulse(GuiGraphics graphics,int sceneX,int sceneY,double scaleX,double scaleY) {
         // Draw only the two-pixel edge at the same projected monitor-5 pixels as the icon RTT.
         var strip=scene.monitor(5);
-        double x=strip.x()+drawnCatalog.frameX(),y=strip.y();
-        int left=sceneX+(int)(x*scaleX),right=sceneX+(int)((x+56)*scaleX);
-        int insetLeft=sceneX+(int)((x+2)*scaleX),insetRight=sceneX+(int)((x+54)*scaleX);
-        int top=sceneY+(int)((y+2)*scaleY),bottom=sceneY+(int)((y+58)*scaleY);
-        int insetTop=sceneY+(int)((y+4)*scaleY),insetBottom=sceneY+(int)((y+56)*scaleY);
+        double cell=drawnCatalog.cellScale(strip);
+        double x=strip.x()+drawnCatalog.frameX()*cell,y=strip.y();
+        int left=sceneX+(int)(x*scaleX),right=sceneX+(int)((x+56*cell)*scaleX);
+        int insetLeft=sceneX+(int)((x+2*cell)*scaleX),insetRight=sceneX+(int)((x+54*cell)*scaleX);
+        int top=sceneY+(int)((y+2*cell)*scaleY),bottom=sceneY+(int)((y+58*cell)*scaleY);
+        int insetTop=sceneY+(int)((y+4*cell)*scaleY),insetBottom=sceneY+(int)((y+56*cell)*scaleY);
         int color=Rac1ShopCatalogFrame.frameColor(presenterFrames);
         graphics.fill(left,top,right,insetTop,color);
         graphics.fill(left,insetBottom,right,bottom,color);
