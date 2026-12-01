@@ -8,6 +8,7 @@ import com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -46,13 +47,18 @@ import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.network.connection.ConnectionType;
 import net.neoforged.neoforge.network.registration.ChannelAttributes;
 import net.neoforged.neoforge.network.registration.NetworkChannel;
 import net.neoforged.neoforge.network.registration.NetworkPayloadSetup;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
 @GameTestHolder("racmc_ranged")
 @PrefixGameTestTemplate(false)
 public final class CrateAmmoPresentationGameTests {
+    private static final List<Rac1AmmoPolicy> ORIGINAL_PICKUPS =
+            List.of(Rac1AmmoPolicy.BLASTER, Rac1AmmoPolicy.BOMB_GLOVE);
+
     private CrateAmmoPresentationGameTests() {}
 
     @GameTest(template = "empty", batch = "ranged_ammo_motion")
@@ -119,20 +125,16 @@ public final class CrateAmmoPresentationGameTests {
         var collector = viewer(level, at.add(.1, 0, 0), true);
         var observer = viewer(level, at.add(2, 0, 0), true);
         var legacy = viewer(level, at.add(-2, 0, 0), false);
-        var fixtureChunk = new ChunkPos(BlockPos.containing(at));
         for (var viewer : List.of(collector, observer, legacy)) {
-            // These in-memory viewers have no actual chunk client. Make this loaded test
-            // chunk available for normal entity pairing without waiting for chunk acks.
-            if (viewer.player.connection.chunkSender.isPending(fixtureChunk.toLong())) {
-                viewer.player.connection.chunkSender.dropChunk(viewer.player, fixtureChunk);
-            }
+            allowFixtureChunk(viewer, at);
         }
         try {
-            for (var stock : Rac1AmmoPolicy.values()) {
+            for (var stock : ORIGINAL_PICKUPS) {
                 var ammo = stock.ammo().orElseThrow();
                 var item = Rac1CrateAmmoDrop.create(level, at, new ItemStack(ammo, stock.pickupUnits()), UUID.randomUUID());
                 item.setDefaultPickUpDelay();
                 h.assertTrue(level.addFreshEntity(item), "Item failed admission");
+                h.assertTrue(Rac1CrateAmmoDrop.isMarked(item), stock.name() + " lost its original pickup presentation");
                 h.assertTrue(level.getChunkSource().chunkMap.getPlayersWatching(item)
                         .containsAll(List.of(collector.player, observer.player, legacy.player)), "Fixture players must track the actual item");
                 h.assertTrue(observer.hasOriginAfterSpawn(item.getId()), "Origin must follow add entity in the tracking bundle");
@@ -195,6 +197,80 @@ public final class CrateAmmoPresentationGameTests {
                 level.removePlayerImmediately(viewer.player, Entity.RemovalReason.DISCARDED);
                 viewer.channel.finishAndReleaseAll();
             }
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "ranged_ammo_native_fallback")
+    public static void additionalOrdinaryCrateStockKeepsOneNativeDropAndFullTake(GameTestHelper h) {
+        // #66 has only the original pair. New ordinary crates can route additional stock, but
+        // ammo-less weapons and the separately awarded R.Y.N.O. ammo are outside this fixture.
+        var additionalStock = Arrays.stream(Rac1AmmoPolicy.values())
+                .filter(stock -> !ORIGINAL_PICKUPS.contains(stock) && !stock.weaponId().getPath().equals("ryno"))
+                .filter(stock -> stock.ammo().isPresent() && stock.weapon().isPresent())
+                .toList();
+        if (additionalStock.isEmpty()) {
+            h.succeed();
+            return;
+        }
+
+        var level = h.getLevel();
+        var pos = h.absolutePos(new BlockPos(4, 3, 4));
+        var at = Vec3.atBottomCenterOf(pos);
+        var state = RacMcBlocks.crate(Rac1Crates.AMMO).get().defaultBlockState();
+        level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+        var observer = viewer(level, at.add(2, 0, 0), true);
+        var profile = new GameProfile(UUID.randomUUID(), "ammo-route-probe");
+        var client = ClientInformation.createDefault();
+        var collector = new ServerPlayer(level.getServer(), level, profile, client);
+        var connection = new Connection(PacketFlow.SERVERBOUND);
+        var channel = new EmbeddedChannel(connection);
+        var players = level.getServer().getPlayerList();
+        NetworkRegistry.configureMockConnection(connection);
+        players.placeNewPlayer(connection, collector, new CommonListenerCookie(profile, 0, client, false, ConnectionType.NEOFORGE));
+        try {
+            collector.setGameMode(GameType.SURVIVAL);
+            collector.setPos(at);
+            allowFixtureChunk(observer, at);
+            var inventory = collector.getInventory();
+            for (var stock : additionalStock) {
+                observer.packets.clear();
+                inventory.clearContent();
+                inventory.setItem(0, new ItemStack(stock.weapon().orElseThrow()));
+                var ammo = stock.ammo().orElseThrow();
+                level.setBlockAndUpdate(pos, state);
+                Rac1CrateRewards.destroy(level, pos, state, collector);
+                var drops = level.getEntitiesOfClass(ItemEntity.class, new AABB(pos).inflate(1));
+                h.assertTrue(level.getBlockState(pos).isAir() && drops.size() == 1,
+                        stock.name() + " must route exactly one ordinary crate stack");
+                var drop = drops.getFirst();
+                var velocity = drop.getDeltaMovement();
+                int units = drop.getItem().getCount();
+                h.assertTrue(drop.getType() == EntityType.ITEM && drop.getItem().is(ammo)
+                        && (units == stock.pickupUnits() || units == 2 * stock.pickupUnits())
+                        && drop.getTarget() == null && drop.hasPickUpDelay(), stock.name() + " changed native payout or admission");
+                h.assertTrue(drop.position().equals(at) && drop.getGravity() == .04 && velocity.y == .2
+                        && Math.abs(velocity.x) <= .1 && Math.abs(velocity.z) <= .1
+                        && !Rac1CrateAmmoDrop.isMarked(drop), stock.name() + " did not keep native launch and motion");
+                h.assertTrue(level.getChunkSource().chunkMap.getPlayersWatching(drop).contains(observer.player)
+                        && !observer.hasOriginAfterSpawn(drop.getId()), stock.name() + " sent optional crate origin to its tracker");
+
+                drop.playerTouch(collector);
+                h.assertTrue(stock.count(inventory) == 0 && !drop.isRemoved(), stock.name() + " bypassed the default pickup delay");
+                drop.setNoPickUpDelay();
+                drop.playerTouch(collector);
+                var nativeTakes = observer.nativeTakePackets();
+                h.assertTrue(drop.isRemoved() && stock.count(inventory) == units && observer.takes().isEmpty()
+                        && nativeTakes.size() == 1, stock.name() + " did not pay the full stack with one native take");
+                var take = nativeTakes.getFirst();
+                h.assertTrue(take.getItemId() == drop.getId() && take.getPlayerId() == collector.getId()
+                        && take.getAmount() == units, stock.name() + " native take announced the wrong pickup");
+            }
+        } finally {
+            players.remove(collector);
+            channel.finishAndReleaseAll();
+            level.removePlayerImmediately(observer.player, Entity.RemovalReason.DISCARDED);
+            observer.channel.finishAndReleaseAll();
         }
         h.succeed();
     }
@@ -273,6 +349,14 @@ public final class CrateAmmoPresentationGameTests {
         return new Viewer(player, channel, packets);
     }
 
+    private static void allowFixtureChunk(Viewer viewer, Vec3 point) {
+        // In-memory viewers have no chunk acknowledgements. Allow real pairing of this loaded test chunk.
+        var chunk = new ChunkPos(BlockPos.containing(point));
+        if (viewer.player.connection.chunkSender.isPending(chunk.toLong())) {
+            viewer.player.connection.chunkSender.dropChunk(viewer.player, chunk);
+        }
+    }
+
     private record Viewer(ServerPlayer player, EmbeddedChannel channel, List<Packet<?>> packets) {
         boolean hasOriginAfterSpawn(int id) {
             for (var packet : packets) {
@@ -296,7 +380,12 @@ public final class CrateAmmoPresentationGameTests {
         }
 
         long nativeTakes() {
-            return packets.stream().filter(ClientboundTakeItemEntityPacket.class::isInstance).count();
+            return nativeTakePackets().size();
+        }
+
+        List<ClientboundTakeItemEntityPacket> nativeTakePackets() {
+            return packets.stream().filter(ClientboundTakeItemEntityPacket.class::isInstance)
+                    .map(ClientboundTakeItemEntityPacket.class::cast).toList();
         }
     }
 }
