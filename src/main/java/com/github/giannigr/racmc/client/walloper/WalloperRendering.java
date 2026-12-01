@@ -1,6 +1,5 @@
 package com.github.giannigr.racmc.client.walloper;
 
-import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.walloper.WalloperArt;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
@@ -13,7 +12,6 @@ import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -28,8 +26,6 @@ public final class WalloperRendering extends BlockEntityWithoutLevelRenderer {
     private static final ResourceLocation ID = ResourceLocation.fromNamespaceAndPath("racmc", "walloper");
     private static final com.github.giannigr.racmc.client.render.Rac1ItemTextureLease<ResourceLocation> HELD =
             Rac1ImportedItemDrawing.textures("walloper_held");
-    private static final com.github.giannigr.racmc.client.render.Rac1ItemTextureLease<ResourceLocation> ICON =
-            Rac1ImportedItemDrawing.textures("walloper_icon");
     private static WalloperArt.Media sampled;
     private static WalloperView.Sample idle;
 
@@ -61,7 +57,6 @@ public final class WalloperRendering extends BlockEntityWithoutLevelRenderer {
 
     static void clearTextures() {
         HELD.clear();
-        ICON.clear();
         WalloperFx.clear();
         WalloperForearm.clear();
         sampled = null;
@@ -76,13 +71,14 @@ public final class WalloperRendering extends BlockEntityWithoutLevelRenderer {
         poses.pushPose();
         try {
             Rac1ImportedItemDrawing.restoreSocketOrigin(poses);
-            if (display == ItemDisplayContext.GUI) {
-                drawIcon(media, epoch, poses, buffers);
-                return;
-            }
             if (sampled != media) {
                 idle = WalloperView.pose(media.held(), 1, 0);
                 sampled = media;
+            }
+            if (display == ItemDisplayContext.GUI) {
+                var textures = HELD.get(media, epoch, media.held().textures()).toArray(ResourceLocation[]::new);
+                Rac1ImportedItemDrawing.drawGui(poses, buffers, media.held().mesh(), idle.vertices(), idle.normals(), textures);
+                return;
             }
             boolean left = display == ItemDisplayContext.FIRST_PERSON_LEFT_HAND
                     || display == ItemDisplayContext.THIRD_PERSON_LEFT_HAND;
@@ -116,14 +112,4 @@ public final class WalloperRendering extends BlockEntityWithoutLevelRenderer {
         }
     }
 
-    private static void drawIcon(WalloperArt.Media media, long epoch, PoseStack pose, MultiBufferSource buffers) {
-        var id = ICON.get(media, epoch, new Rac1Texture[]{media.itemIcon()}).getFirst();
-        var out = buffers.getBuffer(RenderType.text(id));
-        for (int i = 0; i < 4; i++) {
-            float u = i == 1 || i == 2 ? 1 : 0;
-            float v = i < 2 ? 1 : 0;
-            out.addVertex(pose.last(), u - .5f, .5f - v, 0).setColor(-1).setUv(u, v)
-                    .setLight(Rac1MeshRenderer.FULL_LIGHT);
-        }
-    }
 }

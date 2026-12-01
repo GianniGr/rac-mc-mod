@@ -2,10 +2,8 @@ package com.github.giannigr.racmc.client.mine;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
-import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.mine.MineGloveArt;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
-import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
@@ -18,7 +16,6 @@ import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -32,12 +29,10 @@ import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 
-/** Source geometry and emblem for the ordinary item rendering entry points. */
+/** Source geometry for the ordinary item rendering entry points. */
 public final class MineGloveItemDrawing extends BlockEntityWithoutLevelRenderer {
     private static final Rac1ItemTextureLease<ResourceLocation> GLOVE = Rac1ImportedItemDrawing.textures("mine_glove_held");
     private static final Rac1ItemTextureLease<ResourceLocation> AMMO = Rac1ImportedItemDrawing.textures("mine_glove_ammo");
-    private static final Rac1ItemTextureLease<ResourceLocation> ICON = new Rac1ItemTextureLease<>(
-            (index, texture) -> Rac1ClientTextures.registerClamped("mine_glove_emblem", texture), Rac1ClientTextures::release);
     private static MineGloveArt.Media sampled;
     private static Sample neutral;
     private static float equip;
@@ -78,7 +73,6 @@ public final class MineGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
     static void invalidate() {
         GLOVE.clear();
         AMMO.clear();
-        ICON.clear();
         sampled = null;
         neutral = null;
     }
@@ -92,18 +86,15 @@ public final class MineGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
         try {
             Rac1ImportedItemDrawing.restoreSocketOrigin(poses);
             if (ammo) {
-                if (display == ItemDisplayContext.GUI) {
-                    icon(media, media.icons().get(2), epoch, poses, buffers);
-                } else {
-                    var art = media.ammo();
-                    var textures = AMMO.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
-                    Rac1ImportedItemDrawing.fitGui(poses, art.mesh().positions());
-                    Rac1MeshRenderer.render(poses, buffers, art.mesh(), textures, light, false);
-                }
+                var art = media.ammo();
+                var textures = AMMO.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
+                Rac1ImportedItemDrawing.fitGui(poses, art.mesh().positions());
+                Rac1MeshRenderer.render(poses, buffers, art.mesh(), textures,
+                        display == ItemDisplayContext.GUI ? Rac1MeshRenderer.FULL_LIGHT : light, false);
                 return;
             }
             if (display == ItemDisplayContext.GUI) {
-                icon(media, media.activeIcon(), epoch, poses, buffers);
+                drawGui(media, epoch, poses, buffers);
                 return;
             }
             var sample = sample(media);
@@ -165,15 +156,10 @@ public final class MineGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
         return neutral;
     }
 
-    private static void icon(MineGloveArt.Media media, Rac1Texture selected, long epoch,
-                             PoseStack poses, MultiBufferSource buffers) {
-        var textures = ICON.get(media, epoch, new Rac1Texture[]{media.activeIcon(), media.icons().get(2)});
-        var out = buffers.getBuffer(RenderType.text(textures.get(selected == media.activeIcon() ? 0 : 1)));
-        for (int i = 0; i < 4; i++) {
-            float u = i == 1 || i == 2 ? 1 : 0;
-            float v = i < 2 ? 1 : 0;
-            out.addVertex(poses.last(), u - .5f, .5f - v, 0).setColor(-1).setUv(u, v)
-                    .setLight(Rac1MeshRenderer.FULL_LIGHT);
-        }
+    private static void drawGui(MineGloveArt.Media media, long epoch, PoseStack poses, MultiBufferSource buffers) {
+        var art = media.glove();
+        var sample = sample(media);
+        var textures = GLOVE.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
+        Rac1ImportedItemDrawing.drawGui(poses, buffers, art.mesh(), sample.vertices(), sample.normals(), textures);
     }
 }

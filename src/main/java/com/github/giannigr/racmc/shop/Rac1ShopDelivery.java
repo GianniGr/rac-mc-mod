@@ -31,8 +31,8 @@ public final class Rac1ShopDelivery {
         if (!offer.permitted(portable)) return null;
         boolean owned=Rac1AmmoPolicy.owns(inventory,weapon);
         if (offer.weaponOnly()) return owned ? null:Kind.WEAPON;
-        if (owned || !portable && offer.ammoOnly()) return Kind.AMMO;
-        return portable ? null:Kind.WEAPON;
+        if (owned) return Kind.AMMO;
+        return portable || offer.ammoOnly() ? null:Kind.WEAPON;
     }
     /** Legacy wire/accessor name only; authoritative dedicated ammo, main inventory plus offhand. */
     public static int arrows(Inventory inventory) {

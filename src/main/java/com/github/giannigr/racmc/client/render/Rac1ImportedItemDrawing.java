@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.render;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.Rac1AnimatedAsset;
+import com.github.giannigr.racmc.asset.Rac1SkinnedMesh;
 import com.github.giannigr.racmc.client.Rac1ImportedItemPose;
 import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.ArrayList;
@@ -74,6 +75,14 @@ public final class Rac1ImportedItemDrawing {
 
     public static void restoreSocketOrigin(PoseStack poses) {
         poses.translate(0.5, 0.5, 0.5);
+    }
+
+    /** GUI-only submission after restoring the vanilla item origin. */
+    public static void drawGui(PoseStack poses, MultiBufferSource buffers, Rac1SkinnedMesh mesh,
+                               float[] positions, float[] normals, ResourceLocation[] textures) {
+        fitGui(poses, positions);
+        Rac1MeshRenderer.render(poses, buffers, mesh, positions, normals, textures,
+                Rac1MeshRenderer.FULL_LIGHT, false);
     }
 
     /** Fit a posed bounding sphere so arbitrary GUI rotation cannot clip the silhouette. */

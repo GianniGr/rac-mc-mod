@@ -69,7 +69,8 @@ public final class Rac1ShopPreviewDrawing {
     /** Retains the kiosk's posed body, projection, compositor and base textures across browsing. */
     static final class KioskTarget implements AutoCloseable {
         private final Rac1ShopPreviewSource source;
-        private final SceneLayout layout;
+        private SceneLayout layout;
+        private final Map<Integer,SceneLayout> layouts=new HashMap<>();
         private final Rac1ShopOrderedGpu gpu;
         private final Surfaces surfaces;
         KioskTarget(Rac1ShopPreviewSource source,List<Rac1ShopOffer> rows) {
@@ -78,7 +79,7 @@ public final class Rac1ShopPreviewDrawing {
             for (var stock:rows) {
                 if (stock!=Rac1ShopOffer.BLASTER) source.showcase(stock);
             }
-            layout=new SceneLayout(source,rows.size());
+            layout=layouts.computeIfAbsent(rows.size(),count -> new SceneLayout(source,count));
             gpu=new Rac1ShopOrderedGpu(512,source.pal() ? 448:416);
             try {
                 gpu.enableTextureBarrier();
@@ -87,7 +88,7 @@ public final class Rac1ShopPreviewDrawing {
         }
         Rac1ShopLayout.Rectangle monitor(int screen) { return layout.monitor(screen); }
         Rac1ShopOrderedGpu.Readback frame(Rac1ShopCatalogFrame stock,Presentation ui) {
-            if (stock.rows().size()!=layout.count) throw new IllegalArgumentException("Kiosk stock count changed");
+            layout=layouts.computeIfAbsent(stock.rows().size(),count -> new SceneLayout(source,count));
             gpu.beginFrame(0);
             var offer=new Rac1ShopPreviewOffer(stock.selected().ammo());
             return batch(gpu,() -> compose(gpu,source,offer,ui,layout,surfaces,false,false,stock));

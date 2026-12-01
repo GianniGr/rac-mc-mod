@@ -15,6 +15,7 @@ original animation.
 
 The integrated base arsenal contains 15 weapons. The RaC Creative tab groups them together,
 followed by all 11 dedicated ammo items and the remaining gear, collectibles and blocks.
+Inventory, Creative and hotbar slots draw the original 3D weapon and ammo models.
 The client imports original weapon media from the verified local disc; gameplay is
 server-authoritative. In-game checks of weapon fit, rendering, audio, storefront presentation
 and connected multiplayer are still pending. See [`docs/development.md`](docs/development.md).
@@ -39,9 +40,10 @@ The [original bolt HUD](docs/hud-assets.md) is imported from the disc into the l
 Gadgetron vendors (`racmc:gadgetron_vendor`) open a shop on interaction. They offer
 weapon purchases when unowned and dedicated ammo refills when owned for the Blaster, Bomb
 Glove, Devastator, Pyrocitor, Tesla Claw, Mine Glove, Glove of Doom, Decoy Glove,
-Drone Device and Visibomb Gun. Walloper and Taunter are weapon-only offers. Gadgetron
-sells R.Y.N.O. ammo even without launcher ownership; the launcher itself is unavailable there.
-The handheld PDA sells ammo only for eligible weapons the player owns, including R.Y.N.O.
+Drone Device and Visibomb Gun. Walloper and Taunter are weapon-only offers.
+Gadgetron and the PDA list R.Y.N.O. ammo only while the launcher is in the player's
+inventory or offhand. Neither storefront sells the launcher. The handheld PDA
+sells ammo only for eligible weapons the player owns.
 Neither storefront offers the Suck Cannon, which uses captured creatures, or the Creative-only
 Morph-o-Ray. Purchases require explicit confirmation.
 
@@ -172,12 +174,12 @@ channels but does not perform a real client handshake.
    `runtime` directories and configure each one's `server.properties` with
    `server-ip=127.0.0.1` and a distinct, unused `server-port`. If the test runner
    requires EULA acceptance, do so only in these private runtimes and only if you agree.
-2. Run the writer and wait for normal shutdown. Require all 12 GameTests to pass,
+2. Run the writer and wait for normal shutdown. Require all 13 GameTests to pass,
    `R19 NATIVE CLAIM WRITE PASS`, and the fixture's player save under
    `$writer\runtime\world\playerdata\f30c0828-6775-4113-93a1-2b380e08f766.dat`.
 3. Copy the entire saved `$writer\runtime\world` directory to
    `$reader\runtime\world` (which must not already exist). Preserve the writer.
-   Run the reader in a fresh process and require all 12 tests to pass and
+   Run the reader in a fresh process and require all 13 tests to pass and
    `R19 NATIVE CLAIM READ PASS`. A process exit code alone is not a pass.
 
 From the project root (PowerShell):

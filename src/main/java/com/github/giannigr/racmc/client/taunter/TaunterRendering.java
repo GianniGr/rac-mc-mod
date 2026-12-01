@@ -1,10 +1,8 @@
 package com.github.giannigr.racmc.client.taunter;
 
-import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.taunter.TaunterMedia;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
-import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
@@ -18,7 +16,6 @@ import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
@@ -37,9 +34,6 @@ public final class TaunterRendering extends BlockEntityWithoutLevelRenderer {
     public static final ResourceLocation ITEM = ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "taunter");
     private static final Rac1ItemTextureLease<ResourceLocation> MESH =
             Rac1ImportedItemDrawing.textures("taunter_held");
-    private static final Rac1ItemTextureLease<ResourceLocation> EMBLEM = new Rac1ItemTextureLease<>(
-            (index, texture) -> Rac1ClientTextures.registerClamped("taunter_emblem", texture),
-            Rac1ClientTextures::release);
     private static TaunterMedia cachedMedia;
     private static TaunterView.Sample idle;
     private static TaunterView.Sample[] whistle;
@@ -83,7 +77,7 @@ public final class TaunterRendering extends BlockEntityWithoutLevelRenderer {
             Rac1ImportedItemDrawing.restoreSocketOrigin(poses);
             long epoch = Rac1ImportedItemDrawing.epoch();
             if (display == ItemDisplayContext.GUI) {
-                drawEmblem(media, epoch, poses, buffers);
+                drawGui(media, epoch, poses, buffers);
                 return;
             }
             prepare(media);
@@ -166,7 +160,6 @@ public final class TaunterRendering extends BlockEntityWithoutLevelRenderer {
 
     static void clear() {
         MESH.clear();
-        EMBLEM.clear();
         cachedMedia = null;
         idle = null;
         whistle = null;
@@ -174,14 +167,10 @@ public final class TaunterRendering extends BlockEntityWithoutLevelRenderer {
         Arrays.fill(HAND_FIT, null);
     }
 
-    private static void drawEmblem(TaunterMedia media, long epoch, PoseStack poses, MultiBufferSource buffers) {
-        var texture = EMBLEM.get(media, epoch, new Rac1Texture[]{media.emblem()}).getFirst();
-        var out = buffers.getBuffer(RenderType.text(texture));
-        for (int i = 0; i < 4; i++) {
-            float u = i == 1 || i == 2 ? 1 : 0;
-            float v = i < 2 ? 1 : 0;
-            out.addVertex(poses.last(), u - .5f, .5f - v, 0).setColor(-1).setUv(u, v)
-                    .setLight(Rac1MeshRenderer.FULL_LIGHT);
-        }
+    private static void drawGui(TaunterMedia media, long epoch, PoseStack poses, MultiBufferSource buffers) {
+        prepare(media);
+        var art = media.held();
+        var textures = MESH.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
+        Rac1ImportedItemDrawing.drawGui(poses, buffers, art.mesh(), idle.vertices(), idle.normals(), textures);
     }
 }

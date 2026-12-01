@@ -123,7 +123,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
                 () -> { if (source!=null) playCue(Role.PURCHASE,source.purchaseCue()); })) {
             if (flow.deniedOpening()!=denied && source!=null) playCue(Role.DENIED,source.deniedCue());
             if (Rac1ShopPresenter.purchased(previous,flow.mode(),flow.outcome())) {
-                if (catalog.blaster()) {
+                if (packet.result().quote().offer()==Rac1ShopOffer.BLASTER) {
                     if (presenter!=null) presenter.purchaseAccepted();
                     else pendingVoiceReceipt=true;
                 }
@@ -156,6 +156,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
             if (!minecraft.getSoundManager().isActive(entry.getValue())) stopCue(entry.getKey());
         voice.tick();
         if (!valid()) { onClose(); return; }
+        refreshCatalog();
         var previous=flow.mode();
         Rac1ShopClientPackets.send(flow.tick());
         if (flow.mode()!=previous) dirty=true;
@@ -193,7 +194,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
                 if (ticker==null) {
                     long panelsProfile=Rac1ShopFrameProfile.begin();
                     gpuPreparationNanos=System.nanoTime();
-                    scene=new Rac1ShopPreviewDrawing.KioskTarget(source,catalog.rows());
+                    scene=new Rac1ShopPreviewDrawing.KioskTarget(source,commerce.stock());
                     var random=new java.util.SplittableRandom(flow.token().getLeastSignificantBits());
                     ticker=new Rac1ShopTicker(source.shop().sceneTables().led(),source.shop().text(),
                             source.shop().sceneTables().tickerIds(),random::nextInt);
@@ -239,8 +240,11 @@ public final class Rac1ShopPreviewScreen extends Screen {
             var q=flow.quote();
             var next=commerce.frame(key -> key.stock().owns(inventory),
                     quantityTicks);
+            boolean offerRemoved=q!=null && q.offer()!=catalog.offer();
+            if (offerRemoved) q=null;
             if (error==null && (!next.equals(drawnCatalog) || dirty)) {
-                var uiMode=quantity.active() && flow.mode()==Rac1ShopClientFlow.Mode.WAIT_QUOTE
+                var uiMode=offerRemoved ? Rac1ShopClientFlow.Mode.BROWSE
+                        : quantity.active() && flow.mode()==Rac1ShopClientFlow.Mode.WAIT_QUOTE
                         ? Rac1ShopClientFlow.Mode.CONFIRM:flow.mode();
                 var ui=new Rac1ShopPreviewDrawing.Presentation(uiMode,quantity.active() ? 1:q==null ? 1:q.quantity(),
                         quantity.active() ? next.selected().price():q==null ? 0:q.price());
@@ -278,7 +282,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
         }
     }
     private void activate() {
-        if (!compositionVisible() || !catalogPresented) return;
+        if (refreshCatalog() || !compositionVisible() || !catalogPresented) return;
         switch (flow.mode()) {
             case BROWSE -> {
                 Rac1ShopClientPackets.send(commerce.request());
@@ -486,13 +490,29 @@ public final class Rac1ShopPreviewScreen extends Screen {
         return flow.mode()==Rac1ShopClientFlow.Mode.BROWSE;
     }
     private void moveCatalog(int direction) {
+        if (refreshCatalog()) return;
         if (!switchable() || !compositionVisible() || !commerce.move(direction)) return;
+        catalogChanged();
+        playCue(Role.CURSOR,source.cursorCue());
+    }
+    private boolean refreshCatalog() {
+        var selected=catalog.offer();
+        if (minecraft==null || minecraft.player==null
+                || !commerce.refresh(key -> key.stock().owns(minecraft.player.getInventory()))) return false;
+        if (selected!=catalog.offer()) catalogChanged();
+        else {
+            catalogPresented=false;
+            mouseConfirmation.clear();
+            dirty=true;
+        }
+        return true;
+    }
+    private void catalogChanged() {
         drawnQuantity=0;
         textureQuote=null; drawnUi=null; catalogPresented=false;
         held=heldFrames=0; mouseConfirmation.clear(); stopCue(Role.DENIED); presenterSession.select(catalog.blaster());
         pendingVoiceReceipt=false;
         dirty=true;
-        playCue(Role.CURSOR,source.cursorCue());
     }
     private void releaseTexture() {
         if (texture!=null) { minecraft.getTextureManager().release(texture); texture=null; }

@@ -27,7 +27,8 @@ class Rac1CommerceSelectorWiringTest {
     }
     @Test void kioskComposesAllRowsInOneTargetAndPdaKeepsItsRemoteRoute() throws Exception {
         var kiosk=source("shop/Rac1ShopPreviewScreen");
-        assertTrue(kiosk.contains("scene=new Rac1ShopPreviewDrawing.KioskTarget(source,catalog.rows())"));
+        assertTrue(kiosk.contains("scene=new Rac1ShopPreviewDrawing.KioskTarget(source,commerce.stock())"));
+        assertTrue(kiosk.contains("commerce.refresh("));
         assertTrue(kiosk.contains("scene.frame(next,ui)"));
         assertFalse(kiosk.contains("Rac1ShopPreviewDrawing.renderCatalog("));
         assertFalse(kiosk.contains("Rac1ShopPreviewDrawing.renderRemote("));
@@ -58,7 +59,7 @@ class Rac1CommerceSelectorWiringTest {
         var reply=screen.substring(screen.indexOf("public void reply("),screen.indexOf("@Override protected void init()"));
         int accepted=reply.indexOf("if (commerce.receive(");
         int denied=reply.indexOf("if (flow.deniedOpening()!=denied && source!=null) playCue(Role.DENIED,source.deniedCue());");
-        int presenterStockFilter=reply.indexOf("catalog.blaster()");
+        int presenterStockFilter=reply.indexOf("packet.result().quote().offer()==Rac1ShopOffer.BLASTER");
         assertTrue(accepted>=0 && denied>accepted && denied<presenterStockFilter);
         assertTrue(reply.substring(0,accepted).contains("long denied=flow.deniedOpening();"));
     }

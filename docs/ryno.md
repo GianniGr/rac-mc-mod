@@ -8,10 +8,9 @@ the original first fill of **25** rounds. Minecraft does not add that merchant,
 an automatic launcher grant, or an acquisition gate.
 
 Gadgetron and the PDA never sell the launcher or grant its original initial
-fill. Gadgetron's **ammo-only** offer may be used without the launcher; the PDA
-lists the refill only when the player owns a launcher in main inventory or
-offhand. The server independently checks ownership when staging and revalidating
-a PDA quote. Both contexts always quote ammo at **20/50** bolts per round
+fill. Both storefronts list the **ammo-only** refill when the player owns a
+launcher in main inventory or offhand, including at zero ammo. The server checks
+ownership when quoting and again when committing a purchase. The prices are **20/50** bolts per round
 (Gadgetron/PDA), against a **50-round** inventory cap. The original pickup row
 contains one round; this ammo is excluded from the ordinary RaC ammo-crate pool.
 
@@ -72,9 +71,9 @@ verified media lease and held in memory.
 HUD strip **60023** has four 32×32 frames, beginning at table index **62**.
 The table pairs palette/image pages `5/34`, `6/116`, `7/35`, `8/117`. Frame
 **0** is the original framed base weapon tile, **2** the ammo tile, and **3**
-the standalone active HUD emblem. Minecraft uses **3** for the launcher in
-Creative, inventory and hotbar, and **2** for the ammo item as well as both
-refill contexts. Frame **1** is an additional framed image; no separate gold
+the standalone active HUD emblem. Both storefront rows use frame **2**.
+Creative, inventory and hotbar use the posed class **454** launcher and
+one-joint class **1438** ammo models. Frame **1** is an additional framed image; no separate gold
 frame exists. The active emblem has **378** transparent and **105** partially
 transparent pixels in both releases.
 

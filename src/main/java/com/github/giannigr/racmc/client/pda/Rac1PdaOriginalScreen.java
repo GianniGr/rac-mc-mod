@@ -180,6 +180,9 @@ public final class Rac1PdaOriginalScreen extends Screen {
             default -> Rac1ShopClientFlow.Mode.BROWSE;
         };
         var q=flow.quote();
+        if (q!=null && q.offer()!=commerce.row().selected()) {
+            return Rac1ShopPreviewDrawing.Presentation.browse();
+        }
         return new Rac1ShopPreviewDrawing.Presentation(mode,q==null ? commerce.quantity():q.quantity(),q==null ? 0:q.price());
     }
     private GuiGraphics pinnedBoltsFrame;

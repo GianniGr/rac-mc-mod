@@ -49,6 +49,8 @@ public final class BlasterItemRenderer extends BlockEntityWithoutLevelRenderer {
 
     /** The pose of the weapon. */
     private final Rac1BlasterPose pose = new Rac1BlasterPose();
+    private final Rac1BlasterPose slotPose = new Rac1BlasterPose();
+    private Rac1AnimatedAsset slotAsset;
 
     /** The textures of the weapon, when they were registered. */
     private final Rac1ItemTextureLease<ResourceLocation> textures =
@@ -77,6 +79,7 @@ public final class BlasterItemRenderer extends BlockEntityWithoutLevelRenderer {
             Optional<Rac1CacheContent> content = RacMcClient.assets().content();
             if (content.isEmpty()) {
                 textures.clear();
+                slotAsset = null;
                 // The assets of the game are not in the cache: there is nothing to draw.
                 return;
             }
@@ -87,6 +90,18 @@ public final class BlasterItemRenderer extends BlockEntityWithoutLevelRenderer {
             }
             ResourceLocation[] locations = textures.get(cache, Rac1ImportedItemDrawing.epoch(),
                     blaster.textures()).toArray(ResourceLocation[]::new);
+
+            if (context == ItemDisplayContext.GUI) {
+                if (slotAsset != blaster) {
+                    slotPose.update(blaster, 0, 0);
+                    slotAsset = blaster;
+                }
+                if (slotPose.positions().length != 0 && buffers instanceof MultiBufferSource.BufferSource source) {
+                    Rac1ImportedItemDrawing.draw(poseStack, source, blaster, slotPose.positions(),
+                            slotPose.normals(), locations, context, light, true);
+                }
+                return;
+            }
 
             Minecraft minecraft = Minecraft.getInstance();
             float tick = tickOf(minecraft);

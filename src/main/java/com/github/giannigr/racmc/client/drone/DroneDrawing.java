@@ -1,9 +1,7 @@
 package com.github.giannigr.racmc.client.drone;
 
-import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.drone.DroneArt;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
-import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
@@ -18,7 +16,6 @@ import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
@@ -32,12 +29,10 @@ import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsE
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 
-/** Separate fit for the hand camera, world palm and GUI emblem. */
+/** Separate fit for the hand camera, world palm and GUI. */
 public final class DroneDrawing extends BlockEntityWithoutLevelRenderer {
     private static final Rac1ItemTextureLease<ResourceLocation> HELD = Rac1ImportedItemDrawing.textures("drone_device");
     private static final Rac1ItemTextureLease<ResourceLocation> AMMO = Rac1ImportedItemDrawing.textures("drone_ammo");
-    private static final Rac1ItemTextureLease<ResourceLocation> ICON = new Rac1ItemTextureLease<>(
-            (i, texture) -> Rac1ClientTextures.registerClamped("drone_active_icon", texture), Rac1ClientTextures::release);
     private static final Matrix4f[] FIT = new Matrix4f[2];
     private static DroneArt.Media sampled;
     private static DroneFit.Sample neutral;
@@ -81,7 +76,6 @@ public final class DroneDrawing extends BlockEntityWithoutLevelRenderer {
     static void invalidate() {
         HELD.clear();
         AMMO.clear();
-        ICON.clear();
         sampled = null;
         neutral = null;
         Arrays.fill(FIT, null);
@@ -99,9 +93,10 @@ public final class DroneDrawing extends BlockEntityWithoutLevelRenderer {
                 var art = media.ammo();
                 var textures = AMMO.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
                 Rac1ImportedItemDrawing.fitGui(poses, art.mesh().positions());
-                Rac1MeshRenderer.render(poses, buffers, art.mesh(), textures, light, false);
+                Rac1MeshRenderer.render(poses, buffers, art.mesh(), textures,
+                        display == ItemDisplayContext.GUI ? Rac1MeshRenderer.FULL_LIGHT : light, false);
             } else if (display == ItemDisplayContext.GUI) {
-                drawIcon(media, epoch, poses, buffers);
+                drawGui(media, epoch, poses, buffers);
             } else {
                 if (!pose(media, display, poses)) return;
                 var art = media.held();
@@ -173,14 +168,10 @@ public final class DroneDrawing extends BlockEntityWithoutLevelRenderer {
         return neutral;
     }
 
-    private static void drawIcon(DroneArt.Media media, long epoch, PoseStack poses, MultiBufferSource buffers) {
-        var texture = ICON.get(media, epoch, new Rac1Texture[]{media.activeIcon()}).getFirst();
-        var out = buffers.getBuffer(RenderType.text(texture));
-        for (int i = 0; i < 4; i++) {
-            float u = i == 1 || i == 2 ? 1 : 0;
-            float v = i < 2 ? 1 : 0;
-            out.addVertex(poses.last(), u - .5f, .5f - v, 0).setColor(-1).setUv(u, v)
-                    .setLight(Rac1MeshRenderer.FULL_LIGHT);
-        }
+    private static void drawGui(DroneArt.Media media, long epoch, PoseStack poses, MultiBufferSource buffers) {
+        var art = media.held();
+        var sample = neutral(media);
+        var textures = HELD.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
+        Rac1ImportedItemDrawing.drawGui(poses, buffers, art.mesh(), sample.vertices(), sample.normals(), textures);
     }
 }

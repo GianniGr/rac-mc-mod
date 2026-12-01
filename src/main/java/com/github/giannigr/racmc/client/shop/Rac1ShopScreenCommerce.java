@@ -10,6 +10,7 @@ import java.util.function.Predicate;
 public final class Rac1ShopScreenCommerce {
     private final Rac1ShopClientFlow flow;
     private final Rac1CommerceSelection catalog;
+    private final List<Rac1ShopOffer> stock;
     private final Rac1ShopQuantity quantity=new Rac1ShopQuantity();
     // Bridge the receipt/inventory packet ordering visually; ownership always returns to inventory.
     private static final int INVENTORY_SYNC_TICKS=40;
@@ -21,12 +22,26 @@ public final class Rac1ShopScreenCommerce {
         this(token,offer -> offer==Rac1ShopOffer.BLASTER || bombRegistered && offer==Rac1ShopOffer.BOMB_AMMO);
     }
     Rac1ShopScreenCommerce(UUID token,Predicate<Rac1ShopOffer> available) {
-        flow=new Rac1ShopClientFlow(token);
-        catalog=new Rac1CommerceSelection(false,available);
+        this(token,new Rac1CommerceSelection(false,available).rows());
     }
     Rac1ShopScreenCommerce(UUID token,List<Rac1ShopOffer> stock) {
         flow=new Rac1ShopClientFlow(token);
-        catalog=new Rac1CommerceSelection(false,stock);
+        this.stock=List.copyOf(stock);
+        catalog=new Rac1CommerceSelection(false,visibleStock(offer -> false));
+    }
+    List<Rac1ShopOffer> stock() { return stock; }
+    private List<Rac1ShopOffer> visibleStock(Predicate<Rac1ShopOffer> owns) {
+        return stock.stream().filter(offer -> !offer.ammoOnly() || owns.test(offer)).toList();
+    }
+    boolean refresh(Predicate<Rac1ShopOffer> owns) {
+        var old=catalog.offer();
+        if (!catalog.replaceRows(visibleStock(owns))) return false;
+        if (old!=catalog.offer()) {
+            if (flow.mode()==Rac1ShopClientFlow.Mode.CONFIRM) flow.cancel();
+            // Leave in-flight requests bound to their own sequence and offer.
+            quantity.clear();
+        }
+        return true;
     }
     public Rac1ShopClientFlow flow() { return flow; }
     public Rac1CommerceSelection catalog() { return catalog; }
@@ -36,7 +51,7 @@ public final class Rac1ShopScreenCommerce {
         quantity.clear(); return true;
     }
     public Rac1ShopNetwork.Command request() {
-        if (flow.mode()!=Rac1ShopClientFlow.Mode.BROWSE) return null;
+        if (flow.mode()!=Rac1ShopClientFlow.Mode.BROWSE || catalog.offer()==null) return null;
         catalog.requested(); return flow.beginBuy(catalog.offer());
     }
     public boolean receive(Rac1ShopNetwork.Reply packet,long balance) {
@@ -47,12 +62,17 @@ public final class Rac1ShopScreenCommerce {
         if (!flow.receive(packet)) return false;
         if (flow.mode()==Rac1ShopClientFlow.Mode.CONFIRM) {
             var quote=flow.quote();
+            if (quote.offer()!=catalog.offer()) {
+                flow.cancel();
+                quantity.clear();
+                return true;
+            }
             quantity.accept(quote,balance);
             if (quote.kind()==Rac1ShopDelivery.Kind.WEAPON) awaitingInventory.remove(quote.offer());
         } else quantity.clear();
         if (Rac1ShopPresenter.purchased(previous,flow.mode(),flow.outcome())) {
             var receipt=packet.result().quote();
-            catalog.purchased(receipt);
+            if (receipt.offer()==catalog.offer()) catalog.purchased(receipt);
             if (receipt.kind()==Rac1ShopDelivery.Kind.WEAPON)
                 awaitingInventory.put(receipt.offer(),tick+INVENTORY_SYNC_TICKS);
             if (!packet.result().replay()) purchaseCue.run();

@@ -23,6 +23,11 @@ public final class Rac1PdaScreenCommerce {
     public Rac1PdaAmmoRow row() { return row; }
     public int quantity() { return quantity; }
     public boolean refresh() {
+        var ryno=Rac1ShopOffer.RYNO_AMMO;
+        if (row.offers().contains(ryno) && !available.test(ryno)) {
+            if (flow.mode()==Rac1PdaClientFlow.Mode.CONFIRM && flow.quote().offer()==ryno) flow.cancelQuote();
+            return replaceRow(row.without(ryno));
+        }
         return flow.mode()==Rac1PdaClientFlow.Mode.BROWSE && replaceRow(row.refresh(available));
     }
     public boolean move(int direction) {
@@ -43,6 +48,7 @@ public final class Rac1PdaScreenCommerce {
     public Rac1PdaNetwork.Command adjust(int delta,long balance) {
         if (flow.mode()!=Rac1PdaClientFlow.Mode.CONFIRM) return null;
         var quote=flow.quote();
+        if (quote.offer().ammoOnly() && !available.test(quote.offer())) return null;
         var stock=quote.offer().stock();
         int max=(int)Math.max(1,Math.min(stock.cap()-quote.currentAmmo(),
                 Math.max(0,balance)/stock.unitPrice(true)));
@@ -53,9 +59,16 @@ public final class Rac1PdaScreenCommerce {
     }
     public boolean receive(Rac1PdaNetwork.Reply reply) {
         if (!flow.receive(reply)) return false;
+        var quote=flow.quote();
+        if (flow.mode()==Rac1PdaClientFlow.Mode.CONFIRM && quote.offer().ammoOnly()
+                && (quote.offer()!=row.selected() || !available.test(quote.offer()))) flow.cancelQuote();
         if (flow.quote()!=null) quantity=flow.quote().quantity();
         refresh();
         return true;
     }
-    public Rac1PdaNetwork.Command confirm() { return flow.confirm(); }
+    public Rac1PdaNetwork.Command confirm() {
+        var quote=flow.quote();
+        if (quote!=null && quote.offer().ammoOnly() && !available.test(quote.offer())) return null;
+        return flow.confirm();
+    }
 }
