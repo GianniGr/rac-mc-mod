@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.block.Rac1VendorBlockEntity;
+import com.github.giannigr.racmc.client.Rac1BoltHudLayout;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.asset.pda.Rac1PdaRemoteAudio.Role;
 import com.github.giannigr.racmc.sound.Rac1AudioCatalog;
@@ -320,10 +321,8 @@ public final class Rac1ShopPreviewScreen extends Screen {
     @Override public boolean mouseClicked(double mouseX,double mouseY,int button) {
         if (button==0 && !mouseConfirmation.press()) return true;
         if (button!=0 || !compositionVisible()) return true;
-        int footer=footerHeight();
-        int sh=source.pal() ? 448:416; double scale=Math.min(width/512.0,Math.max(1,height-footer)/(double)sh);
-        int w=(int)(512*scale),h=(int)(sh*scale);
-        double x=(mouseX-(width-w)/2)/scale,y=(mouseY-(height-footer-h)/2)/scale;
+        var viewport=viewport(source.pal() ? 448:416,height-footerHeight());
+        double x=viewport.sourceX(mouseX),y=viewport.sourceY(mouseY);
         if (inside(scene.monitor(3),x,y)) activateMouse();
         else if (inside(scene.monitor(4),x,y)) {
             if (flow.mode()==Rac1ShopClientFlow.Mode.BROWSE || flow.mode()==Rac1ShopClientFlow.Mode.WAIT_QUOTE
@@ -353,10 +352,8 @@ public final class Rac1ShopPreviewScreen extends Screen {
     }
     @Override public void mouseMoved(double mouseX,double mouseY) {
         if (source==null || error!=null || flow.mode()!=Rac1ShopClientFlow.Mode.CONFIRM) return;
-        int sh=source.pal() ? 448:416,footer=footerHeight();
-        double scale=Math.min(width/512.0,Math.max(1,height-footer)/(double)sh);
-        int w=(int)(512*scale),h=(int)(sh*scale);
-        double x=(mouseX-(width-w)/2)/scale,y=(mouseY-(height-footer-h)/2)/scale;
+        var viewport=viewport(source.pal() ? 448:416,height-footerHeight());
+        double x=viewport.sourceX(mouseX),y=viewport.sourceY(mouseY);
         if (scene!=null && !inside(scene.monitor(3),x,y)) mouseConfirmation.movedOutsideBuy();
     }
     private static boolean inside(Rac1ShopLayout.Rectangle r,double x,double y) {
@@ -410,27 +407,28 @@ public final class Rac1ShopPreviewScreen extends Screen {
         graphics.fill(0,height-footer,width,height,0xa0181818); // local diagnostic footer only
         if (compositionVisible()) {
             int sh=source.pal() ? 448:416;
-            double scale=Math.min(width/512.0,Math.max(1,height-footer)/(double)sh);
-            int w=(int)(512*scale),h=(int)(sh*scale);
+            var viewport=viewport(sh,height-footer);
+            double scale=viewport.scale();
+            int x=viewport.x(),y=viewport.y(),w=viewport.width(),h=viewport.height();
             com.mojang.blaze3d.systems.RenderSystem.enableBlend();
             com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
-            graphics.blit(texture,(width-w)/2,(height-footer-h)/2,w,h,0,0,512,sh,512,sh);
-            renderStockPulse(graphics,(width-w)/2,(height-footer-h)/2,w/512.0,h/(double)sh);
+            graphics.blit(texture,x,y,w,h,0,0,512,sh,512,sh);
+            renderStockPulse(graphics,x,y,w/512.0,h/(double)sh);
             if (presenterTexture!=null) {
                 var rect=scene.monitor(2);
-                graphics.blit(presenterTexture,(width-w)/2+(int)(rect.x()*scale),(height-footer-h)/2+(int)(rect.y()*scale),
+                graphics.blit(presenterTexture,x+(int)(rect.x()*scale),y+(int)(rect.y()*scale),
                         (int)(rect.width()*scale),(int)(rect.height()*scale),0,0,
                         Math.min(512,(int)Math.ceil(rect.width())),Math.min(128,(int)Math.ceil(rect.height())),512,128);
             }
             if (tickerTexture!=null) {
                 var rect=scene.monitor(0);
-                graphics.blit(tickerTexture,(width-w)/2+(int)(rect.x()*scale),(height-footer-h)/2+(int)(rect.y()*scale),
+                graphics.blit(tickerTexture,x+(int)(rect.x()*scale),y+(int)(rect.y()*scale),
                         (int)(rect.width()*scale),(int)(rect.height()*scale),0,0,
                         Math.min(512,(int)Math.ceil(rect.width())),Math.min(128,(int)Math.ceil(rect.height())),512,128);
             }
             if (quantity.active() && quantityTexture!=null && drawnUi!=null && drawnUi.popup()) {
                 var rect=Rac1ShopPreviewDrawing.popup(source);
-                graphics.blit(quantityTexture,(width-w)/2+(int)(rect.x()*scale),(height-footer-h)/2+(int)(rect.y()*scale),
+                graphics.blit(quantityTexture,x+(int)(rect.x()*scale),y+(int)(rect.y()*scale),
                         (int)(rect.width()*scale),(int)(rect.height()*scale),0,0,
                         Math.min(512,(int)Math.ceil(rect.width())),Math.min(128,(int)Math.ceil(rect.height())),512,128);
             }
@@ -474,6 +472,15 @@ public final class Rac1ShopPreviewScreen extends Screen {
     private int footerHeight() {
         return Math.min(Rac1CommerceCatalogDrawing.height(font,width,catalog,flow.quote(),switchable())
                 +2*font.lineHeight+4,Math.max(1,height/2));
+    }
+    public int walletBottom() { return walletBottom(height-footerHeight()); }
+
+    private int walletBottom(int sceneBottom) {
+        return Rac1BoltHudLayout.commerceTop(sceneBottom,font.lineHeight);
+    }
+
+    private Rac1BoltHudLayout.CommerceViewport viewport(int sourceHeight,int bottom) {
+        return Rac1BoltHudLayout.commerceViewport(width,walletBottom(bottom),bottom,sourceHeight);
     }
     private boolean switchable() {
         return flow.mode()==Rac1ShopClientFlow.Mode.BROWSE;

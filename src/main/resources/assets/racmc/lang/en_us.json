@@ -4,6 +4,7 @@
   "itemGroup.racmc": "Ratchet & Clank: Getting Wood",
   "block.racmc.gold_bolt": "Gold Bolt",
   "message.racmc.gold_bolt.acquired": "Gold Bolt Acquired",
+  "hud.racmc.gold_bolts": "Gold Bolts: %s",
   "item.racmc.blaster": "Blaster",
   "item.racmc.blaster_ammo": "Blaster Ammo",
   "item.racmc.pda": "Gadgetron PDA",

@@ -3,22 +3,29 @@ package com.github.giannigr.racmc.client;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.hud.Rac1BoltHudDefinition;
 import com.github.giannigr.racmc.cache.Rac1CacheContent;
+import com.github.giannigr.racmc.client.Rac1BoltHudLayout.Row;
+import com.github.giannigr.racmc.client.Rac1BoltHudLayout.Text;
+import com.github.giannigr.racmc.client.gold.Rac1GoldBoltClient;
 import com.github.giannigr.racmc.client.pda.Rac1PdaOriginalScreen;
 import com.github.giannigr.racmc.client.pda.Rac1PdaScreen;
 import com.github.giannigr.racmc.client.render.Rac1HudDrawing;
 import com.github.giannigr.racmc.client.render.Rac1HudTextures;
 import com.github.giannigr.racmc.client.shop.Rac1ShopPreviewScreen;
+import java.util.OptionalLong;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
-import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 
 /** Imported original panel, icon frames and ordinary glyph atlas. Owner-specific four-second timeout. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT,
@@ -27,6 +34,7 @@ public final class Rac1BoltHud {
     private static final Rac1BoltHudAnimation ANIMATION = new Rac1BoltHudAnimation();
     private static final Rac1BoltHudAnimation.Phase PINNED = new Rac1BoltHudAnimation.Phase(1, 1);
     private static final Rac1BoltHudVisibility VISIBILITY = new Rac1BoltHudVisibility();
+    private static final int GOLD_ICON_SPACE = 12;
     private static Object playerIdentity;
     private Rac1BoltHud() {}
     public static void reset() {
@@ -67,7 +75,9 @@ public final class Rac1BoltHud {
                     if (mc.player == null || mc.level == null || mc.options.hideGui) return;
                     boolean pinned = VISIBILITY.visible(now);
                     renderPickup(graphics, mc, now, !pinned);
-                    if (pinned && mc.screen == null) drawPinned(graphics, mc, now);
+                    if (pinned && mc.screen == null) {
+                        drawPinned(graphics, mc, now, Rac1GoldBoltClient.trustedCount(), graphics.guiHeight());
+                    }
                 });
     }
 
@@ -85,10 +95,13 @@ public final class Rac1BoltHud {
             long now = System.nanoTime();
             refresh(mc, now);
             if (!VISIBILITY.visible(now)) return;
-            if (screen instanceof Rac1PdaOriginalScreen) {
-                drawPinnedText(graphics, mc, mc.player.getPersistentData().getLong("racmcBolts"));
+            var gold = Rac1GoldBoltClient.trustedCount();
+            if (screen instanceof Rac1PdaOriginalScreen pda) {
+                drawPinnedText(graphics, mc, mc.player.getPersistentData().getLong("racmcBolts"),
+                        gold, pda.walletBottom());
             } else {
-                drawPinned(graphics, mc, now);
+                int bottom = screen instanceof Rac1ShopPreviewScreen shop ? shop.walletBottom() : graphics.guiHeight();
+                drawPinned(graphics, mc, now, gold, bottom);
             }
         }
     }
@@ -98,30 +111,99 @@ public final class Rac1BoltHud {
         return content != null && Rac1BoltHudDefinition.complete(content.hud()) ? content : null;
     }
 
-    private static void drawPinned(GuiGraphics graphics, Minecraft mc, long now) {
+    private static void drawPinned(GuiGraphics graphics, Minecraft mc, long now, OptionalLong gold, int bottom) {
         long balance = mc.player.getPersistentData().getLong("racmcBolts");
         var content = boltArt();
-        if (content != null && Rac1BoltHudLayout.fits(content.hud().properties(), balance,
-                graphics.guiWidth(), graphics.guiHeight())) {
-            draw(graphics, content, mc.options.languageCode, now, balance, PINNED);
+        int width = graphics.guiWidth();
+        if (content != null && (gold.isPresent()
+                ? Rac1BoltHudLayout.fitsPair(content.hud().properties(), balance, width, bottom, mc.font.lineHeight)
+                : Rac1BoltHudLayout.fits(content.hud().properties(), balance, width, bottom))) {
+            draw(graphics, mc, content, now, balance, PINNED, gold, bottom);
             return;
         }
-        drawPinnedText(graphics, mc, balance);
+        drawPinnedText(graphics, mc, balance, gold, bottom);
     }
 
-    private static void drawPinnedText(GuiGraphics graphics, Minecraft mc, long balance) {
-        int width = graphics.guiWidth(), height = graphics.guiHeight();
+    private static void drawPinnedText(GuiGraphics graphics, Minecraft mc, long balance,
+                                       OptionalLong gold, int bottom) {
+        int width = graphics.guiWidth(), height = bottom;
         String text = "Bolts: " + balance;
         int textWidth = mc.font.width(text);
         int margin = Math.min(8, Math.min(width, height) / 4);
+        if (gold.isPresent()) {
+            var normal = Rac1BoltHudLayout.nativeWallet(width, height, margin, textWidth, mc.font.lineHeight);
+            if (normal != null) {
+                drawText(graphics, mc, Component.literal(text), normal.text(), 0xffffff);
+                drawGold(graphics, mc, gold, normal.row(), normal.bounds(), true, 1);
+                return;
+            }
+        }
         float scale = Math.min(1F, Math.min((width-2*margin)/(float)textWidth,
                 (height-2*margin)/(float)mc.font.lineHeight));
         if (scale <= 0) return;
+        drawText(graphics, mc, Component.literal(text), new Text(width - margin - textWidth * scale, margin, scale),
+                0xffffff);
+    }
+
+    public static void drawGoldBelowImported(GuiGraphics graphics, Minecraft mc, OptionalLong gold,
+                                            int panelTop, int slide, int bottom) {
+        drawGoldBelowImported(graphics, mc, gold, panelTop, slide, bottom, 1);
+    }
+
+    private static void drawGoldBelowImported(GuiGraphics graphics, Minecraft mc, OptionalLong gold,
+                                              int panelTop, int slide, int bottom, float opacity) {
+        int width = graphics.guiWidth();
+        drawGold(graphics, mc, gold, Rac1BoltHudLayout.importedRow(width, panelTop, slide),
+                new Row(0, 0, width, bottom), true, opacity);
+    }
+
+    public static void drawGoldBelowNative(GuiGraphics graphics, Minecraft mc, OptionalLong gold,
+                                           int left, int normalTop, int right, int bottom) {
+        var row = new Row(left, normalTop, right, normalTop + mc.font.lineHeight + 1);
+        drawGold(graphics, mc, gold, row, new Row(left, 0, right, Math.min(bottom, graphics.guiHeight())), false, 1);
+    }
+
+    private static void drawGold(GuiGraphics graphics, Minecraft mc, OptionalLong gold, Row normal, Row bounds,
+                                 boolean rightAligned, float opacity) {
+        // Minecraft treats very low alpha as an RGB-only color. Wait until it can represent the fade.
+        int alpha = (int) (255 * opacity);
+        if (alpha < 4 || gold.isEmpty()) return;
+        var digits = Rac1BoltHudLayout.goldDigits(gold, mc.options.languageCode);
+        if (digits.isEmpty()) return;
+        var label = Component.translatable("hud.racmc.gold_bolts", digits.get());
+        int width = mc.font.width(label);
+        int color = (alpha << 24) | 0xffd060;
+        // The retail item's renderer can advance scene/media state. Use its native nugget fallback here.
+        // Omit the icon when it would force the label to shrink or cannot follow the label's fade.
+        if (alpha == 255) {
+            var withIcon = Rac1BoltHudLayout.below(normal, bounds, rightAligned, width + GOLD_ICON_SPACE,
+                    mc.font.lineHeight);
+            if (withIcon != null && withIcon.scale() == 1F) {
+                drawGoldIcon(graphics, withIcon);
+                drawText(graphics, mc, label, new Text(withIcon.x() + GOLD_ICON_SPACE, withIcon.y(), 1), color);
+                return;
+            }
+        }
+        var position = Rac1BoltHudLayout.below(normal, bounds, rightAligned, width, mc.font.lineHeight);
+        if (position != null) drawText(graphics, mc, label, position, color);
+    }
+
+    private static void drawGoldIcon(GuiGraphics graphics, Text position) {
+        var pose = graphics.pose();
+        pose.pushPose();
+        try {
+            pose.translate(position.x(), position.y(), 0);
+            pose.scale(9F / 16F, 9F / 16F, 1);
+            graphics.renderFakeItem(new ItemStack(Items.GOLD_NUGGET), 0, 0);
+        } finally { pose.popPose(); }
+    }
+
+    private static void drawText(GuiGraphics graphics, Minecraft mc, Component text, Text position, int color) {
         graphics.pose().pushPose();
         try {
-            graphics.pose().translate(width-margin-textWidth*scale, margin, 0);
-            graphics.pose().scale(scale, scale, 1);
-            graphics.drawString(mc.font, text, 0, 0, 0xffffff);
+            graphics.pose().translate(position.x(), position.y(), 0);
+            graphics.pose().scale(position.scale(), position.scale(), 1);
+            graphics.drawString(mc.font, text, 0, 0, color);
         } finally { graphics.pose().popPose(); }
     }
 
@@ -135,12 +217,13 @@ public final class Rac1BoltHud {
         var phase = ANIMATION.update(now, lastPickup, properties.get("openSteps"), properties.get("textSteps"),
                 1_000_000_000L / properties.get("uiHz"));
         if (drawPickup && phase.panel() > 0) {
-            draw(graphics, content, mc.options.languageCode, now, data.getLong("racmcBolts"), phase);
+            draw(graphics, mc, content, now, data.getLong("racmcBolts"), phase,
+                    Rac1GoldBoltClient.trustedCount(), graphics.guiHeight());
         }
     }
 
-    private static void draw(GuiGraphics graphics, Rac1CacheContent content, String language, long now,
-                             long balance, Rac1BoltHudAnimation.Phase phase) {
+    private static void draw(GuiGraphics graphics, Minecraft mc, Rac1CacheContent content, long now,
+                             long balance, Rac1BoltHudAnimation.Phase phase, OptionalLong gold, int bottom) {
         var properties = content.hud().properties();
         String text = Long.toString(balance);
         int digits = text.length(), digitWidth = properties.get("digitWidth");
@@ -148,8 +231,8 @@ public final class Rac1BoltHud {
         graphics.pose().pushPose();
         graphics.pose().scale(.5F, .5F, 1);
         int x = graphics.guiWidth() * 2 - 32, y = properties.get("top");
+        int slide = (int) (digitWidth * digits * phase.panel());
         try {
-            int slide = (int) (digitWidth * digits * phase.panel());
             int middle = x - 28 - slide;
             float alpha = (int) ((int) (phase.panel() * 128) * .7F) / 128F;
             Rac1HudDrawing.sprite(graphics, content, "bolt_panel", 1,
@@ -167,7 +250,7 @@ public final class Rac1BoltHud {
             int tx = x + properties.get("textX"), ty = y + properties.get("textY");
             Rac1HudDrawing.textRight(graphics, content, "regular", text, tx + 1, ty + 1, shadow);
             Rac1HudDrawing.textRight(graphics, content, "regular", text, tx, ty, color);
-            boolean dot = Rac1BoltHudLayout.dot(language);
+            boolean dot = Rac1BoltHudLayout.dot(mc.options.languageCode);
             String separator = dot ? "." : "'";
             for (int group = 3; group < digits; group += 3) {
                 int sx = x + properties.get(dot ? "dotX" : "separatorX") - digitWidth * group;
@@ -176,6 +259,7 @@ public final class Rac1BoltHud {
                 Rac1HudDrawing.textRight(graphics, content, "regular", separator, sx, sy, color);
             }
         } finally { graphics.pose().popPose(); }
+        drawGoldBelowImported(graphics, mc, gold, y, slide, bottom, phase.text());
     }
 
     @SubscribeEvent public static void reload(RegisterClientReloadListenersEvent event) {

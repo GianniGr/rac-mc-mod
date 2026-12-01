@@ -1,7 +1,10 @@
 package com.github.giannigr.racmc.client.pda;
 
 import com.github.giannigr.racmc.asset.pda.Rac1PdaRemoteAudio.Role;
+import com.github.giannigr.racmc.client.Rac1BoltHud;
+import com.github.giannigr.racmc.client.Rac1BoltHudLayout;
 import com.github.giannigr.racmc.client.RacMcClient;
+import com.github.giannigr.racmc.client.gold.Rac1GoldBoltClient;
 import com.github.giannigr.racmc.client.shop.*;
 import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.shop.*;
@@ -139,8 +142,9 @@ public final class Rac1PdaOriginalScreen extends Screen {
                         :Rac1ShopPreviewDrawing.renderCatalog(source.graphics(),presentation(),true),"pda_remote_scene"); dirty=false;
             }
             int sh=source.graphics().pal() ? 448:416;
-            double scale=Math.min(width/512.0,Math.max(1,height-footerHeight())/(double)sh);
-            int w=(int)(512*scale),h=(int)(sh*scale),x=(width-w)/2,y=(height-footerHeight()-h)/2;
+            var viewport=viewport(sh);
+            double scale=viewport.scale();
+            int w=viewport.width(),h=viewport.height(),x=viewport.x(),y=viewport.y();
             com.mojang.blaze3d.systems.RenderSystem.enableBlend();
             com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
             graphics.blit(scene,x,y,w,h,0,0,512,sh,512,sh);
@@ -151,7 +155,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
                         Math.min(512,(int)Math.ceil(rect.width())),Math.min(128,(int)Math.ceil(rect.height())),512,128);
             }
             com.mojang.blaze3d.systems.RenderSystem.disableBlend();
-            drawPinnedBolts(graphics,y+h);
+            drawPinnedBolts(graphics,walletBottom());
             graphics.fill(0,height-footerHeight(),width,height,0xa0181818);
             catalogPresented=Rac1CommerceCatalogDrawing.drawAt(graphics,font,catalog,flow.quote(),switchable(),
                     height-footerHeight(),footerHeight()-font.lineHeight-4);
@@ -166,12 +170,15 @@ public final class Rac1PdaOriginalScreen extends Screen {
         graphics.drawString(font,status,4,height-font.lineHeight-2,0xffffff);
     }
     public boolean ownsPinnedBolts(GuiGraphics graphics) { return pinnedBoltsFrame==graphics; }
-    private void drawPinnedBolts(GuiGraphics graphics,int sceneBottom) {
+    private void drawPinnedBolts(GuiGraphics graphics,int walletBottom) {
         var content=RacMcClient.assets().content().orElse(null);
         if (content==null || !com.github.giannigr.racmc.asset.hud.Rac1BoltHudDefinition.complete(content.hud())) return;
         var p=content.hud().properties();
         long balance=minecraft.player.getPersistentData().getLong("racmcBolts");
-        if (!com.github.giannigr.racmc.client.Rac1BoltHudLayout.fits(p,balance,graphics.guiWidth(),sceneBottom)) return;
+        var gold=Rac1GoldBoltClient.trustedCount();
+        int guiWidth=graphics.guiWidth();
+        if (!(gold.isPresent() ? Rac1BoltHudLayout.fitsPair(p,balance,guiWidth,walletBottom,font.lineHeight)
+                :Rac1BoltHudLayout.fits(p,balance,guiWidth,walletBottom))) return;
         String value=Long.toString(balance);
         int width=p.get("digitWidth")*value.length(),x=graphics.guiWidth()*2-32,y=p.get("top"),middle=x-28-width;
         graphics.pose().pushPose(); graphics.pose().scale(.5f,.5f,1);
@@ -183,7 +190,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
             int tx=x+p.get("textX"),ty=y+p.get("textY");
             com.github.giannigr.racmc.client.render.Rac1HudDrawing.textRight(graphics,content,"regular",value,tx+1,ty+1,0x80000000);
             com.github.giannigr.racmc.client.render.Rac1HudDrawing.textRight(graphics,content,"regular",value,tx,ty,p.get("textOpaque"));
-            boolean dot=com.github.giannigr.racmc.client.Rac1BoltHudLayout.dot(minecraft.options.languageCode);
+            boolean dot=Rac1BoltHudLayout.dot(minecraft.options.languageCode);
             for (int k=3;k<value.length();k+=3) {
                 int sx=x+p.get(dot ? "dotX":"separatorX")-p.get("digitWidth")*k,sy=y+p.get(dot ? "dotY":"separatorY");
                 com.github.giannigr.racmc.client.render.Rac1HudDrawing.textRight(graphics,content,"regular",dot ? ".":"'",sx+2,sy+2,0x80000000);
@@ -191,6 +198,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
             }
         } finally { graphics.pose().popPose(); }
         pinnedBoltsFrame=graphics;
+        Rac1BoltHud.drawGoldBelowImported(graphics,minecraft,gold,y,width,walletBottom);
     }
     private ResourceLocation upload(ResourceLocation previous,Rac1ShopOrderedGpu.Readback frame,String name) {
         var image=new NativeImage(frame.width(),frame.height(),false);
@@ -236,6 +244,16 @@ public final class Rac1PdaOriginalScreen extends Screen {
         return Math.min(Rac1CommerceCatalogDrawing.height(font,width,catalog,flow.quote(),switchable())
                 +font.lineHeight+4,Math.max(1,height/2));
     }
+    public int walletBottom() { return walletBottom(height-footerHeight()); }
+
+    private int walletBottom(int sceneBottom) {
+        return Rac1BoltHudLayout.commerceTop(sceneBottom,font.lineHeight);
+    }
+
+    private Rac1BoltHudLayout.CommerceViewport viewport(int sourceHeight) {
+        int bottom=height-footerHeight();
+        return Rac1BoltHudLayout.commerceViewport(width,walletBottom(bottom),bottom,sourceHeight);
+    }
     private void moveCatalog(int direction) {
         if (!switchable() || source==null || error!=null || !commerce.move(direction)) return;
         held=heldTicks=0;
@@ -265,10 +283,10 @@ public final class Rac1PdaOriginalScreen extends Screen {
     private boolean inside(int monitor,double mx,double my) {
         if (source==null) return false;
         int sh=source.graphics().pal() ? 448:416;
-        double scale=Math.min(width/512.0,Math.max(1,height-footerHeight())/(double)sh);
+        var viewport=viewport(sh);
         var r=Rac1ShopPreviewDrawing.monitor(source.graphics(),monitor);
-        double x=(width-512*scale)/2+r.x()*scale,y=(height-footerHeight()-sh*scale)/2+r.y()*scale;
-        return mx>=x && my>=y && mx<x+r.width()*scale && my<y+r.height()*scale;
+        double x=viewport.sourceX(mx),y=viewport.sourceY(my);
+        return x>=r.x() && y>=r.y() && x<r.x()+r.width() && y<r.y()+r.height();
     }
     @Override public void mouseMoved(double x,double y) {
         if (!inside(3,x,y)) consent.movedOutsideBuy(); super.mouseMoved(x,y);
