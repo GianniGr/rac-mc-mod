@@ -1,0 +1,172 @@
+package com.github.giannigr.racmc.client.shiptravel;
+
+import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
+import com.github.giannigr.racmc.asset.Rac1Mesh;
+import com.github.giannigr.racmc.asset.Rac1SkinnedMesh;
+import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia;
+import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Actor;
+import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.CanopyGeometry;
+import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Transform;
+import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Vec3;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import org.joml.Matrix4f;
+
+/** One renderer for all three compatible class rigs and all five original flight variants. */
+final class ShipTravelScene implements AutoCloseable {
+    private static final int[] QUAD_TRIANGLES = {0, 1, 2, 2, 1, 3};
+    private static final int WHITE = 0xffffffff;
+
+    private record Shell(Rac1Mesh mesh, int[] colors, int texture) {}
+
+    private final ShipTravelMedia media;
+    private final int shipClass;
+    private final ShipTravelGraphics graphics;
+    private final ShipTravelEffects effects = new ShipTravelEffects();
+    private final List<Shell> sky;
+    private final Rac1SkinnedMesh mesh;
+    private final float[] positions;
+    private final float[] normals;
+    private final int hull;
+    private final int trail;
+    private final Optional<CanopyGeometry> canopy;
+    private final int canopyTexture;
+    private final int planet;
+    private final int caption;
+    private final float projectionAspect;
+    private int posedVariant = -1;
+    private int posedKey = -1;
+
+    ShipTravelScene(ShipTravelMedia media, int shipClass) throws IOException {
+        this.media = media;
+        this.shipClass = shipClass;
+        projectionAspect = ShipTravelCamera.projectionAspect(media.ticksPerSecond());
+        var rig = media.rig(shipClass);
+        mesh = rig.mesh();
+        positions = new float[mesh.positions().length];
+        normals = new float[mesh.normals().length];
+        graphics = new ShipTravelGraphics();
+        try {
+            sky = new ArrayList<>(media.sky().size());
+            for (var shell : media.sky()) {
+                var picture = shell.texture();
+                int texture = picture.isPresent() ? graphics.upload(picture.get(), true) : 0;
+                sky.add(new Shell(shell.mesh(), shell.vertexArgb(), texture));
+            }
+            hull = graphics.upload(rig.texture(), true);
+            trail = graphics.upload(media.trailTexture(), false);
+            canopy = media.canopyGeometry(shipClass);
+            canopyTexture = canopy.isPresent() ? graphics.upload(media.canopyTexture(), false) : 0;
+            planet = graphics.upload(media.novalis().planet(), false);
+            caption = graphics.upload(media.novalis().caption(), false);
+        } catch (RuntimeException | Error failure) {
+            graphics.close();
+            throw failure;
+        }
+    }
+
+    void enterTick(int variant, int tick) {
+        if (tick == 0) effects.startShot();
+        var actor = media.variant(variant).actor(tick, shipClass);
+        effects.push(actor.trailFirst());
+        effects.push(actor.trailSecond());
+    }
+
+    void render(ShipTravelClock.Frame frame) {
+        var variant = media.variant(frame.variant());
+        int tick = frame.tick();
+        int next = Math.min(tick + 1, variant.endTickExclusive() - 1);
+        var camera = ShipTravelCamera.sample(variant.camera(tick), variant.camera(next), frame.fraction());
+        var scenery = variant.scenery(tick);
+        var actor = variant.actor(tick, shipClass);
+        if (posedVariant != frame.variant() || posedKey != tick / 2) {
+            Rac1AnimationEvaluator.pose(mesh, actor.skinMatrices(), positions, normals);
+            posedVariant = frame.variant();
+            posedKey = tick / 2;
+        }
+        graphics.frame(() -> {
+            drawSky(camera.project(projectionAspect, true), scenery.skyTransforms());
+            Matrix4f view = camera.project(projectionAspect, false);
+            scenery.planetQuad().ifPresent(quad -> drawPlanet(view, quad));
+            drawHull(view, actor);
+            effects.trail(graphics, view, trail, shipClass == 533, Math.round(scenery.trailAlpha() * 128));
+            canopy.ifPresent(geometry -> effects.canopy(graphics, view, canopyTexture,
+                    matrix(actor.canopy()), camera.eye(), geometry));
+            if (scenery.captionAlpha() > 0) drawCaption(scenery.captionAlpha());
+            if (frame.black() > 0) {
+                rectangle(-1, 1, 1, -1, alpha(frame.black()));
+                graphics.draw(new Matrix4f(), 0, ShipTravelGraphics.Pass.OVER);
+            }
+        });
+    }
+
+    private void drawSky(Matrix4f view, List<Transform> transforms) {
+        for (int i = 0; i < sky.size(); i++) {
+            Shell shell = sky.get(i);
+            var vertices = shell.mesh().positions();
+            var uvs = shell.mesh().uvs();
+            for (int v : shell.mesh().indices()) {
+                int xyz = v * 3;
+                graphics.vertex(vertices[xyz], vertices[xyz + 1], vertices[xyz + 2], uvs[v * 2],
+                        uvs[v * 2 + 1], shell.colors()[v]);
+            }
+            graphics.draw(new Matrix4f(view).mul(matrix(transforms.get(i))), shell.texture(),
+                    ShipTravelGraphics.Pass.OVER);
+        }
+    }
+
+    private void drawPlanet(Matrix4f view, ShipTravelMedia.Quad quad) {
+        Vec3[] corners = {quad.topLeft(), quad.topRight(), quad.bottomLeft(), quad.bottomRight()};
+        for (int corner : QUAD_TRIANGLES) {
+            var p = corners[corner];
+            graphics.vertex(p.x(), p.y(), p.z(), corner & 1, corner >> 1, WHITE);
+        }
+        graphics.draw(view, planet, ShipTravelGraphics.Pass.OVER);
+    }
+
+    private void drawHull(Matrix4f view, Actor actor) {
+        var origin = actor.position();
+        var transform = new Matrix4f(view).translate(origin.x(), origin.y(), origin.z()).scale(actor.scale());
+        var uvs = mesh.uvs();
+        for (int v : mesh.indices()) {
+            int xyz = v * 3;
+            graphics.vertex(positions[xyz], positions[xyz + 1], positions[xyz + 2], uvs[v * 2],
+                    uvs[v * 2 + 1], WHITE);
+        }
+        graphics.draw(transform, hull, ShipTravelGraphics.Pass.OPAQUE_HULL);
+    }
+
+    private void drawCaption(float opacity) {
+        int height = media.ticksPerSecond() == 50 ? 448 : 416;
+        float left = 2 * 32 / 512f - 1;
+        float right = 2 * (32 + 256) / 512f - 1;
+        float top = 1 - 2 * (height - 88) / (float) height;
+        float bottom = 1 - 2 * (height - 88 + 32) / (float) height;
+        rectangle(left, top, right, bottom, alpha(opacity) | 0xffffff);
+        graphics.draw(new Matrix4f(), caption, ShipTravelGraphics.Pass.OVER);
+    }
+
+    private void rectangle(float left, float top, float right, float bottom, int color) {
+        for (int corner : QUAD_TRIANGLES) {
+            int u = corner & 1;
+            int v = corner >> 1;
+            graphics.vertex(u == 0 ? left : right, v == 0 ? top : bottom, 0, u, v, color);
+        }
+    }
+
+    private static int alpha(float opacity) {
+        return Math.round(opacity * 255) << 24;
+    }
+
+    static Matrix4f matrix(Transform transform) {
+        Vec3 x = transform.xAxis(), y = transform.yAxis(), z = transform.zAxis(), p = transform.origin();
+        return new Matrix4f(x.x(), x.y(), x.z(), 0, y.x(), y.y(), y.z(), 0,
+                z.x(), z.y(), z.z(), 0, p.x(), p.y(), p.z(), 1);
+    }
+
+    @Override public void close() {
+        graphics.close();
+    }
+}
