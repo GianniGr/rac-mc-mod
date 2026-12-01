@@ -140,8 +140,8 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
             var sprites=profileTimes.measure("hud-icons-read-decode-convert",() -> Hud.read(image,toc));
             var blasterIcons=sprites.frames(60015,5,32,32);
             var led=sprites.frames(59701,1,64,64).getFirst();
-            var showcases=Map.ofEntries(
-                    Map.entry(Rac1ShopOffer.BOMB_AMMO,bomb(level,overlay,pal,sprites,allText)),
+            var showcases=new EnumMap<>(Map.ofEntries(
+                    Map.entry(Rac1ShopOffer.BOMB_AMMO,bomb(level,overlay,pal,sprites,allText,spokenVendor)),
                     Map.entry(Rac1ShopOffer.DEVASTATOR,devastator(level,overlay,pal,sprites,allText)),
                     Map.entry(Rac1ShopOffer.PYROCITOR,arsenal(Rac1ShopOffer.PYROCITOR,PyrocitorMedia.ITEM_ID,
                             PyrocitorMedia.AMMO_CLASS,level,overlay,pal,sprites,allText,PyrocitorMedia.readWeapon(level))),
@@ -159,11 +159,13 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
                             VisibombMedia.AMMO_CLASS,level,overlay,pal,sprites,allText,VisibombMedia.readWeapon(level))),
                     Map.entry(Rac1ShopOffer.RYNO_AMMO,arsenal(Rac1ShopOffer.RYNO_AMMO,RynoArt.ITEM_ID,
                             RynoArt.AMMO_CLASS,level,overlay,pal,sprites,allText,
-                            Rac1AssetExtractor.readGadgetAsset(level,RynoArt.LAUNCHER_CLASS))),
-                    Map.entry(Rac1ShopOffer.WALLOPER,weaponOnly(Rac1ShopOffer.WALLOPER,WalloperArt.ITEM,
-                            WalloperArt.held(level),level,overlay,pal,sprites,allText)),
-                    Map.entry(Rac1ShopOffer.TAUNTER,weaponOnly(Rac1ShopOffer.TAUNTER,TaunterMedia.ITEM,
-                            TaunterMedia.held(level),level,overlay,pal,sprites,allText)));
+                            Rac1AssetExtractor.readGadgetAsset(level,RynoArt.LAUNCHER_CLASS)))));
+            if (spokenVendor) {
+                showcases.put(Rac1ShopOffer.WALLOPER,weaponOnly(Rac1ShopOffer.WALLOPER,WalloperArt.ITEM,
+                        WalloperArt.held(level),level,overlay,pal,sprites,allText));
+                showcases.put(Rac1ShopOffer.TAUNTER,weaponOnly(Rac1ShopOffer.TAUNTER,TaunterMedia.ITEM,
+                        TaunterMedia.held(level),level,overlay,pal,sprites,allText));
+            }
             var cues=spokenVendor ? Rac1ShopKioskCues.optional(image,level):new Rac1ShopKioskCues.Clips(null,null,null);
             return new Rac1ShopPreviewSource(pal,shop,body,profileTimes.measure("normal-body",() -> Rac1ShopNormalGeometry.read(level,11)),font,
                     List.copyOf(textures),blasterIcons,Rac1ShopSceneLightSource.read(overlay,pal,gameplay,profile.imageSha1()),
@@ -226,26 +228,31 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
         return new Showcase(art.launcher(),art.ammo(),sprites.frames(Rac1DevastatorShopArt.ICON,5,32,32),
                 Rac1ShopText.read(text,0,Set.of(art.nameId())).get(art.nameId()),art.panel(),holograms);
     }
-    private static Showcase bomb(Rac1LevelAssets level,byte[] overlay,boolean pal,Hud sprites,byte[] text) throws Exception {
+    private static Showcase bomb(Rac1LevelAssets level,byte[] overlay,boolean pal,Hud sprites,byte[] text,
+                                 boolean placed) throws Exception {
         int item=10,delta=pal ? 0x280:0;
         int definition=(pal ? 0x179fc0:0x179f40)+item*0x4c;
         byte[] entry=Rac1HudImporter.overlayRange(overlay,definition,0x4c);
         int name=shortAt(entry,0),icon=shortAt(entry,0x38);
         if (name!=20040 || shortAt(entry,0x10)!=BombGloveArt.GLOVE_CLASS || icon!=60010)
             throw new AssetFormatException("Gadgetron item-10 definition differs from verified source");
-        byte[] ammo=Rac1HudImporter.overlayRange(overlay,0x1c9480+delta+item*0x40,36);
-        if (word(ammo,32)!=BombGloveArt.AMMO_CLASS)
-            throw new AssetFormatException("Gadgetron item-10 ammo display class mismatch");
         float[] panel=new float[8],holograms=new float[20];
         vectors(Rac1HudImporter.overlayRange(overlay,0x1c8d90+delta+item*0x30,32),panel,0,8);
-        vectors(ammo,holograms,0,8);
-        // Weapon placement has a 0x30 stride, independent of the 0x40 ammo table.
-        vectors(Rac1HudImporter.overlayRange(overlay,0x1c9db0+delta+item*0x30,48),holograms,8,12);
+        Actor ammoActor=null;
+        if (placed) {
+            byte[] ammo=Rac1HudImporter.overlayRange(overlay,0x1c9480+delta+item*0x40,36);
+            if (word(ammo,32)!=BombGloveArt.AMMO_CLASS)
+                throw new AssetFormatException("Gadgetron item-10 ammo display class mismatch");
+            vectors(ammo,holograms,0,8);
+            // Weapon placement has a 0x30 stride, independent of the 0x40 ammo table.
+            vectors(Rac1HudImporter.overlayRange(overlay,0x1c9db0+delta+item*0x30,48),holograms,8,12);
+            ammoActor=actor(level,BombGloveArt.AMMO_CLASS,null);
+        }
         var glove=Rac1AssetExtractor.readGadgetAsset(level,BombGloveArt.GLOVE_CLASS);
         if (glove.skeleton().jointCount()!=17 || Arrays.stream(glove.animations())
                 .noneMatch(clip -> clip.name().equals("sequence_1") && clip.keyCount()==1))
             throw new AssetFormatException("Gadgetron item-10 frozen class-192 pose unavailable");
-        return new Showcase(actor(level,BombGloveArt.GLOVE_CLASS,glove),actor(level,BombGloveArt.AMMO_CLASS,null),
+        return new Showcase(actor(level,BombGloveArt.GLOVE_CLASS,glove),ammoActor,
                 sprites.frames(icon,5,32,32),Rac1ShopText.read(text,0,Set.of(name)).get(name),panel,holograms);
     }
 

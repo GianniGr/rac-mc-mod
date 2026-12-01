@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.shop;
 
 import com.github.giannigr.racmc.client.pda.Rac1PdaScreenCommerce;
 import com.github.giannigr.racmc.item.weapon.ryno.RynoItem;
+import java.util.List;
 import java.util.UUID;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
@@ -60,21 +61,22 @@ class RynoCommerceTest {
         var token = service.open(owner, 10);
         var ui = new Rac1PdaScreenCommerce(token, inv);
         var offer = ryno();
-        assertFalse(ui.catalog().rows().contains(offer));
+        assertFalse(ui.row().offers().contains(offer));
         assertEquals(STALE_OFFER, service.quote(owner, token, 1, offer, 1, 11, inv, Items.BOW, account).status());
         assertEquals(STALE_QUOTE, service.buy(owner, token, 2, UUID.randomUUID(), 12, inv, Items.BOW, account).status());
 
         inv.setItem(Inventory.SLOT_OFFHAND, new ItemStack(offer.stock().weapon().orElseThrow()));
         assertTrue(ui.refresh());
-        assertTrue(ui.catalog().rows().contains(offer));
-        assertTrue(ui.frame().rows().get(ui.frame().selection()).ammo());
+        assertTrue(ui.row().offers().contains(offer));
+        var viewport=ui.row().viewport(120);
+        assertTrue(viewport.rows().get(viewport.selection()).ammo());
         var first = service.quote(owner, token, 3, offer, 2, 13, inv, Items.BOW, account);
         assertEquals(QUOTED, first.status());
         assertEquals(100, first.quote().price());
         assertEquals(Rac1ShopDelivery.Kind.AMMO, first.quote().kind());
         inv.setItem(Inventory.SLOT_OFFHAND, ItemStack.EMPTY);
         assertTrue(ui.refresh());
-        assertFalse(ui.catalog().rows().contains(offer));
+        assertFalse(ui.row().offers().contains(offer));
         assertEquals(STALE_OFFER, service.buy(owner, token, 4, first.quote().id(), 14, inv, Items.BOW, account).status());
         assertEquals(1_000, account.balance());
         assertEquals(0, offer.stock().count(inv));
@@ -96,6 +98,23 @@ class RynoCommerceTest {
         assertEquals(120, staged.delivery().grantedArrows());
         assertEquals(Rac1ShopDelivery.Failure.STALE_OFFER,
                 Rac1ShopDelivery.stageSelected(inv, Rac1ShopOffer.TESLA_CLAW, 1, true).failure());
+    }
+
+    @Test void actualRegisteredOwnedInventoryGivesZeroOneTwoAndElevenAmmoOffers() {
+        var inventory=new Inventory(null);
+        var ui=new Rac1PdaScreenCommerce(UUID.randomUUID(),inventory);
+        assertTrue(ui.row().offers().isEmpty());
+        var eligible=Rac1ShopOffer.registered(true);
+        assertEquals(List.of(0,1,3,4,5,6,7,8,9,10,11),eligible.stream().map(Rac1ShopOffer::wireId).toList());
+        for (int i=0;i<eligible.size();i++) {
+            inventory.setItem(i,new ItemStack(eligible.get(i).stock().weapon().orElseThrow()));
+            assertTrue(ui.refresh());
+            assertEquals(eligible.subList(0,i+1),ui.row().offers());
+        }
+        inventory.setItem(eligible.size(),new ItemStack(Rac1ShopOffer.WALLOPER.stock().weapon().orElseThrow()));
+        inventory.setItem(eligible.size()+1,new ItemStack(Rac1ShopOffer.TAUNTER.stock().weapon().orElseThrow()));
+        assertFalse(ui.refresh());
+        assertEquals(eligible,ui.row().offers());
     }
 
     private static Rac1ShopPurchases.Status stageFull(Rac1ShopOffer offer) {

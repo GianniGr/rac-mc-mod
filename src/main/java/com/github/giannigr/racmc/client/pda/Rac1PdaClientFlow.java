@@ -22,6 +22,7 @@ public final class Rac1PdaClientFlow {
     public Rac1ShopPurchases.Quote quote() { return quote; }
     public Rac1ShopPurchases.Quote lastPurchase() { return lastPurchase; }
     public Rac1ShopPurchases.Status outcome() { return outcome; }
+    boolean awaitingBuy() { return pending!=null && pending.action()==Rac1ShopNetwork.Action.BUY; }
     public boolean editable() { return mode==Mode.BROWSE || mode==Mode.FAILURE; }
     public boolean activationDown(int key) { return keys.add(key); }
     public void release(int key) { keys.remove(key); }

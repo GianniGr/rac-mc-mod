@@ -178,7 +178,7 @@ class Rac1BombCommerceTest {
             var pda=new Rac1PdaPurchases();
             var pdaToken=pda.open(owner,0);
             var screen=new com.github.giannigr.racmc.client.pda.Rac1PdaScreenCommerce(pdaToken,inv);
-            assertTrue(screen.catalog().rows().isEmpty());
+            assertTrue(screen.row().offers().isEmpty());
             assertEquals(STALE_OFFER,pda.quote(owner,pdaToken,1,offer,1,1,inv,Items.BOW,account).status());
         }
     }

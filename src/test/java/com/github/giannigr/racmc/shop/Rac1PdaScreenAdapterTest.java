@@ -105,13 +105,14 @@ class Rac1PdaScreenAdapterTest {
         final Inventory inventory=new Inventory(null);
         final Rac1PdaPurchases server=new Rac1PdaPurchases();
         final UUID owner=UUID.randomUUID(),token=server.open(owner,0);
-        final Rac1PdaScreenCommerce ui=new Rac1PdaScreenCommerce(token,true);
+        final Rac1PdaScreenCommerce ui;
         long balance=1000,revision,tick;
         int debits;
         Fixture() {
             inventory.setItem(0,new ItemStack(RacMcItems.PDA.get()));
             inventory.setItem(1,new ItemStack(RacMcItems.BLASTER.get()));
             inventory.setItem(2,new ItemStack(RacMcItems.BOMB_GLOVE.get()));
+            ui=new Rac1PdaScreenCommerce(token,inventory);
         }
         public long balance() { return balance; }
         public long revision() { return revision; }
@@ -173,9 +174,10 @@ class Rac1PdaScreenAdapterTest {
             }
             var f=new Fixture();
             if (offer==Rac1ShopOffer.BOMB_AMMO) f.ui.move(1);
+            var request=f.ui.request();
             f.inventory.setItem(offer==Rac1ShopOffer.BLASTER ? 1:2,ItemStack.EMPTY);
             f.balance=0;
-            f.exchange(f.ui.request()); assertEquals(STALE_OFFER,f.ui.flow().outcome());
+            f.exchange(request); assertEquals(STALE_OFFER,f.ui.flow().outcome());
             assertEquals(0,f.debits);
             f=new Fixture(); if (offer==Rac1ShopOffer.BOMB_AMMO) f.ui.move(1);
             f.inventory.setItem(3,new ItemStack(offer.stock().ammo().orElseThrow(),offer.stock().cap()));
@@ -194,5 +196,21 @@ class Rac1PdaScreenAdapterTest {
         a.ui.flow().cancelQuote(); // WAIT_BUY cannot cancel into a fresh spend.
         assertNull(a.ui.request());
         assertEquals(PURCHASED,a.dispatch(buy).result().status());
+    }
+    @Test void ownedWeaponsDetermineRowsIncludingOffhandAndBlockRequestsAfterLoss() {
+        var f=new Fixture();
+        assertEquals(List.of(Rac1ShopOffer.BLASTER,Rac1ShopOffer.BOMB_AMMO),f.ui.row().offers());
+        f.inventory.setItem(1,ItemStack.EMPTY);
+        f.inventory.setItem(40,f.inventory.getItem(2));
+        f.inventory.setItem(2,ItemStack.EMPTY);
+        assertNull(f.ui.request(),"Unowned selected weapon cannot be quoted before the next refresh");
+        assertTrue(f.ui.refresh());
+        assertEquals(List.of(Rac1ShopOffer.BOMB_AMMO),f.ui.row().offers());
+        assertEquals(Rac1ShopOffer.BOMB_AMMO,f.ui.row().selected());
+        f.inventory.setItem(40,ItemStack.EMPTY);
+        assertTrue(f.ui.refresh());
+        assertTrue(f.ui.row().offers().isEmpty());
+        assertNull(f.ui.request());
+        assertEquals(0,f.debits);
     }
 }

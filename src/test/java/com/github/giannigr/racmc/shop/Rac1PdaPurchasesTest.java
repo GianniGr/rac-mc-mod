@@ -115,6 +115,22 @@ class Rac1PdaPurchasesTest {
         assertEquals(Status.STALE_OFFER,f.buy(2,q.id(),2).status());
         assertEquals(Status.STALE_OFFER,f.quote(3,1,3).status()); assertEquals(0,f.account.commits);
     }
+    @Test void reachingCapAfterQuoteIsMaskedByTheSameStaleOfferAsAnUnrelatedInventoryChange() {
+        for (boolean ammoCap:new boolean[]{false,true}) {
+            var f=new Fixture();
+            for (int slot=1;slot<=3;slot++) f.account.inventory.setItem(slot,new ItemStack(Items.PAPER,64));
+            f.account.inventory.setItem(4,new ItemStack(Items.PAPER,7));
+            var opened=f.quote(1,1,1);
+            assertEquals(Status.QUOTED,opened.status());
+            if (ammoCap) f.account.inventory.setItem(4,new ItemStack(Items.PAPER,8));
+            else f.account.inventory.setItem(5,new ItemStack(Items.STICK));
+            assertEquals(ammoCap ? 200:199,f.ammo());
+            var rejected=f.buy(2,opened.quote().id(),2);
+            assertEquals(Status.STALE_OFFER,rejected.status());
+            assertNull(rejected.quote());
+            assertEquals(0,f.account.commits);
+        }
+    }
     @Test void revisionChangeAndInsufficientFundsAtConfirmationDoNotCommit() {
         var f=new Fixture(); var q=f.quote(1,1,1).quote(); f.account.revision++;
         assertEquals(Status.STALE_BALANCE,f.buy(2,q.id(),2).status());
