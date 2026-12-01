@@ -1,0 +1,7 @@
+// Opt-in native Drone Device fixtures. Pair with integration.init.gradle for the synthetic room.
+gradle.projectsEvaluated {
+    allprojects {
+        sourceSets.main.java.srcDir(project.file('src/test/fixtures/drone/java'))
+        sourceSets.main.java.srcDir(project.file('src/test/fixtures/shop/java'))
+    }
+}
