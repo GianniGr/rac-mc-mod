@@ -1,10 +1,13 @@
 package com.github.giannigr.racmc.client;
 
-import com.github.giannigr.racmc.item.Rac1BlasterGrip;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import com.github.giannigr.racmc.item.Rac1BlasterGrip;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.HumanoidArm;
+import org.joml.Matrix4fc;
+import org.joml.Vector2f;
 
 /**
  * The place of the Blaster in the hand of the player in the first person.
@@ -32,6 +35,9 @@ public final class Rac1BlasterHand {
      */
     public static final double EQUIP_DROP = 0.6;
 
+    /** Both assets are in source units. Compare neutral sole-to-crown heights, not hitboxes. */
+    private static final float CARRY_SCALE = (float) (1.875 / 1.408195999 / Rac1BlasterGrip.FIRST_PERSON_SCALE);
+
     private Rac1BlasterHand() {
         throw new UnsupportedOperationException("Utility class");
     }
@@ -50,6 +56,12 @@ public final class Rac1BlasterHand {
      */
     public static void apply(PoseStack poseStack, HumanoidArm arm, boolean using,
             float swingProgress) {
+        apply(poseStack, RenderSystem.getProjectionMatrix(), arm, using, swingProgress);
+    }
+
+    /** Uses the active hand-pass projection; the caller retains native bob and look lag. */
+    public static void apply(PoseStack poseStack, Matrix4fc projection, HumanoidArm arm, boolean using,
+                             float swingProgress) {
         float side = arm == HumanoidArm.RIGHT ? 1.0f : -1.0f;
         if (!using) {
             // The move of the arm of the game of blocks while the player swings his arm.
@@ -58,10 +70,18 @@ public final class Rac1BlasterHand {
             float f2 = -0.2f * Mth.sin(swingProgress * (float) Math.PI);
             poseStack.translate(side * f, f1, f2);
         }
-        // The place of the hand of the player, without the share of the equip of the hand.
-        poseStack.translate(side * (float) Rac1BlasterGrip.FIRST_PERSON_HAND[0],
-                (float) Rac1BlasterGrip.FIRST_PERSON_HAND[1],
-                (float) Rac1BlasterGrip.FIRST_PERSON_HAND[2]);
+        // The Blaster extends up and inboard of its socket. Offset that socket from the
+        // glove's palm so the visible bodies occupy the same low, outside part of the view.
+        float aspect = projection.m11() / projection.m00();
+        float narrowInset = Math.clamp((16f / 9f - aspect) * .12f, 0f, .12f);
+        float leftInset = arm == HumanoidArm.LEFT ? .04f : 0f; // Clearance for the asymmetric firing mesh.
+        // The larger receiver needs more depth to keep the entire firing cycle inside the view.
+        float depth = (float) (1.44 * WeaponFirstPersonFraming.carryDepth(projection.m11(), 0));
+        float x = (float) (side * (WeaponFirstPersonFraming.SIDE + .17 - narrowInset - leftInset));
+        float y = (float) (WeaponFirstPersonFraming.HEIGHT - .25);
+        var grip = Rac1BlasterAim.atDepth(projection, new Vector2f(x, y), depth);
+        poseStack.translate(grip.x, grip.y, grip.z);
+        poseStack.scale(CARRY_SCALE, CARRY_SCALE, CARRY_SCALE);
         if (using) {
             // The weapon is used with the hand of the player: the game of blocks does not turn the
             // arm of the player while the weapon is used.

@@ -48,6 +48,8 @@ public final class Rac1BlasterVisuals implements AutoCloseable {
     private EffectAssetRef ref(int id) { return new EffectAssetRef(sha1, 1, EffectAssetRef.Bank.PARTICLE, id); }
     public boolean active() { return !closed && runtime.contains(handles[0]); }
 
+    long[] spriteHandles() { return handles.clone(); }
+
     /** Once per original fixed update. Direction is the existing arrow tangent in MC axes.
      * This never extrapolates or mutates the projectile's actual position. */
     public void update(Point anchor, Point direction, int originalAge) {

@@ -10,6 +10,7 @@ import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.joml.Vector3fc;
 
 /** Standing Novalis throw landmarks adapted to one Steve arm, not retail key playback. */
 final class BombGloveStevePose {
@@ -84,6 +85,13 @@ final class BombGloveStevePose {
 
     static Vector3f vector(Vec3 p) { return new Vector3f((float) p.x, (float) p.y, (float) p.z); }
 
+    static Quaternionf heldBombRotation(Quaternionf armToFrame, Quaternionf frameToWorld, double toRelease) {
+        // Keep the cap on the palmar side in every view; roll relative to the arm only during the cast.
+        var seated = new Quaternionf(armToFrame).rotateX((float) (-Math.PI / 2));
+        if (toRelease == 0) return seated;
+        return seated.slerp(new Quaternionf(frameToWorld).conjugate(), (float) (toRelease * toRelease));
+    }
+
     static float shellClearance(float[] vertices) {
         double radiusSquared = 0;
         for (int i = 0; i + 2 < vertices.length; i += 3) {
@@ -93,12 +101,25 @@ final class BombGloveStevePose {
         return (float) Math.sqrt(radiusSquared) + .003f;
     }
 
-    /** Support distance toward the palm along the arm's unit wrist-to-finger axis. */
-    static float palmSupport(float[] vertices, org.joml.Vector3fc axis) {
-        float min=Float.POSITIVE_INFINITY;
-        for (int i=0;i+2<vertices.length;i+=3)
-            min=Math.min(min,vertices[i]*axis.x()+vertices[i+1]*axis.y()+vertices[i+2]*axis.z());
-        return Float.isFinite(min) ? -min:0;
+    /** Support distance from the model origin to its contact along a unit normal. */
+    static float palmSupport(float[] vertices, Vector3fc axis) {
+        float min = Float.POSITIVE_INFINITY;
+        for (int i = 0; i + 2 < vertices.length; i += 3)
+            min = Math.min(min, vertices[i] * axis.x() + vertices[i + 1] * axis.y() + vertices[i + 2] * axis.z());
+        return Float.isFinite(min) ? -min : 0;
+    }
+
+    static Vector3f heldOffset(float[] vertices, Quaternionf armToFrame, Quaternionf bombToFrame,
+                              float armScale, float clearance, double toRelease) {
+        // Seat against the palmar side of the distal rim, rather than hanging
+        // the bomb axially off the fingertips. These are Steve fit landmarks.
+        var normal = armToFrame.transform(new Vector3f(0, 2, -1).normalize());
+        var contact = armToFrame.transform(new Vector3f(0, -clearance, PALM_SIDE - .085f).mul(armScale));
+        var meshNormal = bombToFrame.transformInverse(new Vector3f(normal));
+        contact.fma(palmSupport(vertices, meshNormal), normal);
+        // Roll the visible bomb out of the seat during the forward cast. At
+        // the marker the renderer must use the actual projectile origin.
+        return contact.mul((float) (1 - toRelease * toRelease));
     }
 
     /**

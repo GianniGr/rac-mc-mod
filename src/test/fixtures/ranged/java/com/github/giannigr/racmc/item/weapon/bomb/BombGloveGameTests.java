@@ -25,6 +25,7 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -168,6 +169,58 @@ public final class BombGloveGameTests {
     }
 
     @GameTest(template = "empty", batch = "bomb_sync")
+    public static void trackedReloadUsesLiveAmmoAndCreativeAbilities(GameTestHelper h) {
+        var owner = player(h);
+        var watcher = player(h);
+        var view = new BombGloveTracking.View(owner.level().dimension().location());
+        var observed = new ArrayList<Rac1Bomb>();
+        Consumer<BombGloveActionEvent> onRelease = e -> {
+            if (e.kind() == BombGloveActionEvent.Kind.RELEASE && e.bomb().getOwner() == owner)
+                observed.add(e.bomb());
+        };
+        NeoForge.EVENT_BUS.addListener(onRelease);
+        try {
+            BombGloveThrows.tick(new PlayerTickEvent.Post(owner));
+            h.assertTrue(!watcherSeesHeld(owner, watcher, view), "An empty Survival glove was loaded");
+            owner.setGameMode(GameType.CREATIVE);
+            BombGloveThrows.tick(new PlayerTickEvent.Post(owner));
+            h.assertTrue(watcherSeesHeld(owner, watcher, view), "Creative needed inventory ammo to show a bomb");
+            h.assertTrue(use(owner, InteractionHand.MAIN_HAND), "Creative zero-inventory windup failed");
+            owner.useTicks(BombGlovePose.WINDUP_TICKS);
+            h.assertTrue(observed.size() == 1 && BombGloveAmmo.count(owner) == 0
+                    && !watcherSeesHeld(owner, watcher, view), "Creative release did not hide the held copy");
+            owner.releaseUsingItem();
+            for (int i = 0; i <= BombGloveThrows.COOLDOWN_TICKS; i++) owner.getCooldowns().tick();
+            BombGloveThrows.tick(new PlayerTickEvent.Post(owner));
+            h.assertTrue(watcherSeesHeld(owner, watcher, view), "Creative did not reload with zero inventory");
+
+            owner.setGameMode(GameType.SURVIVAL);
+            BombGloveThrows.tick(new PlayerTickEvent.Post(owner));
+            h.assertTrue(!watcherSeesHeld(owner, watcher, view), "Returning to empty Survival leaked a held bomb");
+            var pickup = new ItemEntity(owner.level(), owner.getX(), owner.getY(), owner.getZ(),
+                    new ItemStack(RacMcItems.BOMB_GLOVE_AMMO.get()));
+            pickup.setNoPickUpDelay();
+            pickup.playerTouch(owner);
+            BombGloveThrows.tick(new PlayerTickEvent.Post(owner));
+            h.assertTrue(BombGloveAmmo.count(owner) == 1 && watcherSeesHeld(owner, watcher, view),
+                    "Actual ammo pickup did not restore the tracked bomb");
+            h.succeed();
+        } finally {
+            owner.releaseUsingItem();
+            BombGloveThrows.logout(new PlayerEvent.PlayerLoggedOutEvent(owner));
+            NeoForge.EVENT_BUS.unregister(onRelease);
+            observed.forEach(Rac1Bomb::discard);
+        }
+    }
+
+    private static boolean watcherSeesHeld(Probe owner, Probe watcher, BombGloveTracking.View view) {
+        watcher.snapshots.clear();
+        BombGloveThrows.tracking(new PlayerEvent.StartTracking(watcher, owner));
+        watcher.snapshots.forEach(view::held);
+        return view.heldBomb(owner.getUUID(), owner.getId()) != null;
+    }
+
+    @GameTest(template = "empty", batch = "bomb_sync")
     public static void acceptedLastRoundJoinsMatchingIdAndLateTrackingDoesNotReplay(GameTestHelper h) {
         var player = player(h);
         var watcher = player(h);
@@ -268,6 +321,45 @@ public final class BombGloveGameTests {
         } finally {
             NeoForge.EVENT_BUS.unregister(veto);
             bomb.discard();
+        }
+    }
+
+    @GameTest(template = "empty", batch = "bomb_wave")
+    public static void threeDirectBombsKillAHealthyZombieWithoutStackingSplash(GameTestHelper h) {
+        var level = h.getLevel();
+        var owner = player(h);
+        var center = center(h, 5, 5, 5);
+        var direct = target(level, center);
+        var splash = target(level, center.add(0, 0, 1.6));
+        splash.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR).setBaseValue(0);
+        try {
+            for (int throwNumber = 1; throwNumber <= 3; throwNumber++) {
+                // Model separate hits after vanilla's normal hurt cooldown, without moving the targets.
+                direct.invulnerableTime = 0;
+                splash.invulnerableTime = 0;
+                direct.setPos(center);
+                splash.setPos(center.add(0, 0, 1.6));
+                var bomb = bomb(level, owner, center.add(-1.4, .8, 0), new Vec3(2, 0, 0));
+                try {
+                    float before = direct.getHealth();
+                    bomb.tick();
+                    float after = direct.getHealth();
+                    h.assertTrue(bomb.phase() == Rac1Bomb.Phase.BLAST && before - after > 0,
+                            "Bomb did not collide with and directly hurt the zombie");
+                    if (throwNumber < 3)
+                        h.assertTrue(before - after > 7.5f && direct.isAlive(), "Unexpected direct damage");
+                    for (int step = 0; step <= BombBallistics.WAVE_STEPS; step++) bomb.tick();
+                    h.assertTrue(direct.getHealth() == after && splash.getHealth() == 20 - 3 * throwNumber,
+                            "Direct target received splash again or splash damage changed");
+                } finally {
+                    bomb.discard();
+                }
+            }
+            h.assertTrue(!direct.isAlive(), "Three full direct impacts did not kill a healthy zombie");
+            h.succeed();
+        } finally {
+            direct.discard();
+            splash.discard();
         }
     }
 

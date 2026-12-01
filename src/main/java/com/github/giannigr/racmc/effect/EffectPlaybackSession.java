@@ -8,12 +8,13 @@ import static com.github.giannigr.racmc.effect.EffectSignal.Point;
  * Sources are value snapshots, never retained Minecraft entity references. */
 public final class EffectPlaybackSession {
     public record Source(UUID lifecycle, Point position, Point tangent, int originalAge) {}
+    public record Launch(long tick, Point origin) {}
     private final String sha1;
     private final EffectRuntime runtime;
     private final EffectEventGate gate = new EffectEventGate();
     private final Map<UUID, Rac1BlasterVisuals> shots = new HashMap<>();
     private final Map<UUID, Long> terminal = new HashMap<>();
-    private final Map<UUID, Long> births = new HashMap<>();
+    private final Map<UUID, Launch> births = new HashMap<>();
     private long generation;
     private Rac1ProceduralEffects procedural;
     private boolean bombFlashReady;
@@ -46,6 +47,15 @@ public final class EffectPlaybackSession {
         lastBlast = Long.MIN_VALUE / 2;
     }
     public boolean ownsProjectile(UUID id) { return shots.containsKey(id) || terminal.containsKey(id); }
+
+    public Launch launch(UUID id) { return births.get(id); }
+
+    /** Head first, then the ordered trail sprites. Never contains impact or end effects. */
+    public long[] projectileSprites(UUID id) {
+        var shot = shots.get(id);
+        return shot != null && shot.active() ? shot.spriteHandles() : new long[0];
+    }
+
     /** Admit/update before entity rendering as well as the effect pass. Does not advance the
      * fixed simulation clock, consume trail RNG on repeat calls, or resurrect a terminal. */
     public boolean admitProjectile(Source source) {
@@ -98,7 +108,7 @@ public final class EffectPlaybackSession {
             }
             case BLASTER_SHOT -> {
                 if (!terminal.containsKey(signal.lifecycle()) && births.size() < 4096)
-                    births.putIfAbsent(signal.lifecycle(), signal.serverTick());
+                    births.putIfAbsent(signal.lifecycle(), new Launch(signal.serverTick(), signal.anchor()));
             }
             case BLASTER_IMPACT, BLASTER_END -> {
                 if (terminal.containsKey(signal.lifecycle())) return false;
@@ -128,7 +138,7 @@ public final class EffectPlaybackSession {
     public EffectClock.Advance advance(double seconds, boolean paused, long tick, List<Source> sources,
                                        Runnable additionalFixedUpdate) {
         terminal.entrySet().removeIf(entry -> entry.getValue() < tick - 200);
-        births.entrySet().removeIf(entry -> entry.getValue() < tick - 200);
+        births.entrySet().removeIf(entry -> entry.getValue().tick() < tick - 200);
         Set<UUID> tracked = new HashSet<>();
         for (Source source : sources) {
             if (tracked.size() >= 512) break;
@@ -145,9 +155,9 @@ public final class EffectPlaybackSession {
             for (Source source : sources) {
                 var adapter = shots.get(source.lifecycle());
                 if (adapter != null) {
-                    long birth = births.getOrDefault(source.lifecycle(), tick);
-                    int age = births.containsKey(source.lifecycle())
-                            ? (int) Math.min(600, Math.max(0, tick - birth) * runtime.profile().hz() / 20)
+                    Launch birth = births.get(source.lifecycle());
+                    int age = birth != null
+                            ? (int) Math.min(600, Math.max(0, tick - birth.tick()) * runtime.profile().hz() / 20)
                             : Math.min(600, source.originalAge());
                     adapter.update(source.position(), source.tangent(), age);
                 }

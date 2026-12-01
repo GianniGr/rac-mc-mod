@@ -41,8 +41,10 @@ wave. Saving and reloading a terminal phase does not replay it.
 
 Direct contact uses native projectile damage; the wave uses native explosion
 damage attribution without instantiating a vanilla terrain `Explosion`.
-Both start at three Minecraft HP before native mitigation. Direct damage and
-wave share a per-bomb deduplication set; only accepted damage adds a modest
+Direct hits deal 8 Minecraft HP and the wave deals 3 HP before native
+mitigation. This is Minecraft balancing; the original used 2 in its own
+damage units for both. Direct damage and wave share a per-bomb
+deduplication set; only accepted damage adds a modest
 outward/upward impulse. Owner splash and direct contact are excluded. The
 original aged direct self-hit is distinct from splash and is deferred. Other
 players must pass the server's PvP and scoreboard friendly-fire checks. Mob
@@ -77,13 +79,82 @@ the release arrives first, held hides and flight waits for its metadata. Either
 ordering can briefly show neither, but it cannot show both for that throw.
 
 First person draws the imported Glove on the configured primary side without
-the Steve arm/sleeve. It does not suppress offhand or third-person skin. The
-held mesh meets the palm at its directional support plane; this visual seating
-does not move the authoritative release origin or change throw motion. No
-usable ammo hides the held mesh, not an accepted projectile; Creative remains
-unlimited. Live FOV/pose and two-client checks are pending.
+the Steve arm/sleeve. It uses the worn arm's wrist orientation and keeps its
+low, off-center carry position. The third-person glove keeps its native carry
+and throw transforms. Both views seat and orient the bomb against the same
+palmar rim using the bomb mesh's directional support distance. In the ready
+pose the bomb stays fixed relative to the palm. Only during the forward cast does the visual
+offset converge to zero and the held mesh turn toward the flight mesh's rest
+orientation at the unmodified world launch socket. Aiming across the edge of
+the low carry area during the cast now shifts the convergence timing smoothly,
+without moving that socket.
 
-No dedicated equip or paid kiosk-sale cue is evidenced in retained R19:
-the glove has no proven normal on-foot equip dispatch and the original did
-not sell it at Gadgetron. No substitution or guessed cue is wired. Existing
-dry-blast and portable UI sound bindings are unchanged.
+In Minecraft the dominant first-person Blaster uses the Glove's neutral carry
+as its framing reference. The receiver extends above and inward from its
+socket, so the fitting moves the socket farther down and out and scales the
+whole viewmodel uniformly at `1.875 / 1.408195999` blocks per original unit,
+using the measured neutral Steve and Ratchet heights. The fit keeps the
+receiver upright and forward-facing, with native hand motion and the
+existing animation correction.
+The local first-person shot and its short launch trail start from the barrel's
+projected position and blend into the native projectile path over four blocks.
+The correction reuses the same frame's hand projection and native item
+transforms, and leaves the original draw in place when the hand is absent or
+the visual launch is obstructed. Remote and third-person effects, the server
+launch position, obstruction, impact and hit aim remain authoritative.
+
+The glove shell remains visible at zero Survival ammo. In both local views the
+held bomb needs the tracked permission and usable local ammo; remote views use
+the server's tracked permission. The last admitted round ends the held state,
+and ammo pickup restores it once the use/cooldown gates permit. Creative with
+zero inventory ammo can still display, throw and reload normally. Live
+FOV/pose, handoff and two-client checks are pending.
+
+### Original presentation evidence
+
+- [ReRAC, right-arm pose layer](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/docs/plan/hero_gameplay.md#L777-L801)
+  and [hand-item attachment](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hero/items.rs#L497-L535):
+  Ratchet holds the original in his right hand. Class 192 uses the joint-chain
+  attachment and copies Ratchet's hand pose (joints 55–70). Minecraft adapts
+  the fit to either primary arm and both Steve arm widths.
+- [OpenRAC PAL, joint 0 and throw trigger](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/trespasser_and_throwing_gloves.c#L1037-L1097)
+  and [ReRAC, glove behavior](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hero/gloves.rs#L175-L267):
+  the held class-121 bomb follows joint 0 plus a joint-local offset. The
+  original launch point is separate (about 0.859 units out, 0.491 up);
+  [PAL release writes that point into the bomb](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/mine_bomb_and_debris.c#L1221-L1229).
+  Minecraft retains its existing shared world palm socket and uses a visual
+  seating offset only before release.
+- [OpenRAC PAL, held-only visibility branch](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/mine_bomb_and_debris.c#L1495-L1508)
+  and [ReRAC, first-person flag interpretation](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/moby_update/classes/bomb.rs#L149-L170):
+  the original hides the held bomb in first person. Showing the loaded bomb
+  in Minecraft first person is deliberate.
+- The PAL throw trigger above calls Ratchet voice entry `0x1a`. The ReRAC
+  [weapon swap trace](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/docs/plan/hero_gameplay.md#L870-L885)
+  shows the Blaster advances its take-out sounds but gloves do not advance
+  those animation triggers. ReRAC's
+  [glove-specific branches](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hero/gloves.rs#L113-L167)
+  assign class sound 0 to empty Doom/Decoy throws; the Bomb Glove branch
+  creates a bomb. Neither pin verifies a Bomb Glove equip cue.
+  The original free grant also provides no evidence of a paid kiosk-sale cue.
+- [OpenRAC PAL, Blaster launch branch](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/visibomb_and_pyrocitor.c#L1191-L1217)
+  and [ReRAC, Blaster presentation and fire](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/docs/plan/hero_gameplay.md#L393-L403)
+  distinguish the original first-person camera-relative shot from the hand
+  item's joint-0 path. Neither sets the shared Minecraft carry anchor.
+
+### Blaster start-of-shot presentation
+
+[OpenRAC PAL's shot spawn](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/morphoray_chicken_and_drones.c#L1229-L1249)
+creates the attached head glow and 17 trail sprites at the shot position as
+soon as it clears the launch obstruction check.
+[ReRAC's class-305 spawn](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/moby_update/classes/blaster_shot.rs#L122-L137)
+identifies the fixed-size moving head as type 26.
+[OpenRAC PAL's firing code](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/visibomb_and_pyrocitor.c#L1289-L1308)
+and [ReRAC's firing code](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hero/blaster.rs#L250-L277)
+also emit a separate short type-27 flash and sparks at the muzzle.
+
+Minecraft adapts the moving head and trail to its native projectile. It
+reprojects the same UUID's glow in the regular depth-tested world pass
+using the current frame's hand transforms. The near-muzzle glow is already
+at its capped apparent size on its first visible frame; normal perspective
+takes over as it travels away. That size cap is a Minecraft viewmodel
+adaptation. The original separate discharge flash is not part of this fit.

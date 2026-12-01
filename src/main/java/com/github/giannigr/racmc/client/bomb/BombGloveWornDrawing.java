@@ -110,7 +110,7 @@ public final class BombGloveWornDrawing {
     public record Prepared(ModelPart part, ModelPart sleeve, BombGloveArmMask.UpperArm upper,
                            BombGloveArmMask.UpperArm outer, Rac1AnimatedAsset art, Bounds bounds,
                            BombGloveCuff.ArmFit fit, Snapshot socket, float cuff, float clearance,
-                           boolean nativeIdle) {}
+                           boolean nativeIdle, double toRelease) {}
 
     public static Prepared prepare(PlayerModel<?> model, AbstractClientPlayer player, float partial,
                                    PoseStack poses, Matrix4f entityFrame) {
@@ -118,7 +118,7 @@ public final class BombGloveWornDrawing {
         float yaw = Mth.rotLerp(partial, player.yRotO, player.getYRot());
         var target = sample(player.getPosition(partial), player.getEyeHeight(), yaw,
                 player.getMainArm() == HumanoidArm.RIGHT, motion);
-        var prepared = prepare(model, player, target, motion.idle(), false);
+        var prepared = prepare(model, player, target, motion, false);
         if (prepared == null || motion.idle() || motion.stance() >= .25) return prepared;
         poses.pushPose();
         try {
@@ -126,7 +126,8 @@ public final class BombGloveWornDrawing {
             var nativeArm = new Matrix4f(entityFrame).invert().mul(poses.last().pose());
             var socket = blendCarry(target, nativeArm, prepared.fit.centerX(), prepared.clearance, motion.stance());
             return new Prepared(prepared.part, prepared.sleeve, prepared.upper, prepared.outer,
-                    prepared.art, prepared.bounds, prepared.fit, socket, prepared.cuff, prepared.clearance, false);
+                    prepared.art, prepared.bounds, prepared.fit, socket, prepared.cuff, prepared.clearance,
+                    false, prepared.toRelease);
         } finally {
             poses.popPose();
         }
@@ -144,7 +145,7 @@ public final class BombGloveWornDrawing {
     }
 
     private static Prepared prepare(PlayerModel<?> model, AbstractClientPlayer player, Snapshot socket,
-                                    boolean nativeIdle, boolean firstPerson) {
+                                    BombGloveStevePose.Motion motion, boolean firstPerson) {
         var art = Rac1EffectClient.bombGlove();
         if (!eligible(player) || art == null) return null;
         if (fitOwner != art) {
@@ -170,7 +171,7 @@ public final class BombGloveWornDrawing {
             shellClearance = bomb == null ? 0 : BombGloveStevePose.shellClearance(bomb.mesh().positions());
         }
         return new Prepared(arm, sleeve, upper.get(), outer.get(), art, fitBounds, fit, socket, cuff,
-                shellClearance, nativeIdle);
+                shellClearance, motion.idle() && !firstPerson, motion.toRelease());
     }
 
     /** Draw inputs are entity-relative, not a camera-offset palm. */
@@ -214,14 +215,21 @@ public final class BombGloveWornDrawing {
     }
 
     public static void drawNativeCarry(Prepared p, PoseStack poses, MultiBufferSource buffers,
-                                      VertexConsumer skin, int light, int overlay, int color, boolean held) {
+                                      VertexConsumer skin, int light, int overlay, int color, boolean held,
+                                      Matrix4f entityFrame) {
         poses.pushPose();
         try {
             p.part.translateAndRotate(poses);
             drawInArm(p, poses, buffers, skin, skin, light, overlay, color, true);
             if (held) {
                 var origin = BombGloveStevePose.armOrigin(p.fit.centerX(), p.clearance);
-                drawHeld(poses, buffers, new Vec3(-origin.x, -origin.y, -origin.z), new org.joml.Vector3f(0,1,0), p.clearance, light);
+                var arm = new Matrix4f(entityFrame).invert().mul(poses.last().pose());
+                var anchor = arm.transformPosition(origin.negate());
+                var rotation = arm.getUnnormalizedRotation(new Quaternionf()).normalize();
+                float armScale = arm.getScale(new Vector3f()).y;
+                align(poses, entityFrame);
+                drawHeld(poses, buffers, new Vec3(anchor.x, anchor.y, anchor.z),
+                        rotation, new Quaternionf(), armScale, p.clearance, 0, light);
             }
         } finally {
             poses.popPose();
@@ -230,7 +238,7 @@ public final class BombGloveWornDrawing {
 
     public static void drawFromSharedSocket(Prepared p, PoseStack poses, MultiBufferSource buffers, int light) {
         drawHeld(poses, buffers, p.socket.palm.subtract(p.socket.feet),
-                p.socket.armRotation.transform(new org.joml.Vector3f(0,1,0)), p.clearance, light);
+                p.socket.armRotation, new Quaternionf(), 1, p.clearance, p.toRelease, light);
     }
 
     @SubscribeEvent
@@ -277,7 +285,7 @@ public final class BombGloveWornDrawing {
         Vec3 physical = BombGloveStevePose.cameraLocal(release.subtract(camera), cameraToWorld);
         var frame = BombGloveFirstPersonFrame.sample(lens, right, physical, m);
         Vec3 palm = frame.palm();
-        var prep = prepare(model, player, new Snapshot(Vec3.ZERO, palm, frame.rotation(), right), false, true);
+        var prep = prepare(model, player, new Snapshot(Vec3.ZERO, palm, frame.rotation(), right), m, true);
         if (prep == null) return false;
         poses.pushPose();
         try {
@@ -286,7 +294,10 @@ public final class BombGloveWornDrawing {
             poses.mulPose(new Quaternionf(cameraToWorld));
             int light = light(player, release);
             draw(prep,poses,buffers,null,null,light,OverlayTexture.NO_OVERLAY,-1,false);
-            if (drawsHeldBomb(player)) drawFromSharedSocket(prep,poses,buffers,light);
+            if (drawsHeldBomb(player)) {
+                drawHeld(poses, buffers, palm, frame.rotation(), cameraToWorld,
+                        1, prep.clearance, prep.toRelease, light);
+            }
         } finally {
             poses.popPose();
         }
@@ -299,16 +310,19 @@ public final class BombGloveWornDrawing {
                 || com.github.giannigr.racmc.item.weapon.bomb.BombGloveAmmo.count(player)>0);
     }
 
-    private static void drawHeld(PoseStack poses, MultiBufferSource buffers, Vec3 point, org.joml.Vector3fc axis,
-                                 float clearance, int light) {
+    private static void drawHeld(PoseStack poses, MultiBufferSource buffers, Vec3 point, Quaternionf armToFrame,
+                                  Quaternionf frameToWorld, float armScale, float clearance, double toRelease, int light) {
         var bomb = Rac1EffectClient.bomb();
         if (bomb == null) return;
         var textures = LEASES.held.get(bomb, Rac1ImportedItemDrawing.epoch(),
                 bomb.textures().toArray(Rac1Texture[]::new)).toArray(ResourceLocation[]::new);
         poses.pushPose();
         try {
-            float shift=BombGloveStevePose.palmSupport(bomb.mesh().positions(),axis)-clearance;
-            poses.translate(point.x+axis.x()*shift,point.y+axis.y()*shift,point.z+axis.z()*shift);
+            var bombToFrame = BombGloveStevePose.heldBombRotation(armToFrame, frameToWorld, toRelease);
+            var offset = BombGloveStevePose.heldOffset(bomb.mesh().positions(), armToFrame, bombToFrame,
+                    armScale, clearance, toRelease);
+            poses.translate(point.x + offset.x, point.y + offset.y, point.z + offset.z);
+            poses.mulPose(bombToFrame);
             Rac1MeshRenderer.render(poses, buffers, bomb.mesh(), textures, light, false);
         } finally {
             poses.popPose();

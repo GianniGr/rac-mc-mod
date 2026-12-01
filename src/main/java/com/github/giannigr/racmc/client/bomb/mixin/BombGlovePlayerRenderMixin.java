@@ -56,7 +56,8 @@ abstract class BombGlovePlayerRenderMixin {
         }
         boolean held = BombGloveWornDrawing.drawsHeldBomb(scope.player());
         if (prep.nativeIdle()) {
-            BombGloveWornDrawing.drawNativeCarry(prep, poses, scope.buffers(), skin, light, overlay, color, held);
+            BombGloveWornDrawing.drawNativeCarry(prep, poses, scope.buffers(), skin, light, overlay, color, held,
+                    scope.entityFrame());
             return;
         }
         try (var frame = new BombGloveRenderScope.PoseFrame(poses)) {

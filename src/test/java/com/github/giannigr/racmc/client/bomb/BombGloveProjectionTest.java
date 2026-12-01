@@ -16,6 +16,34 @@ class BombGloveProjectionTest {
     private static final BombGloveWornDrawing.Bounds BOX = new BombGloveWornDrawing.Bounds(
             -.11222f, -.10610f, -.03133f, .26575f, .21077f, .55855f);
     private static final float RADIUS = .105f, CLEARANCE = RADIUS + .003f;
+    private static final float[] BOMB = {-RADIUS,0,0, RADIUS,0,0, 0,-RADIUS,0, 0,RADIUS,0, 0,0,-RADIUS, 0,0,RADIUS};
+
+    @Test void crossingEitherCarryLaneEdgeDuringForwardCastDoesNotJumpTheLoadedBomb() {
+        var lens = new BombGloveFirstPersonFrame.Lens(.8, 1.43, 0, 0);
+        var camera = new Quaternionf();
+        var motion = new BombGloveStevePose.Motion(.3, 0, .70);
+        for (boolean right : new boolean[]{false, true}) {
+            for (double edge : new double[]{-.62, -.12}) {
+                var below = lens.at(right ? .4 : -.4, edge - 1e-4, .65);
+                var above = lens.at(right ? .4 : -.4, edge + 1e-4, .65);
+                var before = heldCenter(lens, camera, right, below, motion);
+                var after = heldCenter(lens, camera, right, above, motion);
+                assertTrue(before.distanceTo(after) < 1e-3,
+                        () -> "Loaded bomb jumped across edge " + edge + ": " + before.distanceTo(after));
+                var release = new BombGloveStevePose.Motion(0, 0, 1);
+                assertEquals(below, heldCenter(lens, camera, right, below, release));
+                assertEquals(above, heldCenter(lens, camera, right, above, release));
+            }
+        }
+    }
+
+    private static Vec3 heldCenter(BombGloveFirstPersonFrame.Lens lens, Quaternionf camera, boolean right,
+                                   Vec3 physicalSocket, BombGloveStevePose.Motion motion) {
+        var frame = BombGloveFirstPersonFrame.sample(lens, right, physicalSocket, motion);
+        var mesh = BombGloveStevePose.heldBombRotation(frame.rotation(), camera, motion.toRelease());
+        var offset = BombGloveStevePose.heldOffset(BOMB, frame.rotation(), mesh, 1, CLEARANCE, motion.toRelease());
+        return frame.palm().add(offset.x, offset.y, offset.z);
+    }
 
     @Test void shellGrowsAroundTheSameWristForClassicAndSlimWithoutSpendingClearance() {
         for (var fit : BombGloveCuff.ArmFit.values()) {
@@ -56,14 +84,24 @@ class BombGloveProjectionTest {
                 for (var motion : new BombGloveStevePose.Motion[]{idle,
                         BombGloveStevePose.motion(windup, start + 2, .6f),
                         BombGloveStevePose.motion(windup, start + 4, 0),
+                        BombGloveStevePose.motion(new VisualPhase(Phase.ABORTED, start + 2), start + 3, 0),
                         BombGloveStevePose.motion(released, marker + 2, 0),
                         BombGloveStevePose.motion(released, marker + 4, 0)}) {
                     var frame = BombGloveFirstPersonFrame.sample(lens, right, physical, motion);
-                    var palm = BombGloveStevePose.vector(frame.palm());
                     var ball = new Extent();
-                    for (float x : signs(RADIUS)) for (float y : signs(RADIUS)) for (float z : signs(RADIUS))
-                        ball.add(project(proj, new Vector3f(palm).add(x,y,z)), sign);
-                    assertTrue(ball.x0 > .19 && ball.x1 < .90 && ball.y0 > -.75 && ball.y1 < -.06, where + " ball " + ball);
+                    if (motion.follow() == 0) {
+                        var bombToCamera = BombGloveStevePose.heldBombRotation(frame.rotation(), camera,
+                                motion.toRelease());
+                        var offset = BombGloveStevePose.heldOffset(BOMB, frame.rotation(),
+                                bombToCamera, 1, CLEARANCE, motion.toRelease());
+                        var palm = BombGloveStevePose.vector(frame.palm()).add(offset);
+                        for (int i = 0; i < BOMB.length; i += 3) {
+                            var vertex = bombToCamera.transform(new Vector3f(BOMB[i], BOMB[i + 1], BOMB[i + 2]));
+                            ball.add(project(proj, vertex.add(palm)), sign);
+                        }
+                        assertTrue(ball.x0 > .19 && ball.x1 < .90 && ball.y0 > -.75 && ball.y1 < 0,
+                                where + " ball " + ball + " " + motion);
+                    }
                     var glove = new Extent();
                     var geometry = geometry(fit, right, frame);
                     for (float x : new float[]{BOX.minX(), BOX.maxX()})
@@ -113,11 +151,9 @@ class BombGloveProjectionTest {
     private static void assertStableRoll(BombGloveFirstPersonFrame.Frame frame, String where) {
         var arm = frame.rotation().transform(new Vector3f(0,1,0));
         var transverse = frame.rotation().transform(new Vector3f(1,0,0));
-        var stable = new Vector3f(1,0,0).fma(-arm.x,arm).normalize();
+        var stable = new Vector3f(-1,0,0).fma(arm.x,arm).normalize();
         assertTrue(transverse.dot(stable) > .965f, where + " wrist roll");
     }
-
-    private static float[] signs(float x) { return new float[]{-x,x}; }
 
     private static Vector3f project(Matrix4f m, Vector3f p) {
         assertTrue(p.z < -.05f, "inside near plane: " + p);

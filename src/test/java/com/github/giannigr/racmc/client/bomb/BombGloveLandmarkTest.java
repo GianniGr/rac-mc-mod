@@ -122,7 +122,22 @@ class BombGloveLandmarkTest {
             assertTrue(-side * worldFollow.palm().x < -side * worldRelease.palm().x);
             assertTrue(worldFollow.palm().y > worldRelease.palm().y);
             var loadDorsal = BombGloveFirstPersonFrame.sample(LENS, right, firstSocket, load).rotation().transform(new Vector3f(0, 0, 1));
-            assertTrue(loadDorsal.y > .85); // caster's back remains upright in the low lane
+            assertTrue(loadDorsal.y < -.85); // the first-person wrist is palm-up
+        }
+    }
+
+    @Test void firstPersonWristRollMatchesTheWornArmWithoutReversingCuffToFingers() {
+        // Standing vanilla player render: yaw 180, then model X/Y inversion.
+        var cameraToWorld = new Quaternionf().rotationY((float) Math.PI);
+        var wornArm = new Matrix4f().rotate(cameraToWorld).scale(-1, -1, 1);
+        var transverse = wornArm.transformDirection(new Vector3f(1, 0, 0));
+        cameraToWorld.transformInverse(transverse);
+        for (boolean right : new boolean[]{true, false}) {
+            var frame = BombGloveFirstPersonFrame.sample(LENS, right,
+                    new Vec3(right ? .33 : -.33, -.38, -.64), new BombGloveStevePose.Motion(0, 0, 0));
+            assertTrue(frame.rotation().transform(new Vector3f(1, 0, 0)).dot(transverse) > .9f);
+            assertTrue(frame.rotation().transform(new Vector3f(0, 0, 1)).y < -.85f);
+            assertTrue(frame.rotation().transform(new Vector3f(0, 1, 0)).z < 0);
         }
     }
 }

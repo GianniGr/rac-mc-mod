@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.bomb;
 
+import com.github.giannigr.racmc.client.WeaponFirstPersonFraming;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4fc;
 import org.joml.Quaternionf;
@@ -25,9 +26,9 @@ final class BombGloveFirstPersonFrame {
     static Frame sample(Lens lens, boolean right, Vec3 release, BombGloveStevePose.Motion motion) {
         int side = right ? 1 : -1;
         // Keep roughly the same apparent bomb and glove size at normal and wide FOV.
-        double depth = Math.max(1.23, lens.y * (.77 - .045 * motion.back() + .04 * motion.follow()) + .16);
-        double x = side * (.53 + .11 * motion.back() - .11 * motion.follow());
-        double y = -.40 - .035 * motion.back() + .15 * motion.follow();
+        double depth = WeaponFirstPersonFraming.carryDepth(lens.y, -.045 * motion.back() + .04 * motion.follow());
+        double x = side * (WeaponFirstPersonFraming.SIDE + .11 * motion.back() - .11 * motion.follow());
+        double y = WeaponFirstPersonFraming.HEIGHT - .035 * motion.back() + .15 * motion.follow();
         var composed = lens.at(x, y, depth);
         // Project an off-edge elbow, closer to the eye than the glove. The wrist
         // settles below it in camera units, while foreshortening makes the arm
@@ -38,8 +39,11 @@ final class BombGloveFirstPersonFrame {
         double releasedY = release.z < -.05 ? lens.y * release.y / -release.z - lens.shiftY : 2;
         // An off-edge real socket cannot be reframed without moving the flight.
         // Hold the usable layout longer in that case, then join exactly once.
-        boolean inCarryLane = releasedY > -.62 && releasedY < -.12;
-        double joinStart = inCarryLane ? .54 : .78;
+        // Fade the early join in over the inside edge of the lane. A look turn
+        // crossing either edge during the cast must not jump the hand forward.
+        double laneDepth = Math.min(releasedY + .62, -.12 - releasedY);
+        double inside = Math.clamp(laneDepth / .10, 0, 1);
+        double joinStart = .78 - .24 * inside * inside * (3 - 2 * inside);
         double t = Math.clamp((motion.toRelease() - joinStart) / (1 - joinStart), 0, 1);
         double join = t * t * (3 - 2 * t);
         var palm = join == 1 ? release : composed.lerp(release, join);
@@ -48,7 +52,9 @@ final class BombGloveFirstPersonFrame {
         double reach = Math.clamp((1.04 + palm.z) / .34, 0, 1);
         double turn = reach * reach * (3 - 2 * reach);
         var line = composed.subtract(elbow).normalize().lerp(new Vec3(-.88 * side, .44, -.025).normalize(), turn);
-        var roll = BombGloveStevePose.frame(line, new Vec3(1, 0, 0));
+        // The worn shell uses the vanilla arm's transverse axis. Viewed from the
+        // player's side of the wrist it points to camera-left, not camera-right.
+        var roll = BombGloveStevePose.frame(line, new Vec3(-1, 0, 0));
         // Only a small wrist turn around the arm; no camera-pitch or body-yaw-driven barrel roll.
         roll.rotateY((float) (side * (.21 * motion.back() + .08 * motion.toRelease() - .14 * motion.follow())));
         return new Frame(palm, roll);
