@@ -104,7 +104,8 @@ public final class BombGloveWornDrawing {
 
     public static boolean eligible(AbstractClientPlayer p) {
         return p.getMainHandItem().is(RacMcItems.BOMB_GLOVE.get()) && p.isAlive() && !p.isSpectator()
-                && !p.isInvisible() && !p.isSleeping();
+                && !p.isInvisible() && !p.isSleeping()
+                && !com.github.giannigr.racmc.client.gold.Rac1GoldBoltPlayerRendering.takesPose(p, 0);
     }
 
     public record Prepared(ModelPart part, ModelPart sleeve, BombGloveArmMask.UpperArm upper,

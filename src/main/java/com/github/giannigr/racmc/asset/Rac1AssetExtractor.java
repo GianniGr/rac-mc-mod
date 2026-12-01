@@ -355,6 +355,25 @@ public final class Rac1AssetExtractor {
         return joints;
     }
 
+    record RatchetRig(Rac1Skeleton skeleton, Rac1Animation animation) {}
+
+    /** A single hero sequence and its skeleton, without importing hero geometry or textures. */
+    static RatchetRig readRatchetRig(Rac1LevelAssets assets, int slot) throws AssetFormatException {
+        Rac1CoreIndex index = assets.coreIndex();
+        Rac1ClassEntry entry = index.mobyClass(ANIMATED_CLASS);
+        if (entry == null || entry.offset() <= 0) {
+            throw new AssetFormatException("The level has no entry for the class of the hero.");
+        }
+        MobyClassReader reader = MobyClassReader.of(classBlob(assets, entry));
+        int[] offsets = index.ratchetSequences();
+        if (slot < 0 || slot >= offsets.length) throw new AssetFormatException("Invalid hero sequence slot.");
+        float scale = reader.scale() * UNIT_SCALE;
+        Rac1Animation animation = ratchetAnimation(index, assets.coreData(), slot, offsets[slot],
+                reader.jointCount(), scale);
+        if (animation == null) throw new AssetFormatException("Missing hero sequence.");
+        return new RatchetRig(convert(reader.readSkeleton(), scale), animation);
+    }
+
     /**
      * Reads the animation sequences of a class.
      *
@@ -381,22 +400,22 @@ public final class Rac1AssetExtractor {
         int[] offsets = assets.coreIndex().ratchetSequences();
         byte[] coreData = assets.coreData();
         for (int slot = 0; slot < offsets.length; slot++) {
-            int offset = offsets[slot];
-            if (offset <= 0 || offset >= coreData.length) {
-                continue;
-            }
-            // The sequences of the hero live in their own block of the core data, and the
-            // pointers of their keys are relative to the start of that block.
-            int size = assets.coreIndex().blockSize(offset);
-            if (size <= 0 || offset + size > coreData.length) {
-                continue;
-            }
-            byte[] block = new byte[size];
-            System.arraycopy(coreData, offset, block, 0, size);
-            MobySequenceReader.Keys keys = MobySequenceReader.read(block, 0, reader.jointCount());
-            animations.add(convert("ratchet_sequence_" + slot, keys, reader.jointCount(), scale));
+            Rac1Animation animation = ratchetAnimation(assets.coreIndex(), coreData, slot, offsets[slot],
+                    reader.jointCount(), scale);
+            if (animation != null) animations.add(animation);
         }
         return animations;
+    }
+
+    private static Rac1Animation ratchetAnimation(Rac1CoreIndex index, byte[] core, int slot,
+                                                  int offset, int joints, float scale)
+            throws AssetFormatException {
+        if (offset <= 0 || offset >= core.length) return null;
+        int size = index.blockSize(offset);
+        if (size <= 0 || size > core.length - offset) return null;
+        // Hero key pointers are relative to the sequence block, not the complete core.
+        byte[] block = java.util.Arrays.copyOfRange(core, offset, offset + size);
+        return convert("ratchet_sequence_" + slot, MobySequenceReader.read(block, 0, joints), joints, scale);
     }
 
     static List<Rac1Animation> externalAnimations(byte[] stream, int joints, float scale)

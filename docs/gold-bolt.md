@@ -44,24 +44,31 @@ class scale. Idle uses the near-rest pose, a placement-derived phase for the
 0.30-block bob at 90°/s, and source-axis spin at 120/40/20°/s. The idle bob is
 centered on the Minecraft block so the selection outline remains useful.
 
-On an accepted pickup, the collector alone sees a depth-tested local copy of
-the bolt. Its fixed root aligns the first authored joint position to the
-pickup center, with the original forward axis aimed from the collector to the
-bolt at acquisition. The nominal converted timeline runs once to the last
-authored pose (about **5.63 seconds**), skipping the synthetic wrap. The local
-spark and **Gold Bolt Acquired** banner mark the end. Progress is committed
-before presentation; movement, camera and hands stay under normal Minecraft
-control. If the track is unavailable or another pickup overlaps it, the affected
-acquisition uses the banner immediately. There is one track and one banner
-slot, with no queue; simultaneous text acknowledgments can share that slot.
-Context changes clear the local presentation. If the pickup chunk unloads or
-the media becomes invalid during a track, the art is retired and the current
-view uses text where applicable. When original art is unavailable, the idle
-and stack visuals use Minecraft's gold nugget.
+On a staged pickup, the collector alone sees the depth-tested detached bolt and
+a Steve pose adapted from Novalis Ratchet sequence **0x82**. The first bolt key
+is anchored at the placement's idle bob, with the authored forward axis facing
+from the collector to the placement. Through the gather and lift, Steve's
+right palm and the measured source spacing guide the bolt's path. The opening
+and release keep the separate authored bolt motion.
 
-The original staged sound is class slot **0**, a verified **25-grain** program
-which the [current audio player](sound.md) cannot play. This pickup is silent.
-The first slice uses a native end spark and text in place of the PS2 effects
-and HUD. It does not reconstruct the original orbit, avatar sequence, glow
-rings, or cutaway, and the converted key timeline is not a measurement of
-PS2 cutaway duration.
+The pose uses both source shoulders, elbows, wrists and palms, plus the pelvis,
+spine, neck and legs. It fits those landmarks to rigid classic and slim parts,
+with bounded stance offsets and planted sole heights. Native sleeves, pants
+and armor follow the model; hand items ease out and back in. In first person
+the arms use the same world pose, where visible from the player's current
+view. The camera, view rotation and perspective stay under normal control.
+
+The hero track ends at **5.60 seconds** and the bolt at about **5.63 seconds**,
+skipping both synthetic wraps. A native spark and **Gold Bolt Acquired**
+banner mark the finish within the server's 133-tick stage. A late start seeks
+to the current age and the pose eases in from the native model; it does not
+replay the opening. The detached scene survives native removal of its source
+placement. If original art is unavailable, the owner immediately gets the
+native acknowledgement and idle/stack rendering can use Minecraft's gold
+nugget. There is one track and no queue; an overlapping immediate award does
+not restart the current stage. Context changes, an unloaded pickup chunk or
+media invalidation retire the local effect.
+
+The [original staged audio](sound.md) uses the same accepted scene age.
+The native spark and text stand in for the PS2 effects and HUD. The converted
+key times are not a measurement of the retail cutaway duration.

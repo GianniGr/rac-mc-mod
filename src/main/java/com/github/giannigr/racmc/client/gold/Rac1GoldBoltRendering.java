@@ -13,6 +13,7 @@ import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
@@ -40,13 +41,13 @@ public final class Rac1GoldBoltRendering implements BlockEntityRenderer<Rac1Gold
     @Override
     public void render(Rac1GoldBoltBlockEntity bolt, float partialTick, PoseStack pose,
                        MultiBufferSource buffers, int light, int overlay) {
-        if (!Rac1GoldBoltClient.visible(bolt.clientId()) || bolt.getLevel() == null) return;
+        if (bolt.getLevel() == null) return;
         // A per-placement phase preserves the original 90 deg/s bob without a synchronized field.
-        double phase = Math.floorMod(bolt.clientId().hashCode(), 360);
-        double seconds = (bolt.getLevel().getGameTime() % 3600 + partialTick) / 20.0;
+        long tick = bolt.getLevel().getGameTime();
+        double seconds = Rac1GoldBoltScene.idleSeconds(tick, partialTick);
         pose.pushPose();
         try {
-            double y = 0.5 + 0.30 * Math.sin(Math.toRadians(phase + 90 * seconds));
+            double y = Rac1GoldBoltScene.idleHeight(bolt.getBlockPos(), bolt.clientId(), tick, partialTick);
             pose.translate(0.5, y, 0.5);
             pose.mulPose(Axis.XP.rotationDegrees((float) ((120 * seconds) % 360)));
             pose.mulPose(Axis.ZN.rotationDegrees((float) ((40 * seconds) % 360)));
@@ -71,25 +72,29 @@ public final class Rac1GoldBoltRendering implements BlockEntityRenderer<Rac1Gold
     @SubscribeEvent
     public static void detached(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
-        long now = System.nanoTime();
-        var scene = Rac1GoldBoltClient.currentScene(now);
-        if (scene == null) return;
-        if (!textures(scene.art())) {
-            Rac1GoldBoltClient.visualFailure(now);
-            return;
-        }
-        var camera = event.getCamera().getPosition();
-        var location = scene.root().subtract(camera);
+        var mc = Minecraft.getInstance();
+        float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        var moment = Rac1GoldBoltClient.moment(mc.player, partial);
+        if (moment == null) return;
+        var scene = moment.scene();
+        // If the reliable owner packet beats the native removal, let the old block draw until
+        // its update arrives. This check is draw-only: neither the clock nor ownership needs a BE.
+        if (mc.level.getBlockEntity(scene.site()) instanceof Rac1GoldBoltBlockEntity live
+                && (live.clientId() == null || live.clientId().equals(scene.placementId()))) return;
+        var bolt = scene.bolt(moment.sample(), mc.player.getScale());
+        if (!Rac1GoldBoltClient.loaded(BlockPos.containing(bolt.center()))) return;
+        var location = bolt.origin().subtract(event.getCamera().getPosition());
         var pose = event.getPoseStack();
         pose.pushPose();
         try {
             pose.translate(location.x, location.y, location.z);
             pose.mulPose(Axis.YP.rotation(scene.yaw()));
-            draw(scene.art(), scene.art().pickup(Rac1GoldBoltClient.elapsed(now)), pose,
-                    Minecraft.getInstance().renderBuffers().bufferSource(), Rac1MeshRenderer.FULL_LIGHT);
+            draw(scene.art(), scene.art().pickup(moment.sample().seconds()), pose,
+                    mc.renderBuffers().bufferSource(), Rac1MeshRenderer.FULL_LIGHT);
         } finally {
             pose.popPose();
         }
+        Rac1GoldBoltPlayerRendering.firstPersonArms(event, moment);
     }
 
     private static void draw(Rac1GoldBoltArt art, Rac1GoldBoltArt.Pose frame, PoseStack pose,
@@ -98,7 +103,7 @@ public final class Rac1GoldBoltRendering implements BlockEntityRenderer<Rac1Gold
                 textures, light, buffers instanceof MultiBufferSource.BufferSource);
     }
 
-    private static boolean textures(Rac1GoldBoltArt art) {
+    static boolean textures(Rac1GoldBoltArt art) {
         if (source != art) {
             releaseTextures();
             source = art;

@@ -49,6 +49,9 @@ config="racmc.travel-ship.mixins.json"
 [[mixins]]
 config="racmc.bolt-hud.mixins.json"
 
+[[mixins]]
+config="racmc.gold-bolt-pose.mixins.json"
+
 # A list of mods - how many allowed here is determined by the individual mod loader.
 [[mods]] #mandatory
 
