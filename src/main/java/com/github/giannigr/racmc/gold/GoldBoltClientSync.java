@@ -3,7 +3,7 @@ package com.github.giannigr.racmc.gold;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.CountSnapshot;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.PickupFeedback;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.StageEnded;
-import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 import net.minecraft.resources.ResourceLocation;
@@ -17,7 +17,7 @@ public final class GoldBoltClientSync {
     private static BiConsumer<Player, StageEnded> endings = (player, packet) -> {};
     private static Player actor;
     private static Level level;
-    private static int count = -1;
+    private static long count = -1;
 
     private GoldBoltClientSync() {}
 
@@ -31,9 +31,9 @@ public final class GoldBoltClientSync {
     }
 
     /** Empty until the server supplies a total for the current player/world. */
-    public static OptionalInt count() {
+    public static OptionalLong count() {
         refreshContext();
-        return count < 0 ? OptionalInt.empty() : OptionalInt.of(count);
+        return count < 0 ? OptionalLong.empty() : OptionalLong.of(count);
     }
 
     public static void clear() {

@@ -31,34 +31,47 @@ public final class Rac1GoldBoltNetwork {
 
     private Rac1GoldBoltNetwork() {}
 
-    public record CountSnapshot(int count, ResourceLocation dimension) implements CustomPacketPayload {
+    public record CountSnapshot(long count, ResourceLocation dimension) implements CustomPacketPayload {
         private static final Type<CountSnapshot> TYPE = new Type<>(id("gold_bolt_count"));
         static final StreamCodec<RegistryFriendlyByteBuf, CountSnapshot> CODEC = StreamCodec.ofMember(
                 (packet, buf) -> {
-                    buf.writeVarInt(packet.count);
+                    buf.writeVarLong(packet.count);
                     buf.writeResourceLocation(packet.dimension);
-                }, buf -> new CountSnapshot(buf.readVarInt(), buf.readResourceLocation()));
+                }, buf -> new CountSnapshot(buf.readVarLong(), buf.readResourceLocation()));
 
         public CountSnapshot {
             if (count < 0) throw new IllegalArgumentException("Invalid Gold Bolt count");
         }
 
+        /** The durable total advances once per acceptance, so it is also the profile revision. */
+        public long revision() { return count; }
+
         @Override public Type<CountSnapshot> type() { return TYPE; }
     }
 
-    public record StagedPickup(long token, ResourceLocation dimension, BlockPos pos, long startTick,
+    public record StagedPickup(long token, ResourceLocation dimension, BlockPos pos, UUID incarnation, long startTick,
                                int durationTicks, Vec3 feet, float yaw) {
         public StagedPickup {
-            if (token <= 0 || startTick < 0 || durationTicks != STAGE_TICKS
+            if (token <= 0 || startTick < 0 || startTick > Long.MAX_VALUE - STAGE_TICKS
+                    || durationTicks != STAGE_TICKS
                     || !Double.isFinite(feet.x) || !Double.isFinite(feet.y) || !Double.isFinite(feet.z)
                     || !Float.isFinite(yaw)) throw new IllegalArgumentException("Invalid Gold Bolt stage");
             pos = pos.immutable();
+        }
+
+        public long endTick() { return startTick + durationTicks; }
+
+        /** Stable for this accepted event; local audio needs no random/client-supplied seed. */
+        public long cueSeed() {
+            return token ^ incarnation.getMostSignificantBits()
+                    ^ Long.rotateLeft(incarnation.getLeastSignificantBits(), 32);
         }
 
         private void write(RegistryFriendlyByteBuf buf) {
             buf.writeVarLong(token);
             buf.writeResourceLocation(dimension);
             buf.writeBlockPos(pos);
+            buf.writeUUID(incarnation);
             buf.writeVarLong(startTick);
             buf.writeVarInt(durationTicks);
             buf.writeDouble(feet.x);
@@ -68,22 +81,22 @@ public final class Rac1GoldBoltNetwork {
         }
 
         private static StagedPickup read(RegistryFriendlyByteBuf buf) {
-            return new StagedPickup(buf.readVarLong(), buf.readResourceLocation(), buf.readBlockPos(),
+            return new StagedPickup(buf.readVarLong(), buf.readResourceLocation(), buf.readBlockPos(), buf.readUUID(),
                     buf.readVarLong(), buf.readVarInt(), new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble()),
                     buf.readFloat());
         }
     }
 
-    public record PickupFeedback(int count, ResourceLocation dimension, @Nullable StagedPickup stage)
+    public record PickupFeedback(long count, ResourceLocation dimension, @Nullable StagedPickup stage)
             implements CustomPacketPayload {
         private static final Type<PickupFeedback> TYPE = new Type<>(id("gold_bolt_pickup"));
         static final StreamCodec<RegistryFriendlyByteBuf, PickupFeedback> CODEC = StreamCodec.ofMember(
                 (packet, buf) -> {
-                    buf.writeVarInt(packet.count);
+                    buf.writeVarLong(packet.count);
                     buf.writeResourceLocation(packet.dimension);
                     buf.writeBoolean(packet.stage != null);
                     if (packet.stage != null) packet.stage.write(buf);
-                }, buf -> new PickupFeedback(buf.readVarInt(), buf.readResourceLocation(),
+                }, buf -> new PickupFeedback(buf.readVarLong(), buf.readResourceLocation(),
                         buf.readBoolean() ? StagedPickup.read(buf) : null));
 
         public PickupFeedback {
@@ -91,6 +104,8 @@ public final class Rac1GoldBoltNetwork {
                 throw new IllegalArgumentException("Invalid Gold Bolt pickup");
             }
         }
+
+        public long revision() { return count; }
 
         @Override public Type<PickupFeedback> type() { return TYPE; }
     }
