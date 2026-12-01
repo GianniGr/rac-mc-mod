@@ -19,19 +19,27 @@ incarnation or ownership. This collectible is separate from the spendable
   until the server observes an exit, departure or death, or 100 game ticks
   (nominally five seconds) elapse. After expiry a placer still in range can
   collect. Other eligible profiles can collect on the placement tick's first
-  check, and each eligible player can collect the same placement independently.
+  check. Only the first server-accepted player receives credit. The server
+  removes the block for everyone, including its selection outline.
 - Each placement has a server-generated UUID tied to its dimension and
   block position. Normal reload preserves it; replacement and vanilla
   `/clone` and structure placement generate new IDs. Attached instances do
   not adopt transferred custom identity data. Stored IDs found at a
   different anchor are reseeded; malformed saved identities are unavailable
   until the block is replaced.
-- Overworld SavedData records ownership by player and incarnation across
-  deaths, dimensions, logouts and normal saves/restarts. This is normal
-  Minecraft persistence. World block tracking shares the incarnation ID.
-  The login ownership snapshot and acquisition events go only to the
-  collecting profile, and snapshots never trigger feedback. The block stays
-  in the world and its idle art is hidden for players who already own it.
+- Overworld SavedData records each player's pickups across deaths, dimensions,
+  logouts, and normal saves and restarts. Counts from the earlier preview are
+  preserved; any incarnation already collected there is globally consumed and
+  removed when its chunk loads. Native chunk and ledger saves are separate
+  writes.
+- Pickup feedback and absolute count snapshots go only to the relevant player.
+  Snapshots are silent. Once synced, the Gold Bolt count appears below that
+  player's ordinary bolt balance wherever the balance is visible.
+- A stable on-foot collector can enter a **133-server-tick** ceremony. The
+  server locks movement and combat and protects the player from ordinary damage
+  during the stage; looking around remains possible. An overlapping pickup or
+  a pickup in an unsuitable state can still grant immediate credit without
+  starting or extending protection.
 
 ## Original art and local presentation
 
@@ -44,26 +52,34 @@ class scale. Idle uses the near-rest pose, a placement-derived phase for the
 0.30-block bob at 90°/s, and source-axis spin at 120/40/20°/s. The idle bob is
 centered on the Minecraft block so the selection outline remains useful.
 
-On an accepted pickup, the collector alone sees a depth-tested local copy of
-the bolt. Its fixed root aligns the first authored joint position to the
-pickup center, with the original forward axis aimed from the collector to the
-bolt at acquisition. The nominal converted timeline runs once to the last
-authored pose (about **5.63 seconds**), skipping the synthetic wrap. The local
-spark and **Gold Bolt Acquired** banner mark the end. Progress is committed
-before presentation; movement, camera and hands stay under normal Minecraft
-control. If the track is unavailable or another pickup overlaps it, the affected
-acquisition uses the banner immediately. There is one track and one banner
-slot, with no queue; simultaneous text acknowledgments can share that slot.
-Context changes clear the local presentation. If the pickup chunk unloads or
-the media becomes invalid during a track, the art is retired and the current
-view uses text where applicable. When original art is unavailable, the idle
-and stack visuals use Minecraft's gold nugget.
+On a staged pickup, the collector alone sees the depth-tested detached bolt and
+a Steve pose adapted from Novalis Ratchet sequence **0x82**. The first bolt key
+is anchored at the placement's idle bob, with the authored forward axis facing
+from the collector to the placement. Through the gather and lift, Steve's
+right palm and the measured source spacing guide the bolt's path. The opening
+and release keep the separate authored bolt motion.
+
+The pose uses both source shoulders, elbows, wrists and palms, plus the pelvis,
+spine, neck and legs. It fits those landmarks to rigid classic and slim parts,
+with bounded stance offsets and planted sole heights. Native sleeves, pants
+and armor follow the model; hand items ease out and back in. In first person
+the arms use the same world pose, where visible from the player's current
+view. The camera, view rotation and perspective stay under normal control.
+
+The hero track ends at **5.60 seconds** and the bolt at about **5.63 seconds**,
+skipping both synthetic wraps. A native spark and **Gold Bolt Acquired**
+banner mark the finish within the server's 133-tick stage. A late start seeks
+to the current age and the pose eases in from the native model; it does not
+replay the opening. The detached scene survives native removal of its source
+placement. If original art is unavailable, the owner immediately gets the
+native acknowledgement and idle/stack rendering can use Minecraft's gold
+nugget. There is one track and no queue; an overlapping immediate award does
+not restart the current stage. Context changes, an unloaded pickup chunk or
+media invalidation retire the local effect.
 
 The staged audio imports class slot **0**'s verified **25-grain** opening and
-all five Ratchet sequence 130 cues from the collector's own verified disc.
-It plays as [one local dry mix](sound.md#gold-bolt-staged-pickup) at the age of
-the accepted stage. Idle, snapshots and immediate acknowledgments are silent.
-The first slice uses a native end spark and text in place of the PS2 effects
-and HUD. It does not reconstruct the original orbit, avatar sequence, glow
-rings, or cutaway, and the converted key timeline is not a measurement of
-PS2 cutaway duration.
+all five Ratchet sequence 130 cues from the collector's verified disc. It plays
+as [one local dry mix](sound.md#gold-bolt-staged-pickup) from the accepted scene
+age. Idle, snapshots and immediate acknowledgments are silent. The native
+spark and text stand in for the PS2 effects and HUD. The converted key times
+are not a measurement of the retail cutaway duration.

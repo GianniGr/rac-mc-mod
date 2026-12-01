@@ -2,80 +2,62 @@ package com.github.giannigr.racmc.client.gold;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import java.util.List;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class Rac1GoldBoltPlaybackTest {
     @Test
-    void snapshotIsQuietAndReplayDoesNotStartTrack() {
-        var view = new Rac1GoldBoltPlayback();
-        var alreadyOwned = UUID.randomUUID();
-        var available = UUID.randomUUID();
-        view.snapshot(List.of(alreadyOwned), false);
-        assertFalse(view.visible(available));
-        view.snapshot(List.of(), true);
-        assertTrue(view.visible(available));
-        assertFalse(view.visible(alreadyOwned));
-        assertFalse(view.accepted(alreadyOwned, true, 5.63f, 10));
-        assertFalse(view.banner(10));
-        assertFalse(view.complete(10_000_000_010L));
+    void duplicateTokensAndLateEndsDoNotReplayTheScene() {
+        var client = new Rac1GoldBoltPlayback();
+        assertFalse(client.acceptStage(0));
+        assertTrue(client.acceptStage(24));
+        assertFalse(client.acceptStage(24));
+        client.endStage(23);
+        assertFalse(client.acceptStage(23));
+        client.endStage(25);
+        assertFalse(client.acceptStage(25));
+        assertTrue(client.acceptStage(26));
+        assertFalse(client.banner(0));
     }
 
     @Test
-    void firstTrackWinsAndAnOverlapHasNativeFeedbackWithoutAQueue() {
-        var view = new Rac1GoldBoltPlayback();
-        var first = UUID.randomUUID();
-        var second = UUID.randomUUID();
-        view.snapshot(List.of(), true);
-        assertTrue(view.accepted(first, true, 5.63f, 10));
-        assertFalse(view.visible(first));
-        assertFalse(view.accepted(first, true, 5.63f, 20));
-        assertFalse(view.banner(20));
-        assertFalse(view.accepted(second, true, 5.63f, 1_000_000_010L));
-        assertFalse(view.visible(second));
-        assertTrue(view.banner(1_000_000_010L));
-        assertEquals(3.0f, view.time(3_000_000_010L));
-        assertFalse(view.complete(3_000_000_010L));
-        assertFalse(view.banner(3_000_000_010L));
-        assertTrue(view.complete(5_640_000_010L));
-        assertTrue(view.banner(5_640_000_010L));
-        assertFalse(view.complete(5_640_000_011L));
-        assertFalse(view.complete(10_000_000_010L));
+    void contextChangeClearsBannerButOnlyReconnectResetsTheReplayWatermark() {
+        var client = new Rac1GoldBoltPlayback();
+        assertTrue(client.acceptStage(Long.MAX_VALUE));
+        client.showBanner(14);
+        client.clearBanner();
+        assertFalse(client.banner(14));
+        assertFalse(client.acceptStage(Long.MAX_VALUE));
+        client.disconnect();
+        assertFalse(client.banner(14));
+        assertTrue(client.acceptStage(1));
     }
 
     @Test
-    void missingArtUsesOneBannerAndOldContextsHaveNoPresentation() {
-        var view = new Rac1GoldBoltPlayback();
-        var missing = UUID.randomUUID();
-        var movedAway = UUID.randomUUID();
-        view.snapshot(List.of(), true);
-        assertFalse(view.accepted(movedAway, false, 5.63f, 10));
-        assertFalse(view.visible(movedAway));
-        assertFalse(view.banner(10));
-        assertFalse(view.accepted(missing, true, 0, 10));
-        assertTrue(view.banner(10));
-        assertFalse(view.accepted(missing, true, 0, 1_000_000_010L));
-        assertFalse(view.banner(2_000_000_010L));
+    void fallbackAcknowledgementHasBoundedLifetime() {
+        var client = new Rac1GoldBoltPlayback();
+        client.showBanner(100);
+        assertFalse(client.banner(99));
+        assertTrue(client.banner(100));
+        assertTrue(client.banner(2_000_000_099L));
+        assertFalse(client.banner(2_000_000_100L));
+        client.showBanner(5_000_000_100L);
+        client.clearBanner();
+        assertFalse(client.banner(5_000_000_100L));
     }
 
     @Test
-    void contextCancellationIsQuietAndOnlyDisconnectClearsOwnership() {
-        var view = new Rac1GoldBoltPlayback();
-        var id = UUID.randomUUID();
-        view.snapshot(List.of(), true);
-        assertTrue(view.accepted(id, true, 5.63f, 10));
-        view.cancel(); // actor/world/death/resource change
-        assertFalse(view.complete(10_000_000_010L));
-        assertFalse(view.banner(10_000_000_010L));
-        assertFalse(view.visible(id));
-        view.disconnect();
-        view.snapshot(List.of(id), true);
-        assertFalse(view.visible(id));
-        assertFalse(view.complete(20_000_000_010L));
-        assertFalse(view.banner(20_000_000_010L));
-        view.disconnect();
-        view.snapshot(List.of(), true);
-        assertTrue(view.visible(id));
+    void lateReceiptSeeksAndTickCorrectionsCannotReplayOrExtendAuthoredTime() {
+        assertEquals(26, Rac1GoldBoltStageClock.ageAtReceipt(100, 126));
+        assertEquals(0, Rac1GoldBoltStageClock.ageAtReceipt(100, 98));
+        assertEquals(132, Rac1GoldBoltStageClock.ageAtReceipt(100, 232));
+        assertEquals(133, Rac1GoldBoltStageClock.ageAtReceipt(100, 233));
+        assertEquals(133, Rac1GoldBoltStageClock.ageAtReceipt(0, Long.MAX_VALUE));
+        assertEquals(133, Rac1GoldBoltStageClock.ageAtReceipt(-1, 200));
+        var clock = new Rac1GoldBoltStageClock(100, 26);
+        assertEquals(26.5f, clock.age(126, .5f));
+        assertEquals(26.5f, clock.age(122, .9f));
+        assertEquals(30, clock.age(130, Float.NaN));
+        assertEquals(133, clock.age(233, 0));
+        assertEquals(133, clock.age(210, 0));
     }
 }

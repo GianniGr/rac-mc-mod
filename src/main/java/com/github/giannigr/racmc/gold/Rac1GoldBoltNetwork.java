@@ -2,16 +2,13 @@ package com.github.giannigr.racmc.gold;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.RacMcMod;
-import java.util.List;
 import java.util.UUID;
-import java.util.function.BiConsumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import javax.annotation.Nullable;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -120,13 +117,6 @@ public final class Rac1GoldBoltNetwork {
 
         @Override public Type<StageEnded> type() { return TYPE; }
     }
-
-    // Compile-only seams for the #65 client until the independently owned P72 consumer lands.
-    // Nothing registers or sends these shapes on v2.
-    @Deprecated public record Snapshot(List<UUID> owned, boolean complete) {}
-    @Deprecated public record Acquired(UUID id, ResourceLocation dimension, BlockPos pos) {}
-    @Deprecated public static void installClient(BiConsumer<Player, Snapshot> ownership,
-                                                 BiConsumer<Player, Acquired> pickups) {}
 
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {

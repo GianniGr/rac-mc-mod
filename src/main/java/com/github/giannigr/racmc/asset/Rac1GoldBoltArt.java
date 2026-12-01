@@ -38,9 +38,14 @@ public final class Rac1GoldBoltArt {
     public static Rac1GoldBoltArt read(Rac1MediaLease image)
             throws IOException, DiscFormatException, WadFormatException, AssetFormatException {
         image.checkValid();
-        var asset = Rac1AssetExtractor.readAnimatedAsset(Rac1LevelAssets.load(image, 1), CLASS);
-        var gold = new Rac1GoldBoltArt(asset, sequence(asset, "sequence_0"), sequence(asset, "sequence_1"));
+        var gold = read(Rac1LevelAssets.load(image, 1));
         image.checkValid();
+        return gold;
+    }
+
+    public static Rac1GoldBoltArt read(Rac1LevelAssets level) throws AssetFormatException {
+        var asset = Rac1AssetExtractor.readAnimatedAsset(level, CLASS);
+        var gold = new Rac1GoldBoltArt(asset, sequence(asset, "sequence_0"), sequence(asset, "sequence_1"));
         return gold;
     }
 
