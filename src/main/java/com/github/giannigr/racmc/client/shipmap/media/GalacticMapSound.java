@@ -16,11 +16,11 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.util.valueproviders.ConstantFloat;
 
 /** Private relative one-shot, streamed directly through the existing NeoForge PCM path. */
-final class GalacticMapSound extends AbstractSoundInstance implements TickableSoundInstance, AutoCloseable {
+public final class GalacticMapSound extends AbstractSoundInstance implements TickableSoundInstance, AutoCloseable {
     private final Rac1PcmStream stream;
     private volatile boolean stopped;
 
-    GalacticMapSound(Rac1AudioCatalog.Clip clip) {
+    public GalacticMapSound(Rac1AudioCatalog.Clip clip) {
         super(ResourceLocation.fromNamespaceAndPath("racmc", "galactic_map_pcm"),
                 SoundSource.MASTER, RandomSource.create());
         stream = new Rac1PcmStream(clip.pcm(), clip.rate());

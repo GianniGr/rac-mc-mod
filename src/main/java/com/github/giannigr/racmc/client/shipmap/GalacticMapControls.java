@@ -2,6 +2,8 @@ package com.github.giannigr.racmc.client.shipmap;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.client.clank.Rac1HydroHeldKeys;
+import com.github.giannigr.racmc.client.shiptravel.ShipTravelScreen;
+import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
 import java.util.Arrays;
 import java.util.List;
 import net.minecraft.client.KeyMapping;
@@ -22,6 +24,13 @@ public final class GalacticMapControls {
 
     public static void register(RegisterKeyMappingsEvent event) {
         event.register(MAPPING);
+        ShipTravelNetwork.setClientSink((status, connection) -> {
+            if (Minecraft.getInstance().screen instanceof GalacticMapScreen map) {
+                map.receiveTravelStatus(status, connection);
+            } else {
+                ShipTravelScreen.receive(status, connection);
+            }
+        });
     }
 
     public static void interruptOpening() {

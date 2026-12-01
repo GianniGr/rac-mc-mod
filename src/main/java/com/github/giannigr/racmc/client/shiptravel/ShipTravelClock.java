@@ -53,9 +53,13 @@ final class ShipTravelClock {
         return new int[]{first, next, APPROACH};
     }
 
+    boolean finished() {
+        return endFade >= endFadeTicks;
+    }
+
     /** Visit every entered (variant, raw tick) in order, even during an irregular render frame. */
     Frame advance(long now, TickListener enterTick) {
-        if (endFade >= endFadeTicks) return null;
+        if (finished()) return null;
         if (!started) {
             started = true;
             previousNanos = now;
