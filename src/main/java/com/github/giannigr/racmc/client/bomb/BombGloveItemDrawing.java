@@ -1,8 +1,8 @@
 package com.github.giannigr.racmc.client.bomb;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.client.effect.Rac1EffectClient;
+import com.github.giannigr.racmc.client.render.Rac1AmmoDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
@@ -26,8 +26,6 @@ import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsE
 public final class BombGloveItemDrawing extends BlockEntityWithoutLevelRenderer {
     private static final Rac1ItemTextureLease<ResourceLocation> GLOVE_TEXTURES =
             Rac1ImportedItemDrawing.textures("bomb_glove_item");
-    private static final Rac1ItemTextureLease<ResourceLocation> AMMO_TEXTURES =
-            Rac1ImportedItemDrawing.textures("bomb_glove_ammo_item");
     private final boolean glove;
 
     private BombGloveItemDrawing(boolean glove) {
@@ -38,7 +36,7 @@ public final class BombGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
     /** Release stale media immediately, not only if these items happen to be drawn again. */
     public static void clearTextures() {
         GLOVE_TEXTURES.clear();
-        AMMO_TEXTURES.clear();
+        Rac1AmmoDrawing.BOMB_GLOVE.clearTextures();
     }
 
     @SubscribeEvent
@@ -66,11 +64,14 @@ public final class BombGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
                              MultiBufferSource buffers, int light, int overlay) {
         if (glove && !isUnwornDisplay(display)) return;
         int drawLight = display == ItemDisplayContext.GUI ? Rac1MeshRenderer.FULL_LIGHT : light;
+        if (!glove) {
+            Rac1AmmoDrawing.BOMB_GLOVE.drawItem(pose, buffers, drawLight);
+            return;
+        }
         pose.pushPose();
         try {
             Rac1ImportedItemDrawing.restoreSocketOrigin(pose);
-            if (glove) drawGlove(pose, buffers, drawLight);
-            else drawAmmo(pose, buffers, drawLight);
+            drawGlove(pose, buffers, drawLight);
         } finally {
             pose.popPose();
         }
@@ -89,15 +90,5 @@ public final class BombGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
                 .toArray(ResourceLocation[]::new);
         Rac1ImportedItemDrawing.fitGui(pose, mesh.positions());
         Rac1MeshRenderer.render(pose, buffers, mesh, mesh.positions(), mesh.normals(), textures, light, false);
-    }
-
-    private void drawAmmo(PoseStack pose, MultiBufferSource buffers, int light) {
-        var art = Rac1EffectClient.bombAmmo();
-        if (art == null) return;
-        var mesh = art.mesh();
-        var textures = AMMO_TEXTURES.get(art, Rac1ImportedItemDrawing.epoch(),
-                art.textures().toArray(Rac1Texture[]::new)).toArray(ResourceLocation[]::new);
-        Rac1ImportedItemDrawing.fitGui(pose, mesh.positions());
-        Rac1MeshRenderer.render(pose, buffers, mesh, textures, light, false);
     }
 }
