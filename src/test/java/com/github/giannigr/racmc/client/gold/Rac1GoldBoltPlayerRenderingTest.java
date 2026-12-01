@@ -64,6 +64,26 @@ class Rac1GoldBoltPlayerRenderingTest {
         assertEquals(23, Rac1GoldBoltPlayerRendering.bodyYaw(23));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rendererFacesThePickupAtEntryAndDuringTheNeutralFinish(boolean slim) {
+        var model = steve(slim);
+        var owner = new Object();
+        model.head.setRotation(.48f, -1.4f, .52f);
+        model.body.yRot = .82f;
+        for (float weight : new float[] {0, .5f, 1, 0}) {
+            Rac1GoldBoltPlayerRendering.renderScoped(owner, model, target(slim), 153, weight, () -> {
+                assertEquals(153, Rac1GoldBoltPlayerRendering.bodyYaw(-26));
+                Rac1GoldBoltPlayerRendering.apply(owner);
+                assertEquals(0, model.head.yRot, 1e-6);
+                assertEquals(model.head.yRot, model.hat.yRot);
+                assertEquals(0, model.body.yRot, 1e-6);
+            });
+        }
+        assertEquals(-1.4f, model.head.yRot);
+        assertEquals(.82f, model.body.yRot);
+    }
+
     @Test
     void nativeAxesAndBothBoundariesHaveSmoothWeights() {
         assertEquals(new Vector3f(-3, -2, -1), Rac1GoldBoltPose.toModel(new Vector3f(1, 2, 3)));

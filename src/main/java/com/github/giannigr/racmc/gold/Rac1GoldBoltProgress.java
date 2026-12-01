@@ -19,6 +19,7 @@ final class Rac1GoldBoltProgress extends SavedData {
     private final Map<UUID, Set<UUID>> owned = new HashMap<>();
     private final Set<UUID> consumed = new HashSet<>();
     private final Set<UUID> reserved = new HashSet<>();
+    private final Map<UUID, CollectorReservation> collecting = new HashMap<>();
 
     static Rac1GoldBoltProgress get(ServerLevel level) {
         return level.getServer().overworld().getDataStorage().computeIfAbsent(
@@ -37,6 +38,25 @@ final class Rac1GoldBoltProgress extends SavedData {
     /** Server thread only; also serializes synchronous callbacks during veto and removal. */
     Reservation reserve(UUID placement) {
         return reserved.add(placement) ? new Reservation(placement) : null;
+    }
+
+    /** A second placement cannot enter the same profile's synchronous acceptance callback. */
+    CollectorReservation reserveCollector(UUID profile) {
+        var reservation = new CollectorReservation(profile);
+        return collecting.putIfAbsent(profile, reservation) == null ? reservation : null;
+    }
+
+    final class CollectorReservation implements AutoCloseable {
+        private final UUID profile;
+
+        private CollectorReservation(UUID profile) {
+            this.profile = profile;
+        }
+
+        @Override
+        public void close() {
+            collecting.remove(profile, this);
+        }
     }
 
     final class Reservation implements AutoCloseable {

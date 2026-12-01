@@ -13,13 +13,16 @@ record Rac1GoldBoltScene(BlockPos site, UUID placementId, Vec3 feet, Vec3 pickup
                          Rac1GoldBoltArt art, Rac1GoldBoltHeroRig rig, Rac1GoldBoltHeroRig.Frame first) {
     static Rac1GoldBoltScene at(BlockPos site, UUID placementId, Vec3 feet, float playerYaw,
                                long levelTick, Rac1GoldBoltArt art, Rac1GoldBoltHeroRig rig) {
-        Vec3 center = Vec3.atCenterOf(site);
-        Vec3 heading = center.subtract(feet);
-        float yaw = heading.horizontalDistanceSqr() > 0.0001
-                ? (float) Math.atan2(-heading.z, heading.x) : (-playerYaw - 90) * Mth.DEG_TO_RAD;
+        float yaw = facing(site, feet, playerYaw);
         // Match the visible idle location at the pickup tick in either packet order.
         Vec3 pickup = Vec3.atLowerCornerOf(site).add(.5, idleHeight(site, placementId, levelTick, 0), .5);
         return new Rac1GoldBoltScene(site, placementId, feet, pickup, yaw, art, rig, rig.sample(0));
+    }
+
+    static float facing(BlockPos site, Vec3 feet, float playerYaw) {
+        Vec3 heading = Vec3.atCenterOf(site).subtract(feet);
+        return heading.horizontalDistanceSqr() > 0.0001
+                ? (float) Math.atan2(-heading.z, heading.x) : (-playerYaw - 90) * Mth.DEG_TO_RAD;
     }
 
     static double idleHeight(BlockPos site, UUID id, long levelTick, float partial) {

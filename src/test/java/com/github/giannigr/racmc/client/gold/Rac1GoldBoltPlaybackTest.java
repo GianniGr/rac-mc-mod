@@ -2,6 +2,12 @@ package com.github.giannigr.racmc.client.gold;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.lang.invoke.MethodType;
+import java.nio.charset.StandardCharsets;
+import net.minecraft.client.player.Input;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.client.ClientHooks;
 import org.junit.jupiter.api.Test;
 
 class Rac1GoldBoltPlaybackTest {
@@ -55,9 +61,49 @@ class Rac1GoldBoltPlaybackTest {
         assertEquals(133, Rac1GoldBoltStageClock.ageAtReceipt(-1, 200));
         var clock = new Rac1GoldBoltStageClock(100, 26);
         assertEquals(26.5f, clock.age(126, .5f));
-        assertEquals(26.5f, clock.age(122, .9f));
+        assertEquals(26.9f, clock.age(122, .9f), 1e-5f);
         assertEquals(30, clock.age(130, Float.NaN));
         assertEquals(133, clock.age(233, 0));
         assertEquals(133, clock.age(210, 0));
+    }
+
+    @Test
+    void finishingBeatAndFallbackSurviveAStalledWorldClock() {
+        var clock = new Rac1GoldBoltStageClock(100, 110);
+        for (int i = 0; i < 23; i++) clock.tick();
+        assertEquals(133, clock.age(205, 0));
+        assertFalse(clock.timedOut());
+        for (int i = 0; i < 9; i++) clock.tick();
+        assertFalse(clock.timedOut());
+        clock.tick();
+        assertTrue(clock.timedOut());
+    }
+
+    @Test
+    void inputIsNeutralWithoutChangingKeyMappingsAndSameAnchorCorrectionIsNotATeleport() {
+        var input = new Input();
+        input.up = input.down = input.left = input.right = input.jumping = input.shiftKeyDown = true;
+        input.leftImpulse = -1;
+        input.forwardImpulse = 1;
+        Rac1GoldBoltClient.clearInput(input);
+        assertEquals(0, input.leftImpulse);
+        assertEquals(0, input.forwardImpulse);
+        assertFalse(input.up || input.down || input.left || input.right || input.jumping || input.shiftKeyDown);
+        var feet = new Vec3(200, 66, -13.5);
+        assertTrue(Rac1GoldBoltClient.sameAnchor(feet, feet));
+        assertTrue(Rac1GoldBoltClient.sameAnchor(feet, feet.add(1.0 / 1024, 0, 0)));
+        assertFalse(Rac1GoldBoltClient.sameAnchor(feet, feet.add(0, 0, .125)));
+        assertFalse(Rac1GoldBoltClient.movementLocked(null));
+    }
+
+    @Test
+    void inputMixinUsesThePinnedNeoForgePlayerDescriptor() throws Exception {
+        var nativeMethod = ClientHooks.class.getDeclaredMethod("onMovementInputUpdate", Player.class, Input.class);
+        String target = "L" + ClientHooks.class.getName().replace('.', '/') + ";onMovementInputUpdate"
+                + MethodType.methodType(nativeMethod.getReturnType(), nativeMethod.getParameterTypes()).descriptorString();
+        try (var bytes = getClass().getResourceAsStream("mixin/GoldBoltLocalMovementMixin.class")) {
+            assertNotNull(bytes);
+            assertTrue(new String(bytes.readAllBytes(), StandardCharsets.ISO_8859_1).contains(target));
+        }
     }
 }

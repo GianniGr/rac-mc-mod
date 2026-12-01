@@ -75,7 +75,7 @@ public final class Rac1GoldBoltRendering implements BlockEntityRenderer<Rac1Gold
         var mc = Minecraft.getInstance();
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         var moment = Rac1GoldBoltClient.moment(mc.player, partial);
-        if (moment == null) return;
+        if (moment == null || !moment.boltInFlight()) return;
         var scene = moment.scene();
         // If the reliable owner packet beats the native removal, let the old block draw until
         // its update arrives. This check is draw-only: neither the clock nor ownership needs a BE.

@@ -62,7 +62,7 @@ public final class Rac1GoldBoltStage {
                           StagedPickup event) {
         boolean valid() {
             return present(player, level) && player.connection == connection
-                    && player.position().equals(event.feet()) && onFoot(player);
+                    && canStand(player) && atAnchor(player.position(), event.feet()) && hasSupport(player);
         }
     }
 
@@ -84,11 +84,16 @@ public final class Rac1GoldBoltStage {
                 && connection.player == player && connection.isAcceptingMessages();
     }
 
+    static boolean defersPickup(ServerPlayer player) {
+        var slot = SLOTS.get(player.getUUID());
+        return slot != null && slot.server == player.server && !slot.window.canRestart(player.server.getTickCount());
+    }
+
     @Nullable
     static StagedPickup begin(ServerPlayer player, Rac1GoldBoltPlacement placement) {
         int now = player.server.getTickCount();
         var prior = SLOTS.get(player.getUUID());
-        if (prior != null && prior.server == player.server && !prior.window.canRestart(now)) return null;
+        if (defersPickup(player)) return null;
         var level = player.serverLevel();
         if (!present(player, level) || !onFoot(player) || Rac1ClankRuntime.ownsTravel(player)
                 || !(player.gameMode instanceof Rac1GoldBoltMiningAccess)) return null;
@@ -99,6 +104,8 @@ public final class Rac1GoldBoltStage {
                 level.getGameTime(), Rac1GoldBoltNetwork.STAGE_TICKS, player.position(), player.getYRot());
         var active = new Active(player, level, player.connection, event);
         SLOTS.put(player.getUUID(), new Slot(player.server, now, active));
+        // Establish both native movement baselines once, without a teleport or a client ack.
+        player.connection.resetPosition();
         return event;
     }
 
@@ -123,17 +130,26 @@ public final class Rac1GoldBoltStage {
     }
 
     private static boolean onFoot(ServerPlayer player) {
-        return player.isAlive() && !player.isSpectator() && !player.isChangingDimension()
-                && player.connection instanceof Rac1ClankConnectionAccess access
-                && !access.racmc$clankAwaitingTeleport()
-                && player.onGround() && !player.isPassenger() && !player.isVehicle()
-                && !player.isSleeping() && !player.getAbilities().flying && !player.isFallFlying()
-                && !player.isAutoSpinAttack()
-                && !player.isInWaterOrBubble() && !player.isInLava() && !player.isInPowderSnow
-                && !player.onClimbable()
+        return canStand(player) && player.onGround()
                 && (player.getPose() == Pose.STANDING || player.getPose() == Pose.CROUCHING)
                 // Native onGround alone can be claimed by the movement packet. Require real support.
                 && hasSupport(player);
+    }
+
+    private static boolean canStand(ServerPlayer player) {
+        return player.isAlive() && !player.isSpectator() && !player.isChangingDimension()
+                && player.connection instanceof Rac1ClankConnectionAccess access
+                && !access.racmc$clankAwaitingTeleport()
+                && !player.isPassenger() && !player.isVehicle()
+                && !player.isSleeping() && !player.getAbilities().flying && !player.isFallFlying()
+                && !player.isAutoSpinAttack()
+                && !player.isInWaterOrBubble() && !player.isInLava() && !player.isInPowderSnow
+                && !player.onClimbable();
+    }
+
+    static boolean atAnchor(Vec3 position, Vec3 feet) {
+        // Signed zero is the same spatial coordinate. A direct server relocation still retires the stage.
+        return position.x == feet.x && position.y == feet.y && position.z == feet.z;
     }
 
     private static boolean hasSupport(ServerPlayer player) {
@@ -147,24 +163,27 @@ public final class Rac1GoldBoltStage {
     }
 
     public static boolean blocks(ServerPlayer player) {
-        var slot = SLOTS.get(player.getUUID());
-        if (slot == null || slot.active == null || slot.active.player() != player) return false;
-        return update(slot, player.server.getTickCount());
+        return movementAnchor(player) != null;
     }
 
-    private static boolean update(Slot slot, int now) {
-        if (!slot.window.active(now)) {
-            slot.active = null; // Natural expiry leaves the client finishing beat on its own clock.
-        } else if (slot.active != null && !slot.active.valid()) {
+    @Nullable
+    public static Vec3 movementAnchor(ServerPlayer player) {
+        var slot = SLOTS.get(player.getUUID());
+        if (slot == null || slot.active == null || slot.active.player() != player) return null;
+        update(slot, player.server.getTickCount());
+        return slot.active == null ? null : slot.active.event().feet();
+    }
+
+    private static void update(Slot slot, int now) {
+        if (slot.active != null && (!slot.window.active(now) || !slot.active.valid())) {
             end(slot, true);
         }
-        return slot.active != null;
     }
 
     public static ServerboundMovePlayerPacket pinPosition(ServerboundMovePlayerPacket packet,
-            Vec3 feet, float yaw, float pitch, boolean onGround) {
+            Vec3 feet, float yaw, float pitch) {
         return new ServerboundMovePlayerPacket.PosRot(feet.x, feet.y, feet.z,
-                packet.getYRot(yaw), packet.getXRot(pitch), onGround);
+                packet.getYRot(yaw), packet.getXRot(pitch), true);
     }
 
     private static void stopMovement(ServerPlayer player) {
