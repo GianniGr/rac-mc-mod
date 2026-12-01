@@ -1,6 +1,9 @@
 package com.github.giannigr.racmc.item.weapon.tesla;
 
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
+import java.util.List;
+import java.util.function.BiPredicate;
+import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -29,6 +32,9 @@ final class TeslaClawAim {
         }
     }
 
+    record Candidate<T>(T target, int id, AABB bounds, boolean canAssist) {}
+    record Aim<T>(T target, Vec3 point) {}
+
     private TeslaClawAim() {}
 
     static Contact resolve(ServerPlayer owner, LivingEntity locked, double reach) {
@@ -44,35 +50,66 @@ final class TeslaClawAim {
         if (near == null) return null;
         if (near.blocked()) return near;
 
-        LivingEntity target = keep(owner, locked, eye, forward, muzzle) ? locked : null;
-        if (target == null) target = seek(owner, eye, muzzle, forward);
-        if (target != null) return new Contact(muzzle, aimPoint(target), target, null, null);
+        Vec3 end = eye.add(forward.scale(SEARCH_RANGE));
+        AABB bounds = new AABB(eye, end).inflate(SEARCH_RANGE * Math.sin(Math.toRadians(32)));
+        List<Candidate<LivingEntity>> candidates = level.getEntitiesOfClass(LivingEntity.class, bounds,
+                target -> targetable(owner, target)).stream()
+                .map(target -> new Candidate<>(target, target.getId(), target.getBoundingBox(), !(target instanceof Player)))
+                .toList();
+        var aim = choose(candidates, eye, muzzle, forward,
+                () -> keep(owner, locked, eye, forward, muzzle) ? new Aim<>(locked, aimPoint(locked)) : null,
+                (target, point) -> visible(owner, eye, muzzle, point) && targetable(owner, target));
+        if (aim != null) return new Contact(muzzle, aim.point(), aim.target(), null, null);
 
         return trace(level, owner, muzzle, muzzle.add(forward.scale(reach)));
     }
 
-    private static LivingEntity seek(ServerPlayer owner, Vec3 eye, Vec3 muzzle, Vec3 forward) {
+    /** Direct contact is ordered by ray entry, independently of the original-style seek score. */
+    static <T> Aim<T> choose(List<Candidate<T>> candidates, Vec3 eye, Vec3 muzzle, Vec3 forward,
+                             Supplier<Aim<T>> retained, BiPredicate<T, Vec3> accepted) {
         Vec3 end = eye.add(forward.scale(SEARCH_RANGE));
-        AABB bounds = new AABB(eye, end).inflate(SEARCH_RANGE * Math.sin(Math.toRadians(32)));
-        LivingEntity best = null;
+        Aim<T> direct = null;
+        double nearest = Double.POSITIVE_INFINITY;
+        int directId = Integer.MAX_VALUE;
+        for (var candidate : candidates) {
+            Vec3 entry = entry(candidate.bounds(), eye, end);
+            if (entry == null || entry.distanceToSqr(muzzle) > SEARCH_RANGE * SEARCH_RANGE) continue;
+            double distance = entry.distanceToSqr(eye);
+            if (distance > nearest || (distance == nearest && candidate.id() >= directId)
+                    || !accepted.test(candidate.target(), entry)) continue;
+            nearest = distance;
+            directId = candidate.id();
+            direct = new Aim<>(candidate.target(), entry);
+        }
+        if (direct != null) return direct;
+
+        Aim<T> previous = retained.get();
+        if (previous != null) return previous;
+
+        Aim<T> best = null;
         double bestScore = 0;
-        for (LivingEntity candidate : owner.serverLevel().getEntitiesOfClass(LivingEntity.class, bounds,
-                target -> targetable(owner, target))) {
-            Vec3 point = aimPoint(candidate);
+        int bestId = Integer.MAX_VALUE;
+        for (var candidate : candidates) {
+            // A covered direct intersection cannot be retried as an assisted hit to its center.
+            if (!candidate.canAssist() || entry(candidate.bounds(), eye, end) != null) continue;
+            Vec3 point = candidate.bounds().getCenter();
             Vec3 offset = point.subtract(eye);
             double distance = point.distanceTo(muzzle);
             double alignment = forward.dot(offset.normalize());
             if (distance > SEARCH_RANGE || alignment < VIEW_CONE) continue;
-            boolean direct = candidate.getBoundingBox().clip(eye, end).isPresent();
-            if (candidate instanceof Player && !direct) continue;
-            double score = (direct ? 4 : 0) + 1.5 * (alignment - VIEW_CONE) / (1 - VIEW_CONE)
+            double score = 1.5 * (alignment - VIEW_CONE) / (1 - VIEW_CONE)
                     + (SEARCH_RANGE - distance) / SEARCH_RANGE;
-            if (score < bestScore || (score == bestScore && best != null && candidate.getId() > best.getId())) continue;
-            if (!visible(owner, eye, muzzle, point)) continue;
+            if (score < bestScore || (score == bestScore && candidate.id() >= bestId)
+                    || !accepted.test(candidate.target(), point)) continue;
             bestScore = score;
-            best = candidate;
+            bestId = candidate.id();
+            best = new Aim<>(candidate.target(), point);
         }
         return best;
+    }
+
+    private static Vec3 entry(AABB bounds, Vec3 eye, Vec3 end) {
+        return bounds.contains(eye) ? eye : bounds.clip(eye, end).orElse(null);
     }
 
     private static boolean keep(ServerPlayer owner, LivingEntity target, Vec3 eye, Vec3 facing, Vec3 muzzle) {
@@ -85,7 +122,7 @@ final class TeslaClawAim {
         if (target instanceof Player && target.getBoundingBox().clip(eye, eye.add(facing.scale(KEEP_RANGE))).isEmpty()) {
             return false;
         }
-        return visible(owner, eye, muzzle, point);
+        return visible(owner, eye, muzzle, point) && targetable(owner, target);
     }
 
     static boolean targetable(ServerPlayer owner, LivingEntity target) {
