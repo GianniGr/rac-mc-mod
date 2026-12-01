@@ -1,0 +1,99 @@
+package com.github.giannigr.racmc.client.decoy;
+
+import com.github.giannigr.racmc.asset.decoy.DecoyGloveArt;
+import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
+import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
+import com.github.giannigr.racmc.item.weapon.decoy.Rac1Decoy;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.math.Axis;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.entity.EntityRenderer;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
+import net.minecraft.core.Direction;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.neoforge.client.model.pipeline.VertexConsumerWrapper;
+import org.joml.Quaternionf;
+
+public final class DecoyRenderer extends EntityRenderer<Rac1Decoy> {
+    private static final float WORLD_SCALE = .64f;
+
+    public DecoyRenderer(EntityRendererProvider.Context context) { super(context); }
+
+    @Override public ResourceLocation getTextureLocation(Rac1Decoy decoy) {
+        return MissingTextureAtlasSprite.getLocation(); // the retail mesh owns the actual texture binding
+    }
+
+    @Override public void render(Rac1Decoy entity, float yaw, float partial, PoseStack poses,
+                                 MultiBufferSource buffers, int light) {
+        var media = DecoyMedia.get();
+        if (media == null) return;
+        float age = entity.phaseAge() + partial;
+        var phase = entity.phase();
+        float size = switch (phase) {
+            case FLIGHT -> Math.min(WORLD_SCALE, DecoyGloveView.HELD_SCALE + age * .06f);
+            case WALL, INFLATED, DEFLATE -> WORLD_SCALE;
+            case SHRINK -> WORLD_SCALE * (float) Math.pow(.94, age);
+        };
+        var art = media.decoy();
+        var pose = switch (phase) {
+            case FLIGHT -> DecoyGloveView.sample(art, 0, 0, false);
+            case WALL, INFLATED -> {
+                var inflate = art.animations()[1];
+                float duration = inflate.times()[inflate.keyCount() - 1];
+                float seconds = age / 20;
+                yield seconds < duration ? DecoyGloveView.sample(art, 1, seconds, false)
+                        : DecoyGloveView.sample(art, 2, seconds - duration, false);
+            }
+            case DEFLATE -> DecoyGloveView.deflate(art, Math.clamp(age / 20, 0, 1));
+            case SHRINK -> DecoyGloveView.sample(art, entity.shrinksInflated() ? 2 : 0, 0, false);
+        };
+        poses.pushPose();
+        try {
+            if (entity.surface() != Direction.UP) {
+                var normal = entity.surface().getNormal();
+                var tilt = new Quaternionf().rotationTo(0, 1, 0, normal.getX(), normal.getY(), normal.getZ());
+                poses.mulPose(phase == Rac1Decoy.Phase.WALL
+                        ? new Quaternionf().slerp(tilt, 1 - (float) Math.pow(.73, age)) : tilt);
+            }
+            poses.mulPose(Axis.YP.rotationDegrees(-yaw));
+            renderPose(media, pose, size, poses, hitFlash(entity, partial, buffers), light);
+        } finally {
+            poses.popPose();
+        }
+    }
+
+    private static final com.github.giannigr.racmc.client.render.Rac1ItemTextureLease<ResourceLocation> TEXTURES =
+            Rac1ImportedItemDrawing.textures("decoy_inflatable");
+
+    static void draw(DecoyGloveArt.Media media, int sequence, float seconds, float size, PoseStack poses,
+                     MultiBufferSource buffers, int light) {
+        renderPose(media, DecoyGloveView.sample(media.decoy(), sequence, seconds, false), size, poses, buffers, light);
+    }
+
+    private static void renderPose(DecoyGloveArt.Media media, DecoyGloveView.Sample pose, float size, PoseStack poses,
+                                   MultiBufferSource buffers, int light) {
+        var art = media.decoy();
+        var textures = TEXTURES.get(media, Rac1ImportedItemDrawing.epoch(), art.textures())
+                .toArray(ResourceLocation[]::new);
+        poses.scale(size, size, size);
+        Rac1MeshRenderer.render(poses, buffers, art.mesh(), pose.vertices(), pose.normals(), textures, light, false);
+    }
+
+    static void clearMedia() { TEXTURES.clear(); }
+
+    private static MultiBufferSource hitFlash(Rac1Decoy entity, float partial, MultiBufferSource buffers) {
+        if (entity.hurtTime <= 0) return buffers;
+        // The source rises for four 60 Hz counts and fades for fifteen. Native tracking supplies the hit edge.
+        float age = (10 - entity.hurtTime + partial) * 3;
+        float strength = Math.clamp(Math.min(age / 4, (19 - age) / 15), 0, 1);
+        if (strength == 0) return buffers;
+        float tint = 1 - .75f * strength;
+        return type -> new VertexConsumerWrapper(buffers.getBuffer(type)) {
+            @Override public VertexConsumer setColor(int r, int g, int b, int a) {
+                return super.setColor(r, Math.round(g * tint), Math.round(b * tint), a);
+            }
+        };
+    }
+}
