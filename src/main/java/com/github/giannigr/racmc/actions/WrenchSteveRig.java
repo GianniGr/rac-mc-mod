@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.actions;
 
 import com.github.giannigr.racmc.asset.Rac1AnimatedAsset;
+import com.github.giannigr.racmc.asset.Rac1Animation;
 import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 import com.github.giannigr.racmc.asset.Rac1AttachmentSampler;
 import com.github.giannigr.racmc.serverassets.Rac1WrenchData;
@@ -17,7 +18,8 @@ public final class WrenchSteveRig {
     // Source +X forward,+Y up,+Z weapon side -> native model -Z forward,-Y up,-X right.
     private static final Quaternionf BASIS = new Quaternionf().rotationAxis((float) Math.PI,
             (float) Math.sqrt(0.5), 0, (float) -Math.sqrt(0.5));
-    private final Rac1WrenchData data;
+    private final Rac1AnimatedAsset hero;
+    private final Rac1AnimatedAsset wrench;
     private final int root;
     private final int torso;
     private final int weaponShoulder;
@@ -27,8 +29,13 @@ public final class WrenchSteveRig {
     private final Matrix4f[] rest;
 
     public WrenchSteveRig(Rac1WrenchData data) {
-        this.data = data;
-        Rac1AnimatedAsset hero = data.hero();
+        this(data.hero(), data.wrench());
+    }
+
+    /** Client-only callers may project a body clip independently of the managed-action set. */
+    public WrenchSteveRig(Rac1AnimatedAsset hero, Rac1AnimatedAsset wrench) {
+        this.hero = hero;
+        this.wrench = wrench;
         root = leaf(hero, 9);
         torso = leaf(hero, 11);
         weaponShoulder = leaf(hero, 12);
@@ -52,10 +59,23 @@ public final class WrenchSteveRig {
 
     public Pose sample(int bodySequence, double bodySeconds, int childSequence, double childSeconds,
             boolean leftHand, boolean slim, double bodyWeight, boolean crouching) {
-        var clip = data.heroSequence(bodySequence).orElseThrow();
-        float[] palette = Rac1AnimationEvaluator.evaluateChain(data.hero().skeleton(), clip,
-                (float) bodySeconds);
-        Matrix4f inverseRoot = matrix(palette, root).invert();
+        var clip = Arrays.stream(hero.animations())
+                .filter(value -> value.name().equals("ratchet_sequence_" + bodySequence))
+                .findFirst().orElseThrow();
+        return sample(clip, bodySeconds, -1, childSequence, childSeconds, leftHand, slim,
+                bodyWeight, crouching);
+    }
+
+    public Pose sampleGrounded(Rac1Animation clip, double seconds, double start, boolean leftHand, boolean slim) {
+        return sample(clip, seconds, start, 1, 0, leftHand, slim, 1, false);
+    }
+
+    private Pose sample(Rac1Animation clip, double bodySeconds,
+            double groundStart, int childSequence, double childSeconds, boolean leftHand, boolean slim,
+            double bodyWeight, boolean crouching) {
+        float[] palette = Rac1AnimationEvaluator.evaluateChain(hero.skeleton(), clip, (float) bodySeconds);
+        Matrix4f rootPose = matrix(palette, root);
+        Matrix4f inverseRoot = new Matrix4f(rootPose).invert();
         Matrix4f inverseRestRoot = new Matrix4f(rest[root]).invert();
         Matrix4f body = new Matrix4f(inverseRoot).mul(matrix(palette, torso));
         Matrix4f bindBody = new Matrix4f(inverseRestRoot).mul(rest[torso]);
@@ -66,7 +86,22 @@ public final class WrenchSteveRig {
         Quaternionf wristDelta = conjugate(delta(
                 new Matrix4f(inverseRoot).mul(matrix(palette, weaponHand)),
                 new Matrix4f(inverseRestRoot).mul(rest[weaponHand])));
+        Vector3f rootOffset = new Vector3f();
+        if (groundStart >= 0) {
+            var start = matrix(Rac1AnimationEvaluator.evaluateChain(hero.skeleton(), clip, (float) groundStart),
+                    root);
+            var tilt = new Quaternionf().slerp(conjugate(delta(rootPose, start)), 0.5F);
+            torsoRotation.premul(tilt);
+            weapon.premul(tilt);
+            other.premul(tilt);
+            wristDelta.premul(tilt);
+            rootPose.getTranslation(rootOffset).sub(start.getTranslation(new Vector3f()));
+            BASIS.transform(rootOffset).mul(0.35F);
+            rootOffset.set(Math.clamp(rootOffset.x, -.14F, .14F), Math.clamp(rootOffset.y, -.10F, .10F),
+                    Math.clamp(rootOffset.z, -.16F, .16F));
+        }
         if (leftHand) {
+            rootOffset.x = -rootOffset.x;
             torsoRotation = mirror(torsoRotation);
             wristDelta = mirror(wristDelta);
             Quaternionf original = weapon;
@@ -80,7 +115,7 @@ public final class WrenchSteveRig {
         wristDelta = new Quaternionf().slerp(wristDelta, weight);
         // Native parts are flat siblings. A shared hip-root rotates the WHOLE native model/layers;
         // never copy independent Ratchet torso translations onto only three Steve parts.
-        Matrix4f rootMatrix = modelRoot(torsoRotation, crouching);
+        Matrix4f rootMatrix = new Matrix4f().translation(rootOffset).mul(modelRoot(torsoRotation, crouching));
         Part bodyPart = new Part(0, crouching ? 3.2F : 0, 0, crouching ? 0.5F : 0, 0, 0);
         Quaternionf inverseRootRotation = new Quaternionf(torsoRotation).conjugate();
         Part right = part(new Vector3f(-5, crouching ? 5.2F : 2, 0),
@@ -88,10 +123,7 @@ public final class WrenchSteveRig {
         Part left = part(new Vector3f(5, crouching ? 5.2F : 2, 0),
                 new Quaternionf(inverseRootRotation).mul(other));
         // Native slim translateToHand correction is in parent space BEFORE arm rotation.
-        Matrix4f arm = modelPart(leftHand ? left : right,
-                slim ? (leftHand ? -0.5F : 0.5F) : 0);
-        Matrix4f nativeSocket = new Matrix4f(rootMatrix).mul(SteveWrenchPose.socket(arm, leftHand))
-                .mul(itemDisplay());
+        Matrix4f nativeSocket = nativeSocket(rootMatrix, leftHand ? left : right, leftHand, slim);
         // Steve has no wrist bone. Preserve the source wrist delta by rotating the accessory
         // ABOUT the real native grip, not by moving it to a detached source hand position.
         Quaternionf restGrip = SteveWrenchPose.socket(new Matrix4f(), leftHand).mul(itemDisplay())
@@ -99,9 +131,14 @@ public final class WrenchSteveRig {
         Matrix4f socket = new Matrix4f().translation(nativeSocket.getTranslation(new Vector3f()))
                 .rotate(wristDelta.mul(restGrip));
         Matrix4f itemAdjustment = new Matrix4f(nativeSocket).invert().mul(socket);
-        Matrix4f head = new Matrix4f(socket).mul(WrenchActionGeometry.head(
-                data.wrench(), childSequence, childSeconds));
+        Matrix4f head = new Matrix4f(socket);
+        if (groundStart < 0) head.mul(WrenchActionGeometry.head(wrench, childSequence, childSeconds));
         return new Pose(bodyPart, right, left, socket, head, rootMatrix, itemAdjustment);
+    }
+
+    public static Matrix4f nativeSocket(Matrix4f root, Part arm, boolean leftHand, boolean slim) {
+        Matrix4f part = modelPart(arm, slim ? (leftHand ? -0.5F : 0.5F) : 0);
+        return new Matrix4f(root).mul(SteveWrenchPose.socket(part, leftHand)).mul(itemDisplay());
     }
 
     private Quaternionf arm(float[] palette, Matrix4f invRoot, Matrix4f invBind,

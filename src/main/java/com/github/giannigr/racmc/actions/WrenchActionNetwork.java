@@ -75,6 +75,8 @@ public final class WrenchActionNetwork {
                     buffer.writeFloat(packet.facingYaw);
                     WrenchActionPresentation view = packet.view;
                     buffer.writeLong(view.serial());
+                    if (view.phase() == WrenchActionPresentation.Phase.NORMAL)
+                        throw new IllegalArgumentException("Grounded state has a separate channel");
                     buffer.writeByte(view.phase().ordinal());
                     buffer.writeInt(view.bodySequence());
                     buffer.writeInt(view.wrenchSequence());
@@ -100,7 +102,7 @@ public final class WrenchActionNetwork {
                     if (!Float.isFinite(facing)) throw new IllegalArgumentException("Invalid facing");
                     long serial = buffer.readLong();
                     int phase = buffer.readUnsignedByte();
-                    if (phase >= WrenchActionPresentation.Phase.values().length) {
+                    if (phase >= WrenchActionPresentation.Phase.NORMAL.ordinal()) {
                         throw new IllegalArgumentException("Unknown wrench phase");
                     }
                     return new Snapshot(player, tick, available, slim, facing, new WrenchActionPresentation(

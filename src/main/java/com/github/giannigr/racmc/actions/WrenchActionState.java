@@ -52,6 +52,12 @@ public final class WrenchActionState {
         return serial >= 0 && serial > lastIntent;
     }
 
+    boolean consumeIntent(long intent) {
+        if (!freshIntent(intent)) return false;
+        lastIntent = intent;
+        return true;
+    }
+
     /** Consolidation seam: P27 calls only after its normal attack start is accepted. */
     public void normalAttackAccepted(long tick) {
         nextStartTick = Math.max(nextStartTick, tick + START_COOLDOWN_TICKS);
@@ -68,8 +74,11 @@ public final class WrenchActionState {
      */
     public boolean start(long intentSerial, Intent intent, long tick, Eligibility e,
             ActionVector hand, ActionVector aim) {
-        if (!freshIntent(intentSerial)) return false;
-        lastIntent = intentSerial;
+        if (!consumeIntent(intentSerial)) return false;
+        return startManaged(intent, tick, e, hand, aim);
+    }
+
+    boolean startManaged(Intent intent, long tick, Eligibility e, ActionVector hand, ActionVector aim) {
         if (!e.wrench || !e.alive || !e.allowedMode || !canStartAt(tick)) return false;
         if (intent == Intent.THROW) {
             if (!e.crouching || aim.lengthSquared() < 1.0e-9) return false;

@@ -23,7 +23,8 @@ public record WrenchActionPresentation(long serial, Phase phase, int bodySequenc
 
     public enum Phase {
         IDLE, SLAM_WINDUP, SLAM_DESCENT, RECOVERY,
-        THROW_WINDUP, DETACHED_OUT, DETACHED_BACK, CATCH
+        THROW_WINDUP, DETACHED_OUT, DETACHED_BACK, CATCH,
+        NORMAL // Local rendering only; never encoded in wrench-actions-3.
     }
 
     public static boolean inFlight(Phase phase) {

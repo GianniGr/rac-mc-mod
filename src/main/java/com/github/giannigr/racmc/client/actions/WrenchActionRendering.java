@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.actions.WrenchActionPresentation;
 import com.github.giannigr.racmc.actions.WrenchSteveRig;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.RacMcClientRegistration;
+import com.github.giannigr.racmc.client.render.Rac1WrenchItemRenderer;
 import com.github.giannigr.racmc.serverassets.Rac1WrenchData;
 import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.HashMap;
@@ -101,19 +102,12 @@ public final class WrenchActionRendering {
             WrenchPlayerPoseHook.PoseSource source) {
         if (!(actor instanceof AbstractClientPlayer player)) return false;
         view = WrenchActionClient.presentation(player, event.getPartialTick());
+        if (view.phase() == WrenchActionPresentation.Phase.NORMAL) return groundHand(event, player);
         var pose = sample(player, view, view.bodyBlendWeight());
         if (pose == null) return false;
         if (event.getHand() != InteractionHand.MAIN_HAND) return true; // Both arms drawn below.
-        Minecraft mc = Minecraft.getInstance();
-        long epoch = com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing.epoch();
-        if (modelEpoch != epoch) {
-            HAND_MODELS.clear();
-            modelEpoch = epoch;
-        }
         boolean slim = WrenchActionClient.slim(player);
-        PlayerModel<AbstractClientPlayer> model = HAND_MODELS.computeIfAbsent(slim,
-                key -> new PlayerModel<>(mc.getEntityModels().bakeLayer(
-                        key ? ModelLayers.PLAYER_SLIM : ModelLayers.PLAYER), key));
+        PlayerModel<AbstractClientPlayer> model = handModel(slim);
         apply(model.rightArm, pose.rightArm());
         apply(model.leftArm, pose.leftArm());
         model.rightSleeve.copyFrom(model.rightArm);
@@ -157,6 +151,73 @@ public final class WrenchActionRendering {
             poses.popPose();
         }
         return true;
+    }
+
+    private static boolean groundHand(RenderHandEvent event, AbstractClientPlayer player) {
+        boolean freeOffhand = player.getOffhandItem().isEmpty();
+        if (event.getHand() != InteractionHand.MAIN_HAND) return freeOffhand;
+        if (player.isInvisible() || !com.github.giannigr.racmc.actions.WrenchActions.isWrench(event.getItemStack()))
+            return false;
+        var draw = WrenchGroundRendering.pose(player, event.getPartialTick());
+        if (draw == null || draw.weight() == 0) return false;
+        var pose = WrenchGroundRendering.firstPersonBody(draw, player.getYRot());
+        var model = handModel(draw.slim());
+        apply(model.rightArm, pose.right());
+        apply(model.leftArm, pose.left());
+        model.rightSleeve.copyFrom(model.rightArm);
+        model.leftSleeve.copyFrom(model.leftArm);
+        var socket = WrenchGroundRendering.firstPersonSocket(pose, draw.left(), draw.slim());
+        var content = RacMcClient.assets().content().orElse(null);
+        var mesh = Rac1WrenchItemRenderer.groundedMesh(content == null ? null : content.wrench(),
+                WrenchGroundRendering.mesh(player, event.getPartialTick()));
+        var window = Minecraft.getInstance().getWindow();
+        float aspect = (float) window.getWidth() / Math.max(1, window.getHeight());
+        var poses = event.getPoseStack();
+        poses.pushPose();
+        try {
+            poses.mulPose(WrenchGroundRendering.fitFirstPerson(draw, pose, socket, mesh.positions(),
+                    event.getEquipProgress(), aspect));
+            poses.pushPose();
+            try {
+                poses.mulPose(pose.root());
+                if (!draw.left() || freeOffhand) groundArm(event, player, model, HumanoidArm.RIGHT, draw.weight());
+                if (draw.left() || freeOffhand) groundArm(event, player, model, HumanoidArm.LEFT, draw.weight());
+            } finally {
+                poses.popPose();
+            }
+            poses.mulPose(socket);
+            RacMcClientRegistration.wrenchRenderer().renderGrounded(poses, event.getMultiBufferSource(),
+                    event.getPackedLight(), mesh);
+        } finally {
+            poses.popPose();
+        }
+        return true;
+    }
+
+    private static void groundArm(RenderHandEvent event, AbstractClientPlayer player,
+            PlayerModel<?> model, HumanoidArm arm, float weight) {
+        boolean left = arm == HumanoidArm.LEFT;
+        var texture = player.getSkin().texture();
+        int color = ((int) (weight * 255) << 24) | 0xffffff;
+        var skin = event.getMultiBufferSource().getBuffer(weight == 1
+                ? RenderType.entitySolid(texture) : RenderType.entityTranslucent(texture));
+        (left ? model.leftArm : model.rightArm).render(event.getPoseStack(), skin,
+                event.getPackedLight(), OverlayTexture.NO_OVERLAY, color);
+        if (player.isModelPartShown(left ? PlayerModelPart.LEFT_SLEEVE : PlayerModelPart.RIGHT_SLEEVE)) {
+            var wear = event.getMultiBufferSource().getBuffer(RenderType.entityTranslucent(texture));
+            (left ? model.leftSleeve : model.rightSleeve).render(event.getPoseStack(), wear,
+                    event.getPackedLight(), OverlayTexture.NO_OVERLAY, color);
+        }
+    }
+
+    private static PlayerModel<AbstractClientPlayer> handModel(boolean slim) {
+        long epoch = com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing.epoch();
+        if (modelEpoch != epoch) {
+            HAND_MODELS.clear();
+            modelEpoch = epoch;
+        }
+        return HAND_MODELS.computeIfAbsent(slim, key -> new PlayerModel<>(Minecraft.getInstance()
+                .getEntityModels().bakeLayer(key ? ModelLayers.PLAYER_SLIM : ModelLayers.PLAYER), key));
     }
 
     private static void apply(net.minecraft.client.model.geom.ModelPart target,
