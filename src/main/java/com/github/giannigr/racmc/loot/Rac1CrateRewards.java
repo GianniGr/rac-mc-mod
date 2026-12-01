@@ -8,7 +8,6 @@ import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -83,7 +82,7 @@ public final class Rac1CrateRewards {
             }
             // Vanilla pickup; no shop cap, direct inventory grant, or retry after a spawn veto.
             int units = BlasterAmmoCratePolicy.unitsForRoll(roll, bundleUnits);
-            var drop = new ItemEntity(level, position.x, position.y, position.z, new ItemStack(ammo, units));
+            var drop = Rac1CrateAmmoDrop.create(level, position, new ItemStack(ammo, units), id);
             drop.setDefaultPickUpDelay();
             level.addFreshEntity(drop);
         }

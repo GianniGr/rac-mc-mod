@@ -1,9 +1,12 @@
 package com.github.giannigr.racmc.client.render;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.block.Rac1CrateBlock;
 import com.github.giannigr.racmc.block.RacMcBlocks;
 import com.github.giannigr.racmc.client.RacMcClient;
+import com.github.giannigr.racmc.client.effect.Rac1EffectClient;
+import com.github.giannigr.racmc.effect.EffectSignal.Point;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
@@ -68,6 +71,26 @@ public final class Rac1BlockDebris {
                 ? crate.definition().key() : "gadgetron_vendor";
     }
 
+    /** Original-break kit unavailable. A small, material-matched burst from the same
+     * confirmed anchor also covers observers and airborne breaks. */
+    public static void addConfirmedAmmoEffects(ClientLevel level, Point anchor, ParticleEngine engine) {
+        refresh();
+        var state = RacMcBlocks.crate(Rac1Crates.AMMO).get().defaultBlockState();
+        if (!state.shouldSpawnTerrainParticles()) return;
+        var pos = BlockPos.containing(anchor.x(), anchor.y(), anchor.z());
+        var random = level.random;
+        for (int i = 0; i < 8; i++) {
+            var binding = MATERIALS.of(Rac1Crates.AMMO.key(), null, random.nextDouble());
+            if (binding == null) continue;
+            double dx = (random.nextDouble() - .5) * .8;
+            double dy = random.nextDouble() * .8;
+            double dz = (random.nextDouble() - .5) * .8;
+            engine.add(new Debris(level, pos, state, anchor.x() - pos.getX() + dx,
+                    anchor.y() - pos.getY() + dy, anchor.z() - pos.getZ() + dz,
+                    dx, dy - .2, dz, binding));
+        }
+    }
+
     private static final IClientBlockExtensions EXTENSION = new IClientBlockExtensions() {
         @Override public boolean addHitEffects(BlockState state, Level world, HitResult target, ParticleEngine engine) {
             refresh();
@@ -93,8 +116,12 @@ public final class Rac1BlockDebris {
         }
 
         @Override public boolean addDestroyEffects(BlockState state, Level world, BlockPos pos, ParticleEngine engine) {
-            refresh();
             if (!(world instanceof ClientLevel level) || !state.shouldSpawnTerrainParticles()) return true;
+            // Legacy peers retain both the native grid and any compatible wood effect packet.
+            if (state.getBlock() instanceof Rac1CrateBlock crate
+                    && crate.definition().classNumber() == Rac1Crates.AMMO.classNumber()
+                    && Rac1EffectClient.hasConfirmedAmmoBreaks(level)) return true;
+            refresh();
             state.getShape(level, pos).forAllBoxes((x0, y0, z0, x1, y1, z1) -> {
                 double dx = Math.min(1, x1 - x0), dy = Math.min(1, y1 - y0), dz = Math.min(1, z1 - z0);
                 int nx = Math.max(2, (int) Math.ceil(dx * 4));

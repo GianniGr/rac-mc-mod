@@ -1,19 +1,29 @@
 package com.github.giannigr.racmc.effect;
 
+import com.mojang.authlib.GameProfile;
 import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.block.*;
 import com.github.giannigr.racmc.item.*;
+import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import com.github.giannigr.racmc.loot.Rac1CrateRewards;
 import java.util.*;
 import java.util.function.Consumer;
 import net.minecraft.core.*;
 import net.minecraft.gametest.framework.*;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.*;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.*;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.ExplosionEvent;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.gametest.*;
 
 /** Headless accepted-trigger tests. No original assets/client provider are loaded by this class. */
@@ -60,6 +70,82 @@ public final class Rac1EffectGameTests {
             helper.assertTrue(helper.getLevel().getBlockState(pos).isAir(), "Visual hook altered removal");
             helper.succeed();
         } finally { NeoForge.EVENT_BUS.unregister(listener); }
+    }
+    @GameTest(template = "empty", batch = "effects")
+    public static void nativeAmmoHarvestSignalsOnceAfterRemovalAndNeverOnVeto(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var crate = crate(helper, Rac1Crates.AMMO.classNumber());
+        var pos = crate.getBlockPos();
+        var player = player(level, pos);
+        var signals = new ArrayList<EffectSignal>();
+        Consumer<EffectTriggeredEvent> listener = event -> {
+            if (!event.signal().lifecycle().equals(crate.rewardId())) return;
+            helper.assertTrue(level.isEmptyBlock(pos), "Ammo break signaled before removal");
+            signals.add(event.signal());
+        };
+        Consumer<BlockEvent.BreakEvent> veto = event -> {
+            if (event.getPos().equals(pos)) event.setCanceled(true);
+        };
+        NeoForge.EVENT_BUS.addListener(listener);
+        NeoForge.EVENT_BUS.addListener(veto);
+        try {
+            helper.assertTrue(!player.gameMode.destroyBlock(pos) && signals.isEmpty() && !crate.isRemoved(),
+                    "Vetoed native harvest removed the crate or emitted effects");
+            NeoForge.EVENT_BUS.unregister(veto);
+            helper.assertTrue(player.gameMode.destroyBlock(pos), "Native harvest did not remove the crate");
+            player.gameMode.destroyBlock(pos);
+            assertAmmoBreak(helper, signals, Vec3.atBottomCenterOf(pos));
+            helper.succeed();
+        } finally {
+            NeoForge.EVENT_BUS.unregister(veto);
+            NeoForge.EVENT_BUS.unregister(listener);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "effects")
+    public static void fallingAmmoBreakUsesTheConfirmedCarrierAnchor(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var crate = crate(helper, Rac1Crates.AMMO.classNumber());
+        var data = crate.saveWithoutMetadata(level.registryAccess());
+        var falling = FallingBlockEntity.fall(level, crate.getBlockPos(), crate.getBlockState());
+        falling.blockData = data;
+        var anchor = Vec3.atBottomCenterOf(crate.getBlockPos()).add(.125, .375, -.25);
+        falling.setPos(anchor);
+        var arrow = new ProbeArrow(level);
+        arrow.setOwner(player(level, crate.getBlockPos()));
+        var signals = new ArrayList<EffectSignal>();
+        Consumer<EffectTriggeredEvent> listener = event -> {
+            if (event.signal().lifecycle().equals(crate.rewardId())) signals.add(event.signal());
+        };
+        NeoForge.EVENT_BUS.addListener(listener);
+        try {
+            helper.assertTrue(RangedCrateHits.airborne(arrow, falling) && falling.isRemoved(),
+                    "Accepted ranged contact did not destroy the carrier");
+            helper.assertTrue(!RangedCrateHits.airborne(arrow, falling), "Repeated contact accepted");
+            assertAmmoBreak(helper, signals, anchor);
+            helper.succeed();
+        } finally { NeoForge.EVENT_BUS.unregister(listener); }
+    }
+
+    private static void assertAmmoBreak(GameTestHelper helper, List<EffectSignal> signals, Vec3 anchor) {
+        helper.assertTrue(signals.size() == 1, "Expected exactly one accepted ammo break");
+        var signal = signals.getFirst();
+        helper.assertTrue(signal.semantic() == EffectSignal.Semantic.CRATE_BREAK_AMMO
+                        && signal.anchor().equals(Rac1EffectTriggers.point(anchor)),
+                "Ammo break used the wrong semantic or anchor");
+    }
+
+    private static ServerPlayer player(ServerLevel level, BlockPos pos) {
+        // Packet sink without fake log-in: the native game mode does not need live peer channels.
+        var profile = new GameProfile(UUID.randomUUID(), "ammo-fx-test");
+        var player = new ServerPlayer(level.getServer(), level, profile, ClientInformation.createDefault());
+        player.connection = new ServerGamePacketListenerImpl(level.getServer(), new Connection(PacketFlow.SERVERBOUND),
+                player, CommonListenerCookie.createInitial(profile, false)) {
+            @Override public void send(Packet<?> packet) {}
+        };
+        player.setGameMode(GameType.SURVIVAL);
+        player.teleportTo(pos.getX() + .5, pos.getY(), pos.getZ() - 1.5);
+        return player;
     }
     @GameTest(template = "empty", batch = "effects")
     public static void canceledDetonationHasNoVisualThenAcceptedBlastSignalsOnce(GameTestHelper helper) {

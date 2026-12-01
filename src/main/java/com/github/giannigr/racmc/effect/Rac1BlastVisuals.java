@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.effect;
 
 import com.github.giannigr.racmc.asset.effect.EffectAssetRef;
+import com.github.giannigr.racmc.asset.effect.ParticleFrameLists;
 import java.util.Random;
 import java.util.UUID;
 import static com.github.giannigr.racmc.effect.EffectRuntime.*;
@@ -27,7 +28,17 @@ public final class Rac1BlastVisuals {
         return runtime.size() - before;
     }
     public static void dust(EffectRuntime runtime, String sha1, UUID owner, Point origin, Random random) {
-        EffectAssetRef dust = new EffectAssetRef(sha1, 1, EffectAssetRef.Bank.PARTICLE, 0);
+        dust(runtime, new EffectAssetRef(sha1, 1, EffectAssetRef.Bank.PARTICLE, 0), owner, origin, random);
+    }
+
+    /** Type 13 uses its first stored texture, including when its offset aliases the blob start. */
+    public static EffectAssetRef crateDustTexture(String sha1, ParticleFrameLists definitions) {
+        if (definitions.count() <= 13) return null;
+        return new EffectAssetRef(sha1, 1, EffectAssetRef.Bank.PARTICLE,
+                Byte.toUnsignedInt(definitions.storedSpan(13)[0]));
+    }
+
+    static void dust(EffectRuntime runtime, EffectAssetRef dust, UUID owner, Point origin, Random random) {
         for (int puff = 0; puff < 6; puff++) {
             Point position = origin.add(jitter(random, .3), .3 + jitter(random, .3), jitter(random, .3));
             float growth = 1.01f + random.nextFloat() * (puff == 0 ? .065f : .06f);

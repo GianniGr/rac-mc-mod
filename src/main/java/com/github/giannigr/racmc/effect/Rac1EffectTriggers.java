@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.effect;
 
 import com.github.giannigr.racmc.RacMcMod;
+import com.github.giannigr.racmc.asset.Rac1Crates;
 import java.util.UUID;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -33,8 +34,9 @@ public final class Rac1EffectTriggers {
         emit(level, lifecycle, EffectSignal.Semantic.BOMB_GLOVE_DRY_BURST, 0, position, null);
     }
     public static void crateBreak(ServerLevel level, UUID id, Vec3 position, int sourceClass) {
-        var semantic = sourceClass == 501 ? EffectSignal.Semantic.CRATE_BREAK_HEALTH
-                : sourceClass == 500 || sourceClass == 511 ? EffectSignal.Semantic.CRATE_BREAK_WOOD : null;
+        var semantic = sourceClass == Rac1Crates.AMMO.classNumber() ? EffectSignal.Semantic.CRATE_BREAK_AMMO
+                : sourceClass == 501 ? EffectSignal.Semantic.CRATE_BREAK_HEALTH
+                : sourceClass == 500 ? EffectSignal.Semantic.CRATE_BREAK_WOOD : null;
         if (semantic != null) emit(level, id, semantic, 0, position, null);
     }
     private static void emit(ServerLevel level, UUID id, EffectSignal.Semantic semantic, long sequence,

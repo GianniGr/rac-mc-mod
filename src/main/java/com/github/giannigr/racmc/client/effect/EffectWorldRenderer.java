@@ -49,8 +49,7 @@ public final class EffectWorldRenderer {
                 } else {
                     var asset = catalog.mesh(draw.asset());
                     if (asset == null) continue;
-                    pose.mulPose(new Quaternionf().rotationXYZ((float) draw.rotation().x(),
-                            (float) draw.rotation().y(), (float) draw.rotation().z()));
+                    pose.mulPose(meshRotation(draw.geometry(), draw.rotation()));
                     pose.scale(draw.size(), draw.size(), draw.size());
                     Rac1Mesh mesh = asset.mesh();
                     for (var run : Rac1MeshRenderer.materialRuns(mesh.indices(), mesh.materials(),
@@ -72,6 +71,13 @@ public final class EffectWorldRenderer {
                 pose.popPose();
             }
         }
+    }
+    static Quaternionf meshRotation(EffectRuntime.Geometry geometry, EffectSignal.Point rotation) {
+        float x = (float) rotation.x(), y = (float) rotation.y(), z = (float) rotation.z();
+        // Source Rz * Ry * Rx conjugated by the importer's (x,z,-y) basis change.
+        return geometry == EffectRuntime.Geometry.SOURCE_EULER_MESH
+                ? new Quaternionf().rotationY(z).rotateZ(-y).rotateX(x)
+                : new Quaternionf().rotationXYZ(x, y, z);
     }
     private static void put(VertexConsumer vertex, PoseStack pose, float x, float y, float z,
                              float u, float v, int rgba) {

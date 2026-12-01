@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.effect;
 
+import com.github.giannigr.racmc.asset.effect.EffectAssetRef;
 import java.util.*;
 import static com.github.giannigr.racmc.effect.EffectSignal.Point;
 
@@ -17,6 +18,7 @@ public final class EffectPlaybackSession {
     private final Map<UUID, Launch> births = new HashMap<>();
     private long generation;
     private Rac1ProceduralEffects procedural;
+    private EffectAssetRef ammoBreakDust;
     private boolean bombFlashReady;
     private long lastBlast = Long.MIN_VALUE / 2;
     public EffectPlaybackSession(String sha1, EffectClock.Profile profile, int capacity) {
@@ -25,6 +27,8 @@ public final class EffectPlaybackSession {
     }
     public EffectRuntime runtime() { return runtime; }
     public void bombFlashReady(boolean ready) { bombFlashReady = ready; }
+    public void ammoBreakDust(EffectAssetRef dust) { ammoBreakDust = dust; }
+    public boolean ammoBreakReady() { return ammoBreakDust != null && procedural != null; }
     public void blastTables(com.github.giannigr.racmc.asset.effect.Rac1BlastTables tables) {
         if (procedural != null) procedural.clear();
         procedural = new Rac1ProceduralEffects(runtime, sha1, tables);
@@ -104,7 +108,14 @@ public final class EffectPlaybackSession {
                 Rac1BlastVisuals.dust(runtime, sha1, signal.lifecycle(), signal.anchor(), new Random(signal.seed()));
                 if (procedural != null)
                     procedural.debris(signal.lifecycle(), signal.anchor(), camera, signal.seed(),
-                            signal.semantic() == EffectSignal.Semantic.CRATE_BREAK_HEALTH ? 348 : 357);
+                            signal.semantic() == EffectSignal.Semantic.CRATE_BREAK_HEALTH
+                                    ? 348 : Rac1ProceduralEffects.CRATE_SHARD);
+            }
+            case CRATE_BREAK_AMMO -> {
+                if (late || !ammoBreakReady()) return false;
+                Rac1BlastVisuals.dust(runtime, ammoBreakDust, signal.lifecycle(), signal.anchor(),
+                        new Random(signal.seed()));
+                procedural.ammoDebris(signal.lifecycle(), signal.anchor(), signal.seed());
             }
             case BLASTER_SHOT -> {
                 if (!terminal.containsKey(signal.lifecycle()) && births.size() < 4096)
