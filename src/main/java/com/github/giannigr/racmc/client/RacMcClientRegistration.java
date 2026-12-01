@@ -2,8 +2,21 @@ package com.github.giannigr.racmc.client;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.block.RacMcBlockEntities;
+import com.github.giannigr.racmc.client.decoy.DecoyGloveRendering;
+import com.github.giannigr.racmc.client.decoy.DecoyPresentation;
+import com.github.giannigr.racmc.client.decoy.DecoyRenderer;
+import com.github.giannigr.racmc.client.doom.DoomClient;
+import com.github.giannigr.racmc.client.doom.DoomEntityDrawing;
+import com.github.giannigr.racmc.client.doom.DoomItemDrawing;
+import com.github.giannigr.racmc.client.drone.DroneClient;
+import com.github.giannigr.racmc.client.drone.DroneDrawing;
+import com.github.giannigr.racmc.client.drone.DroneFlightRenderer;
 import com.github.giannigr.racmc.client.gold.Rac1GoldBoltClient;
 import com.github.giannigr.racmc.client.gold.Rac1GoldBoltRendering;
+import com.github.giannigr.racmc.client.mine.MineGloveClient;
+import com.github.giannigr.racmc.client.mine.MineGloveItemDrawing;
+import com.github.giannigr.racmc.client.mine.MineGloveMineRenderer;
+import com.github.giannigr.racmc.client.morph.MorphORayClient;
 import com.github.giannigr.racmc.client.render.BlasterItemRenderer;
 import com.github.giannigr.racmc.client.render.Rac1WrenchItemRenderer;
 import com.github.giannigr.racmc.client.render.Rac1BlasterArrowRenderer;
@@ -13,10 +26,22 @@ import com.github.giannigr.racmc.client.render.Rac1FallingBlockRenderer;
 import com.github.giannigr.racmc.client.render.Rac1VendorRenderer;
 import com.github.giannigr.racmc.client.render.Rac1VendorItemRenderer;
 import com.github.giannigr.racmc.client.render.Rac1VendorDrawing;
+import com.github.giannigr.racmc.client.ryno.RynoRendering;
+import com.github.giannigr.racmc.client.taunter.TaunterClient;
+import com.github.giannigr.racmc.client.taunter.TaunterRendering;
 import com.github.giannigr.racmc.client.tesla.TeslaClawClient;
 import com.github.giannigr.racmc.client.tesla.TeslaClawRendering;
+import com.github.giannigr.racmc.client.visibomb.VisibombMissileRenderer;
+import com.github.giannigr.racmc.client.visibomb.VisibombRendering;
+import com.github.giannigr.racmc.client.walloper.WalloperClient;
+import com.github.giannigr.racmc.client.walloper.WalloperRendering;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import com.github.giannigr.racmc.item.RacMcItems;
+import com.github.giannigr.racmc.item.weapon.decoy.DecoySignal;
+import com.github.giannigr.racmc.item.weapon.doom.DoomCue;
+import com.github.giannigr.racmc.item.weapon.drone.DroneCue;
+import com.github.giannigr.racmc.item.weapon.morph.MorphORayAction;
+import com.github.giannigr.racmc.item.weapon.taunter.TaunterFrame;
 import com.github.giannigr.racmc.item.weapon.tesla.TeslaClawNetwork;
 import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.LinkedHashMap;
@@ -86,6 +111,14 @@ public final class RacMcClientRegistration {
      */
     @SubscribeEvent
     public static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
+        event.registerEntityRenderer(RacMcEntities.MINE_GLOVE_MINE.get(), MineGloveMineRenderer::new);
+        event.registerEntityRenderer(RacMcEntities.DOOM_CANISTER.get(), DoomEntityDrawing.Canister::new);
+        event.registerEntityRenderer(RacMcEntities.DOOM_BOT.get(), DoomEntityDrawing.Bot::new);
+        event.registerEntityRenderer(RacMcEntities.DECOY.get(), DecoyRenderer::new);
+        event.registerEntityRenderer(RacMcEntities.DRONE.get(), DroneFlightRenderer::new);
+        event.registerEntityRenderer(RacMcEntities.VISIBOMB_MISSILE.get(), VisibombMissileRenderer::new);
+        RynoRendering.registerRenderer(event, RacMcEntities.RYNO_MISSILE.get());
+        MorphORayClient.registerEntityRenderer(event);
         event.registerEntityRenderer(RacMcEntities.BOLT.get(),
                 com.github.giannigr.racmc.client.render.Rac1BoltRenderer::new);
         event.registerEntityRenderer(RacMcEntities.NANOTECH.get(),
@@ -114,6 +147,22 @@ public final class RacMcClientRegistration {
     public static void onRegisterClientExtensions(RegisterClientExtensionsEvent event) {
         TeslaClawNetwork.installClient(TeslaClawClient::accept);
         TeslaClawRendering.register(event);
+        MineGloveClient.install();
+        MineGloveItemDrawing.register(event);
+        DoomCue.installClient(DoomClient::accept);
+        DoomItemDrawing.register(event);
+        DecoySignal.installClient(DecoyPresentation::accept);
+        DecoyGloveRendering.register(event, RacMcItems.DECOY_GLOVE.get(), RacMcItems.DECOY_GLOVE_AMMO.get());
+        DroneCue.installClient(DroneClient::accept);
+        DroneDrawing.register(event, RacMcItems.DRONE_DEVICE.get(), RacMcItems.DRONE_DEVICE_AMMO.get());
+        VisibombRendering.registerItems(event);
+        RynoRendering.registerItems(event, RacMcItems.RYNO.get(), RacMcItems.RYNO_AMMO.get());
+        WalloperClient.install();
+        WalloperRendering.register(event);
+        TaunterFrame.installClient(TaunterClient::accept);
+        TaunterRendering.register(event);
+        MorphORayAction.installClient(MorphORayClient::accept);
+        MorphORayClient.registerItemExtensions(event);
         event.registerItem(new IClientItemExtensions() {
             private Rac1GoldBoltRendering.Item goldBolt;
 

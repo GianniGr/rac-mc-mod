@@ -152,6 +152,37 @@ class Rac1BombCommerceTest {
         }
     }
 
+    @Test void weaponOnlyOffersSellOneWeaponWithoutAmmoAndNeverEnterThePdaRow() {
+        assertEquals(java.util.List.of(BLASTER,BOMB_AMMO,DEVASTATOR,PYROCITOR,TESLA_CLAW,MINE_GLOVE,
+                GLOVE_OF_DOOM,DECOY_GLOVE,DRONE_DEVICE,VISIBOMB_GUN,RYNO_AMMO,WALLOPER,TAUNTER),
+                Rac1ShopOffer.registered(false));
+        for (var offer:java.util.List.of(WALLOPER,TAUNTER)) {
+            var account=new Account();
+            account.balance=10_000;
+            var kiosk=new Rac1ShopPurchases();
+            var owner=UUID.randomUUID();
+            var vendor=new Rac1ShopSessions.Vendor("minecraft:overworld",1,UUID.randomUUID());
+            var token=kiosk.open(owner,vendor,0).token();
+            var inv=account.inventory;
+            var quote=kiosk.quote(owner,token,vendor,1,offer,1,1,inv,Items.BOW,account);
+            assertEquals(QUOTED,quote.status());
+            assertEquals(WEAPON,quote.quote().kind());
+            assertEquals(offer==WALLOPER ? 7500:2500,quote.quote().price());
+            assertEquals(0,quote.quote().deliveredAmmo());
+            assertEquals(PURCHASED,kiosk.buy(owner,token,vendor,2,quote.quote().id(),2,inv,Items.BOW,account).status());
+            assertTrue(offer.stock().owns(inv));
+            assertEquals(1,inv.items.stream().filter(stack -> !stack.isEmpty()).count());
+            assertEquals(10_000-quote.quote().price(),account.balance);
+            assertEquals(STALE_OFFER,kiosk.quote(owner,token,vendor,3,offer,1,3,inv,Items.BOW,account).status());
+
+            var pda=new Rac1PdaPurchases();
+            var pdaToken=pda.open(owner,0);
+            var screen=new com.github.giannigr.racmc.client.pda.Rac1PdaScreenCommerce(pdaToken,inv);
+            assertTrue(screen.catalog().rows().isEmpty());
+            assertEquals(STALE_OFFER,pda.quote(owner,pdaToken,1,offer,1,1,inv,Items.BOW,account).status());
+        }
+    }
+
     @Test void devastatorStockStagesExactWeaponFloorAndOwnedKioskRefill() {
         assertEquals(0,BLASTER.wireId());
         assertEquals(1,BOMB_AMMO.wireId());

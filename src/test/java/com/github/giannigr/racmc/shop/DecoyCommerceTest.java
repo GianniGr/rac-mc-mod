@@ -14,8 +14,8 @@ class DecoyCommerceTest {
         assumeTrue(binding.isPresent(), "T44 shared Decoy Glove wiring not installed");
         var offer = binding.orElseThrow();
         var stock = offer.stock();
-        assertEquals(6, offer.wireId());
-        assertSame(offer, Rac1ShopOffer.fromWire(6));
+        assertEquals(8, offer.wireId());
+        assertSame(offer, Rac1ShopOffer.fromWire(8));
         assertEquals("Decoy Glove", offer.label());
         assertEquals("racmc:decoy_glove", stock.weaponId().toString());
         assertEquals("racmc:decoy_glove_ammo", stock.ammoId().toString());

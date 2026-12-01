@@ -48,6 +48,20 @@ class RealDiscGadgetronCatalogTest {
                 assertArsenalActorPair(tesla,177,213,-3,-1.9f,-.13f,.11f,.3f,0,0);
                 assertNotEquals(hash(pyro.icons().get(0).rgba()),hash(tesla.icons().get(0).rgba()));
                 assertNotEquals(hash(pyro.icons().get(2).rgba()),hash(tesla.icons().get(2).rgba()));
+                for (var stock:Rac1ShopOffer.registered(false)) {
+                    if (stock==Rac1ShopOffer.BLASTER) continue;
+                    var art=source.showcase(stock);
+                    assertTrue(art.name().length>0,stock.name());
+                    assertFalse(Rac1ShopActorDrawing.pose(art.product(),
+                            Rac1ShopActorDrawing.initial(art.product()),0).triangles().isEmpty(),stock.name());
+                    assertNotNull(Rac1ShopPreviewDrawing.icon(source,new Rac1ShopCatalogFrame.Row(stock,stock.ammoOnly())));
+                    if (stock.weaponOnly()) {
+                        assertNull(art.ammo());
+                    } else {
+                        assertNotNull(Rac1ShopPreviewDrawing.icon(source,new Rac1ShopCatalogFrame.Row(stock,true)));
+                        assertFalse(Rac1ShopActorDrawing.pose(art.ammo(),0,0).triangles().isEmpty(),stock.name());
+                    }
+                }
 
                 var single=new Rac1ShopPreviewDrawing.SceneLayout(source,1).monitor(5);
                 var pair=new Rac1ShopPreviewDrawing.SceneLayout(source,2).monitor(5);
@@ -56,10 +70,9 @@ class RealDiscGadgetronCatalogTest {
                 assertTrue(single.width()<pair.width());
                 var popup=Rac1ShopPreviewDrawing.popup(source);
                 assertTrue(popup.y()+popup.height()<=pair.y(),"GUI pulse must stay outside the popup");
-                var offers=List.of(Rac1ShopOffer.BLASTER,Rac1ShopOffer.BOMB_AMMO,
-                        Rac1ShopOffer.PYROCITOR,Rac1ShopOffer.TESLA_CLAW);
+                var offers=Rac1ShopOffer.registered(false);
                 var stock=new Rac1ShopCatalogFrame(offers.stream()
-                        .map(offer -> new Rac1ShopCatalogFrame.Row(offer,false)).toList(),3);
+                        .map(offer -> new Rac1ShopCatalogFrame.Row(offer,offer.ammoOnly())).toList(),offers.size()-1);
                 var placed=new Rac1ShopPreviewDrawing.SceneLayout(source,offers.size());
                 var placedStrip=placed.monitor(5);
                 var remoteStrip=Rac1ShopPreviewDrawing.monitor(source,5,offers.size());

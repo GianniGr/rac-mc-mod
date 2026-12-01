@@ -37,7 +37,7 @@ public final class Rac1AmmoDropRender {
     private static boolean isCatalogAmmo(ItemStack stack) {
         var id = BuiltInRegistries.ITEM.getKey(stack.getItem());
         for (var stock : AMMO) {
-            if (stock.ammoId().equals(id)) return true;
+            if (id.equals(stock.ammoId())) return true;
         }
         return false;
     }

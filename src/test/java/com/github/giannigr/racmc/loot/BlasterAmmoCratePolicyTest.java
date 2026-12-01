@@ -18,9 +18,15 @@ class BlasterAmmoCratePolicyTest {
 
     @Test
     void admissionRequiresBothRollsToFitTheNativeStack() {
-        for (var stock : Rac1AmmoPolicy.values()) {
+        var eligible = java.util.Arrays.stream(Rac1AmmoPolicy.values()).filter(Rac1AmmoPolicy::ordinaryCrate).toList();
+        assertEquals(java.util.List.of(Rac1AmmoPolicy.BLASTER, Rac1AmmoPolicy.BOMB_GLOVE, Rac1AmmoPolicy.DEVASTATOR,
+                Rac1AmmoPolicy.PYROCITOR, Rac1AmmoPolicy.TESLA_CLAW, Rac1AmmoPolicy.MINE_GLOVE,
+                Rac1AmmoPolicy.GLOVE_OF_DOOM, Rac1AmmoPolicy.DECOY_GLOVE, Rac1AmmoPolicy.DRONE_DEVICE,
+                Rac1AmmoPolicy.VISIBOMB_GUN), eligible);
+        for (var stock : eligible) {
             int maxStackSize = stock.ammo().orElseThrow().getDefaultMaxStackSize();
             assertTrue(BlasterAmmoCratePolicy.fitsNativeStack(stock.pickupUnits(), maxStackSize), stock.name());
+            assertPayouts(stock.pickupUnits(), stock.pickupUnits(), 2 * stock.pickupUnits());
         }
         assertTrue(BlasterAmmoCratePolicy.fitsNativeStack(32, 64));
         assertTrue(BlasterAmmoCratePolicy.fitsNativeStack(3, 6));

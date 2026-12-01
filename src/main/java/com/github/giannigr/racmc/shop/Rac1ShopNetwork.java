@@ -121,9 +121,11 @@ public final class Rac1ShopNetwork {
             return false;
         var stock=q.offer().stock();
         if (q.kind()==Rac1ShopDelivery.Kind.WEAPON)
-            return !portable && q.quantity()==1 && q.price()==stock.weaponPrice()
+            return !portable && !q.offer().ammoOnly() && q.quantity()==1 && q.price()==stock.weaponPrice()
+                    && (!q.offer().weaponOnly() || q.currentAmmo()==0)
                     && q.deliveredAmmo()==Math.max(0,stock.weaponFill()-q.currentAmmo());
-        return q.currentAmmo()<=stock.cap()-q.quantity() && q.price()==(long)q.quantity()*stock.unitPrice(portable)
+        return !q.offer().weaponOnly() && q.currentAmmo()<=stock.cap()-q.quantity()
+                && q.price()==(long)q.quantity()*stock.unitPrice(portable)
                 && q.deliveredAmmo()==q.quantity();
     }
     static <T> T at(T[] values,int ordinal) {

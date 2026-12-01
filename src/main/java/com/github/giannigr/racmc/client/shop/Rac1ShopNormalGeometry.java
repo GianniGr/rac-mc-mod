@@ -1,6 +1,14 @@
 package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.asset.*;
+import com.github.giannigr.racmc.asset.decoy.DecoyGloveArt;
+import com.github.giannigr.racmc.asset.doom.DoomMedia;
+import com.github.giannigr.racmc.asset.drone.DroneArt;
+import com.github.giannigr.racmc.asset.mine.MineGloveArt;
+import com.github.giannigr.racmc.asset.ryno.RynoArt;
+import com.github.giannigr.racmc.asset.taunter.TaunterMedia;
+import com.github.giannigr.racmc.asset.visibomb.VisibombMedia;
+import com.github.giannigr.racmc.asset.walloper.WalloperArt;
 import com.github.giannigr.racmc.disc.*;
 import java.util.*;
 
@@ -18,16 +26,24 @@ public final class Rac1ShopNormalGeometry {
     private final float[] normals,uv,weights;
     private final int[] skin,indices,selectors,multipliers;
 
+    private static final Set<Integer> GADGETS=Set.of(168,176,177,BombGloveArt.GLOVE_CLASS,
+            MineGloveArt.GLOVE_CLASS,DoomMedia.GLOVE_CLASS,DecoyGloveArt.GLOVE_CLASS,VisibombMedia.WEAPON_CLASS,
+            RynoArt.LAUNCHER_CLASS,WalloperArt.HELD_CLASS,TaunterMedia.CLASS);
+    private static final Set<Integer> RIGID_AMMO=Set.of(1006,213,214,BombGloveArt.AMMO_CLASS,MineGloveArt.AMMO_CLASS,
+            DoomMedia.AMMO_CLASS,DecoyGloveArt.AMMO_CLASS,VisibombMedia.AMMO_CLASS);
+    private static final Set<Integer> OTHER_ACTORS=Set.of(11,12,13,1137,1143,
+            DroneArt.DRONE_CLASS,DroneArt.AMMO_CLASS,RynoArt.AMMO_CLASS);
+
     public static Rac1ShopNormalGeometry read(Rac1LevelAssets level,int id) throws AssetFormatException {
-        if (level.level()!=1 || !Set.of(11,12,13,168,176,177,213,214,
-                BombGloveArt.GLOVE_CLASS,BombGloveArt.AMMO_CLASS,1006,1137,1143).contains(id))
+        boolean gadget=GADGETS.contains(id);
+        boolean rigidAmmo=RIGID_AMMO.contains(id);
+        if (level.level()!=1 || !(gadget || rigidAmmo || OTHER_ACTORS.contains(id)))
             throw new AssetFormatException("Unsupported shop normal identity");
         try {
             var entry=level.coreIndex().mobyClass(id);
-            boolean gadget=id==168 || id==176 || id==177 || id==BombGloveArt.GLOVE_CLASS;
             if (entry==null || !gadget && entry.offset()<=0) throw new AssetFormatException("Missing normal source");
             var reader=MobyClassReader.of(gadget ? level.gadgetClass(id):level.classBlob(entry.offset()));
-            if ((id==1006 || id==213 || id==214 || id==BombGloveArt.AMMO_CLASS) && reader.jointCount()!=0)
+            if (rigidAmmo && reader.jointCount()!=0)
                 throw new AssetFormatException("Ammo must use rigid source geometry");
             var metadata=reader.readMaterialMetadata();
             if (id==BombGloveArt.GLOVE_CLASS || id==BombGloveArt.AMMO_CLASS) verifyBombMaterials(id,metadata);

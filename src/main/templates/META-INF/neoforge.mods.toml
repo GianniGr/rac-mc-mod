@@ -58,6 +58,12 @@ config="racmc.bolt-hud.mixins.json"
 [[mixins]]
 config="racmc.gold-bolt-pose.mixins.json"
 
+[[mixins]]
+config="racmc.mine-glove.mixins.json"
+
+[[mixins]]
+config="racmc.doom.mixins.json"
+
 # A list of mods - how many allowed here is determined by the individual mod loader.
 [[mods]] #mandatory
 

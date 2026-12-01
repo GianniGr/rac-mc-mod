@@ -15,8 +15,7 @@ public final class Rac1ShopScreenCommerce {
     private static final int INVENTORY_SYNC_TICKS=40;
     private final EnumMap<Rac1ShopOffer,Long> awaitingInventory=new EnumMap<>(Rac1ShopOffer.class);
     public Rac1ShopScreenCommerce(UUID token) {
-        this(token,offer -> offer==Rac1ShopOffer.BLASTER
-                || offer.stock().weapon().isPresent() && offer.stock().ammo().isPresent());
+        this(token,offer -> offer==Rac1ShopOffer.BLASTER || offer.isRegistered());
     }
     public Rac1ShopScreenCommerce(UUID token,boolean bombRegistered) {
         this(token,offer -> offer==Rac1ShopOffer.BLASTER || bombRegistered && offer==Rac1ShopOffer.BOMB_AMMO);
@@ -66,9 +65,9 @@ public final class Rac1ShopScreenCommerce {
         var rows=stock.stream().map(key -> {
             boolean owned=owns.test(key);
             if (owned || tick>=awaitingInventory.getOrDefault(key,Long.MAX_VALUE)) awaitingInventory.remove(key);
-            boolean ammo=owned || awaitingInventory.containsKey(key);
+            boolean ammo=key.ammoOnly() || !key.weaponOnly()
+                    && (owned || awaitingInventory.containsKey(key) || key==catalog.offer() && quantity.active());
             if (quote!=null && quote.offer()==key) ammo=quote.kind()==Rac1ShopDelivery.Kind.AMMO;
-            else if (key==catalog.offer() && quantity.active()) ammo=true;
             return new Rac1ShopCatalogFrame.Row(key,ammo);
         }).toList();
         return new Rac1ShopCatalogFrame(rows,stock.indexOf(catalog.offer()));

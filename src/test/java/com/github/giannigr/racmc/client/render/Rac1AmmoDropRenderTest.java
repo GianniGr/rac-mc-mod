@@ -16,6 +16,11 @@ class Rac1AmmoDropRenderTest {
     @Test
     void catalogAmmoDrawsOneModelWithoutChangingTheStack() {
         for (var stock : Rac1AmmoPolicy.values()) {
+            if (!stock.hasAmmo()) {
+                var weapons = new ItemStack(stock.weapon().orElseThrow(), 2);
+                assertEquals(2, drawnCopies(weapons, 2), stock.name());
+                continue;
+            }
             var ammo = stock.ammo().orElseThrow();
             for (int count : new int[]{stock.pickupUnits(), 2 * stock.pickupUnits()}) {
                 var stack = new ItemStack(ammo, count);

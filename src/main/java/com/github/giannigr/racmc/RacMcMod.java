@@ -5,7 +5,17 @@ import com.github.giannigr.racmc.block.RacMcBlocks;
 import com.github.giannigr.racmc.item.RacMcCreativeTabs;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import com.github.giannigr.racmc.item.RacMcItems;
+import com.github.giannigr.racmc.item.weapon.decoy.DecoySignal;
+import com.github.giannigr.racmc.item.weapon.doom.DoomCue;
+import com.github.giannigr.racmc.item.weapon.drone.DroneCue;
+import com.github.giannigr.racmc.item.weapon.mine.MineGloveAction;
+import com.github.giannigr.racmc.item.weapon.morph.MorphORayAction;
+import com.github.giannigr.racmc.item.weapon.ryno.RynoPayload;
+import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonNetwork;
+import com.github.giannigr.racmc.item.weapon.taunter.TaunterFrame;
 import com.github.giannigr.racmc.item.weapon.tesla.TeslaClawNetwork;
+import com.github.giannigr.racmc.item.weapon.visibomb.VisibombNetwork;
+import com.github.giannigr.racmc.item.weapon.walloper.WalloperSignal;
 import com.github.giannigr.racmc.worldgen.StructureSupplies;
 import com.mojang.logging.LogUtils;
 import net.neoforged.bus.api.IEventBus;
@@ -47,6 +57,17 @@ public class RacMcMod {
         // The items of the mod are registered with the event bus of the mod.
         RacMcItems.register(modEventBus);
         modEventBus.addListener(TeslaClawNetwork::register);
+        modEventBus.addListener(MineGloveAction::register);
+        modEventBus.addListener(DoomCue::register);
+        modEventBus.addListener(DecoySignal::register);
+        modEventBus.addListener(DroneCue::register);
+        modEventBus.addListener(SuckCannonNetwork::register);
+        modEventBus.addListener(VisibombNetwork::register);
+        modEventBus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
+                event.registrar("1").optional().playToClient(RynoPayload.TYPE, RynoPayload.STREAM_CODEC, RynoPayload::handle));
+        modEventBus.addListener(WalloperSignal::register);
+        modEventBus.addListener(TaunterFrame::register);
+        modEventBus.addListener(MorphORayAction::register);
         com.github.giannigr.racmc.shop.Rac1StarterClaim.register(modEventBus);
         // The blocks of the mod are registered with the same bus.
         RacMcBlocks.register(modEventBus);

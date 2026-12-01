@@ -48,7 +48,7 @@ crates use shared owned-stock selection with the same preference for
 under-cap reserves; the weapon never breaks or arms crates by itself. Creative
 lists the single weapon and its dedicated ammo as **Decoy Glove** and **Decoy
 Glove Ammo**. Shared registrations use `racmc:decoy_glove`,
-`racmc:decoy_glove_ammo`, `racmc:decoy`, and shop wire ID `6`.
+`racmc:decoy_glove_ammo`, `racmc:decoy`, and shop wire ID `8`.
 
 ## Local presentation
 

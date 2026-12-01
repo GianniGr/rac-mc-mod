@@ -27,6 +27,13 @@ public final class Rac1ShopDelivery {
     public static Kind offer(Inventory inventory,Item weapon) {
         return Rac1AmmoPolicy.owns(inventory,weapon) ? Kind.AMMO : Kind.WEAPON;
     }
+    private static Kind offer(Inventory inventory,Item weapon,Rac1ShopOffer offer,boolean portable) {
+        if (!offer.permitted(portable)) return null;
+        boolean owned=Rac1AmmoPolicy.owns(inventory,weapon);
+        if (offer.weaponOnly()) return owned ? null:Kind.WEAPON;
+        if (owned || !portable && offer.ammoOnly()) return Kind.AMMO;
+        return portable ? null:Kind.WEAPON;
+    }
     /** Legacy wire/accessor name only; authoritative dedicated ammo, main inventory plus offhand. */
     public static int arrows(Inventory inventory) {
         return Rac1AmmoPolicy.count(inventory,RacMcItems.BLASTER_AMMO.get());
@@ -53,9 +60,11 @@ public final class Rac1ShopDelivery {
     static Staged stageSelected(Inventory inventory,Rac1ShopOffer offer,int quantity,boolean portable) {
         var weapon=offer.stock().weapon().orElse(null);
         var ammo=offer.stock().ammo().orElse(null);
-        if (weapon==null || ammo==null) return new Staged(null,Failure.STALE_OFFER);
-        return stageStock(inventory,weapon,ammo,offer,portable ? Kind.AMMO:offer(inventory,weapon),
-                quantity,Rac1AmmoPolicy.count(inventory,ammo),portable);
+        if (weapon==null || ammo==null && !offer.weaponOnly()) return new Staged(null,Failure.STALE_OFFER);
+        Kind kind=offer(inventory,weapon,offer,portable);
+        if (kind==null) return new Staged(null,Failure.STALE_OFFER);
+        return stageStock(inventory,weapon,ammo,offer,kind,quantity,
+                ammo==null ? 0:Rac1AmmoPolicy.count(inventory,ammo),portable);
     }
     /** Item parameters also admit synthetic vanilla fixtures without registering placeholder mod items. */
     static Staged stageStock(Inventory inventory,Item weapon,Item ammo,Rac1ShopOffer offer,Kind expected,int quantity,
@@ -63,7 +72,7 @@ public final class Rac1ShopDelivery {
         var stock=offer.stock();
         if (quantity<1 || quantity>offer.maxRequestQuantity() || expected==Kind.WEAPON && quantity!=1)
             return new Staged(null,Failure.INVALID_QUANTITY);
-        if (!offer.permitted(portable) || offer(inventory,weapon)!=expected || portable && expected!=Kind.AMMO)
+        if (offer(inventory,weapon,offer,portable)!=expected)
             return new Staged(null,Failure.STALE_OFFER);
         if (expected==Kind.AMMO && quantity>Math.max(0,stock.cap()-count)) return new Staged(null,Failure.STOCK_CAP);
         var before=snapshot(inventory); var after=copy(before);

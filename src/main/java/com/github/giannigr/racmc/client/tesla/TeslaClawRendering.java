@@ -1,12 +1,10 @@
 package com.github.giannigr.racmc.client.tesla;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.effect.EffectAssetRef;
 import com.github.giannigr.racmc.asset.tesla.TeslaClawArt;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
 import com.github.giannigr.racmc.client.effect.EffectGpuCatalog;
-import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
@@ -24,7 +22,6 @@ import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
@@ -48,9 +45,6 @@ public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
             Rac1ImportedItemDrawing.textures("tesla_claw_held");
     private static final Rac1ItemTextureLease<ResourceLocation> AMMO_TEXTURE =
             Rac1ImportedItemDrawing.textures("tesla_claw_ammo");
-    private static final Rac1ItemTextureLease<ResourceLocation> ICON_TEXTURE = new Rac1ItemTextureLease<>(
-            (index, texture) -> Rac1ClientTextures.registerClamped("tesla_claw_active_icon", texture),
-            Rac1ClientTextures::release);
     private static EffectGpuCatalog effects;
     // The global world-FX catalog owns nonnegative generations of the same original textures.
     private static long effectGeneration = Long.MIN_VALUE;
@@ -96,7 +90,6 @@ public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
     static void clearTextures() {
         HELD_TEXTURE.clear();
         AMMO_TEXTURE.clear();
-        ICON_TEXTURE.clear();
         sampled = null;
         idle = null;
         Arrays.fill(HAND_FIT, null);
@@ -119,15 +112,19 @@ public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
                 var textures = AMMO_TEXTURE.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
                 Rac1ImportedItemDrawing.fitGui(poses, art.mesh().positions());
                 Rac1MeshRenderer.render(poses, buffers, art.mesh(), textures, light, false);
-            } else if (display == ItemDisplayContext.GUI) {
-                drawIcon(media, epoch, poses, buffers);
             } else {
                 var art = media.held();
                 var held = poseItem(media, display, poses);
                 if (held == null) return;
+                boolean gui = display == ItemDisplayContext.GUI;
+                if (gui) {
+                    // Keep the authored grip up and show both the side and the claw in item slots.
+                    poses.mulPose(TeslaClawView.aim(135, 18));
+                    Rac1ImportedItemDrawing.fitGui(poses, held.vertices());
+                }
                 var textures = HELD_TEXTURE.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
-                Rac1MeshRenderer.render(poses, buffers, art.mesh(), held.vertices(), held.normals(), textures, light,
-                        buffers instanceof MultiBufferSource.BufferSource);
+                Rac1MeshRenderer.render(poses, buffers, art.mesh(), held.vertices(), held.normals(), textures,
+                        gui ? Rac1MeshRenderer.FULL_LIGHT : light, !gui && buffers instanceof MultiBufferSource.BufferSource);
             }
         } finally {
             poses.popPose();
@@ -187,18 +184,6 @@ public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
             Arrays.fill(HAND_FIT, null);
         }
         return idle;
-    }
-
-    private static void drawIcon(TeslaClawArt.Media media, long epoch, PoseStack poses, MultiBufferSource buffers) {
-        var texture = ICON_TEXTURE.get(media, epoch, new Rac1Texture[]{media.activeWeaponIcon()}).getFirst();
-        // Text uses the transparent palette's actual alpha and full-bright RGB; cutout would lose its edges.
-        var out = buffers.getBuffer(RenderType.text(texture));
-        for (int i = 0; i < 4; i++) {
-            float u = i == 1 || i == 2 ? 1 : 0;
-            float v = i < 2 ? 1 : 0;
-            out.addVertex(poses.last(), u - .5f, .5f - v, 0).setColor(-1).setUv(u, v)
-                    .setLight(Rac1MeshRenderer.FULL_LIGHT);
-        }
     }
 
     static void drawBeam(RenderLevelStageEvent event, TeslaClawArt.Media media, Frame frame, long ticks,

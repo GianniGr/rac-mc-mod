@@ -53,22 +53,27 @@ public final class Rac1CommerceSelection {
     public String label() {
         if (selected==null) return "No owned weapons with Gadgetron ammunition";
         var stock=selected.stock();
-        return portable ? selected.label()+" ammo refill: "+stock.unitPrice(true)+" bolts/round; cap "+stock.cap()
+        return portable || selected.ammoOnly()
+                ? selected.label()+" ammo refill: "+stock.unitPrice(portable)+" bolts/round; cap "+stock.cap()
                 :selected.label()+(selected.previewAvailability() ? " (Minecraft preview availability)":"");
     }
     public List<String> details(Rac1ShopPurchases.Quote quote) {
         if (selected==null) return List.of(label());
         var stock=selected.stock();
         if (quote==null || quote.offer()!=selected) return receipt==null ? List.of(label(),
-                        !portable && !blaster() ? "Unowned: "+stock.weaponPrice()+" bolts, top up to "+stock.weaponFill()
+                        selected.weaponOnly() ? "Weapon only: "+stock.weaponPrice()+" bolts"
+                                : !portable && !blaster() && !selected.ammoOnly()
+                                ? "Unowned: "+stock.weaponPrice()+" bolts, top up to "+stock.weaponFill()
                                 +" | Owned: "+stock.unitPrice(false)+"/round, cap "+stock.cap()
                                 : "Enter: request quote (no charge)")
-                :List.of(label(),"Server receipt: "+(receipt.kind()==Rac1ShopDelivery.Kind.WEAPON ? "1 weapon + ":"")+receipt.deliveredAmmo()+" rounds",
+                :List.of(label(),"Server receipt: "+(selected.weaponOnly() ? "1 weapon"
+                                : (receipt.kind()==Rac1ShopDelivery.Kind.WEAPON ? "1 weapon + ":"")+receipt.deliveredAmmo()+" rounds"),
                         "Paid "+receipt.price()+" bolts",
                         "Enter: request a NEW quote (no automatic repeat)");
         if (!blaster() && quote.kind()==Rac1ShopDelivery.Kind.WEAPON)
             return List.of(selected==Rac1ShopOffer.BOMB_AMMO ? "MC paid weapon offer":label(),
-                    selected.label()+" x1 + "+quote.deliveredAmmo()+" rounds (top up to "+stock.weaponFill()+")",
+                    selected.label()+" x1"+(selected.weaponOnly() ? ""
+                            : " + "+quote.deliveredAmmo()+" rounds (top up to "+stock.weaponFill()+")"),
                     "TOTAL: "+quote.price()+" bolts",
                     "Enter / original Yes: confirm; Backspace / No: cancel");
         return List.of(label(),"Current: "+quote.currentAmmo()+"; deliver: "+quote.deliveredAmmo()+" rounds",

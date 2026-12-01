@@ -1,10 +1,18 @@
 package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.asset.*;
+import com.github.giannigr.racmc.asset.decoy.DecoyGloveArt;
+import com.github.giannigr.racmc.asset.doom.DoomMedia;
+import com.github.giannigr.racmc.asset.drone.DroneArt;
 import com.github.giannigr.racmc.asset.hud.*;
+import com.github.giannigr.racmc.asset.mine.MineGloveArt;
 import com.github.giannigr.racmc.asset.pyrocitor.PyrocitorMedia;
+import com.github.giannigr.racmc.asset.ryno.RynoArt;
 import com.github.giannigr.racmc.asset.shop.*;
+import com.github.giannigr.racmc.asset.taunter.TaunterMedia;
 import com.github.giannigr.racmc.asset.tesla.TeslaClawArt;
+import com.github.giannigr.racmc.asset.visibomb.VisibombMedia;
+import com.github.giannigr.racmc.asset.walloper.WalloperArt;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.client.devastator.Rac1DevastatorShopArt;
 import com.github.giannigr.racmc.disc.*;
@@ -138,7 +146,24 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
                     Map.entry(Rac1ShopOffer.PYROCITOR,arsenal(Rac1ShopOffer.PYROCITOR,PyrocitorMedia.ITEM_ID,
                             PyrocitorMedia.AMMO_CLASS,level,overlay,pal,sprites,allText,PyrocitorMedia.readWeapon(level))),
                     Map.entry(Rac1ShopOffer.TESLA_CLAW,arsenal(Rac1ShopOffer.TESLA_CLAW,19,TeslaClawArt.AMMO_CLASS,
-                            level,overlay,pal,sprites,allText,TeslaClawArt.held(level))));
+                            level,overlay,pal,sprites,allText,TeslaClawArt.held(level))),
+                    Map.entry(Rac1ShopOffer.MINE_GLOVE,arsenal(Rac1ShopOffer.MINE_GLOVE,MineGloveArt.ITEM_ID,
+                            MineGloveArt.AMMO_CLASS,level,overlay,pal,sprites,allText,
+                            Rac1AssetExtractor.readGadgetAsset(level,MineGloveArt.GLOVE_CLASS))),
+                    Map.entry(Rac1ShopOffer.GLOVE_OF_DOOM,arsenal(Rac1ShopOffer.GLOVE_OF_DOOM,DoomMedia.ITEM_ID,
+                            DoomMedia.AMMO_CLASS,level,overlay,pal,sprites,allText,DoomMedia.readGlove(level))),
+                    Map.entry(Rac1ShopOffer.DECOY_GLOVE,arsenal(Rac1ShopOffer.DECOY_GLOVE,DecoyGloveArt.ITEM_ID,
+                            DecoyGloveArt.AMMO_CLASS,level,overlay,pal,sprites,allText,DecoyGloveArt.glove(level))),
+                    Map.entry(Rac1ShopOffer.DRONE_DEVICE,drone(level,overlay,pal,sprites,allText)),
+                    Map.entry(Rac1ShopOffer.VISIBOMB_GUN,arsenal(Rac1ShopOffer.VISIBOMB_GUN,VisibombMedia.ITEM_ID,
+                            VisibombMedia.AMMO_CLASS,level,overlay,pal,sprites,allText,VisibombMedia.readWeapon(level))),
+                    Map.entry(Rac1ShopOffer.RYNO_AMMO,arsenal(Rac1ShopOffer.RYNO_AMMO,RynoArt.ITEM_ID,
+                            RynoArt.AMMO_CLASS,level,overlay,pal,sprites,allText,
+                            Rac1AssetExtractor.readGadgetAsset(level,RynoArt.LAUNCHER_CLASS))),
+                    Map.entry(Rac1ShopOffer.WALLOPER,weaponOnly(Rac1ShopOffer.WALLOPER,WalloperArt.ITEM,
+                            WalloperArt.held(level),level,overlay,pal,sprites,allText)),
+                    Map.entry(Rac1ShopOffer.TAUNTER,weaponOnly(Rac1ShopOffer.TAUNTER,TaunterMedia.ITEM,
+                            TaunterMedia.held(level),level,overlay,pal,sprites,allText)));
             var cues=spokenVendor ? Rac1ShopKioskCues.optional(image,level):new Rac1ShopKioskCues.Clips(null,null,null);
             return new Rac1ShopPreviewSource(pal,shop,body,profileTimes.measure("normal-body",() -> Rac1ShopNormalGeometry.read(level,11)),font,
                     List.copyOf(textures),blasterIcons,Rac1ShopSceneLightSource.read(overlay,pal,gameplay,profile.imageSha1()),
@@ -235,18 +260,62 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
         var stock=offer.stock();
         if (name==0 || word(entry,0x10)!=weaponClass || icon!=60000+item
                 || shortAt(entry,0x3a)!=ammoClass || word(ammo,32)!=ammoClass
-                || word(price,0)!=stock.weaponPrice() || shortAt(price,8)!=stock.unitPrice(false)
+                || !offer.ammoOnly() && (word(price,0)!=stock.weaponPrice() || shortAt(price,18)!=stock.weaponFill())
+                || shortAt(price,8)!=stock.unitPrice(false)
                 || shortAt(price,10)!=stock.unitPrice(true) || shortAt(price,12)!=stock.pickupUnits()
-                || shortAt(price,14)!=stock.cap() || shortAt(price,18)!=stock.weaponFill())
+                || shortAt(price,14)!=stock.cap())
             throw new AssetFormatException("Original Gadgetron item "+item+" actor or stock mismatch");
         float[] panel=new float[8],holograms=new float[20];
         vectors(Rac1HudImporter.overlayRange(overlay,0x1c8d90+delta+item*0x30,32),panel,0,8);
         vectors(ammo,holograms,0,8);
         vectors(Rac1HudImporter.overlayRange(overlay,0x1c9db0+delta+item*0x30,48),holograms,8,12);
-        if (Arrays.stream(weapon.animations()).noneMatch(clip -> clip.name().equals("sequence_1") && clip.keyCount()==1))
+        boolean visibomb=item==VisibombMedia.ITEM_ID;
+        if (Arrays.stream(weapon.animations()).noneMatch(clip -> clip.name().equals("sequence_1")
+                && clip.keyCount()==(visibomb ? 31 : 1)))
             throw new AssetFormatException("Missing original Gadgetron pose for item "+item);
-        return new Showcase(actor(level,weaponClass,weapon),actor(level,ammoClass,null),
-                sprites.frames(icon,5,32,32),Rac1ShopText.read(text,0,Set.of(name)).get(name),panel,holograms);
+        var posedAmmo=offer.ammoOnly() ? Rac1AssetExtractor.readAnimatedAsset(level,ammoClass) : null;
+        return new Showcase(actor(level,weaponClass,weapon),actor(level,ammoClass,posedAmmo),
+                sprites.frames(icon,visibomb || offer.ammoOnly() ? 4:5,32,32),
+                Rac1ShopText.read(text,0,Set.of(name)).get(name),panel,holograms);
+    }
+
+    private static Showcase drone(Rac1LevelAssets level,byte[] overlay,boolean pal,Hud sprites,byte[] text) throws Exception {
+        int item=DroneArt.ITEM_ID,delta=pal ? 0x280:0;
+        var entry=Rac1HudImporter.overlayRange(overlay,(pal ? 0x179fc0:0x179f40)+item*0x4c,0x4c);
+        var price=Rac1HudImporter.overlayRange(overlay,0x1c4530+delta+item*24,24);
+        var ammo=Rac1HudImporter.overlayRange(overlay,0x1c9480+delta+item*0x40,36);
+        int name=shortAt(entry,0);
+        var stock=Rac1ShopOffer.DRONE_DEVICE.stock();
+        if (name!=20034 || word(entry,0x10)!=DroneArt.HELD_CLASS || shortAt(entry,0x38)!=DroneArt.ICON
+                || shortAt(entry,0x3a)!=DroneArt.AMMO_CLASS || word(ammo,32)!=DroneArt.AMMO_CLASS
+                || word(price,0)!=stock.weaponPrice() || shortAt(price,8)!=stock.unitPrice(false)
+                || shortAt(price,10)!=stock.unitPrice(true) || shortAt(price,12)!=stock.pickupUnits()
+                || shortAt(price,14)!=stock.cap() || shortAt(price,18)!=stock.weaponFill())
+            throw new AssetFormatException("Original Gadgetron Drone Device actor or stock mismatch");
+        float[] panel=new float[8],holograms=new float[20];
+        vectors(Rac1HudImporter.overlayRange(overlay,0x1c8d90+delta+item*0x30,32),panel,0,8);
+        vectors(ammo,holograms,0,8);
+        vectors(Rac1HudImporter.overlayRange(overlay,0x1c9db0+delta+item*0x30,48),holograms,8,12);
+        return new Showcase(actor(level,DroneArt.DRONE_CLASS,DroneArt.readDrone(level)),
+                actor(level,DroneArt.AMMO_CLASS,DroneArt.readAmmo(level)),
+                sprites.frames(DroneArt.ICON,DroneArt.ICON_FRAMES,32,32),
+                Rac1ShopText.read(text,0,Set.of(name)).get(name),panel,holograms);
+    }
+
+    private static Showcase weaponOnly(Rac1ShopOffer offer,int item,Rac1AnimatedAsset weapon,Rac1LevelAssets level,
+                                       byte[] overlay,boolean pal,Hud sprites,byte[] text) throws Exception {
+        int delta=pal ? 0x280:0;
+        var entry=Rac1HudImporter.overlayRange(overlay,(pal ? 0x179fc0:0x179f40)+item*0x4c,0x4c);
+        var price=Rac1HudImporter.overlayRange(overlay,0x1c4530+delta+item*24,24);
+        int name=shortAt(entry,0),icon=shortAt(entry,0x38);
+        if (name==0 || word(entry,0x10)!=weapon.classNumber() || icon!=60000+item
+                || word(price,0)!=offer.stock().weaponPrice())
+            throw new AssetFormatException("Original Gadgetron weapon-only item "+item+" actor or stock mismatch");
+        float[] panel=new float[8],holograms=new float[20];
+        vectors(Rac1HudImporter.overlayRange(overlay,0x1c8d90+delta+item*0x30,32),panel,0,8);
+        vectors(Rac1HudImporter.overlayRange(overlay,0x1c9db0+delta+item*0x30,48),holograms,8,12);
+        return new Showcase(actor(level,weapon.classNumber(),weapon),null,sprites.frames(icon,2,32,32),
+                Rac1ShopText.read(text,0,Set.of(name)).get(name),panel,holograms);
     }
     private static void vectors(byte[] source,float[] destination,int start,int count) throws Exception {
         for (int i=0;i<count;i++) {
