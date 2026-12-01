@@ -71,9 +71,10 @@ never contact candidates.
 - Original frame **0** is the base item tile: [Quick Select][quick] and the
   [weapon-offer strip][vendor] both use it in the base weapon context.
   The [ammo HUD][hud] queues its separate frame-3 emblem only when a held
-  item has an ammo HUD. Taunter has only two opaque frames; Creative and
-  hotbar use frame 0, with its original backing and palette. Frame 1 has no
-  independently established standalone context for this item.
+  item has an ammo HUD. Taunter has only two opaque frames. Inventory,
+  Creative and hotbar slots draw the original class-175 model in its idle
+  pose. Frame 1 has no independently established standalone context for
+  this item.
   The frame-0 ARGB SHA-256 on both images is
   `257868017c57d188e5238f19bfbe200ff61e19aa666e7a8ce297b2e7195e2f4d`.
 - The held model is the original normal class-175 geometry (35 joints,

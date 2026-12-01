@@ -55,9 +55,10 @@ catalog has no Persuader discount (the retail alternative is 5,000). The PDA
 offers ammunition only for an owned glove. Ordinary ammo crates use the shared
 owned-ammo picker; dedicated ammo can exceed the shop cap in inventory.
 
-The inventory/hotbar glove uses HUD frame **3** (transparent active emblem);
-Gadgetron uses the framed weapon and refill tiles **0** and **2**; PDA uses
-the refill tile. The physical ammo item uses the original class-223 model.
+Inventory, Creative and hotbar slots draw the original glove and class-223
+ammo models. HUD frame **3** is the retail transparent active emblem.
+Gadgetron uses the framed weapon and refill tiles **0** and **2**; the PDA
+uses the refill tile.
 Retail media and decoding stay local and in memory. The original cue map is
 glove slot 0 → **151** (dry), Ratchet slot 26 → **42** (release), Agent slot 0
 → **132** (blast). Model motion uses the imported glove equip and Agent

@@ -71,12 +71,12 @@ is a different class from the [Gadgetron monitor and weapon hologram][shop]:
 both source vendor weapon contexts use **479**, and the source ammo
 hologram uses **1447**. The placed Minecraft kiosk's existing shared
 render path displays the monitor actor and does not add above-pad art.
-Item 24's icon is **60024**, four 32×32 frames on both discs. The standalone item emblem comes from frame
-**3** in the [equipped weapon HUD][hud]; shop and PDA keep the weapon and
-ammo selection contexts (frames **0** and **2**). The ammunition item
-renders the original class-1447 model in its first pose. The arms, HUD
-emblem, meshes, texture and PCM are read from a verified local media lease
-and decoded in memory.
+Item 24's icon is **60024**, four 32×32 frames on both discs. Frame **3**
+is the retail [equipped weapon HUD][hud] emblem; shop and PDA keep the
+weapon and ammo selection contexts (frames **0** and **2**). Inventory,
+Creative and hotbar slots draw the carried device and the class-1447
+ammo in their 3D idle poses. Arms, art and PCM are read from a verified
+local media lease and decoded in memory.
 
 Class 479's type-55 ribbons attach to joint lists `0 → 4 → 5` and
 `0 → 6 → 7`. Its native strike helper emits spark and puff programs; the
@@ -134,8 +134,8 @@ The native fixture runs with the integrated registry/economy wiring:
 .\gradlew.bat --offline --no-configuration-cache -I src/test/fixtures/drone.init.gradle -I src/test/fixtures/integration.init.gradle "-PintegrationDirectory=<isolated test directory>" -PintegrationNamespace=racmc_drone runGameTestServer
 ```
 
-Independent integrated client checks should compare Creative and hotbar
-emblem, the vendor monitor/PDA tiles, both handheld views and skin arms at
+Independent integrated client checks should compare the Creative and hotbar
+models, the vendor monitor/PDA tiles, both handheld views and skin arms at
 the FOV/aspect matrix, visible spread from the held socket in motion, and
 two-client acquisition/interception/audio. The headless checks do not
 establish GPU appearance or sound audibility.

@@ -21,8 +21,9 @@ refill, pickup/drop route, or starter claim. The combined catalog owns offer
 IDs and reachability.
 
 Original icon 60018 has two opaque 32×32 frames; frame **0** is the original
-weapon tile for the Creative item, hotbar, and offer. The Walloper has no
-transparent frame-3 ammo-HUD emblem. Frame 0's decoded ARGB SHA-256 is
+offer tile. Inventory, Creative and hotbar slots draw the class-180 weapon
+in its 3D idle pose. The Walloper has no transparent frame-3 ammo-HUD emblem.
+Frame 0's decoded ARGB SHA-256 is
 `de25ae115b966835ccfe969e2508bfb380c3537bd925a2719d03abccdfe76afb` on both discs.
 
 The kiosk's item-18 monitor row has rotation `(0,0,0)`, offset

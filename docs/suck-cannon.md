@@ -86,9 +86,10 @@ media lease. The renderer submits normal geometry.
 
 The source uses a [separate tank meter][tank] for the held count. The generic
 weapon HUD's frame-3 rule does not apply: for icon **60009** both discs decode
-frame 3 to the same opaque placeholder as frames 1 and 2. Creative and the
-hotbar use the original base owned/Quick Select tile, **frame 0**, independently
-of the Minecraft load bar. The gold tile (frame 4) and tank art are not used.
+frame 3 to the same opaque placeholder as frames 1 and 2. **Frame 0** is the
+retail base owned/Quick Select tile. Inventory, Creative and hotbar slots draw
+the original weapon in its 3D idle pose, independently of the Minecraft load
+bar. The gold tile (frame 4) and tank art are not used.
 
 The client uses source [FX slot 21][vortex] for the additive ten-ring vortex
 and particle definitions 23 and 18 (both texture 0) for in-flow smoke and
@@ -151,7 +152,7 @@ matrix checks both arm sizes and ±60° aim without moving the wrist origin.
    impact, nearby homing target, floor bounce, wall impact, no splash, PVP or
    team denial, and ground/falling crate contact with and without `BreakEvent`
    veto. Verify no generic terrain mutation or explosive fuse on direct hit.
-6. On both discs, compare the base selection tile to Creative/hotbar. Use both
+6. On both discs, verify the original 3D model in Creative and the hotbar. Use both
    physical hands and classic/slim skins, FOV 60/70/90 and 4:3 through 21:9.
    Check take-out, crouch, motion, bob, steep pitch, both third-person cameras
    and a second client. Empty and occupied offhands retain usable poses.

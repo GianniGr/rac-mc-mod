@@ -65,8 +65,9 @@ owner's inventory. The first-contact reticle uses Novalis additive FX slots
 17 and 18; the Minecraft preview uses a block-only trajectory and does not
 change server admission.
 
-Creative and the hotbar use frame 3, the transparent equipped-weapon
-emblem. The original Gadgetron/PDA actor and icon-strip contexts use the
+Inventory, Creative and hotbar slots draw the original class-562 glove and
+class-1449 ammo as 3D models. Frame 3 is the retail equipped-weapon emblem.
+The original Gadgetron/PDA actor and icon-strip contexts use the
 source placement and their framed weapon/ammo tiles. The held and standing
 renderers draw the normal material. The surface pop uses particle definition
 5 (slot 1); the hostile-hit burst uses the class-112 flash. A timed red tint

@@ -58,11 +58,13 @@ spawns one pickup and only shop refills enforce the inventory cap.
 
 Retail HUD code calls `GetIconFrame(itemIcon, 3)` for the active weapon,
 separately from the panel and digits. Class 190's item definition points to
-**60017**; the Creative and hotbar icon is its transparent frame 3. Both
+**60017**; the active weapon emblem is its transparent frame 3. Both
 discs decode 333 clear, 109 partially transparent, and 582 opaque pixels,
 ARGB SHA-256 `1612c822c4c0f0bfb43b1425b5072fba292b5893546e3e5e7b3be2c1076479b3`.
-Gadgetron retains frame 0 for the weapon and frame 2 for ammo. Both discs
-give the shop the same class 190 sequence-1 pose and class 225 mesh.
+Inventory, Creative and hotbar slots draw the class-190 glove and class-225
+ammo as 3D models. Gadgetron retains frame 0 for the weapon and frame 2 for
+ammo. Both discs give the shop the same class 190 sequence-1 pose and
+class 225 mesh.
 The source monitor rotation is `(0, 0, 2.8)`, offset `(.3, −.1, −.02)`
 with row-Z adjustment `.05`. The weapon hologram's Y rotation is π/6
 with offset `(1, −.05, .2)`; the rigid ammo hologram has zero rotation and

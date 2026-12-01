@@ -97,9 +97,9 @@ clients' fog, resource options or render distance.
 
 Visibomb icon **60013** has four 32×32 frames on both releases. Frame **0** is
 the native weapon offer tile, **2** the ammo offer, and **3** the alpha-blended
-equipped weapon emblem used for Creative and the hotbar. The ammo item uses
-the original pickup body. The separate ammunition-art context in commerce
-uses the native ammo tile and class 222.
+retail equipped weapon emblem. Inventory, Creative and hotbar slots draw
+the original class-163 launcher and class-222 ammo as 3D models. The separate
+ammunition-art context in commerce uses the native ammo tile and class 222.
 
 The class-163 held mesh is about 0.723 source units along its +Z bore. It uses
 the original draw, rest and fire sequences 0, 1 and 3. The first-person fit

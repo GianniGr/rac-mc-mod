@@ -58,10 +58,11 @@ unlock.
 Full-image-validated NTSC-U v1.00 and PAL v2.00 agree on item 21, holding
 class 1, hero arm sequences 56/57/62, held class **185**, and chicken class
 **270**. Class 185 has 23 joints, 2,001 regular triangles and five
-sequences; class 270 has 43 joints, 524 triangles and four sequences. Creative
-and hotbar display HUD **60021 frame 3**, the transparent active weapon
-emblem. Models, emblem, effects and audio are loaded lazily from a verified
-client media lease and held in memory. The native chicken renderer is used
+sequences; class 270 has 43 joints, 524 triangles and four sequences.
+Inventory, Creative and hotbar slots draw the class-185 weapon in its idle
+pose. HUD **60021 frame 3** is the retail transparent active weapon emblem.
+Models, effects and audio are loaded lazily from a verified client media
+lease and held in memory. The native chicken renderer is used
 while media is unavailable, and for native special rendering such as leashes,
 name tags, outlines and death.
 
