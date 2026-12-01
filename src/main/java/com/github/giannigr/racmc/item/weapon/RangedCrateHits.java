@@ -23,7 +23,8 @@ import net.neoforged.neoforge.event.level.BlockEvent;
  * Owner must be online/alive in this dimension. Launch payment is not refunded on impact veto.
  */
 public final class RangedCrateHits {
-    private record ContactTick(long tick, Set<UUID> attempted) {}
+    private record OrdinaryContact(UUID owner, UUID reward) {}
+    private record ContactTick(long tick, Set<OrdinaryContact> attempted) {}
     private static final WeakHashMap<ServerLevel, ContactTick> ordinaryContacts = new WeakHashMap<>();
 
     private RangedCrateHits() {}
@@ -61,14 +62,15 @@ public final class RangedCrateHits {
                 && mayContact(player, level, pos);
     }
 
-    private static synchronized boolean firstOrdinaryContact(ServerLevel level, UUID rewardId) {
+    private static synchronized boolean firstOrdinaryContact(ServerPlayer player, ServerLevel level, UUID rewardId) {
         var current = ordinaryContacts.get(level);
         long tick = level.getGameTime();
         if (current == null || current.tick() != tick) {
             current = new ContactTick(tick, new HashSet<>());
             ordinaryContacts.put(level, current);
         }
-        return current.attempted().add(rewardId);
+        // A veto for one player must not consume another player's permitted contact.
+        return current.attempted().add(new OrdinaryContact(player.getUUID(), rewardId));
     }
 
     /** Caller supplies a contact already selected by an accepted, paid server-side attack. */
@@ -80,7 +82,7 @@ public final class RangedCrateHits {
                 || crate.isRemoved() || crate.rewardConsumed()) return false;
         crate.initializeReward();
         var id = crate.rewardId();
-        if (id == null || !firstOrdinaryContact(level, id)
+        if (id == null || !firstOrdinaryContact(owner, level, id)
                 || NeoForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, owner)).isCanceled()) return false;
         if (!activeOwner(owner, level, pos) || level.getBlockState(pos) != state
                 || level.getBlockEntity(pos) != crate || crate.isRemoved() || crate.rewardConsumed()
@@ -99,7 +101,7 @@ public final class RangedCrateHits {
                 || data.getBoolean("BoltRewardConsumed")) return false;
         var id = data.getUUID("BoltRewardId");
         var position = carrier.position();
-        if (!firstOrdinaryContact(level, id)
+        if (!firstOrdinaryContact(owner, level, id)
                 || NeoForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, owner)).isCanceled()) return false;
         if (!activeOwner(owner, level, pos) || carrier.isRemoved() || carrier.level() != level
                 || carrier.getBlockState() != state || carrier.blockData != data || !position.equals(carrier.position())
