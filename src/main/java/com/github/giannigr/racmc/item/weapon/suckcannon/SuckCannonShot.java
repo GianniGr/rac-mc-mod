@@ -1,0 +1,199 @@
+package com.github.giannigr.racmc.item.weapon.suckcannon;
+
+import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
+import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonNetwork.Kind;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.FallingBlockEntity;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.event.EventHooks;
+
+/** A spent creature never becomes a living entity, drop, or retrievable projectile. */
+public final class SuckCannonShot extends Projectile {
+    static final double SPEED = .4462 * 3;
+    static final int MAX_TICKS = 100;
+    static final float DAMAGE = 2 * 5 * 1.5f;
+    private static final double MAX_TURN = Math.toRadians(10);
+    private static final EntityDataAccessor<Byte> CREATURE = SynchedEntityData.defineId(
+            SuckCannonShot.class, EntityDataSerializers.BYTE);
+
+    private boolean armed;
+    private boolean terminal;
+    private boolean rolling;
+    private LivingEntity target;
+    private Vec3 remotePosition;
+    private int remoteSteps;
+
+    public SuckCannonShot(EntityType<? extends SuckCannonShot> type, Level level) {
+        super(type, level);
+    }
+
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        builder.define(CREATURE, (byte) -1);
+    }
+
+    public SuckCannonMagazine.Creature creature() {
+        return SuckCannonMagazine.Creature.byIndex(entityData.get(CREATURE));
+    }
+
+    void prepare(ServerPlayer owner, SuckCannonAim.Mouth mouth, LivingEntity target) {
+        setOwner(owner);
+        setPos(mouth.point());
+        var aim = mouth.forward();
+        shoot(aim.x, aim.y, aim.z, (float) SPEED, 0);
+        setDeltaMovement(getDeltaMovement().add(owner.getKnownMovement()));
+        this.target = target;
+    }
+
+    void arm(SuckCannonMagazine.Creature creature) {
+        entityData.set(CREATURE, (byte) creature.ordinal());
+        armed = true;
+    }
+
+    @Override public boolean shouldBeSaved() { return false; }
+
+    @Override public void lerpTo(double x, double y, double z, float yaw, float pitch, int steps) {
+        if (!level().isClientSide) {
+            super.lerpTo(x, y, z, yaw, pitch, steps);
+            return;
+        }
+        remotePosition = new Vec3(x, y, z);
+        remoteSteps = Math.clamp(steps, 1, 2);
+    }
+
+    @Override public void tick() {
+        super.tick();
+        if (level().isClientSide && remoteSteps > 0) {
+            setPos(position().lerp(remotePosition, 1.0 / remoteSteps--));
+            return;
+        }
+        if (!(level() instanceof ServerLevel level) || isRemoved() || terminal) return;
+        ServerPlayer owner = activeOwner();
+        if (!armed || owner == null) {
+            discard();
+            return;
+        }
+        Vec3 from = position(), velocity = getDeltaMovement();
+        if (tickCount >= MAX_TICKS || from.distanceToSqr(owner.position()) > 60 * 60 || velocity.lengthSqr() < .0009) {
+            finish(owner, from, null);
+            return;
+        }
+        velocity = home(level, owner, from, velocity);
+        Vec3 to = from.add(velocity);
+        BlockHitResult wall = SuckCannonAim.clip(level, this, from, to);
+        if (wall == null) {
+            discard();
+            return;
+        }
+        boolean solid = wall.getType() == HitResult.Type.BLOCK;
+        Vec3 end = solid ? wall.getLocation() : to;
+        var hit = firstContact(level, owner, from, end);
+        if (hit != null && (!solid || hit.getLocation().distanceToSqr(from) < end.distanceToSqr(from))) {
+            finish(owner, hit.getLocation(), hit);
+            return;
+        }
+        if (solid) {
+            if (wall.getDirection().getAxis().isVertical() && wall.getDirection().getStepY() > 0
+                    && !RangedCrateHits.eligible(level.getBlockState(wall.getBlockPos()))) {
+                if (EventHooks.onProjectileImpact(this, wall) || activeOwner() != owner || isRemoved()) {
+                    discard();
+                    return;
+                }
+                rolling = true;
+                target = null;
+                setPos(end.add(0, .01, 0));
+                setDeltaMovement(velocity.multiply(.82, -.42, .82));
+            } else {
+                finish(owner, end, wall);
+            }
+            return;
+        }
+        setPos(to);
+        setDeltaMovement(rolling ? velocity.multiply(.92, 1, .92).add(0, -.10, 0)
+                : velocity.add(0, -.08325, 0));
+    }
+
+    private Vec3 home(ServerLevel level, ServerPlayer owner, Vec3 from, Vec3 velocity) {
+        if (target == null) return velocity;
+        Vec3 point = SuckCannonAim.center(target);
+        if (!SuckCannonAim.canDamage(owner, target) || !SuckCannonAim.clear(level, this, from, point)) {
+            target = null;
+            return velocity;
+        }
+        return turn(velocity, point.subtract(from));
+    }
+
+    static Vec3 turn(Vec3 velocity, Vec3 destination) {
+        if (destination.lengthSqr() < 1e-8) return velocity;
+        Vec3 unit = velocity.normalize(), desired = destination.normalize();
+        double alignment = Math.clamp(unit.dot(desired), -1, 1);
+        double angle = Math.acos(alignment);
+        if (angle <= MAX_TURN) return desired.scale(velocity.length());
+        Vec3 tangent = desired.subtract(unit.scale(alignment)).normalize();
+        if (tangent.lengthSqr() < 1e-8) return velocity;
+        return unit.scale(Math.cos(MAX_TURN)).add(tangent.scale(Math.sin(MAX_TURN))).scale(velocity.length());
+    }
+
+    private EntityHitResult firstContact(ServerLevel level, ServerPlayer owner, Vec3 from, Vec3 to) {
+        EntityHitResult nearest = null;
+        double distance = Double.POSITIVE_INFINITY;
+        for (var candidate : level.getEntities(this, new AABB(from, to).inflate(.45),
+                entity -> isContact(owner, entity))) {
+            var box = candidate.getBoundingBox().inflate(.08);
+            Vec3 entry = box.contains(from) ? from : box.clip(from, to).orElse(null);
+            if (entry == null) continue;
+            double squared = entry.distanceToSqr(from);
+            if (squared < distance || squared == distance && candidate.getId() < nearest.getEntity().getId()) {
+                nearest = new EntityHitResult(candidate, entry);
+                distance = squared;
+            }
+        }
+        return nearest;
+    }
+
+    private boolean isContact(ServerPlayer owner, Entity entity) {
+        if (entity instanceof FallingBlockEntity crate) return SuckCannonAim.crate(crate);
+        return entity instanceof LivingEntity living && super.canHitEntity(entity)
+                && SuckCannonAim.canDamage(owner, living);
+    }
+
+    private void finish(ServerPlayer owner, Vec3 at, HitResult hit) {
+        terminal = true;
+        if (hit != null && (EventHooks.onProjectileImpact(this, hit) || activeOwner() != owner || isRemoved())) {
+            discard();
+            return;
+        }
+        var level = owner.serverLevel();
+        if (hit instanceof BlockHitResult block) {
+            RangedCrateHits.groundedOrdinary(owner, level, block.getBlockPos(), () -> activeOwner() == owner);
+        } else if (hit instanceof EntityHitResult direct && direct.getEntity().level() == level
+                && direct.getEntity().getBoundingBox().inflate(.081).contains(at)) {
+            if (direct.getEntity() instanceof FallingBlockEntity carrier) {
+                RangedCrateHits.airborneOrdinary(owner, level, carrier, () -> activeOwner() == owner);
+            } else if (direct.getEntity() instanceof LivingEntity target && SuckCannonAim.canDamage(owner, target)) {
+                target.hurt(damageSources().thrown(this, owner), DAMAGE);
+            }
+        }
+        if (activeOwner() == owner) SuckCannonNetwork.send(owner, Kind.IMPACT, at);
+        discard();
+    }
+
+    private ServerPlayer activeOwner() {
+        if (getOwner() instanceof ServerPlayer owner && owner.level() == level() && !isRemoved()
+                && SuckCannonUse.eligible(owner)
+                && owner.serverLevel().getServer().getPlayerList().getPlayer(owner.getUUID()) == owner) return owner;
+        return null;
+    }
+}
