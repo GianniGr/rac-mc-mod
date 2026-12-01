@@ -47,6 +47,11 @@ public final class RacMcItems {
     public static final DeferredItem<Item> BOMB_GLOVE_AMMO =
             ITEMS.registerItem("bomb_glove_ammo", Item::new, new Item.Properties().stacksTo(64));
 
+    public static final DeferredItem<DevastatorItem> DEVASTATOR =
+            ITEMS.registerItem("devastator", DevastatorItem::new, new Item.Properties().stacksTo(1));
+    public static final DeferredItem<Item> DEVASTATOR_AMMO =
+            ITEMS.registerItem("devastator_ammo", Item::new, new Item.Properties().stacksTo(64));
+
     public static final DeferredItem<Rac1WrenchItem> OMNIWRENCH =
             ITEMS.registerItem("omniwrench", Rac1WrenchItem::new, new Item.Properties());
     public static final DeferredItem<Rac1ClankItem> CLANK =
