@@ -1,0 +1,17 @@
+package com.github.giannigr.racmc.client.gold.mixin;
+
+import com.github.giannigr.racmc.client.gold.Rac1GoldBoltClient;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+@Mixin(ClientPacketListener.class)
+abstract class GoldBoltClientPositionMixin {
+    @Inject(method = "handleMovePlayer", at = @At("TAIL"))
+    private void racmc$observeServerPosition(ClientboundPlayerPositionPacket packet, CallbackInfo callback) {
+        Rac1GoldBoltClient.serverPositionApplied((ClientPacketListener) (Object) this);
+    }
+}

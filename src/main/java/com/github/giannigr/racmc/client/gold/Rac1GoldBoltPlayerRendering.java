@@ -51,7 +51,7 @@ public final class Rac1GoldBoltPlayerRendering {
             enclosingParts = WrenchModelPoseSnapshot.capture(model);
             previous.nativeParts.restore();
         }
-        active = pose == null || weight <= 0 ? null : new Scope(entity, model, pose, yaw, weight);
+        active = pose == null ? null : new Scope(entity, model, pose, yaw, weight);
         try {
             nativeRender.run();
         } finally {
@@ -62,10 +62,7 @@ public final class Rac1GoldBoltPlayerRendering {
     }
 
     public static float bodyYaw(float nativeYaw) {
-        if (active == null) return nativeYaw;
-        float yaw = Mth.rotLerp(active.weight, nativeYaw, active.bodyYaw);
-        active.yawDelta = Mth.wrapDegrees(yaw - nativeYaw) * Mth.DEG_TO_RAD;
-        return yaw;
+        return active == null ? nativeYaw : active.bodyYaw;
     }
 
     public static void apply(Object entity) {
@@ -75,16 +72,15 @@ public final class Rac1GoldBoltPlayerRendering {
         var pose = scope.pose;
         float weight = scope.weight;
         scope.nativeParts = WrenchModelPoseSnapshot.capture(model);
-        blend(model.body, pose.body(), pose.body().rotation(), weight);
-        blend(model.rightLeg, pose.rightLeg(), pose.rightLeg().rotation(), weight);
-        blend(model.leftLeg, pose.leftLeg(), pose.leftLeg().rotation(), weight);
-        blend(model.rightArm, pose.rightArm(), pose.rightArm().rotation(), weight);
-        blend(model.leftArm, pose.leftArm(), pose.leftArm().rotation(), weight);
-        model.head.yRot -= scope.yawDelta;
-        var head = new Quaternionf(pose.head().rotation())
-                .rotateY(Math.clamp(model.head.yRot, -1.25f, 1.25f))
-                .rotateX(Math.clamp(model.head.xRot, -1.2f, 1.2f));
-        blend(model.head, pose.head(), head, weight);
+        model.body.yRot = 0;
+        blend(model.body, pose.body(), weight);
+        blend(model.rightLeg, pose.rightLeg(), weight);
+        blend(model.leftLeg, pose.leftLeg(), weight);
+        blend(model.rightArm, pose.rightArm(), weight);
+        blend(model.leftArm, pose.leftArm(), weight);
+        // Gameplay look can still change; the rendered head belongs to the stage's body frame.
+        model.head.setRotation(0, 0, 0);
+        blend(model.head, pose.head(), weight);
         model.hat.copyFrom(model.head);
         model.jacket.copyFrom(model.body);
         model.rightSleeve.copyFrom(model.rightArm);
@@ -93,12 +89,12 @@ public final class Rac1GoldBoltPlayerRendering {
         model.leftPants.copyFrom(model.leftLeg);
     }
 
-    private static void blend(ModelPart part, Rac1GoldBoltPose.Part target, Quaternionf rotation, float weight) {
+    private static void blend(ModelPart part, Rac1GoldBoltPose.Part target, float weight) {
         var pivot = target.pivot();
         part.setPos(Mth.lerp(weight, part.x, pivot.x), Mth.lerp(weight, part.y, pivot.y),
                 Mth.lerp(weight, part.z, pivot.z));
         var euler = new Quaternionf().rotationZYX(part.zRot, part.yRot, part.xRot)
-                .slerp(rotation, weight).getEulerAnglesZYX(new Vector3f());
+                .slerp(target.rotation(), weight).getEulerAnglesZYX(new Vector3f());
         part.setRotation(euler.x, euler.y, euler.z);
     }
 
@@ -136,8 +132,8 @@ public final class Rac1GoldBoltPlayerRendering {
                 || !mc.options.getCameraType().isFirstPerson() || mc.options.hideGui || moment.weight() <= 0) return;
         boolean slim = slim(player);
         PlayerModel<AbstractClientPlayer> model = firstModel(mc, slim);
-        blend(model.rightArm, moment.pose().rightArm(), moment.pose().rightArm().rotation(), 1);
-        blend(model.leftArm, moment.pose().leftArm(), moment.pose().leftArm().rotation(), 1);
+        blend(model.rightArm, moment.pose().rightArm(), 1);
+        blend(model.leftArm, moment.pose().leftArm(), 1);
         model.rightSleeve.copyFrom(model.rightArm);
         model.leftSleeve.copyFrom(model.leftArm);
         Vec3 origin = moment.scene().feet().subtract(event.getCamera().getPosition());
@@ -192,7 +188,6 @@ public final class Rac1GoldBoltPlayerRendering {
         final Rac1GoldBoltPose.Pose pose;
         final float bodyYaw;
         final float weight;
-        float yawDelta;
         WrenchModelPoseSnapshot nativeParts;
 
         Scope(Object actor, PlayerModel<?> model, Rac1GoldBoltPose.Pose pose, float bodyYaw, float weight) {

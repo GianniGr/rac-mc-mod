@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.clank.*;
 import com.github.giannigr.racmc.clank.Rac1ClankCapability.Action;
 import com.github.giannigr.racmc.clank.Rac1ClankMotion.Vector;
+import com.github.giannigr.racmc.client.gold.Rac1GoldBoltClient;
 import java.util.ArrayDeque;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.Input;
@@ -36,10 +37,11 @@ public final class Rac1ClankPrediction {
     @SubscribeEvent public static void input(MovementInputUpdateEvent event) {
         var minecraft=Minecraft.getInstance();
         if(!(event.getEntity() instanceof LocalPlayer player)||player!=minecraft.player)return;
+        if(Rac1GoldBoltClient.movementLocked(player)){discardPrediction();return;}
         var view=Rac1ClankClient.VIEWS.get(player.getUUID());
         if(view==null||!view.equipment().worn()){clear();return;}
         if(epoch!=view.epoch()||world!=player.level())reset(view.epoch(),player.level());
-        if(player.getAbilities().flying){yieldToFlight();return;}
+        if(player.getAbilities().flying){discardPrediction();return;}
         var nativeInput=event.getInput();
         frame=minecraft.screen==null?Rac1ClankInput.digital(
                 minecraft.options.keyJump.isDown(),nativeInput.jumping,nativeInput.shiftKeyDown,
@@ -72,8 +74,9 @@ public final class Rac1ClankPrediction {
     private static boolean travel(Player entity) {
         var player=Minecraft.getInstance().player;
         if(entity!=player||player==null)return false;
+        if(Rac1GoldBoltClient.movementLocked(player))return false;
         if(Rac1HydroClient.travel(player))return true;
-        if(player.getAbilities().flying){yieldToFlight();return false;}
+        if(player.getAbilities().flying){discardPrediction();return false;}
         var view=Rac1ClankClient.VIEWS.get(player.getUUID());
         if(view==null||!view.equipment().worn()||epoch!=view.epoch()
                 ||world!=player.level()||!Rac1ClankNativeCollision.compatible(player)){
@@ -106,10 +109,11 @@ public final class Rac1ClankPrediction {
     private static void correct(Rac1ClankMovementWire.Correction update) {
         var player=Minecraft.getInstance().player;
         if(player==null||!player.getUUID().equals(update.player()))return;
+        if(Rac1GoldBoltClient.movementLocked(player))return;
         var view=Rac1ClankClient.VIEWS.get(player.getUUID());
         if(view==null||update.epoch()!=view.epoch()||update.epoch()<epoch)return;
         if(epoch!=update.epoch()||world!=player.level())reset(update.epoch(),player.level());
-        if(player.getAbilities().flying){yieldToFlight();return;}
+        if(player.getAbilities().flying){discardPrediction();return;}
         if(update.serverTick()<=lastServerTick||update.acknowledged()<lastAcknowledged
                 ||update.acknowledged()>=serial)return;
         lastServerTick=update.serverTick();
@@ -129,7 +133,7 @@ public final class Rac1ClankPrediction {
         }
         // Ordinary inactive vanilla movement is never replayed or repositioned by Clank.
     }
-    private static void yieldToFlight() {
+    private static void discardPrediction() {
         motion.cancel();motion.discardBufferedInput();PENDING.clear();
         travelTick=controlledTick=-1;
     }

@@ -16,17 +16,22 @@ import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Options;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.particle.Particle;
+import net.minecraft.client.player.Input;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -34,6 +39,7 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
 public final class Rac1GoldBoltClient {
@@ -58,7 +64,8 @@ public final class Rac1GoldBoltClient {
     private static Stage stage;
     private static Particle glint;
 
-    record Moment(Rac1GoldBoltScene scene, Rac1GoldBoltScene.Sample sample, float weight, float partial) {
+    record Moment(Rac1GoldBoltScene scene, Rac1GoldBoltScene.Sample sample, float weight, float partial,
+                  boolean boltInFlight) {
         Rac1GoldBoltPose.Pose pose() {
             return sample.pose();
         }
@@ -70,22 +77,24 @@ public final class Rac1GoldBoltClient {
     private static final class Stage {
         final long localToken;
         final Rac1GoldBoltNetwork.StagedPickup accepted;
-        final Request media;
         final Rac1GoldBoltStageClock clock;
         final int receiptAge;
-        final Rac1GoldBoltScene visual;
+        final Rac1GoldBoltCamera.Lease camera;
+        Request media;
+        Rac1GoldBoltScene visual;
         boolean acknowledged;
         private Rac1GoldBoltScene.Sample sample;
         private boolean slim;
 
         Stage(long localToken, Rac1GoldBoltNetwork.StagedPickup accepted, Request media, int receiptAge,
-              Rac1GoldBoltScene visual) {
+              Rac1GoldBoltScene visual, CameraType perspective) {
             this.localToken = localToken;
             this.accepted = accepted;
             this.media = media;
             this.clock = new Rac1GoldBoltStageClock(accepted.startTick(), receiptAge);
             this.receiptAge = receiptAge;
             this.visual = visual;
+            this.camera = new Rac1GoldBoltCamera.Lease(perspective);
         }
 
         Rac1GoldBoltScene.Sample sample(float seconds, boolean slim) {
@@ -149,7 +158,7 @@ public final class Rac1GoldBoltClient {
             ready = null;
             attempted = null;
             Rac1GoldBoltRendering.releaseTextures();
-            if (stage != null && stage.media != null) retireStage(validActor(), System.nanoTime());
+            if (stage != null && stage.media != null) retirePresentation(stage, validActor(), System.nanoTime());
         }
         if (pending != null && pending.isDone()) {
             try {
@@ -191,26 +200,23 @@ public final class Rac1GoldBoltClient {
         updateContext(mc);
         if (stage == null || stage.visual == null) return null;
         pollArt();
-        if (stage == null) return null;
-        if (!localStagePresent(stage)) {
-            retireStage(validActor(), System.nanoTime());
+        if (stage.visual == null) return null;
+        if (!loaded(stage.accepted.pos())) {
+            retirePresentation(stage, true, System.nanoTime());
             return null;
         }
         float age = stage.clock.age(world.getGameTime(), partial);
         var visual = stage.visual;
-        if (age >= visual.art().endSeconds() * 20) return null;
-        var sample = stage.sample(age / 20, Rac1GoldBoltPlayerRendering.slim(actor));
+        float finish = visual.art().endSeconds();
+        var sample = stage.sample(Math.min(age / 20, finish), Rac1GoldBoltPlayerRendering.slim(actor));
         float entry = stage.receiptAge == 0 ? 1 : Math.clamp((age - stage.receiptAge) / 3, 0, 1);
         float weight = sample.weight() * entry * entry * (3 - 2 * entry);
-        return new Moment(visual, sample, weight, partial);
+        return new Moment(visual, sample, weight, partial, age < finish * 20);
     }
 
     private static void beginStage(Rac1GoldBoltNetwork.StagedPickup accepted, long now) {
-        advance(now);
-        if (stage != null) {
-            PLAYBACK.showBanner(now);
-            return;
-        }
+        // A newer server stage supersedes an old local timer; immediate awards never get here.
+        if (stage != null) retireStage(true, now);
         int age = Rac1GoldBoltStageClock.ageAtReceipt(accepted.startTick(), world.getGameTime());
         if (age >= Rac1GoldBoltNetwork.STAGE_TICKS) {
             PLAYBACK.showBanner(now);
@@ -224,18 +230,86 @@ public final class Rac1GoldBoltClient {
             visual = Rac1GoldBoltScene.at(accepted.pos(), accepted.incarnation(), accepted.feet(),
                     accepted.yaw(), accepted.startTick(), art.bolt, art.hero);
         }
-        stage = new Stage(++localToken, accepted, requested, age, visual);
-        if (!localStagePresent(stage)) {
-            retireStage(true, now);
-            return;
-        }
+        var mc = Minecraft.getInstance();
+        stage = new Stage(++localToken, accepted, requested, age, visual, mc.options.getCameraType());
+        if (!movementLocked(actor)) return;
+        pinFeet(actor);
         if (visual == null) acknowledge(stage, now);
-        if (stage.media != null) Rac1GoldBoltAudio.startForScene(stage.localToken, age, accepted.cueSeed(), now);
+        if (stage.media != null && loaded(accepted.pos())) {
+            Rac1GoldBoltAudio.startForScene(stage.localToken, age, accepted.cueSeed(), now);
+        }
+        updateCamera(mc, stage);
     }
 
-    private static boolean localStagePresent(Stage active) {
-        return validActor() && !actor.isPassenger() && !actor.isSleeping()
-                && actor.position().distanceToSqr(active.accepted.feet()) <= 1.0 && loaded(active.accepted.pos());
+    public static boolean movementLocked(LocalPlayer player) {
+        if (stage == null || player != actor) return false;
+        updateContext(Minecraft.getInstance());
+        return stage != null;
+    }
+
+    public static void clearInput(Input input) {
+        input.leftImpulse = input.forwardImpulse = 0;
+        input.up = input.down = input.left = input.right = input.jumping = input.shiftKeyDown = false;
+    }
+
+    @SubscribeEvent
+    public static void beforeMove(PlayerTickEvent.Pre event) {
+        if (event.getEntity() instanceof LocalPlayer player && movementLocked(player)) pinFeet(player);
+    }
+
+    @SubscribeEvent
+    public static void afterMove(PlayerTickEvent.Post event) {
+        // Player.tick posts before LocalPlayer sends the native move/look packet.
+        if (event.getEntity() instanceof LocalPlayer player && movementLocked(player)) pinFeet(player);
+    }
+
+    private static void pinFeet(LocalPlayer player) {
+        Vec3 feet = stage.accepted.feet();
+        if (!feet.equals(player.position())) {
+            player.setPos(feet.x, feet.y, feet.z);
+        }
+        player.xOld = player.xo = feet.x;
+        player.yOld = player.yo = feet.y;
+        player.zOld = player.zo = feet.z;
+        if (!player.onGround()) player.setOnGround(true); // The accepted server anchor is supported.
+        player.setDeltaMovement(Vec3.ZERO);
+        player.setSprinting(false);
+    }
+
+    public static void serverPositionApplied(ClientPacketListener source) {
+        if (source != connection || !movementLocked(actor)) return;
+        // Local prediction is never evidence of a teleport. Check only a position
+        // already resolved and acknowledged by the native server-packet handler.
+        if (sameAnchor(stage.accepted.feet(), actor.position())) pinFeet(actor);
+        else retireStage(false, 0);
+    }
+
+    static boolean sameAnchor(Vec3 accepted, Vec3 corrected) {
+        return accepted.distanceToSqr(corrected) <= 1.0 / (256 * 256);
+    }
+
+    public static void perspectiveChanged(Options options, CameraType next) {
+        if (stage != null && options == Minecraft.getInstance().options) {
+            stage.camera.changed(options.getCameraType(), next);
+        }
+    }
+
+    static float frontCameraYaw(Entity viewer) {
+        var mc = Minecraft.getInstance();
+        if (viewer != actor || !movementLocked(actor) || stage.visual == null
+                || !stage.camera.owns(mc.options.getCameraType())) return Float.NaN;
+        return stage.visual.bodyYaw();
+    }
+
+    private static void updateCamera(Minecraft mc, Stage active) {
+        if (active.visual == null) return;
+        if (mc.getCameraEntity() != actor || actor.isInvisible()) {
+            active.camera.release(mc.options.getCameraType(), type -> Rac1GoldBoltCamera.perspective(mc, type));
+            return;
+        }
+        boolean canEnter = mc.isWindowActive() && mc.screen == null
+                && active.clock.age(world.getGameTime(), 0) < active.visual.rig().endSeconds() * 20;
+        active.camera.enter(mc.options.getCameraType(), canEnter, type -> Rac1GoldBoltCamera.perspective(mc, type));
     }
 
     private static void acknowledge(Stage active, long now) {
@@ -247,15 +321,12 @@ public final class Rac1GoldBoltClient {
     private static void advance(long now) {
         var playing = stage;
         if (playing == null) return;
-        if (!localStagePresent(playing)) {
-            retireStage(validActor(), now);
-            return;
-        }
         float age = playing.clock.age(world.getGameTime(), 0);
-        if (age >= Rac1GoldBoltNetwork.STAGE_TICKS) {
+        if (playing.clock.timedOut()) {
             retireStage(true, now);
             return;
         }
+        if (!loaded(playing.accepted.pos())) retirePresentation(playing, true, now);
         if (playing.visual == null || playing.acknowledged) return;
         float end = playing.visual.art().endSeconds();
         if (age < end * 20) return;
@@ -278,7 +349,7 @@ public final class Rac1GoldBoltClient {
 
     private static void updateContext(Minecraft mc) {
         var liveConnection = mc.getConnection();
-        if (liveConnection != null && liveConnection != connection) {
+        if (liveConnection != connection) {
             retireStage(false, 0);
             PLAYBACK.disconnect();
             connection = liveConnection;
@@ -289,14 +360,15 @@ public final class Rac1GoldBoltClient {
             world = mc.level;
             actor = mc.player;
         }
-        if (stage != null && !validActor()) {
+        if (stage != null && (!validActor() || actor.isPassenger() || actor.isSleeping())) {
             retireStage(false, 0);
             PLAYBACK.clearBanner();
         }
     }
 
     private static boolean validActor() {
-        return world != null && actor != null && actor.level() == world && actor.isAlive() && !actor.isSpectator();
+        return connection != null && world != null && actor != null && actor.level() == world
+                && actor.isAlive() && !actor.isRemoved() && !actor.isSpectator();
     }
 
     private static void removeGlint() {
@@ -307,16 +379,23 @@ public final class Rac1GoldBoltClient {
     private static void retireStage(boolean acknowledge, long now) {
         var retired = stage;
         stage = null;
-        if (retired != null) {
-            Rac1GoldBoltAudio.stopForScene(retired.localToken);
-            if (acknowledge) acknowledge(retired, now);
-        }
+        if (retired != null) retirePresentation(retired, acknowledge, now);
+    }
+
+    private static void retirePresentation(Stage active, boolean acknowledge, long now) {
+        var mc = Minecraft.getInstance();
+        active.camera.release(mc.options.getCameraType(), type -> Rac1GoldBoltCamera.perspective(mc, type));
+        Rac1GoldBoltAudio.stopForScene(active.localToken);
+        active.visual = null;
+        active.sample = null;
+        active.media = null;
+        if (acknowledge) acknowledge(active, now);
         removeGlint();
     }
 
     public static void reload() {
         resources++;
-        retireStage(validActor(), System.nanoTime());
+        if (stage != null) retirePresentation(stage, validActor(), System.nanoTime());
         ready = null;
         Rac1GoldBoltRendering.releaseTextures();
         Rac1GoldBoltPlayerRendering.reload();
@@ -327,7 +406,9 @@ public final class Rac1GoldBoltClient {
         var mc = Minecraft.getInstance();
         updateContext(mc);
         if (mc.level != null) pollArt();
+        if (stage != null && !mc.isPaused() && world.tickRateManager().runsNormally()) stage.clock.tick();
         advance(System.nanoTime());
+        if (stage != null) updateCamera(mc, stage);
     }
 
     @SubscribeEvent
@@ -343,6 +424,7 @@ public final class Rac1GoldBoltClient {
 
     @SubscribeEvent
     public static void shutdown(GameShuttingDownEvent event) {
+        retireStage(false, 0);
         reload();
     }
 

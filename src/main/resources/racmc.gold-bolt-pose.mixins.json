@@ -6,7 +6,10 @@
   "client": [
     "GoldBoltLivingRenderMixin",
     "GoldBoltHeldRenderMixin",
-    "GoldBoltFirstPersonRenderMixin"
+    "GoldBoltFirstPersonRenderMixin",
+    "GoldBoltCameraTypeMixin",
+    "GoldBoltLocalMovementMixin",
+    "GoldBoltClientPositionMixin"
   ],
   "injectors": {
     "defaultRequire": 1
