@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.asset.drone;
 
 import com.github.giannigr.racmc.asset.hud.Rac1HudImporter;
 import com.github.giannigr.racmc.client.drone.DroneFitTest;
+import com.github.giannigr.racmc.client.drone.DroneVoiceTest;
 import com.github.giannigr.racmc.disc.Rac1DiscTables;
 import com.github.giannigr.racmc.disc.Rac1LevelHeader;
 import com.github.giannigr.racmc.iso.Rac1DiscCatalog;
@@ -76,10 +77,7 @@ public class RealDiscDroneTest {
                 else if (alpha < 255) partial++;
             }
             assertTrue(transparent > 0 && transparent < 1024 && partial > 0);
-            for (int slot = 0; slot < 4; slot++) {
-                assertEquals(169 + slot, art.sounds().get(slot).cueId());
-                assertFalse(art.sounds().get(slot).repeat());
-            }
+            DroneVoiceTest.checkRetail(art.sounds());
             DroneFitTest.checkRetail(art);
         } catch (Exception failure) {
             fail("Verified Drone Device fixture rejected (" + failure.getClass().getSimpleName()

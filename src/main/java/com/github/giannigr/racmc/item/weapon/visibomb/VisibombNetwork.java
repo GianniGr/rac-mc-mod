@@ -23,17 +23,22 @@ public final class VisibombNetwork {
     public static final int CANCEL = 4;
     private static final UUID NO_TOKEN = new UUID(0, 0);
 
-    public record Control(UUID token, int turn, int climb, int actions) implements CustomPacketPayload {
-        public static final Type<Control> TYPE = new Type<>(id("visibomb_control"));
+    public record Control(UUID token, int yawDelta, int pitchDelta, int actions) implements CustomPacketPayload {
+        // The old optional channel carried keyboard directions. Peers must negotiate mouse deltas explicitly.
+        public static final Type<Control> TYPE = new Type<>(id("visibomb_mouse_control"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Control> CODEC = StreamCodec.of(
-                (b, p) -> b.writeUUID(p.token).writeByte(p.turn).writeByte(p.climb).writeByte(p.actions),
+                (b, p) -> b.writeUUID(p.token).writeByte(p.yawDelta).writeByte(p.pitchDelta).writeByte(p.actions),
                 b -> new Control(b.readUUID(), b.readByte(), b.readByte(), b.readUnsignedByte()));
 
         public Control {
-            if (token.equals(NO_TOKEN) || turn < -1 || turn > 1 || climb < -1 || climb > 1
+            if (token.equals(NO_TOKEN) || !validDelta(yawDelta) || !validDelta(pitchDelta)
                     || actions < 0 || (actions & ~(BOOST | DETONATE | CANCEL)) != 0) {
                 throw new IllegalArgumentException("Invalid Visibomb control");
             }
+        }
+
+        private static boolean validDelta(int delta) {
+            return delta >= -VisibombMotion.MAX_STEER_UNITS && delta <= VisibombMotion.MAX_STEER_UNITS;
         }
 
         @Override public Type<Control> type() { return TYPE; }

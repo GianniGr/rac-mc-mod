@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.github.giannigr.racmc.client.visibomb.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "VisibombMouseMixin",
+    "VisibombHandMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
