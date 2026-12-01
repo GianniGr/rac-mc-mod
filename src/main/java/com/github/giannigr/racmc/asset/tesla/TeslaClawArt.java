@@ -20,6 +20,7 @@ import com.github.giannigr.racmc.sound.Rac1SoundMap;
 import com.github.giannigr.racmc.wad.WadDecoder;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /** Curated Novalis roles from an already verified retail image. The result is memory-only. */
@@ -27,6 +28,7 @@ public final class TeslaClawArt {
     public static final int HELD_CLASS = 177;
     public static final int AMMO_CLASS = 213;
     public static final int ICON = 60019;
+    public static final int ACTIVE_WEAPON_ICON_FRAME = 3;
     public static final int BEAM_CORE = 14;
     public static final int BEAM_GLOW = 16;
     public static final int CLAW_GLOW = 11;
@@ -37,6 +39,9 @@ public final class TeslaClawArt {
             icons = List.copyOf(icons);
             sounds = List.copyOf(sounds);
         }
+
+        /** The transparent base weapon HUD art, not the framed Quick Select or ammo offer. */
+        public Rac1Texture activeWeaponIcon() { return icons.get(ACTIVE_WEAPON_ICON_FRAME); }
     }
 
     private TeslaClawArt() {}
@@ -46,7 +51,8 @@ public final class TeslaClawArt {
         var result = Rac1AssetExtractor.readGadgetAsset(level, HELD_CLASS);
         if (result.skeleton().jointCount() != 13 || result.mesh().triangleCount() != 1954
                 || result.animations().length != 6 || result.animations()[0].sourceTiming().headerTimes16().length != 10
-                || result.animations()[1].keyCount() != 1) {
+                || result.animations()[1].keyCount() != 1
+                || !Arrays.equals(result.attachmentChain(0), new int[]{0, 1, 8, 9, 10})) {
             throw new AssetFormatException("Unexpected original class-177 geometry or pose");
         }
         return result;

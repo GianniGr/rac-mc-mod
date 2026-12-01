@@ -1,51 +1,64 @@
 package com.github.giannigr.racmc.client.tesla;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.asset.Rac1Mesh;
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.effect.EffectAssetRef;
 import com.github.giannigr.racmc.asset.tesla.TeslaClawArt;
-import com.github.giannigr.racmc.client.Rac1ImportedItemPose;
+import com.github.giannigr.racmc.client.Rac1BlasterClient;
 import com.github.giannigr.racmc.client.effect.EffectGpuCatalog;
+import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
 import com.github.giannigr.racmc.effect.EffectMaterial;
+import com.github.giannigr.racmc.item.TeslaClawItem;
+import com.github.giannigr.racmc.item.weapon.RangedPlayerPose;
 import com.github.giannigr.racmc.item.weapon.tesla.TeslaClawNetwork.Frame;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import java.util.Arrays;
 import java.util.List;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
 import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
+import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
+import org.joml.Vector3f;
 
 /** Source textures with Minecraft geometry and depth testing. Beam jitter is presentation only. */
 public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
-    private static final int CHAIN_POINTS = 20;
-    private static final Rac1Mesh ICON = new Rac1Mesh(
-            new float[]{-.5f, -.5f, 0, .5f, -.5f, 0, .5f, .5f, 0, -.5f, .5f, 0},
-            new float[]{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1},
-            new float[]{0, 1, 1, 1, 1, 0, 0, 0}, new int[]{0, 1, 2, 0, 2, 3}, new int[]{0, 0});
+    private static final int CHAIN_POINTS = TeslaClawBeamJoin.CHAIN_POINTS;
     private static final Rac1ItemTextureLease<ResourceLocation> HELD_TEXTURE =
             Rac1ImportedItemDrawing.textures("tesla_claw_held");
     private static final Rac1ItemTextureLease<ResourceLocation> AMMO_TEXTURE =
             Rac1ImportedItemDrawing.textures("tesla_claw_ammo");
-    private static final Rac1ItemTextureLease<ResourceLocation> ICON_TEXTURE =
-            Rac1ImportedItemDrawing.textures("tesla_claw_icon");
+    private static final Rac1ItemTextureLease<ResourceLocation> ICON_TEXTURE = new Rac1ItemTextureLease<>(
+            (index, texture) -> Rac1ClientTextures.registerClamped("tesla_claw_active_icon", texture),
+            Rac1ClientTextures::release);
     private static EffectGpuCatalog effects;
     // The global world-FX catalog owns nonnegative generations of the same original textures.
     private static long effectGeneration = Long.MIN_VALUE;
     private final boolean ammo;
-    private TeslaClawArt.Media previous;
-    private Rac1ImportedItemPose.Sample idle;
+    private static TeslaClawArt.Media sampled;
+    private static TeslaClawView.Sample idle;
+    private static final Matrix4f[] HAND_FIT = new Matrix4f[2];
+    private static float focalX, focalY;
 
     private TeslaClawRendering(boolean ammo) {
         super(Minecraft.getInstance().getBlockEntityRenderDispatcher(), Minecraft.getInstance().getEntityModels());
@@ -66,6 +79,17 @@ public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
                 if (renderer == null) renderer = new TeslaClawRendering(ammo);
                 return renderer;
             }
+
+            @Override public boolean applyForgeHandTransform(PoseStack pose, LocalPlayer player, HumanoidArm arm,
+                                                               ItemStack stack, float partial, float equip, float swing) {
+                // The fitted/authored hand view replaces the generic equip dip. Native camera bob remains.
+                return !ammo;
+            }
+
+            @Override public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+                return !ammo && hand == InteractionHand.MAIN_HAND && entity instanceof Player player
+                        && TeslaClawClient.beaming(player) ? HumanoidModel.ArmPose.BLOCK : null;
+            }
         }, item));
     }
 
@@ -73,6 +97,9 @@ public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
         HELD_TEXTURE.clear();
         AMMO_TEXTURE.clear();
         ICON_TEXTURE.clear();
+        sampled = null;
+        idle = null;
+        Arrays.fill(HAND_FIT, null);
         if (effects != null) {
             effects.close();
             effects = null;
@@ -82,11 +109,7 @@ public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
     @Override public void renderByItem(ItemStack stack, ItemDisplayContext display, PoseStack poses,
                                       MultiBufferSource buffers, int light, int overlay) {
         var media = TeslaClawResources.get();
-        if (media == null) {
-            previous = null;
-            idle = null;
-            return;
-        }
+        if (media == null) return;
         long epoch = Rac1ImportedItemDrawing.epoch();
         poses.pushPose();
         try {
@@ -97,28 +120,89 @@ public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
                 Rac1ImportedItemDrawing.fitGui(poses, art.mesh().positions());
                 Rac1MeshRenderer.render(poses, buffers, art.mesh(), textures, light, false);
             } else if (display == ItemDisplayContext.GUI) {
-                var textures = ICON_TEXTURE.get(media, epoch, new Rac1Texture[]{media.icons().getFirst()})
-                        .toArray(ResourceLocation[]::new);
-                Rac1MeshRenderer.render(poses, buffers, ICON, textures, Rac1MeshRenderer.FULL_LIGHT, false);
-            } else if (buffers instanceof MultiBufferSource.BufferSource source) {
-                var held = media.held();
-                if (previous != media) {
-                    idle = Rac1ImportedItemPose.sample(held, 1, 0);
-                    previous = media;
-                }
-                float age = TeslaClawClient.drawAge();
-                var draw = held.animations()[0].sourceTiming().sourceSeconds();
-                var pose = display.firstPerson() && age <= draw[draw.length - 1]
-                        ? Rac1ImportedItemPose.sample(held, 0, age) : idle;
-                var textures = HELD_TEXTURE.get(media, epoch, held.textures()).toArray(ResourceLocation[]::new);
-                Rac1MeshRenderer.render(poses, source, held.mesh(), pose.positions(), pose.normals(), textures, light);
+                drawIcon(media, epoch, poses, buffers);
+            } else {
+                var art = media.held();
+                var held = poseItem(media, display, poses);
+                if (held == null) return;
+                var textures = HELD_TEXTURE.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
+                Rac1MeshRenderer.render(poses, buffers, art.mesh(), held.vertices(), held.normals(), textures, light,
+                        buffers instanceof MultiBufferSource.BufferSource);
             }
         } finally {
             poses.popPose();
         }
     }
 
-    static void drawBeam(RenderLevelStageEvent event, TeslaClawArt.Media media, Frame frame, long ticks) {
+    private static TeslaClawView.Sample poseItem(TeslaClawArt.Media media, ItemDisplayContext display,
+                                                  PoseStack poses) {
+        var mc = Minecraft.getInstance();
+        boolean third = display == ItemDisplayContext.THIRD_PERSON_LEFT_HAND
+                || display == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND;
+        boolean left = display == ItemDisplayContext.THIRD_PERSON_LEFT_HAND
+                || display == ItemDisplayContext.FIRST_PERSON_LEFT_HAND;
+        if (display.firstPerson()) {
+            return firstPerson(media, RenderSystem.getProjectionMatrix(), left, mc.player, poses);
+        }
+        var neutral = neutral(media);
+        if (third && Rac1BlasterClient.current() instanceof Player other) {
+            float partial = Rac1BlasterClient.renderPartial(other);
+            var look = RangedPlayerPose.look(other, partial);
+            boolean aiming = (other.getMainArm() == HumanoidArm.LEFT) == left && TeslaClawClient.beaming(other);
+            poses.mulPose(TeslaClawView.palmCorrection(poses.last().pose(),
+                    aiming ? look.bodyYaw() + look.headYaw() : look.bodyYaw(), aiming ? look.pitch() : 12));
+            poses.scale(TeslaClawView.PALM_SCALE, TeslaClawView.PALM_SCALE, TeslaClawView.PALM_SCALE);
+            if (aiming) {
+                TeslaClawClient.captureEmitter(other, poses.last().pose().transformPosition(new Vector3f(neutral.emitter())));
+            }
+        } else if (third) {
+            poses.mulPose(TeslaClawView.aim(180, 12));
+            poses.scale(TeslaClawView.PALM_SCALE, TeslaClawView.PALM_SCALE, TeslaClawView.PALM_SCALE);
+        }
+        return neutral;
+    }
+
+    static TeslaClawView.Sample firstPerson(TeslaClawArt.Media media, Matrix4fc projection, boolean left,
+                                             Player player, PoseStack poses) {
+        var neutral = neutral(media);
+        if (focalX != projection.m00() || focalY != projection.m11()) {
+            focalX = projection.m00();
+            focalY = projection.m11();
+            Arrays.fill(HAND_FIT, null);
+        }
+        int side = left ? 0 : 1;
+        if (HAND_FIT[side] == null) HAND_FIT[side] = TeslaClawView.firstPerson(projection, left, neutral);
+        if (HAND_FIT[side] == null) return null;
+        poses.mulPose(HAND_FIT[side]);
+        float age = player != null && (player.getMainArm() == HumanoidArm.LEFT) == left
+                ? TeslaClawClient.drawAge() : Float.POSITIVE_INFINITY;
+        var draw = media.held().animations()[0].sourceTiming().sourceSeconds();
+        return age <= draw[draw.length - 1] ? TeslaClawView.pose(media.held(), 0, age) : neutral;
+    }
+
+    private static TeslaClawView.Sample neutral(TeslaClawArt.Media media) {
+        if (sampled != media) {
+            idle = TeslaClawView.pose(media.held(), 1, 0);
+            sampled = media;
+            Arrays.fill(HAND_FIT, null);
+        }
+        return idle;
+    }
+
+    private static void drawIcon(TeslaClawArt.Media media, long epoch, PoseStack poses, MultiBufferSource buffers) {
+        var texture = ICON_TEXTURE.get(media, epoch, new Rac1Texture[]{media.activeWeaponIcon()}).getFirst();
+        // Text uses the transparent palette's actual alpha and full-bright RGB; cutout would lose its edges.
+        var out = buffers.getBuffer(RenderType.text(texture));
+        for (int i = 0; i < 4; i++) {
+            float u = i == 1 || i == 2 ? 1 : 0;
+            float v = i < 2 ? 1 : 0;
+            out.addVertex(poses.last(), u - .5f, .5f - v, 0).setColor(-1).setUv(u, v)
+                    .setLight(Rac1MeshRenderer.FULL_LIGHT);
+        }
+    }
+
+    static void drawBeam(RenderLevelStageEvent event, TeslaClawArt.Media media, Frame frame, long ticks,
+                         TeslaClawBeamJoin.Join join, boolean localHand) {
         Vec3 camera = event.getCamera().getPosition();
         Vec3 start = frame.start().subtract(camera), end = frame.end().subtract(camera);
         Vec3 ray = end.subtract(start);
@@ -135,25 +219,32 @@ public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
         var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         double phase = (ticks + partial) * 3;
-        Vec3 axis = ray.normalize();
+        double length = ray.length();
+        Vec3 axis = ray.scale(1 / length);
         Vec3 worldUp = Math.abs(axis.y) > .95 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
         Vec3 side = axis.cross(worldUp).normalize();
         Vec3 up = side.cross(axis);
         Vec3[] chain = new Vec3[CHAIN_POINTS];
         Vec3[] outer = new Vec3[CHAIN_POINTS];
-        for (int i = 0; i < CHAIN_POINTS; i++) {
+        for (int i = 0; i < CHAIN_POINTS - 1; i++) {
             double t = i / (double) (CHAIN_POINTS - 1);
-            double taper = Math.sin(t * Math.PI) * Math.min(1, ray.length() / 4);
+            double along = length * t;
+            boolean joining = join != null && join.covers(i, length);
+            double taper = joining ? 0 : Math.sin(t * Math.PI) * Math.min(1, length / 4);
             double wave = Math.sin(phase * .35 + i * 1.13) * .075 * taper;
-            chain[i] = start.lerp(end, t).add(up.scale(wave));
+            Vec3 center = start.lerp(end, t);
+            chain[i] = (joining ? join.point(center, along) : center).add(up.scale(wave));
             double winding = i * .995 - phase * .80;
             outer[i] = chain[i].add(side.scale(Math.cos(winding) * .38 * taper))
                     .add(up.scale(Math.sin(winding) * .42 * taper));
         }
+        chain[CHAIN_POINTS - 1] = end;
+        outer[CHAIN_POINTS - 1] = end;
         var core = buffers.getBuffer(coreType);
         ribbon(core, chain, .05, 0xeefefeff, phase);
         ribbon(core, outer, .034, 0xa04949ff, phase);
         for (int arc = 0; arc < 4; arc++) {
+            // Side arcs retain their accepted world origins; the checked near strip carries the join.
             Vec3 from = arc < 2 ? start : end;
             Vec3[] points = new Vec3[5];
             double angle = (arc * 2.4) + Math.floor(phase / (arc % 2 == 0 ? 8 : 4)) * 1.7;
@@ -171,12 +262,14 @@ public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
         ribbon(glow, outer, .11, 0x504040ff, phase);
         buffers.endBatch(glowType);
         var claw = buffers.getBuffer(clawType);
-        var horizontal = new org.joml.Vector3f(.23f, 0, 0).rotate(event.getCamera().rotation());
-        var vertical = new org.joml.Vector3f(0, .23f, 0).rotate(event.getCamera().rotation());
+        float glowRadius = localHand && join != null ? .08f : .23f;
+        var horizontal = new Vector3f(glowRadius, 0, 0).rotate(event.getCamera().rotation());
+        var vertical = new Vector3f(0, glowRadius, 0).rotate(event.getCamera().rotation());
         Vec3 x = new Vec3(horizontal.x, horizontal.y, horizontal.z);
         Vec3 y = new Vec3(vertical.x, vertical.y, vertical.z);
-        quad(claw, start.subtract(x).add(y), start.add(x).add(y), start.add(x).subtract(y),
-                start.subtract(x).subtract(y), 0x915c5cff, 0, 1);
+        Vec3 emitter = chain[0];
+        quad(claw, emitter.subtract(x).add(y), emitter.add(x).add(y), emitter.add(x).subtract(y),
+                emitter.subtract(x).subtract(y), 0x915c5cff, 0, 1);
         buffers.endBatch(clawType);
     }
 
