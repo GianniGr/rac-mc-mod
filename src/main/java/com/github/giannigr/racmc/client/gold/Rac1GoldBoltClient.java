@@ -8,6 +8,7 @@ import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -84,6 +85,16 @@ public final class Rac1GoldBoltClient {
         // joint to the pickup anchor and keep this root and yaw fixed for every later key.
         Vec3 first = new Vec3(art.firstX(), art.firstY(), art.firstZ()).yRot(yaw);
         scene = new Scene(packet.pos(), anchor.subtract(first), yaw, art);
+    }
+
+    /** Absolute trusted Gold count for the current client actor, or empty before confirmation. */
+    public static OptionalLong trustedCount() {
+        var mc = Minecraft.getInstance();
+        updateContext(mc);
+        if (world == null || actor == null || actor.level() != world || !actor.isAlive() || actor.isSpectator()) {
+            return OptionalLong.empty();
+        }
+        return PLAYBACK.trustedCount();
     }
 
     static boolean visible(UUID id) {

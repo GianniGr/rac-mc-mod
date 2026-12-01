@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.gold;
 
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 
@@ -19,6 +20,10 @@ final class Rac1GoldBoltPlayback {
     void snapshot(Collection<UUID> ids, boolean complete) {
         owned.addAll(ids);
         synced |= complete;
+    }
+
+    OptionalLong trustedCount() {
+        return synced ? OptionalLong.of(owned.size()) : OptionalLong.empty();
     }
 
     boolean visible(UUID id) {

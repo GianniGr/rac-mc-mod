@@ -3,10 +3,28 @@ package com.github.giannigr.racmc.client.gold;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class Rac1GoldBoltPlaybackTest {
+    @Test
+    void exposesCountOnlyAfterCompleteSnapshotWithoutDoubleCounting() {
+        var view = new Rac1GoldBoltPlayback();
+        var owned = UUID.randomUUID();
+        assertTrue(view.trustedCount().isEmpty());
+        view.snapshot(List.of(owned), false);
+        assertTrue(view.trustedCount().isEmpty());
+        view.snapshot(List.of(owned), true);
+        assertEquals(OptionalLong.of(1), view.trustedCount());
+        assertFalse(view.accepted(owned, true, 0, 0));
+        assertEquals(OptionalLong.of(1), view.trustedCount());
+        view.disconnect();
+        assertTrue(view.trustedCount().isEmpty());
+        view.snapshot(List.of(), true);
+        assertEquals(OptionalLong.of(0), view.trustedCount());
+    }
+
     @Test
     void snapshotIsQuietAndReplayDoesNotStartTrack() {
         var view = new Rac1GoldBoltPlayback();
