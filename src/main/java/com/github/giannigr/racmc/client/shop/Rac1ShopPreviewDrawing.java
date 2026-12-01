@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.asset.shop.Rac1ShopKioskPose;
 import com.github.giannigr.racmc.asset.*;
+import com.github.giannigr.racmc.shop.Rac1ShopOffer;
 import java.util.*;
 import static com.github.giannigr.racmc.client.shop.Rac1ShopGsPixelProgram.*;
 import static com.github.giannigr.racmc.client.shop.Rac1ShopMaterials.*;
@@ -32,7 +33,7 @@ public final class Rac1ShopPreviewDrawing {
     public static Rac1ShopOrderedGpu.Readback renderRemote(Rac1ShopPreviewSource source,Presentation ui) {
         return render(source,new Rac1ShopPreviewOffer(true),ui,true,true);
     }
-    /** Shared original shell only: unverified Bomb retail product art stays absent, not Blaster-substituted. */
+    /** PDA Bomb uses the retained remote shell and its separate authoritative quote presentation. */
     public static Rac1ShopOrderedGpu.Readback renderCatalog(Rac1ShopPreviewSource source,Presentation ui,boolean portable) {
         return render(source,new Rac1ShopPreviewOffer(true),ui,true,portable,true);
     }
@@ -43,33 +44,67 @@ public final class Rac1ShopPreviewDrawing {
     private static Rac1ShopOrderedGpu.Readback render(Rac1ShopPreviewSource source,Rac1ShopPreviewOffer offer,
                                                      Presentation ui,boolean optimized,boolean remote,boolean catalog) {
         int height=source.pal() ? 448:416;
-        float tanY=.63f*(source.pal() ? .756f:.775f);
-        var open=new Rac1ShopKioskPose(source.body()).stage(Rac1ShopKioskPose.Stage.OPEN,0,
-                Rac1ShopKioskPose.monitorArms(source.shop().sceneTables(),1));
-        var posed=source.normal().pose(11,source.normal().originalPalette(open.skinning()));
         try (var gpu=new Rac1ShopOrderedGpu(512,height,true,optimized)) {
-            if (!optimized) return compose(gpu,source,offer,ui,height,tanY,open,posed,remote,catalog);
+            var layout=new SceneLayout(source,1,false);
+            var surfaces=new Surfaces(gpu,source);
+            gpu.clearDepth(0);
+            if (!optimized) return compose(gpu,source,offer,ui,layout,surfaces,remote,catalog,null);
             gpu.enableTextureBarrier();
-            var result=new Rac1ShopOrderedGpu.Readback[1];
-            gpu.orderedBatch(() -> result[0]=compose(gpu,source,offer,ui,height,tanY,open,posed,remote,catalog));
-            return result[0];
+            return batch(gpu,() -> compose(gpu,source,offer,ui,layout,surfaces,remote,catalog,null));
+        }
+    }
+    private static Rac1ShopOrderedGpu.Readback batch(Rac1ShopOrderedGpu gpu,
+                                                      java.util.function.Supplier<Rac1ShopOrderedGpu.Readback> draw) {
+        var result=new Rac1ShopOrderedGpu.Readback[1];
+        gpu.orderedBatch(() -> result[0]=draw.get());
+        return result[0];
+    }
+    /** Retains the kiosk's posed body, projection, compositor and base textures across browsing. */
+    static final class KioskTarget implements AutoCloseable {
+        private final Rac1ShopPreviewSource source;
+        private final SceneLayout layout;
+        private final Rac1ShopOrderedGpu gpu;
+        private final Surfaces surfaces;
+        KioskTarget(Rac1ShopPreviewSource source,int count) {
+            this.source=source;
+            if (count==2 && source.bomb()==null) throw new IllegalArgumentException("Missing item-10 Gadgetron source");
+            layout=new SceneLayout(source,count);
+            gpu=new Rac1ShopOrderedGpu(512,source.pal() ? 448:416);
+            try {
+                gpu.enableTextureBarrier();
+                surfaces=new Surfaces(gpu,source);
+            } catch (RuntimeException | Error failure) { gpu.close(); throw failure; }
+        }
+        Rac1ShopLayout.Rectangle monitor(int screen) { return layout.monitor(screen); }
+        Rac1ShopOrderedGpu.Readback frame(Rac1ShopCatalogFrame stock,Presentation ui) {
+            if (stock.rows().size()!=layout.count) throw new IllegalArgumentException("Kiosk stock count changed");
+            gpu.beginFrame(0);
+            var offer=new Rac1ShopPreviewOffer(stock.selected().ammo());
+            return batch(gpu,() -> compose(gpu,source,offer,ui,layout,surfaces,false,false,stock));
+        }
+        @Override public void close() { gpu.close(); }
+    }
+    private record Surfaces(Rac1ShopOrderedGpu.Surface scene,Rac1ShopOrderedGpu.Surface text,
+                            List<Rac1ShopOrderedGpu.Image> body,Rac1ShopOrderedGpu.Image atlas) {
+        Surfaces(Rac1ShopOrderedGpu gpu,Rac1ShopPreviewSource source) {
+            this(gpu.surface(512,source.pal() ? 448:416),gpu.surface(512,128),source.textures().stream()
+                            .map(p -> gpu.image(p.width(),p.height(),p.rgba(),new Sampler(Filter.LINEAR,Address.REPEAT))).toList(),
+                    gpu.image(256,128,source.font(),new Sampler(Filter.LINEAR,Address.CLAMP)));
         }
     }
     private static Rac1ShopOrderedGpu.Readback compose(Rac1ShopOrderedGpu gpu,Rac1ShopPreviewSource source,
-            Rac1ShopPreviewOffer offer,Presentation ui,int height,float tanY,Rac1ShopKioskPose.Pose open,
-             Rac1ShopNormalGeometry.Posed posed,boolean remote,boolean catalog) {
-            var scene=gpu.surface(512,height); var text=gpu.surface(512,128);
-            gpu.clearDepth(0);
+            Rac1ShopPreviewOffer offer,Presentation ui,SceneLayout layout,Surfaces surfaces,
+            boolean remote,boolean catalog,Rac1ShopCatalogFrame stock) {
+            float tanY=.63f*(source.pal() ? .756f:.775f);
+            var scene=surfaces.scene(); var text=surfaces.text();
             // Minecraft adaptation: live world is composed behind actual primitive coverage.
             // No source/world snapshot and no RGB chroma-key/background replacement.
             gpu.clear(scene,new Rgba(0,0,0,0),false,0,0);
-            // Source above-pad model is distinct from the weapon shown inside the item panel.
-            var holo=Rac1ShopHologram.placement(source,offer);
-            var hologram=offer.ammo() ? source.ammo():source.product();
-             if (!remote && !catalog) Rac1ShopActorDrawing.draw(gpu,scene,source,hologram,offer.ammo() ? 0:Rac1ShopActorDrawing.initial(hologram),
-                     0,holo.rotation(),holo.position(),false);
-            var images=new ArrayList<Rac1ShopOrderedGpu.Image>();
-            for (var p:source.textures()) images.add(gpu.image(p.width(),p.height(),p.rgba(),new Sampler(Filter.LINEAR,Address.REPEAT)));
+            // Production placed-shop frames have stock and keep only the item monitor model.
+            if (stock==null) drawReferenceAbovePad(gpu,scene,source,offer,remote,catalog);
+            var bomb=stock!=null && stock.selected().stock()==Rac1ShopOffer.BOMB_AMMO
+                    ? Objects.requireNonNull(source.bomb(),"Missing item-10 Gadgetron source"):null;
+            var product=bomb==null ? source.product():bomb.product();
             float[] record=source.light().vendorLightRecord(),directions=new float[9],colors=new float[12];
             for (int k=0;k<2;k++) {
                 System.arraycopy(record,k*8,colors,k*4,4);
@@ -78,7 +113,7 @@ public final class Rac1ShopPreviewDrawing {
             var fog=source.light().worldFog();
             var state=new Rac1ShopOrderedGpu.State(0x44,128,96,false,false,false,0,true,fog.red(),fog.green(),fog.blue());
             var vertices=new ArrayList<Rac1ShopOrderedGpu.Vertex>();
-            for (var v:posed.vertices()) {
+            for (var v:layout.posed.vertices()) {
                 int[] rgba=Rac1ShopLightingProgram.normal(v.nx(),v.ny(),v.nz(),directions,colors,
                         source.light().vendorAmbient(),128,new int[]{v.red(),v.green(),v.blue(),v.alpha()});
                 float d=3.8f-v.x();
@@ -88,31 +123,27 @@ public final class Rac1ShopPreviewDrawing {
                 vertices.add(new Rac1ShopOrderedGpu.Vertex(v.y()/.63f,(v.z()-1.5f)/tanY,(float)((z/16777216*2-1)*d),
                         d,v.s(),v.t(),rgba[0],rgba[1],rgba[2],rgba[3],Rac1ShopLightingProgram.fogByte(d*1024,fog)));
             }
-            for (var t:posed.triangles())
-                gpu.triangle(scene,t.selector()==-1 ? null:images.get(t.selector()),state,vertices.get(t.a()),vertices.get(t.b()),vertices.get(t.c()));
+            for (var t:layout.posed.triangles())
+                gpu.triangle(scene,t.selector()==-1 ? null:surfaces.body().get(t.selector()),state,vertices.get(t.a()),vertices.get(t.b()),vertices.get(t.c()));
             var font=source.shop().graphics().fonts().get("small");
-            var atlas=gpu.image(256,128,source.font(),new Sampler(Filter.LINEAR,Address.CLAMP));
-            var p=source.icons().get(offer.iconFrame());
-            var icon=gpu.image(p.width(),p.height(),p.rgba(),new Sampler(Filter.LINEAR,Address.CLAMP));
+            var atlas=surfaces.atlas();
             for (int s:new int[]{1,3,4,5}) {
-                var q=Rac1ShopLayout.monitorVendor(source.body(),open.chain(),s,source.shop().sceneTables().margins());
-                var end=q.opposite();
-                double[] a=pixel(q.corner(),tanY,height),b=pixel(end,tanY,height);
-                double x=Math.min(a[0],b[0]),y=Math.min(a[1],b[1]),w=Math.abs(a[0]-b[0]),h=Math.abs(a[1]-b[1]);
+                var rect=layout.monitor(s);
+                double x=rect.x(),y=rect.y(),w=rect.width(),h=rect.height();
                 if (w<=0 || h<=0) throw new IllegalArgumentException("Preview source monitor extent");
                 gpu.clear(text,new Rgba(0,0,0,0),true,0,255);
                 if (catalog && (s==1 || s==5)) {
                     // No guessed original Bomb model, icon, name, panel pose or starter offer.
                 } else if (s==1) {
-                    var placement=source.shop().sceneTables().blasterPanel();
+                    var placement=bomb==null ? source.shop().sceneTables().blasterPanel():bomb.panel();
                     var origin=source.presentation().panelBase();
                     for (int i=0;i<3;i++) origin[i]+=placement[4+i];
                     if (!offer.ammo()) origin[2]+=placement[7];
-                    Rac1ShopActorDrawing.draw(gpu,text,source,source.product(),Rac1ShopActorDrawing.initial(source.product()),
+                    Rac1ShopActorDrawing.draw(gpu,text,source,product,Rac1ShopActorDrawing.initial(product),
                             0,Arrays.copyOf(placement,3),origin,true);
-                    line(gpu,text,atlas,font,source.text().get(20039),6,8,0);
+                    line(gpu,text,atlas,font,bomb==null ? source.text().get(20039):bomb.name(),6,8,0);
                     if (offer.ammo()) line(gpu,text,atlas,font,source.text().get(20317),24,24,0);
-                     line(gpu,text,atlas,font,ascii(offer.ammo() ? 1:2500),118,101,2);
+                     line(gpu,text,atlas,font,ascii(stock==null ? offer.displayedPrice(source.facts()):stock.selected().price()),118,101,2);
                      if (remote) {
                          int oldWidth=Rac1ShopGlyphLayout.line(font,ascii(1),
                                  Rac1ShopPrototypeTextIds.GS_TEXT_COLOR,true).advance();
@@ -122,8 +153,11 @@ public final class Rac1ShopPreviewDrawing {
                          line(gpu,text,atlas,font,ascii(10),118,85,2);
                      }
                 } else if (s==5) {
-                    // One-product strip, frame0 weapon/frame2 ammo; original icon display extent48x48.
-                    quad(gpu,text,icon,null,12,6,48,48,0,0,1,1,new Rgba(128,128,128,128),false);
+                    if (stock==null) {
+                        drawIcon(gpu,text,source.icons().get(offer.iconFrame()),0);
+                    } else {
+                        drawStock(gpu,text,source,stock);
+                    }
                 } else {
                     boolean confirm=ui.mode()==Rac1ShopClientFlow.Mode.CONFIRM || ui.mode()==Rac1ShopClientFlow.Mode.WAIT_BUY;
                     boolean back=ui.mode()==Rac1ShopClientFlow.Mode.DENIED || ui.mode()==Rac1ShopClientFlow.Mode.MAXED
@@ -132,8 +166,8 @@ public final class Rac1ShopPreviewDrawing {
                             :(confirm || back ? source.ui().no():source.ids().exit()));
                     int tw=Math.min(512,(int)Math.ceil(w)),th=Math.min(128,(int)Math.ceil(h));
                     var window=new Rac1ShopTextWindow.Window(0,0,tw,th,tw/2,th/2,16,true,true);
-                    var layout=Rac1ShopTextWindow.layout(font,bytes,window);
-                    for (var line:layout.lines()) if (line.visible())
+                    var textLayout=Rac1ShopTextWindow.layout(font,bytes,window);
+                    for (var line:textLayout.lines()) if (line.visible())
                         for (var g:Rac1ShopGlyphLayout.line(font,line.bytes(),Rac1ShopPrototypeTextIds.GS_TEXT_COLOR,true).glyphs()) {
                             int c=g.gsColor();
                             quad(gpu,text,atlas,null,line.x()+g.x(),line.y()+g.y(),g.width(),g.height(),
@@ -178,6 +212,31 @@ public final class Rac1ShopPreviewDrawing {
             }
             return gpu.readOverlay(scene);
     }
+    /** Legacy single-offer reference render only; PDA is always excluded from this pass. */
+    private static void drawReferenceAbovePad(Rac1ShopOrderedGpu gpu,Rac1ShopOrderedGpu.Surface scene,
+                                              Rac1ShopPreviewSource source,Rac1ShopPreviewOffer offer,
+                                              boolean remote,boolean catalog) {
+        var placement=Rac1ShopHologram.placement(source,offer);
+        var actor=offer.ammo() ? source.ammo():source.product();
+        if (!remote && !catalog) Rac1ShopActorDrawing.draw(gpu,scene,source,actor,
+                offer.ammo() ? 0:Rac1ShopActorDrawing.initial(actor),0,placement.rotation(),placement.position(),false);
+    }
+    private static void drawStock(Rac1ShopOrderedGpu gpu,Rac1ShopOrderedGpu.Surface text,Rac1ShopPreviewSource source,
+                                  Rac1ShopCatalogFrame stock) {
+        int x=stock.frameX();
+        quad(gpu,text,null,null,x,2,56,56,0,0,0,0,new Rgba(128,128,64,128),false);
+        quad(gpu,text,null,null,x+2,4,52,52,0,0,0,0,new Rgba(0,0,0,128),false);
+        for (int i=0;i<stock.rows().size();i++) {
+            var row=stock.rows().get(i);
+            var p=(row.stock()==Rac1ShopOffer.BLASTER ? source.icons():source.bomb().icons()).get(row.iconFrame());
+            drawIcon(gpu,text,p,i);
+        }
+    }
+    private static void drawIcon(Rac1ShopOrderedGpu gpu,Rac1ShopOrderedGpu.Surface text,Rac1ShopPreviewSource.Pixels p,int slot) {
+        try (var icon=gpu.image(p.width(),p.height(),p.rgba(),new Sampler(Filter.LINEAR,Address.CLAMP))) {
+            quad(gpu,text,icon,null,12+56*slot,6,48,48,0,0,1,1,new Rgba(128,128,128,128),false);
+        }
+    }
     private static void quantityText(Rac1ShopOrderedGpu gpu,Rac1ShopOrderedGpu.Surface text,Rac1ShopOrderedGpu.Image atlas,
                                      Rac1ShopPreviewSource source,Rac1ShopLayout.Rectangle rect,int quantity,long total) {
         var font=source.shop().graphics().fonts().get("small");
@@ -204,7 +263,11 @@ public final class Rac1ShopPreviewDrawing {
             } catch (RuntimeException | Error failure) { gpu.close(); throw failure; }
         }
         public Rac1ShopOrderedGpu.Readback frame(int quantity,long total) {
-            if (quantity<1 || quantity>200 || total!=quantity) throw new IllegalArgumentException("Original unit ammo price required");
+            return frame(quantity,total,Rac1ShopOffer.BLASTER);
+        }
+        Rac1ShopOrderedGpu.Readback frame(int quantity,long total,Rac1ShopOffer stock) {
+            if (quantity<1 || quantity>stock.stock().cap() || total!=(long)quantity*stock.stock().unitPrice(false))
+                throw new IllegalArgumentException("Gadgetron quantity total must match the selected stock");
             gpu.beginFrame(0); gpu.clear(target,new Rgba(0,0,0,0),true,0,255);
             quantityText(gpu,target,atlas,source,rect,quantity,total);
             return gpu.readOverlay(target);
@@ -214,6 +277,30 @@ public final class Rac1ShopPreviewDrawing {
     public static Rac1ShopLayout.Rectangle monitor(Rac1ShopPreviewSource source,int screen) {
         var pose=new Rac1ShopKioskPose(source.body()).stage(Rac1ShopKioskPose.Stage.OPEN,0,Rac1ShopKioskPose.monitorArms(source.shop().sceneTables(),1));
         return rect(source,Rac1ShopLayout.monitorVendor(source.body(),pose.chain(),screen,source.shop().sceneTables().margins()));
+    }
+    /** Shared projection for the scene pixels, persistent overlays and pointer hit targets. */
+    static final class SceneLayout {
+        private final Rac1ShopNormalGeometry.Posed posed;
+        private final int count;
+        private final Rac1ShopLayout.Rectangle[] screens=new Rac1ShopLayout.Rectangle[6];
+        SceneLayout(Rac1ShopPreviewSource source,int count) {
+            this(source,count,true);
+        }
+        private SceneLayout(Rac1ShopPreviewSource source,int count,boolean kiosk) {
+            this.count=count;
+            var open=new Rac1ShopKioskPose(source.body()).stage(Rac1ShopKioskPose.Stage.OPEN,0,
+                    Rac1ShopKioskPose.monitorArms(source.shop().sceneTables(),count));
+            posed=source.normal().pose(11,source.normal().originalPalette(open.skinning()));
+            var margins=source.shop().sceneTables().margins();
+            int height=source.pal() ? 448:416;
+            float tanY=.63f*(source.pal() ? .756f:.775f);
+            var toClip=new org.joml.Matrix4f().zero().m20(-1/.63f).m11(1/tanY).m31(-1.5f/tanY).m03(-1).m33(3.8f);
+            for (int s=0;s<screens.length;s++) {
+                var quad=Rac1ShopLayout.monitorVendor(source.body(),open.chain(),s,margins);
+                screens[s]=kiosk ? Rac1ShopProjection.project(quad,toClip,512,height):rect(source,quad);
+            }
+        }
+        Rac1ShopLayout.Rectangle monitor(int screen) { return screens[screen]; }
     }
     public static Rac1ShopLayout.Rectangle popup(Rac1ShopPreviewSource source) {
         var actor=source.shop().models().popup();

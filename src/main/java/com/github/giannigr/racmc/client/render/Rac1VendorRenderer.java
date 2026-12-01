@@ -12,6 +12,8 @@ import net.minecraft.world.phys.AABB;
 public final class Rac1VendorRenderer implements BlockEntityRenderer<Rac1VendorBlockEntity> {
     /** Source unfold/fold dips below the closed-fit floor; culling only, never model placement/scale. */
     public static final float MIN_ANIMATED_Y=-.5f;
+    // Circumscribe the prior ±2.5 block envelope so diagonal viewer-local turns cannot cull its corners.
+    private static final double HORIZONTAL_CULL_RADIUS=Math.hypot(2.5,2.5);
     private Object failedSource;
 
     public Rac1VendorRenderer(BlockEntityRendererProvider.Context context) {
@@ -20,9 +22,9 @@ public final class Rac1VendorRenderer implements BlockEntityRenderer<Rac1VendorB
     @Override
     public AABB getRenderBoundingBox(Rac1VendorBlockEntity entity) {
         var pos = entity.getBlockPos();
-        // The 2x world model includes antennas and a proportionally enlarged floating logo.
-        return new AABB(pos.getX() - 2, pos.getY()+MIN_ANIMATED_Y, pos.getZ() - 2,
-                pos.getX() + 3, pos.getY() + 6, pos.getZ() + 3);
+        double x=pos.getX()+.5,z=pos.getZ()+.5;
+        return new AABB(x-HORIZONTAL_CULL_RADIUS,pos.getY()+MIN_ANIMATED_Y,z-HORIZONTAL_CULL_RADIUS,
+                x+HORIZONTAL_CULL_RADIUS,pos.getY()+6,z+HORIZONTAL_CULL_RADIUS);
     }
 
     @Override
@@ -38,8 +40,15 @@ public final class Rac1VendorRenderer implements BlockEntityRenderer<Rac1VendorB
             double elapsed = (entity.getLevel().getGameTime() + (double) partialTick) / 20.0;
             float seconds = (float) (elapsed % (Math.PI * 2 / 0.6));
             var physical=com.github.giannigr.racmc.client.shop.Rac1ShopObserverClient.pose(entity,content.vendor(),partialTick);
-            Rac1VendorDrawing.drawInBlock(content, pose, buffers, light,
-                    physical==null ? entity.visual().growth(partialTick):0,seconds,physical);
+            if (physical==null) {
+                Rac1VendorDrawing.drawInBlock(content,pose,buffers,light,entity.visual().growth(partialTick),seconds);
+            } else {
+                pose.pushPose();
+                try {
+                    physical.orient(pose);
+                    Rac1VendorDrawing.drawInBlock(content,pose,buffers,light,0,seconds,physical.mesh());
+                } finally { pose.popPose(); }
+            }
         } catch (RuntimeException exception) {
             failedSource = content;
             RacMcMod.LOGGER.error("The Gadgetron vendor could not be drawn.", exception);

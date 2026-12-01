@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.shop.*;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -9,6 +10,53 @@ import static com.github.giannigr.racmc.shop.Rac1ShopPurchases.Status.*;
 class Rac1ShopDeniedIntentTest {
     private static Rac1ShopNetwork.Reply reply(Rac1ShopClientFlow flow,long seq,Rac1ShopPurchases.Status status,boolean replay) {
         return new Rac1ShopNetwork.Reply(flow.token(),seq,new Rac1ShopPurchases.Result(status,null,replay));
+    }
+    @Test void selectedStockRequestsOneDenialOnlyForItsFreshDeliberateInitialReply() {
+        for (var stock:List.of(Rac1ShopOffer.BLASTER,Rac1ShopOffer.BOMB_AMMO)) {
+            for (var status:List.of(INSUFFICIENT,STOCK_CAP)) {
+                var shop=new Rac1ShopScreenCommerce(UUID.randomUUID(),true);
+                if (stock==Rac1ShopOffer.BOMB_AMMO) assertTrue(shop.move(1));
+                var flow=shop.flow();
+                var command=shop.request();
+                assertEquals(stock,command.offer());
+                assertEquals(1,command.quantity());
+                assertFalse(shop.receive(reply(flow,command.sequence()+1,status,false),0));
+                assertTrue(shop.receive(reply(flow,command.sequence(),status,true),0));
+                assertFalse(shop.receive(reply(flow,command.sequence(),status,false),0));
+                assertEquals(0,flow.deniedOpening(),"A replay or late original must not start audio");
+
+                flow.cancel();
+                command=shop.request();
+                flow.cancel();
+                assertFalse(shop.receive(reply(flow,command.sequence(),status,false),0));
+                assertEquals(0,flow.deniedOpening());
+
+                command=shop.request();
+                var denial=reply(flow,command.sequence(),status,false);
+                assertTrue(shop.receive(denial,0));
+                assertEquals(status==STOCK_CAP ? Rac1ShopClientFlow.Mode.MAXED:Rac1ShopClientFlow.Mode.DENIED,flow.mode());
+                assertFalse(shop.receive(denial,0));
+                assertEquals(1,flow.deniedOpening());
+            }
+        }
+    }
+    @Test void quantityRefreshDenialOfEitherStockNeverRequestsOpeningAudio() {
+        for (var stock:List.of(Rac1ShopOffer.BLASTER,Rac1ShopOffer.BOMB_AMMO)) {
+            var shop=new Rac1ShopScreenCommerce(UUID.randomUUID(),true);
+            if (stock==Rac1ShopOffer.BOMB_AMMO) assertTrue(shop.move(1));
+            var flow=shop.flow();
+            var initial=shop.request();
+            var quote=new Rac1ShopPurchases.Quote(UUID.randomUUID(),Rac1ShopDelivery.Kind.AMMO,1,
+                    stock.stock().unitPrice(false),0,1,200,stock);
+            assertTrue(shop.receive(new Rac1ShopNetwork.Reply(flow.token(),initial.sequence(),
+                    new Rac1ShopPurchases.Result(QUOTED,quote,false)),100));
+            assertTrue(shop.adjust(1));
+            var refresh=shop.requote(1);
+            assertNotNull(refresh);
+            assertEquals(2,refresh.quantity());
+            assertTrue(shop.receive(reply(flow,refresh.sequence(),INSUFFICIENT,false),0));
+            assertEquals(0,flow.deniedOpening());
+        }
     }
     @Test void genuineMaxedOpeningOnceAndFreshSecondOpeningButNotHeldRetryOrDuplicateAck() {
         var f=new Rac1ShopClientFlow(UUID.randomUUID());
