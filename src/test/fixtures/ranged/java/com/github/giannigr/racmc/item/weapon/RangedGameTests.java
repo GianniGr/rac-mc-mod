@@ -61,9 +61,9 @@ public final class RangedGameTests {
                 new AABB(pos).inflate(2), entity -> BlasterAmmo.matches(entity.getItem()));
     }
     private static void assertAmmoDrop(GameTestHelper h, java.util.List<net.minecraft.world.entity.item.ItemEntity> drops) {
-        h.assertTrue((drops.size() == 1 || drops.size() == 2)
-                && drops.stream().allMatch(e -> e.getItem().getCount() == 25),
-                "Accepted ammo crate must spawn one or two stacks of 25");
+        h.assertTrue(drops.size() == 1, "Accepted ammo crate must spawn exactly one Blaster ammo entity");
+        int units = drops.getFirst().getItem().getCount();
+        h.assertTrue(units == 25 || units == 50, "Blaster ammo drop must contain 25 or 50 units, got " + units);
     }
     private static final class Probe extends Rac1BlasterArrow {
         Probe(ServerLevel level, ServerPlayer owner) { super(RacMcEntities.BLASTER_ARROW.get(), level, owner); }
@@ -259,7 +259,7 @@ public final class RangedGameTests {
         for (int slot = 1; slot <= 4; slot++)
             player.getInventory().items.set(slot, new ItemStack(RacMcItems.BLASTER_AMMO.get(), 64));
         int before = BlasterAmmo.count(player);
-        int awarded = drops.size() * 25;
+        int awarded = drops.getFirst().getItem().getCount();
         for (var drop : drops) {
             drop.setNoPickUpDelay();
             drop.playerTouch(player);

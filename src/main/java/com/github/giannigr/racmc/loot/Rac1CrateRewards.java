@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.loot;
 
+import com.github.giannigr.racmc.RacMcMod;
 import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.block.Rac1CrateBlock;
 import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
@@ -70,16 +71,21 @@ public final class Rac1CrateRewards {
         boolean first = Rac1BoltLedger.get(level).rewardOnce(id, level, pos,
                 Rac1BoltPayout.roll(base, new java.util.Random(level.random.nextLong())));
         if (first && classId == Rac1Crates.AMMO.classNumber()) {
-            int pickups = BlasterAmmoCratePolicy.pickups(level.random.nextInt(BlasterAmmoCratePolicy.ROLL_BOUND));
+            int roll = level.random.nextInt(BlasterAmmoCratePolicy.ROLL_BOUND);
             var stock = Rac1AmmoCrateRouting.forCause(level, cause);
             var ammo = stock.ammo().orElseThrow(); // Blaster is always registered; candidates were checked.
-            for (int i = 0; i < pickups; i++) {
-                // Vanilla pickup; no shop cap, direct inventory grant, or retry after a spawn veto.
-                var drop = new ItemEntity(level, position.x, position.y, position.z,
-                        new ItemStack(ammo, stock.pickupUnits()));
-                drop.setDefaultPickUpDelay();
-                level.addFreshEntity(drop);
+            int bundleUnits = stock.pickupUnits();
+            int maxStackSize = ammo.getDefaultMaxStackSize();
+            if (!BlasterAmmoCratePolicy.fitsNativeStack(bundleUnits, maxStackSize)) {
+                RacMcMod.LOGGER.error("Unsupported ammo crate payout at {}: {} with bundle size {} cannot fit both possible payouts in a stack of max {}",
+                        pos, stock.ammoId(), bundleUnits, maxStackSize);
+                return;
             }
+            // Vanilla pickup; no shop cap, direct inventory grant, or retry after a spawn veto.
+            int units = BlasterAmmoCratePolicy.unitsForRoll(roll, bundleUnits);
+            var drop = new ItemEntity(level, position.x, position.y, position.z, new ItemStack(ammo, units));
+            drop.setDefaultPickUpDelay();
+            level.addFreshEntity(drop);
         }
     }
 

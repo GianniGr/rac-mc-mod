@@ -181,14 +181,15 @@ public final class Rac1BombCommerceGameTests {
                 if (routed) h.assertTrue(RangedCrateHits.grounded(bomb,pos),"Real P34 projectile crate seam rejected");
                 else Rac1CrateRewards.destroy(level,pos,state,null);
                 h.assertTrue(level.getBlockState(pos).isAir(),"Crate not consumed");
-                int n=spawned.size();
                 var ammo=routed ? RacMcItems.BOMB_GLOVE_AMMO.get():RacMcItems.BLASTER_AMMO.get();
                 int units=routed ? 3:25;
-                h.assertTrue((n==1 || n==2) && spawned.stream().allMatch(s -> s.is(ammo) && s.getCount()==units),
-                        "Wrong one/two actual item spawn outcome: "+spawned);
+                h.assertTrue(spawned.size()==1,"Expected one actual item spawn: "+spawned);
+                var drop=spawned.getFirst();
+                h.assertTrue(drop.is(ammo) && (drop.getCount()==units || drop.getCount()==2*units),
+                        "Wrong ammo type or stack quantity: "+drop);
                 Rac1CrateRewards.destroy(level,pos,state,bomb);
-                h.assertTrue(spawned.size()==n,"Repeat callback respawned ammo");
-                (routed ? bombTotals:fallbackTotals).add(n*units);
+                h.assertTrue(spawned.size()==1,"Repeat callback respawned ammo");
+                (routed ? bombTotals:fallbackTotals).add(drop.getCount());
                 spawned.clear();
             }
             h.assertTrue(bombTotals.equals(Set.of(3,6)) && fallbackTotals.equals(Set.of(25,50)) && bombs(p)==39,
