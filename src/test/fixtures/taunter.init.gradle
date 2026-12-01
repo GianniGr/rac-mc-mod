@@ -1,0 +1,6 @@
+// Use alongside integration.init.gradle with -PintegrationNamespace=racmc_taunter.
+allprojects {
+    afterEvaluate {
+        sourceSets.main.java.srcDir('src/test/fixtures/taunter/java')
+    }
+}
