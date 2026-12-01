@@ -48,6 +48,11 @@ public final class RacMcItems {
     public static final DeferredItem<Item> BOMB_GLOVE_AMMO =
             ITEMS.registerItem("bomb_glove_ammo", Item::new, new Item.Properties().stacksTo(64));
 
+    public static final DeferredItem<PyrocitorItem> PYROCITOR =
+            ITEMS.registerItem("pyrocitor", PyrocitorItem::new, new Item.Properties().stacksTo(1));
+    public static final DeferredItem<Item> PYROCITOR_AMMO =
+            ITEMS.registerItem("pyrocitor_ammo", Item::new, new Item.Properties().stacksTo(64));
+
     public static final DeferredItem<Item> TESLA_CLAW_AMMO =
             ITEMS.registerItem("tesla_claw_ammo", Item::new, new Item.Properties().stacksTo(64));
     public static final DeferredItem<TeslaClawItem> TESLA_CLAW =

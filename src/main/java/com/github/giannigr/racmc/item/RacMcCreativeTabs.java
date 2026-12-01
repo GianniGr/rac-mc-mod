@@ -44,6 +44,7 @@ public final class RacMcCreativeTabs {
     static List<DeferredItem<?>> weaponRows() {
         return List.of(RacMcItems.BLASTER, RacMcItems.BLASTER_AMMO,
                 RacMcItems.BOMB_GLOVE, RacMcItems.BOMB_GLOVE_AMMO,
+                RacMcItems.PYROCITOR, RacMcItems.PYROCITOR_AMMO,
                 RacMcItems.TESLA_CLAW, RacMcItems.TESLA_CLAW_AMMO);
     }
 

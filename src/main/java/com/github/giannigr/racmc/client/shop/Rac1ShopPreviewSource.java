@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.asset.*;
 import com.github.giannigr.racmc.asset.hud.*;
+import com.github.giannigr.racmc.asset.pyrocitor.PyrocitorMedia;
 import com.github.giannigr.racmc.asset.shop.*;
 import com.github.giannigr.racmc.asset.tesla.TeslaClawArt;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
@@ -132,8 +133,8 @@ public record Rac1ShopPreviewSource(boolean pal,Rac1ShopAssets shop,Rac1Animated
             var led=sprites.frames(59701,1,64,64).getFirst();
             var showcases=Map.of(
                     Rac1ShopOffer.BOMB_AMMO,bomb(level,overlay,pal,sprites,allText),
-                    Rac1ShopOffer.PYROCITOR,arsenal(Rac1ShopOffer.PYROCITOR,16,214,level,overlay,pal,sprites,allText,
-                            Rac1AssetExtractor.readGadgetAsset(level,176)),
+                    Rac1ShopOffer.PYROCITOR,arsenal(Rac1ShopOffer.PYROCITOR,PyrocitorMedia.ITEM_ID,PyrocitorMedia.AMMO_CLASS,
+                            level,overlay,pal,sprites,allText,PyrocitorMedia.readWeapon(level)),
                     Rac1ShopOffer.TESLA_CLAW,arsenal(Rac1ShopOffer.TESLA_CLAW,19,TeslaClawArt.AMMO_CLASS,
                             level,overlay,pal,sprites,allText,TeslaClawArt.held(level)));
             var cues=spokenVendor ? Rac1ShopKioskCues.optional(image,level):new Rac1ShopKioskCues.Clips(null,null,null);

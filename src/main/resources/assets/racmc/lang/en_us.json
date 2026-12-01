@@ -38,6 +38,8 @@
   "screen.racmc.pda.result.exhausted": "Session request limit reached. Close and reopen the PDA.",
   "item.racmc.bomb_glove": "Bomb Glove",
   "item.racmc.bomb_glove_ammo": "Bomb Glove Ammo",
+  "item.racmc.pyrocitor": "Pyrocitor",
+  "item.racmc.pyrocitor_ammo": "Pyrocitor Ammo",
   "item.racmc.tesla_claw": "Tesla Claw",
   "item.racmc.tesla_claw_ammo": "Tesla Claw Ammo",
   "item.racmc.omniwrench": "OmniWrench 8000",
