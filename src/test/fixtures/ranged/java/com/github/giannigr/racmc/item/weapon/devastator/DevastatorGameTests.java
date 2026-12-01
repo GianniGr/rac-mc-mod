@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.devastator;
 
+import com.github.giannigr.racmc.item.weapon.ArsenalCrateGameTests;
+
 import com.github.giannigr.racmc.asset.Rac1CrateDefinition;
 import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
@@ -680,12 +682,14 @@ public final class DevastatorGameTests {
         player.setXRot(0);
         player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(RacMcItems.DEVASTATOR.get()));
         level.addNewPlayer(player);
+        ArsenalCrateGameTests.registerOwner(player);
         return player;
     }
 
     private static void remove(ServerPlayer player) {
         player.serverLevel().removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
         DevastatorLauncher.logout(new PlayerEvent.PlayerLoggedOutEvent(player));
+        ArsenalCrateGameTests.unregisterOwner(player);
     }
 
     private static Vec3 center(GameTestHelper h, int x, int y, int z) {

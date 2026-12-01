@@ -1,10 +1,8 @@
 package com.github.giannigr.racmc.item.weapon.pyrocitor;
 
-import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
@@ -31,13 +29,15 @@ final class PyrocitorFlame {
     private static final double WALL_CLEARANCE = .25;
     static final float DAMAGE = 1f * 5f * 1.5f;
 
-    record Sample(Vec3 eye, Vec3 muzzle, Vec3 end, AABB bounds, List<Consumer<BooleanSupplier>> contacts) {
+    record Sample(Vec3 eye, Vec3 muzzle, Vec3 end, Vec3 direction, HumanoidArm arm, AABB bounds,
+                  List<Consumer<BooleanSupplier>> contacts) {
         Sample {
             contacts = List.copyOf(contacts);
         }
 
         boolean clearMuzzle(ServerPlayer owner, ServerLevel level) {
-            return eye.equals(owner.getEyePosition()) && loaded(level, bounds)
+            return eye.equals(owner.getEyePosition()) && direction.equals(owner.getLookAngle())
+                    && arm == owner.getMainArm() && loaded(level, bounds)
                     && level.getWorldBorder().isWithinBounds(BlockPos.containing(muzzle))
                     && clip(level, owner, eye, muzzle).getType() == HitResult.Type.MISS;
         }
@@ -73,23 +73,18 @@ final class PyrocitorFlame {
         var contacts = new ArrayList<Consumer<BooleanSupplier>>();
         if (blocked) captureGrounded(contacts, owner, level, muzzle, far, terminal.getBlockPos());
         captureEntities(contacts, owner, level, muzzle, cutoff);
-        return new Sample(eye, muzzle, end, bounds, contacts);
+        return new Sample(eye, muzzle, end, forward, owner.getMainArm(), bounds, contacts);
     }
 
     private static void captureGrounded(List<Consumer<BooleanSupplier>> contacts, ServerPlayer owner, ServerLevel level,
                                         Vec3 muzzle, Vec3 far, BlockPos pos) {
-        var state = level.getBlockState(pos);
-        if (!RangedCrateHits.ordinary(state) || !(level.getBlockEntity(pos) instanceof Rac1CrateBlockEntity crate)) return;
-        var reward = crate.rewardId();
-        contacts.add(current -> {
-            if (level.getBlockState(pos) == state && level.getBlockEntity(pos) == crate
-                    && !crate.isRemoved() && !crate.rewardConsumed() && Objects.equals(reward, crate.rewardId())) {
-                var terminal = clip(level, owner, muzzle, far);
-                if (terminal.getType() == HitResult.Type.BLOCK && terminal.getBlockPos().equals(pos)) {
-                    RangedCrateHits.groundedOrdinary(owner, level, pos, current);
-                }
-            }
-        });
+        var crate = RangedCrateHits.capture(level, pos);
+        if (crate == null) return;
+        contacts.add(current -> crate.commit(owner, RangedCrateHits.Fuse.SHORT, () -> {
+            if (!current.getAsBoolean()) return false;
+            var terminal = clip(level, owner, muzzle, far);
+            return terminal.getType() == HitResult.Type.BLOCK && terminal.getBlockPos().equals(pos);
+        }));
     }
 
     private static void captureEntities(List<Consumer<BooleanSupplier>> contacts, ServerPlayer owner, ServerLevel level,
@@ -104,29 +99,16 @@ final class PyrocitorFlame {
             BooleanSupplier stillInContact = () -> !entity.isRemoved() && entity.level() == level
                     && level.getEntity(entityId) == entity && visible(level, owner, muzzle, cutoff, entity.getBoundingBox());
             if (entity instanceof FallingBlockEntity carrier) {
-                captureFalling(contacts, owner, level, carrier, stillInContact);
+                var crate = RangedCrateHits.capture(level, carrier);
+                if (crate != null) {
+                    contacts.add(current -> crate.commit(owner, RangedCrateHits.Fuse.SHORT,
+                            () -> current.getAsBoolean() && stillInContact.getAsBoolean()));
+                }
             } else if (entity instanceof LivingEntity living && canHurt(owner, level, living)) {
                 contacts.add(current -> PyrocitorDamage.deliver(living, source, current,
                         () -> stillInContact.getAsBoolean() && canHurt(owner, level, living)));
             }
         }
-    }
-
-    private static void captureFalling(List<Consumer<BooleanSupplier>> contacts, ServerPlayer owner, ServerLevel level,
-                                       FallingBlockEntity carrier, BooleanSupplier stillInContact) {
-        var state = carrier.getBlockState();
-        var data = carrier.blockData;
-        if (!RangedCrateHits.ordinary(state) || data == null || !data.hasUUID("BoltRewardId")
-                || data.getBoolean("BoltRewardConsumed")) return;
-        var reward = data.getUUID("BoltRewardId");
-        var position = carrier.position();
-        contacts.add(current -> {
-            if (carrier.getBlockState() == state && carrier.blockData == data && carrier.position().equals(position)
-                    && data.hasUUID("BoltRewardId") && reward.equals(data.getUUID("BoltRewardId"))
-                    && !data.getBoolean("BoltRewardConsumed") && stillInContact.getAsBoolean()) {
-                RangedCrateHits.airborneOrdinary(owner, level, carrier, current);
-            }
-        });
     }
 
     private static boolean canHurt(ServerPlayer owner, ServerLevel level, LivingEntity target) {

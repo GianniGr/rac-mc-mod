@@ -4,8 +4,8 @@ import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import com.github.giannigr.racmc.item.weapon.visibomb.VisibombNetwork.Kind;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -21,13 +21,13 @@ import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.EventHooks;
+import org.jetbrains.annotations.Nullable;
 
 /** Ephemeral tracked projectile. Only the server moves, steers and resolves contact. */
 public final class VisibombMissile extends Projectile {
@@ -111,27 +111,30 @@ public final class VisibombMissile extends Projectile {
         setXRot(motion.pitch());
         var solid = clip(server, from, to, this);
         var stop = solid.getType() == HitResult.Type.MISS ? to : solid.getLocation();
-        var entity = ProjectileUtil.getEntityHitResult(server, this, from, stop, new AABB(from, stop).inflate(.5),
-                this::candidate, .12F);
+        var entity = traceEntity(server, from, stop);
         if (entity != null) {
             var target = entity.getEntity();
             var before = target.getBoundingBox();
+            var crate = RangedCrateHits.capture(server, entity);
             if (target == flight.owner || EventHooks.onProjectileImpact(this, entity) || !flight.active()
                     || !position().equals(from) || !loaded(server, new AABB(from, stop).inflate(.5))
                     || !before.equals(target.getBoundingBox()) || !candidate(target)) {
                 VisibombServer.end(flight);
             } else {
-                blast(server, entity.getLocation(), entity);
+                blast(server, entity.getLocation(), entity, crate,
+                        () -> stillDirect(server, from, to, entity));
             }
         } else if (solid.getType() == HitResult.Type.BLOCK) {
             var state = server.getBlockState(solid.getBlockPos());
+            var crate = RangedCrateHits.capture(server, solid);
             if (EventHooks.onProjectileImpact(this, solid) || !flight.active()
                     || !position().equals(from) || !loaded(server, new AABB(from, stop).inflate(.5))
                     || state != server.getBlockState(solid.getBlockPos())) {
                 VisibombServer.end(flight);
             } else {
                 var normal = solid.getDirection().getNormal();
-                blast(server, stop.add(.02 * normal.getX(), .02 * normal.getY(), .02 * normal.getZ()), solid);
+                blast(server, stop.add(.02 * normal.getX(), .02 * normal.getY(), .02 * normal.getZ()), solid, crate,
+                        () -> stillDirect(server, from, to, solid));
             }
         } else {
             setPos(to);
@@ -156,6 +159,19 @@ public final class VisibombMissile extends Projectile {
         return entity instanceof LivingEntity living && canHitEntity(entity) && mayHurt(living);
     }
 
+    private EntityHitResult traceEntity(ServerLevel level, Vec3 from, Vec3 stop) {
+        return ProjectileUtil.getEntityHitResult(level, this, from, stop, new AABB(from, stop).inflate(.5),
+                this::candidate, .12F);
+    }
+
+    private boolean stillDirect(ServerLevel level, Vec3 from, Vec3 to, HitResult original) {
+        if (!loaded(level, new AABB(from, to).inflate(.5))) return false;
+        var solid = clip(level, from, to, this);
+        var stop = solid.getType() == HitResult.Type.MISS ? to : solid.getLocation();
+        var entity = traceEntity(level, from, stop);
+        return RangedCrateHits.sameHit(original, entity == null ? solid : entity);
+    }
+
     private boolean mayHurt(LivingEntity target) {
         var owner = flight.owner;
         if (!target.isAlive() || target.isRemoved() || target.isSpectator() || target == owner
@@ -164,7 +180,12 @@ public final class VisibombMissile extends Projectile {
                 || owner.serverLevel().getServer().isPvpAllowed() && owner.canHarmPlayer(other);
     }
 
-    private void blast(ServerLevel level, Vec3 point, HitResult contact) {
+    private void blast(ServerLevel level, Vec3 point, @Nullable HitResult contact) {
+        blast(level, point, contact, null, () -> true);
+    }
+
+    private void blast(ServerLevel level, Vec3 point, @Nullable HitResult contact,
+                       @Nullable RangedCrateHits.Contact directCrate, BooleanSupplier currentDirect) {
         if (!flight.active() || terminal) return;
         terminal = true;
         setPos(point);
@@ -172,46 +193,35 @@ public final class VisibombMissile extends Projectile {
         try {
             var bounds = new AABB(point, point).inflate(VisibombMotion.BLAST_RADIUS);
             // A partial/unknown blast volume cannot authorize contact beyond a chunk boundary.
-            if (loaded(level, bounds)) deliverBlast(level, point, bounds, contact);
+            if (loaded(level, bounds)) deliverBlast(level, point, bounds, contact, directCrate, currentDirect);
             if (flight.active() && position().equals(point)) VisibombNetwork.nearby(flight.owner, level, this, Kind.BLAST, point);
         } finally {
             VisibombServer.end(flight);
         }
     }
 
-    private record Crate(BlockPos position, BlockState state, BlockEntity incarnation) {}
+    private record GroundCrate(BlockPos position, RangedCrateHits.Contact contact, boolean direct) {}
+    private record Contact(Entity entity, boolean direct, @Nullable RangedCrateHits.Contact carrier) {}
 
-    private record Contact(Entity entity, boolean direct, BlockState state, CompoundTag carrierData, java.util.UUID reward) {
-        static Contact capture(Entity entity, boolean direct) {
-            if (!(entity instanceof FallingBlockEntity carrier)) return new Contact(entity, direct, null, null, null);
-            var data = carrier.blockData;
-            if (data == null || !data.hasUUID("BoltRewardId") || data.getBoolean("BoltRewardConsumed")) return null;
-            return new Contact(carrier, direct, carrier.getBlockState(), data, data.getUUID("BoltRewardId"));
-        }
-
-        boolean sameCarrier(FallingBlockEntity carrier) {
-            return carrier.getBlockState() == state && carrier.blockData == carrierData
-                    && carrierData.hasUUID("BoltRewardId") && reward.equals(carrierData.getUUID("BoltRewardId"));
-        }
-    }
-
-    private void deliverBlast(ServerLevel level, Vec3 point, AABB bounds, HitResult hit) {
+    private void deliverBlast(ServerLevel level, Vec3 point, AABB bounds, @Nullable HitResult hit,
+                              @Nullable RangedCrateHits.Contact directCrate, BooleanSupplier currentDirect) {
         var entities = level.getEntities(this, bounds, e -> e instanceof LivingEntity || e instanceof FallingBlockEntity);
         entities.sort(Comparator.comparingInt(Entity::getId));
         var contacts = new ArrayList<Contact>();
         for (var entity : entities) {
             boolean direct = hit instanceof EntityHitResult contact && contact.getEntity() == entity;
             if (!eligibleForBlast(level, entity, direct)) continue;
-            var captured = Contact.capture(entity, direct);
-            if (captured != null) contacts.add(captured);
+            var captured = entity instanceof FallingBlockEntity carrier
+                    ? direct ? directCrate : RangedCrateHits.capture(level, carrier) : null;
+            contacts.add(new Contact(entity, direct, captured));
         }
-        var crates = new ArrayList<Crate>();
+        var crates = new ArrayList<GroundCrate>();
         for (var pos : BlockPos.betweenClosed(BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ),
                 BlockPos.containing(bounds.maxX, bounds.maxY, bounds.maxZ))) {
-            var state = level.getBlockState(pos);
-            if (RangedCrateHits.ordinary(state) && inRadius(new AABB(pos)) && visible(level, Vec3.atCenterOf(pos), pos)) {
-                crates.add(new Crate(pos.immutable(), state, level.getBlockEntity(pos)));
-            }
+            boolean direct = hit instanceof BlockHitResult block && pos.equals(block.getBlockPos());
+            var captured = direct ? directCrate : RangedCrateHits.capture(level, pos);
+            if (captured != null && inRadius(new AABB(pos)) && visible(level, Vec3.atCenterOf(pos), pos))
+                crates.add(new GroundCrate(pos.immutable(), captured, direct));
         }
         for (var contact : contacts) {
             if (!blastCurrent(level, point, bounds)) return;
@@ -219,19 +229,18 @@ public final class VisibombMissile extends Projectile {
             if (!eligibleForBlast(level, entity, contact.direct())) continue;
             if (entity instanceof LivingEntity living) {
                 living.hurt(damageSources().explosion(this, flight.owner), VisibombMotion.DAMAGE);
-            } else if (entity instanceof FallingBlockEntity carrier && contact.sameCarrier(carrier)) {
-                RangedCrateHits.airborneOrdinary(flight.owner, level, carrier,
-                        () -> blastCurrent(level, point, bounds) && eligibleForBlast(level, carrier, contact.direct()));
+            } else if (contact.carrier() != null) {
+                contact.carrier().commit(flight.owner, RangedCrateHits.Fuse.IMPACT,
+                        () -> blastCurrent(level, point, bounds) && eligibleForBlast(level, entity, contact.direct())
+                                && (!contact.direct() || currentDirect.getAsBoolean()));
             }
         }
         for (var crate : crates) {
             if (!blastCurrent(level, point, bounds)) return;
             var pos = crate.position;
-            if (level.getBlockState(pos) == crate.state && level.getBlockEntity(pos) == crate.incarnation
-                    && visible(level, Vec3.atCenterOf(pos), pos)) {
-                RangedCrateHits.groundedOrdinary(flight.owner, level, pos,
-                        () -> blastCurrent(level, point, bounds) && visible(level, Vec3.atCenterOf(pos), pos));
-            }
+            crate.contact().commit(flight.owner, RangedCrateHits.Fuse.IMPACT,
+                    () -> blastCurrent(level, point, bounds) && visible(level, Vec3.atCenterOf(pos), pos)
+                            && (!crate.direct() || currentDirect.getAsBoolean()));
         }
     }
 
@@ -239,7 +248,7 @@ public final class VisibombMissile extends Projectile {
         if (entity.isRemoved() || entity.level() != level || !inRadius(entity.getBoundingBox())
                 || !direct && !visible(level, entity.getBoundingBox().getCenter(), null)) return false;
         if (entity instanceof LivingEntity living) return mayHurt(living);
-        return entity instanceof FallingBlockEntity carrier && RangedCrateHits.ordinary(carrier.getBlockState());
+        return entity instanceof FallingBlockEntity carrier && RangedCrateHits.eligible(carrier.getBlockState());
     }
 
     private boolean blastCurrent(ServerLevel level, Vec3 point, AABB bounds) {

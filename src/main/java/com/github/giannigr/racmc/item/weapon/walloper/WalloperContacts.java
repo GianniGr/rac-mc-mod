@@ -1,14 +1,10 @@
 package com.github.giannigr.racmc.item.weapon.walloper;
 
-import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
-import com.github.giannigr.racmc.block.Rac1ExplosiveFuse;
-import com.github.giannigr.racmc.block.Rac1FallingExplosive;
 import com.github.giannigr.racmc.item.Rac1WrenchBlockPolicy.Action;
 import com.github.giannigr.racmc.item.Rac1WrenchEvents;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
@@ -26,8 +22,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.CommonHooks;
-import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.event.level.BlockEvent;
 
 /** Source fan of three close spheres. Every candidate must also have native terrain line of sight. */
 final class WalloperContacts {
@@ -125,8 +119,9 @@ final class WalloperContacts {
                                         Set<BlockPos> attempted, BooleanSupplier valid, BiConsumer<Vec3, Boolean> impact) {
         var level = owner.serverLevel();
         var state = level.getBlockState(pos);
-        if (!crate(state) || !(level.getBlockEntity(pos) instanceof Rac1CrateBlockEntity entity)
-                || entity.isRemoved() || entity.rewardConsumed()) return;
+        if (!crate(state)) return;
+        var target = RangedCrateHits.capture(level, pos);
+        if (target == null) return;
         Vec3 point = null;
         for (var box : state.getCollisionShape(level, pos).toAabbs()) {
             var contact = sample.contact(box.move(pos), false);
@@ -137,22 +132,11 @@ final class WalloperContacts {
         }
         if (point == null) return;
         var hit = point;
-        BooleanSupplier stillThere = () -> valid.getAsBoolean() && level.getBlockEntity(pos) == entity
-                && level.getBlockState(pos) == state && !entity.isRemoved() && !entity.rewardConsumed()
+        BooleanSupplier stillThere = () -> valid.getAsBoolean()
                 && crate(state) && visible(level, owner, sample.root(), hit, pos);
         contacts.add(() -> {
             if (!stillThere.getAsBoolean() || !attempted.add(pos)) return;
-            boolean accepted;
-            if (RangedCrateHits.ordinary(state)) {
-                accepted = RangedCrateHits.groundedOrdinary(owner, level, pos, stillThere);
-            } else {
-                entity.initializeReward();
-                var id = entity.rewardId();
-                accepted = id != null && protectedRed(owner, pos, state,
-                        () -> stillThere.getAsBoolean() && id.equals(entity.rewardId()))
-                        && (entity.fuse.remaining() == Rac1ExplosiveFuse.IDLE ? entity.arm(true) : entity.blasterHit());
-            }
-            if (accepted) impact.accept(hit, false);
+            if (target.commit(owner, RangedCrateHits.Fuse.IMPACT, stillThere)) impact.accept(hit, false);
         });
     }
 
@@ -161,51 +145,15 @@ final class WalloperContacts {
                                        BiConsumer<Vec3, Boolean> impact) {
         var level = owner.serverLevel();
         var state = carrier.getBlockState();
-        var data = carrier.blockData;
-        if (data == null || !data.hasUUID("BoltRewardId") || data.getBoolean("BoltRewardConsumed")) return;
-        var id = data.getUUID("BoltRewardId");
-        var position = carrier.position();
-        BooleanSupplier stillThere = () -> valid.getAsBoolean() && carrier.level() == level && !carrier.isRemoved()
-                && carrier.position().equals(position) && carrier.blockData == data && carrier.getBlockState() == state
-                && data.hasUUID("BoltRewardId") && Objects.equals(id, data.getUUID("BoltRewardId"))
-                && !data.getBoolean("BoltRewardConsumed") && crate(state) && visibleContact(owner, sample, carrier) != null;
+        var target = RangedCrateHits.capture(level, carrier);
+        if (target == null) return;
+        BooleanSupplier stillThere = () -> valid.getAsBoolean()
+                && crate(state) && visibleContact(owner, sample, carrier) != null;
         contacts.add(() -> {
             if (!stillThere.getAsBoolean() || !attempted.add(carrier.getUUID())) return;
             Vec3 hit = visibleContact(owner, sample, carrier);
-            boolean accepted = RangedCrateHits.ordinary(state)
-                    ? RangedCrateHits.airborneOrdinary(owner, level, carrier, stillThere)
-                    : protectedRed(owner, carrier.blockPosition(), state, stillThere) && armFalling(level, carrier);
-            if (accepted) impact.accept(hit, false);
+            if (target.commit(owner, RangedCrateHits.Fuse.IMPACT, stillThere)) impact.accept(hit, false);
         });
-    }
-
-    private static boolean armFalling(ServerLevel level, FallingBlockEntity carrier) {
-        if (carrier instanceof Rac1FallingExplosive explosive) {
-            if (explosive.fuse.remaining() != Rac1ExplosiveFuse.IDLE) return explosive.blasterHit();
-            explosive.arm(true);
-            return explosive.fuse.remaining() == 1;
-        }
-        // A vanilla carrier can be observed before the normal next-tick migration.
-        var fuse = new Rac1ExplosiveFuse();
-        fuse.load(carrier.blockData);
-        if (!(fuse.remaining() == Rac1ExplosiveFuse.IDLE ? fuse.arm(true, level.getGameTime())
-                : fuse.blasterHit(() -> 5 + level.random.nextInt(11), level.getGameTime()))) return false;
-        fuse.save(carrier.blockData);
-        return true;
-    }
-
-    private static boolean protectedRed(ServerPlayer owner, BlockPos pos, BlockState state, BooleanSupplier current) {
-        var level = owner.serverLevel();
-        return allowsBlock(owner, level, pos) && current.getAsBoolean()
-                && !NeoForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, owner)).isCanceled()
-                && current.getAsBoolean() && allowsBlock(owner, level, pos);
-    }
-
-    private static boolean allowsBlock(ServerPlayer owner, ServerLevel level, BlockPos pos) {
-        return level.getServer().getPlayerList().getPlayer(owner.getUUID()) == owner && level.hasChunkAt(pos)
-                && !level.isOutsideBuildHeight(pos) && level.getWorldBorder().isWithinBounds(pos)
-                && level.mayInteract(owner, pos)
-                && !owner.blockActionRestricted(level, pos, owner.gameMode.getGameModeForPlayer());
     }
 
     private static Vec3 visibleContact(ServerPlayer owner, Sample sample, net.minecraft.world.entity.Entity entity) {

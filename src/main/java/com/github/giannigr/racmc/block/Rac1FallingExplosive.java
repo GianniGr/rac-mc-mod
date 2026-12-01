@@ -125,6 +125,18 @@ public final class Rac1FallingExplosive extends FallingBlockEntity {
         }
     }
 
+    public boolean weaponHit(java.util.UUID owner, boolean impact) {
+        if (level().isClientSide || isRemoved()
+                || !fuse.weaponHit(owner, impact, () -> 5 + level().random.nextInt(11), level().getGameTime()))
+            return false;
+        storeFuse();
+        return true;
+    }
+
+    public void weaponChain(java.util.UUID owner) {
+        if (!level().isClientSide && !isRemoved() && fuse.weaponChain(owner, level().getGameTime())) storeFuse();
+    }
+
     private void storeFuse() {
         if (blockData == null) {
             blockData = new CompoundTag();

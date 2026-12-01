@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.drone;
 
+import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -15,6 +16,7 @@ import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.EventHooks;
 
@@ -34,6 +36,7 @@ public final class DroneEntity extends Projectile {
     private long fadeEnds;
     private boolean paid;
     private Entity target;
+    private DroneCrateContact crateTarget;
     private ServerPlayer receiver;
     private Vec3 lastOwnerPosition;
     private int fadeVisualAge;
@@ -84,6 +87,7 @@ public final class DroneEntity extends Projectile {
     }
 
     void acquire(Entity candidate) {
+        crateTarget = null;
         target = candidate;
         phase(Phase.INTERCEPT);
         var voice = switch (random.nextInt(3)) {
@@ -92,6 +96,10 @@ public final class DroneEntity extends Projectile {
             default -> DroneCue.Kind.ACQUIRE_THIRD;
         };
         DroneCue.send(receiver, voice, position());
+    }
+
+    void aimCrate(DroneCrateContact contact) {
+        crateTarget = contact;
     }
 
     @Override public boolean isPushedByFluid() { return false; }
@@ -155,6 +163,7 @@ public final class DroneEntity extends Projectile {
             target = null;
             phase(Phase.ORBIT);
         }
+        if (crateTarget != null && interceptCrate(level)) return;
 
         Vec3 from = position();
         Vec3 movement = target == null
@@ -164,6 +173,43 @@ public final class DroneEntity extends Projectile {
                         target instanceof Projectile ? 1 : 3.1);
         moveSafely(level, movement);
         tryContact(level, from, position());
+    }
+
+    private boolean interceptCrate(ServerLevel level) {
+        var target = crateTarget;
+        var aim = target.aim(level);
+        var from = position();
+        if (aim == null || !crateInSight(level, target, aim)
+                || !target.matches(DroneCrateContact.trace(level, this, from, aim))) {
+            crateTarget = null;
+            phase(Phase.ORBIT);
+            return false;
+        }
+        phase(Phase.INTERCEPT);
+        var movement = DroneGeometry.chase(from, aim, Vec3.ZERO, 0);
+        var end = from.add(movement);
+        var hit = DroneCrateContact.trace(level, this, from, end);
+        if (!target.matches(hit)) {
+            if (hit != null && hit.getType() == HitResult.Type.MISS) moveSafely(level, movement);
+            return true;
+        }
+        var crate = RangedCrateHits.capture(level, hit);
+        crateTarget = null;
+        fade(level);
+        var motion = getDeltaMovement();
+        if (crate != null && !EventHooks.onProjectileImpact(this, hit)) {
+            crate.commit(receiver, RangedCrateHits.Fuse.SHORT, () -> activeOwner(level)
+                    && phase() == Phase.FADING && from.equals(position()) && motion.equals(getDeltaMovement())
+                    && crateInSight(level, target, aim)
+                    && RangedCrateHits.sameHit(hit, DroneCrateContact.trace(level, this, from, end)));
+        }
+        if (activeOwner(level)) DroneCue.send(receiver, DroneCue.Kind.STRIKE, hit.getLocation());
+        return true;
+    }
+
+    private boolean crateInSight(ServerLevel level, DroneCrateContact target, Vec3 point) {
+        return DroneGeometry.within(receiver.position(), point, DroneGeometry.INTERCEPT_RADIUS)
+                && target.matches(DroneCrateContact.trace(level, receiver, receiver.getEyePosition(), point));
     }
 
     private boolean activeOwner(ServerLevel level) {

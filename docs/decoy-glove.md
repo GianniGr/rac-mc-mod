@@ -25,8 +25,10 @@ owns the launch and all contact.
 - The target accepts native direct attacks from those mobs, with a 10-tick
   same-attacker guard and vanilla protection events. The original four
   health units correspond to 20 Minecraft HP. The base burst is presentation
-  only: no player targeting, damage to nearby creatures, terrain changes,
-  crate contacts or drops. Gold is outside the base weapon scope.
+  only. As a Minecraft adaptation, the paid throw can interact with the first
+  RaC crate physically in its swept path: ordinary break or short red fuse,
+  subject to normal protection. Inflation, luring and burst never hit crates.
+  Gold is outside the base weapon scope.
 - The sixth-deployment limit applies per owner. The next cast retires the
   oldest active decoy. Replaced, deflating or removed decoys relinquish
   targets they acquired if a listener permits it; native AI chooses what to
@@ -45,7 +47,7 @@ Both validated versions specify a 5,000-bolt weapon price with the Persuader.
 The Minecraft kiosk uses the base price and the existing preview availability
 policy. The PDA only refills when the player owns the weapon. Ordinary ammo
 crates use shared owned-stock selection with the same preference for
-under-cap reserves; the weapon never breaks or arms crates by itself. Creative
+under-cap reserves. Creative
 lists the single weapon and its dedicated ammo as **Decoy Glove** and **Decoy
 Glove Ammo**. Shared registrations use `racmc:decoy_glove`,
 `racmc:decoy_glove_ammo`, `racmc:decoy`, and shop wire ID `8`.

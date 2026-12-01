@@ -52,10 +52,9 @@ rejection consumes only that already-paid salvo slot.
   direct hit uses native projectile damage, from the original **3 × 5 × 1.5 =
   22.5 HP** before Minecraft damage mitigation and hurt cooldown. Only the
   nearest eligible direct contact is used. A contacted grounded or falling
-  ordinary RaC crate follows the shared owner and `BreakEvent` checks. A veto
-  still stops the missile. Red explosive crates and other solids may obstruct;
-  R.Y.N.O. adds no fuse trigger, splash damage, terrain destruction or new use
-  of the Devastator blast policy.
+  RaC crate follows the shared owner and `BreakEvent` checks. A veto still
+  stops the missile. An accepted red impact schedules the red crate's own fuse.
+  R.Y.N.O. adds no splash damage or terrain destruction.
 
 ## Original local media
 

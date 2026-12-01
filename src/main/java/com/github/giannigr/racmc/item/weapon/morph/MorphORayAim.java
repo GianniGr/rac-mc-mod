@@ -11,8 +11,10 @@ import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /** Eight-block beam with the source's short-range and narrow-cone creature acquisition. */
 public final class MorphORayAim {
@@ -20,8 +22,9 @@ public final class MorphORayAim {
     private static final double ACQUIRE_CONE = Math.cos(Math.toRadians(10));
     private static final double RETAIN_CONE = Math.cos(Math.toRadians(14));
 
-    record Sample(Vec3 start, Vec3 end, Mob target) {}
+    record Sample(Vec3 start, Vec3 end, Mob target, @Nullable RangedCrateHits.Contact crate) {}
     private record LivingHit(LivingEntity entity, Vec3 point) {}
+    private record TerrainContact(Vec3 end, @Nullable HitResult hit) {}
 
     private MorphORayAim() {}
 
@@ -46,9 +49,9 @@ public final class MorphORayAim {
             if (contact != null) return contact;
         }
 
-        Vec3 eyeStop = terrainEnd(owner, eye, eye.add(look.scale(RANGE)));
-        if (eyeStop == null) return null;
-        var eyeHit = firstLiving(creatures, null, eye, eyeStop);
+        var eyeTrace = terrainContact(owner, eye, eye.add(look.scale(RANGE)));
+        if (eyeTrace == null) return null;
+        var eyeHit = firstLiving(creatures, null, eye, eyeTrace.end());
         if (eyeHit != null && eyeHit.entity() instanceof Mob mob && MorphORayConversion.eligible(owner, mob)) {
             var contact = contact(owner, creatures, mob, eye, look, muzzle, eyeHit.point());
             if (contact != null) return contact;
@@ -74,12 +77,23 @@ public final class MorphORayAim {
         if (best != null) return best;
 
         // With no target, converge on the reticle's stop, clipped again from the hand.
-        Vec3 end = eyeHit == null ? eyeStop : eyeHit.point();
+        Vec3 end = eyeHit == null ? eyeTrace.end() : eyeHit.point();
+        if (eyeHit == null && RangedCrateHits.capture(owner.serverLevel(), eyeTrace.hit()) != null) {
+            end = throughFace(muzzle, eyeTrace.hit().getLocation());
+        }
         if (end.subtract(muzzle).dot(look) <= 0) return null;
-        Vec3 stop = terrainEnd(owner, muzzle, end);
+        var stop = terrainContact(owner, muzzle, end);
         if (stop == null) return null;
-        var blocker = firstLiving(creatures, null, muzzle, stop);
-        return new Sample(muzzle, blocker == null ? stop : blocker.point(), null);
+        var blocker = firstLiving(creatures, null, muzzle, stop.end());
+        if (blocker != null) return new Sample(muzzle, blocker.point(), null, null);
+        var crate = RangedCrateHits.capture(owner.serverLevel(), stop.hit());
+        if (crate != null) {
+            // Both the reticle and the physical beam must have clear access to this same crate.
+            var sight = terrainContact(owner, eye, throughFace(eye, stop.hit().getLocation()));
+            if (sight == null || !crate.sameTarget(RangedCrateHits.capture(owner.serverLevel(), sight.hit()))
+                    || firstLiving(creatures, null, eye, sight.end()) != null) crate = null;
+        }
+        return new Sample(muzzle, stop.end(), null, crate);
     }
 
     private static Vec3 assistedPoint(Mob mob, Vec3 eye, Vec3 look, Vec3 yaw, Vec3 muzzle, double cone) {
@@ -122,7 +136,7 @@ public final class MorphORayAim {
             return null;
         }
         Vec3 surface = inside ? null : entry(bounds, muzzle, point);
-        return new Sample(muzzle, surface == null ? point : surface, mob);
+        return new Sample(muzzle, surface == null ? point : surface, mob, null);
     }
 
     private static LivingHit firstLiving(List<LivingEntity> creatures, LivingEntity skip, Vec3 from, Vec3 to) {
@@ -142,11 +156,11 @@ public final class MorphORayAim {
     }
 
     public static boolean clear(Player owner, Vec3 start, Vec3 end) {
-        var clipped = terrainEnd(owner, start, end);
-        return clipped != null && clipped.equals(end);
+        var clipped = terrainContact(owner, start, end);
+        return clipped != null && clipped.end().equals(end);
     }
 
-    private static Vec3 terrainEnd(Player owner, Vec3 from, Vec3 to) {
+    private static @Nullable TerrainContact terrainContact(Player owner, Vec3 from, Vec3 to) {
         if (!finite(from) || !finite(to)) return null;
         var level = owner.level();
         var a = BlockPos.containing(from);
@@ -154,14 +168,22 @@ public final class MorphORayAim {
         if (!level.hasChunksAt(a, b) || level.isOutsideBuildHeight(a) || level.isOutsideBuildHeight(b)
                 || !level.getWorldBorder().isWithinBounds(a) || !level.getWorldBorder().isWithinBounds(b)) return null;
         var wall = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, owner));
-        Vec3 end = wall.getType() == HitResult.Type.BLOCK ? shy(from, wall.getLocation()) : to;
+        HitResult hit = wall.getType() == HitResult.Type.BLOCK ? wall : null;
+        Vec3 end = hit != null ? shy(from, hit.getLocation()) : to;
         Vec3 limit = end;
         for (var crate : level.getEntitiesOfClass(FallingBlockEntity.class, new AABB(from, end).inflate(.01),
                 e -> !e.isRemoved() && RangedCrateHits.eligible(e.getBlockState()))) {
-            var hit = entry(crate.getBoundingBox(), from, limit);
-            if (hit != null && hit.distanceToSqr(from) <= end.distanceToSqr(from)) end = shy(from, hit);
+            var entry = entry(crate.getBoundingBox(), from, limit);
+            if (entry != null && entry.distanceToSqr(from) <= end.distanceToSqr(from)) {
+                hit = new EntityHitResult(crate, entry);
+                end = shy(from, entry);
+            }
         }
-        return end;
+        return new TerrainContact(end, hit);
+    }
+
+    private static Vec3 throughFace(Vec3 from, Vec3 impact) {
+        return impact.add(impact.subtract(from).normalize().scale(.002));
     }
 
     private static Vec3 shy(Vec3 from, Vec3 hit) {

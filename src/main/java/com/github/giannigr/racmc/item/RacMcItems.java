@@ -4,7 +4,6 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.Rac1CrateDefinition;
 import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.block.RacMcBlocks;
-import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import com.github.giannigr.racmc.item.weapon.decoy.DecoyGloveItem;
 import com.github.giannigr.racmc.item.weapon.doom.GloveOfDoomItem;
 import com.github.giannigr.racmc.item.weapon.drone.DroneDeviceItem;
@@ -81,8 +80,7 @@ public final class RacMcItems {
     public static final DeferredItem<Item> TESLA_CLAW_AMMO =
             ITEMS.registerItem("tesla_claw_ammo", Item::new, new Item.Properties().stacksTo(64));
     public static final DeferredItem<TeslaClawItem> TESLA_CLAW =
-            ITEMS.registerItem("tesla_claw", props -> new TeslaClawItem(props, TESLA_CLAW_AMMO,
-                    RangedCrateHits::groundedOrdinary, RangedCrateHits::airborneOrdinary),
+            ITEMS.registerItem("tesla_claw", props -> new TeslaClawItem(props, TESLA_CLAW_AMMO),
                     new Item.Properties().stacksTo(1));
 
     public static final DeferredItem<Item> MINE_GLOVE_AMMO =

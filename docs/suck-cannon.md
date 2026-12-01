@@ -56,10 +56,10 @@ price and ammo fields are zero. Neither retail unlock table names item 9.
   a 26° cone for assisted mob targeting, and limits steering to 10° per tick.
   The shot flies at **1.3386 blocks per tick** plus shooter motion, uses native
   projectile impact and attributed damage (**15 HP** before defenses), and
-  does not save in-flight shots. It can contact a grounded or falling ordinary
-  RaC crate via the protected `BreakEvent` and shared crate reward path.
-  Terrain, vendors and explosive crates block a round without receiving
-  ordinary crate rewards or a generated blast. This base port does not
+  does not save in-flight shots. A direct grounded or falling RaC crate
+  contact goes through `BreakEvent`: it breaks an ordinary crate or schedules
+  the red crate's own impact fuse. Terrain and vendors only obstruct the round.
+  This base port does not
   create a terrain explosion or an area hit. Floor rolling, range,
   flight lifetime and launch/impact visuals are Minecraft adaptations.
 

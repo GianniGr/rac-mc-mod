@@ -123,8 +123,11 @@ public final class Rac1Bomb extends Projectile {
                 : solid.getType() == HitResult.Type.MISS ? to : solid.getLocation();
         var target = ProjectileUtil.getEntityHitResult(level, this, from, stop,
                 new AABB(from, stop).inflate(1), this::directCandidate, .12F);
+        var entityCrate = RangedCrateHits.capture(level, target);
+        var blockCrate = RangedCrateHits.capture(level, solid);
         if (target != null && !EventHooks.onProjectileImpact(this, target)) {
-            beginBurst(level, target.getLocation(), target.getEntity(), null);
+            beginBurst(level, target.getLocation(), target.getEntity(), null,
+                    from.equals(position()) && velocity.equals(getDeltaMovement()) ? entityCrate : null);
         } else if (entersWater) {
             sink(surface.getLocation());
         } else if (solid.getType() != HitResult.Type.MISS) {
@@ -134,7 +137,8 @@ public final class Rac1Bomb extends Projectile {
             }
             var normal = solid.getDirection().getNormal();
             beginBurst(level, solid.getLocation().add(.02 * normal.getX(), .02 * normal.getY(),
-                    .02 * normal.getZ()), null, solid.getBlockPos());
+                    .02 * normal.getZ()), null, solid.getBlockPos(),
+                    from.equals(position()) && velocity.equals(getDeltaMovement()) ? blockCrate : null);
         } else if (!sinking && level.getFluidState(BlockPos.containing(from)).is(FluidTags.WATER)) {
             sink(from); // release inside water has no surface crossing
         } else {
@@ -143,7 +147,7 @@ public final class Rac1Bomb extends Projectile {
         }
         if (++flightTicks >= BombBallistics.FLIGHT_TICKS && !isRemoved()
                 && (phase() == Phase.FLIGHT || phase() == Phase.SINKING)) {
-            beginBurst(level, position(), null, null);
+            beginBurst(level, position(), null, null, null);
         }
     }
 
@@ -155,7 +159,8 @@ public final class Rac1Bomb extends Projectile {
         BombGloveActionEvent.emit(BombGloveActionEvent.Kind.WATER_ENTRY, this);
     }
 
-    private void beginBurst(ServerLevel level, Vec3 at, Entity direct, BlockPos contactBlock) {
+    private void beginBurst(ServerLevel level, Vec3 at, Entity direct, BlockPos contactBlock,
+                            @Nullable RangedCrateHits.Contact crate) {
         if (isRemoved() || (phase() != Phase.FLIGHT && phase() != Phase.SINKING)) return;
         boolean deep = waterTicks >= BombBallistics.DEEP_WATER_TICKS;
         phase(deep ? Phase.DEEP_BURST : Phase.BLAST); // seal terminal transition before any callbacks
@@ -165,9 +170,12 @@ public final class Rac1Bomb extends Projectile {
             BombGloveActionEvent.emit(BombGloveActionEvent.Kind.DEEP_BURST, this);
             return;
         }
-        if (direct instanceof FallingBlockEntity crate) airborne(crate);
-        else if (direct instanceof LivingEntity living) damage(living, true);
-        if (contactBlock != null) grounded(contactBlock);
+        if (direct instanceof FallingBlockEntity carrier) hit.add(carrier.getUUID());
+        if (contactBlock != null) hitBlocks.add(contactBlock.immutable());
+        if (crate != null) crate.commitBomb(this, () -> currentBurst(at) && (contactBlock != null
+                ? unoccluded(level, Vec3.atCenterOf(contactBlock), contactBlock)
+                : unoccluded(level, nearest(direct.getBoundingBox()), null)));
+        if (direct instanceof LivingEntity living) damage(living, true);
         wave(level);
         BombGloveActionEvent.emit(BombGloveActionEvent.Kind.BLAST, this);
     }
@@ -179,7 +187,7 @@ public final class Rac1Bomb extends Projectile {
 
     /** Only the player bound to an admitted and paid throw may arm a secondary fuse. */
     public @Nullable ServerPlayer acceptedOwner() {
-        if (phase()!=Phase.BLAST || committedThrow==null || !(getOwner() instanceof ServerPlayer player)
+        if (isRemoved() || phase()!=Phase.BLAST || committedThrow==null || !(getOwner() instanceof ServerPlayer player)
                 || !player.isAlive() || player.isRemoved() || player.isSpectator() || player.level()!=level()
                 || !player.getUUID().equals(committedThrow.key().owner())
                 || !level().dimension().location().equals(committedThrow.key().dimension())) return null;
@@ -210,36 +218,53 @@ public final class Rac1Bomb extends Projectile {
 
     private void wave(ServerLevel level) {
         double radius = blastRadius();
-        var area = new AABB(position(), position()).inflate(radius);
+        var origin = position();
+        var area = new AABB(origin, origin).inflate(radius);
         if (!loaded(level, area)) return;
-        var targets = level.getEntities(this, area, e -> e instanceof LivingEntity || e instanceof FallingBlockEntity);
+        var targets = level.getEntities(this, area, e -> (e instanceof LivingEntity || e instanceof FallingBlockEntity)
+                && !hit.contains(e.getUUID()) && eligibleWave(level, radius, e.getBoundingBox(), null));
         targets.sort(Comparator.comparingInt(Entity::getId));
-        for (Entity entity : targets) {
-            if (isRemoved()) return;
-            Vec3 point = nearest(entity.getBoundingBox());
-            if (point.distanceToSqr(position()) > radius * radius
-                    || hit.contains(entity.getUUID()) || !unoccluded(level, point, null)) continue;
-            if (entity instanceof LivingEntity living) damage(living, false);
-            else if (entity instanceof FallingBlockEntity crate) airborne(crate);
+        var airborne = new java.util.IdentityHashMap<Entity, RangedCrateHits.Contact>();
+        for (var target : targets) {
+            if (target instanceof FallingBlockEntity carrier)
+                airborne.put(carrier, RangedCrateHits.capture(level, carrier));
         }
+        var grounded = new java.util.LinkedHashMap<BlockPos, RangedCrateHits.Contact>();
         for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(area.minX, area.minY, area.minZ),
                 BlockPos.containing(area.maxX, area.maxY, area.maxZ))) {
-            if (isRemoved()) return;
-            if (hitBlocks.contains(pos) || !RangedCrateHits.eligible(level.getBlockState(pos))) continue;
-            Vec3 point = nearest(new AABB(pos));
-            if (point.distanceToSqr(position()) <= radius * radius
-                    && unoccluded(level, Vec3.atCenterOf(pos), pos)) grounded(pos.immutable());
+            if (hitBlocks.contains(pos)) continue;
+            var crate = RangedCrateHits.capture(level, pos);
+            if (crate != null && eligibleWave(level, radius, new AABB(pos), pos))
+                grounded.put(pos.immutable(), crate);
+        }
+        for (Entity entity : targets) {
+            if (!currentBurst(origin)) return;
+            if (hit.contains(entity.getUUID()) || !eligibleWave(level, radius, entity.getBoundingBox(), null)) continue;
+            if (entity instanceof LivingEntity living) damage(living, false);
+            else {
+                var crate = airborne.get(entity);
+                if (crate != null && hit.add(entity.getUUID())) crate.commitBomb(this,
+                        () -> currentBurst(origin) && eligibleWave(level, radius, entity.getBoundingBox(), null));
+            }
+        }
+        for (var entry : grounded.entrySet()) {
+            if (!currentBurst(origin)) return;
+            var pos = entry.getKey();
+            if (eligibleWave(level, radius, new AABB(pos), pos) && hitBlocks.add(pos)) {
+                entry.getValue().commitBomb(this,
+                        () -> currentBurst(origin) && eligibleWave(level, radius, new AABB(pos), pos));
+            }
         }
     }
 
-    private void grounded(BlockPos pos) {
-        if (RangedCrateHits.eligible(level().getBlockState(pos)) && hitBlocks.add(pos))
-            RangedCrateHits.groundedBomb(this, pos);
+    private boolean eligibleWave(ServerLevel level, double radius, AABB bounds, @Nullable BlockPos pos) {
+        var point = nearest(bounds);
+        return point.distanceToSqr(position()) <= radius * radius
+                && unoccluded(level, pos == null ? point : Vec3.atCenterOf(pos), pos);
     }
 
-    private void airborne(FallingBlockEntity crate) {
-        if (RangedCrateHits.eligible(crate.getBlockState()) && hit.add(crate.getUUID()))
-            RangedCrateHits.airborneBomb(this, crate);
+    private boolean currentBurst(Vec3 origin) {
+        return !isRemoved() && phase() == Phase.BLAST && origin.equals(position()) && getDeltaMovement().equals(Vec3.ZERO);
     }
 
     private Vec3 nearest(AABB box) {

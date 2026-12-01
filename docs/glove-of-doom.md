@@ -41,10 +41,10 @@ Novalis overlays, glove/canister/agent updates are at `0x2de948`/`0x2df958`/
   Agents of Doom. The original 3 damage uses the existing arsenal conversion
   (22.5 HP before native mitigation), applied once per admitted blast.
 - Grounded and falling ordinary RaC crates go through the shared protected
-  reward path, including `BreakEvent`. Blast contact checks loaded bounds,
-  distance and occlusion. Red crates, vendors, TNT, other terrain and fire
-  are unaffected. A canister is a deployment projectile; it deals no direct
-  damage and pays no crate reward.
+  reward path, including `BreakEvent`. Within the same loaded, visible blast
+  radius, an accepted red crate contact starts or shortens its fuse. Vendors,
+  vanilla TNT and other terrain are unaffected. The canister itself deploys
+  the agents; it does not damage receivers or pay crate rewards.
 
 ## Stock and art
 

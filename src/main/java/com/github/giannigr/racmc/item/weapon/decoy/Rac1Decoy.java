@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.decoy;
 
 import com.github.giannigr.racmc.item.weapon.bomb.BombGlovePose;
+import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -46,6 +47,8 @@ public final class Rac1Decoy extends PathfinderMob {
     private int ownerEntityId;
     private long admittedAt;
     private boolean committed;
+    private boolean crateTouched;
+    private DecoyCrateContact releaseCrate;
     private int flightTicks;
     private long lastBounce = Long.MIN_VALUE / 2;
     private UUID lastAttacker;
@@ -110,6 +113,8 @@ public final class Rac1Decoy extends PathfinderMob {
     void probeRelease(ServerPlayer player) {
         Vec3 from = BombGlovePose.palmRoot(player);
         Vec3 to = position().add(position().subtract(from).normalize().scale(getBbWidth() / 2));
+        releaseCrate = DecoyCrateContact.take(player.serverLevel(), this,
+                getBoundingBox().move(from.subtract(position())), position().subtract(from));
         var hit = level().clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
         if (hit.getType() == HitResult.Type.MISS && level().noCollision(this, getBoundingBox())) return;
         if (hit.getType() != HitResult.Type.MISS) {
@@ -133,6 +138,10 @@ public final class Rac1Decoy extends PathfinderMob {
             discard();
             return;
         }
+        var crate = releaseCrate;
+        releaseCrate = null;
+        if (crate != null) touchCrate(world, player, crate);
+        if (isRemoved() || validOwner(world) != player) return;
         DecoySignal.world(world, position(), DecoySignal.Kind.RELEASE, player);
         var owned = new ArrayList<Rac1Decoy>();
         for (var entity : world.getAllEntities()) {
@@ -185,10 +194,18 @@ public final class Rac1Decoy extends PathfinderMob {
             return;
         }
         var from = position();
+        var contact = crateTouched ? null : DecoyCrateContact.take(world, this, getBoundingBox(), velocity);
         move(MoverType.SELF, velocity);
         if (touchesFluid(world, from, position())) {
             finish(world, DecoySignal.Kind.POP);
-        } else if (verticalCollisionBelow && Math.abs(velocity.y) < .07) {
+            return;
+        }
+        if (contact != null) {
+            var at = position();
+            touchCrate(world, player, contact);
+            if (isRemoved() || phase() != Phase.FLIGHT || validOwner(world) != player || !position().equals(at)) return;
+        }
+        if (verticalCollisionBelow && Math.abs(velocity.y) < .07) {
             var standing = getType().getDimensions().makeBoundingBox(position());
             if (!withinLoadedWorld(world, standing) || !world.noCollision(this, standing)) {
                 enter(Phase.WALL);
@@ -207,6 +224,18 @@ public final class Rac1Decoy extends PathfinderMob {
             }
         } else setDeltaMovement(velocity);
         hasImpulse = true;
+    }
+
+    private void touchCrate(ServerLevel world, ServerPlayer player, DecoyCrateContact contact) {
+        if (!committed || crateTouched) return;
+        crateTouched = true; // One accepted throw can attempt only its first genuine crate contact.
+        var expectedPhase = phase();
+        var expectedPosition = position();
+        var expectedMotion = getDeltaMovement();
+        contact.crate().commit(player, RangedCrateHits.Fuse.SHORT,
+                () -> !isRemoved() && validOwner(world) == player && phase() == expectedPhase
+                        && position().equals(expectedPosition) && getDeltaMovement().equals(expectedMotion)
+                        && contact.stillVisible(world, this));
     }
 
     private void stand(ServerLevel world, ServerPlayer player) {

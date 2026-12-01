@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.item.weapon.doom;
 
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -160,7 +162,7 @@ public final class DoomBot extends PathfinderMob {
         if (!DoomRules.loaded(level, sweep)) return false;
         for (var target : level.getEntities(this, sweep, entity -> entity instanceof LivingEntity living
                 && DoomRules.huntable(owner, living)
-                || entity instanceof FallingBlockEntity crate && RangedCrateHits.ordinary(crate.getBlockState()))) {
+                || entity instanceof FallingBlockEntity crate && RangedCrateHits.eligible(crate.getBlockState()))) {
             if (DoomRules.crossesContact(previous, center, target.getBoundingBox(), margin)
                     && DoomRules.visible(level, this, getEyePosition(),
                     DoomRules.nearest(target.getBoundingBox(), getEyePosition()), null)) return true;
@@ -169,7 +171,7 @@ public final class DoomBot extends PathfinderMob {
         var area = getBoundingBox().inflate(.075);
         for (var pos : BlockPos.betweenClosed(BlockPos.containing(area.minX, area.minY, area.minZ),
                 BlockPos.containing(area.maxX, area.maxY, area.maxZ))) {
-            if (RangedCrateHits.ordinary(level.getBlockState(pos))
+            if (RangedCrateHits.eligible(level.getBlockState(pos))
                     && DoomRules.visible(level, this, getEyePosition(), Vec3.atCenterOf(pos), pos)) return true;
         }
         return false;
@@ -192,30 +194,54 @@ public final class DoomBot extends PathfinderMob {
         var origin = position().add(0, .38, 0);
         var area = new AABB(origin, origin).inflate(DoomRules.BLAST_RADIUS);
         if (DoomRules.loaded(level, area)) {
-            for (var target : level.getEntities(this, area, e -> e instanceof LivingEntity || e instanceof FallingBlockEntity)) {
-                if (!current(level, owner)) break;
-                if (!DoomRules.withinBlast(origin, target.getBoundingBox()) || target.isRemoved() || target.level() != level
-                        || !DoomRules.visible(level, this, origin, DoomRules.nearest(target.getBoundingBox(), origin), null))
-                    continue;
+            var targets = level.getEntities(this, area, e -> e instanceof LivingEntity || e instanceof FallingBlockEntity);
+            var carriers = new IdentityHashMap<FallingBlockEntity, RangedCrateHits.Contact>();
+            for (var target : targets) {
+                if (target instanceof FallingBlockEntity carrier && inBlast(level, origin, carrier))
+                    carriers.put(carrier, RangedCrateHits.capture(level, carrier));
+            }
+            var grounded = new ArrayList<GroundContact>();
+            for (var cursor : BlockPos.betweenClosed(BlockPos.containing(area.minX, area.minY, area.minZ),
+                    BlockPos.containing(area.maxX, area.maxY, area.maxZ))) {
+                var crate = RangedCrateHits.capture(level, cursor);
+                if (crate != null && inBlast(level, origin, cursor)) {
+                    grounded.add(new GroundContact(cursor.immutable(), crate));
+                }
+            }
+            var at = position();
+            for (var target : targets) {
+                if (!current(level, owner) || !position().equals(at)) break;
+                if (!inBlast(level, origin, target)) continue;
                 if (target instanceof LivingEntity living && DoomRules.mayDamage(owner, living)
                         && living.hurt(damageSources().explosion(this, owner), DoomRules.BLAST_DAMAGE)) {
                     var direction = living.position().subtract(origin).multiply(1, 0, 1).normalize();
                     living.push(direction.x * .25, .25, direction.z * .25);
                     living.hurtMarked = true;
-                } else if (target instanceof FallingBlockEntity crate) {
-                    RangedCrateHits.airborneOrdinary(owner, level, crate, () -> current(level, owner));
+                } else if (target instanceof FallingBlockEntity carrier && carriers.get(carrier) != null) {
+                    carriers.get(carrier).commit(owner, RangedCrateHits.Fuse.SHORT,
+                            () -> current(level, owner) && position().equals(at) && inBlast(level, origin, carrier));
                 }
             }
-            for (var pos : BlockPos.betweenClosed(BlockPos.containing(area.minX, area.minY, area.minZ),
-                    BlockPos.containing(area.maxX, area.maxY, area.maxZ))) {
-                if (!current(level, owner)) break;
-                if (RangedCrateHits.ordinary(level.getBlockState(pos)) && DoomRules.withinBlast(origin, new AABB(pos))
-                        && DoomRules.visible(level, this, origin, Vec3.atCenterOf(pos), pos))
-                    RangedCrateHits.groundedOrdinary(owner, level, pos, () -> current(level, owner));
+            for (var crate : grounded) {
+                if (!current(level, owner) || !position().equals(at)) break;
+                crate.contact().commit(owner, RangedCrateHits.Fuse.SHORT,
+                        () -> current(level, owner) && position().equals(at) && inBlast(level, origin, crate.pos()));
             }
         }
         if (current(level, owner)) DoomCue.send(owner, DoomCue.Kind.BLAST, origin);
         discard();
+    }
+
+    private record GroundContact(BlockPos pos, RangedCrateHits.Contact contact) {}
+
+    private boolean inBlast(ServerLevel level, Vec3 origin, Entity target) {
+        return !target.isRemoved() && target.level() == level && DoomRules.withinBlast(origin, target.getBoundingBox())
+                && DoomRules.visible(level, this, origin, DoomRules.nearest(target.getBoundingBox(), origin), null);
+    }
+
+    private boolean inBlast(ServerLevel level, Vec3 origin, BlockPos pos) {
+        return DoomRules.withinBlast(origin, new AABB(pos))
+                && DoomRules.visible(level, this, origin, Vec3.atCenterOf(pos), pos);
     }
 
     private boolean current(ServerLevel level, ServerPlayer owner) {
