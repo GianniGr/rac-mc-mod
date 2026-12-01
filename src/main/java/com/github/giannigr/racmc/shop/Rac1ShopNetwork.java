@@ -1,7 +1,6 @@
 package com.github.giannigr.racmc.shop;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy;
 import java.util.*;
 import java.util.function.*;
 import net.minecraft.core.BlockPos;
@@ -40,7 +39,7 @@ public final class Rac1ShopNetwork {
             if (sequence<0 || sequence>Rac1ShopSessions.MAX_REQUESTS+1
                     || action!=Action.CLOSE && sequence==0
                     || action==Action.CLOSE && sequence!=0
-                    || action==Action.QUOTE && (quantity<1 || quantity>Rac1AmmoPolicy.MAX_ORDER)
+                    || action==Action.QUOTE && (quantity<1 || quantity>offer.maxRequestQuantity())
                     || action!=Action.QUOTE && (quantity!=0 || offer!=Rac1ShopOffer.BLASTER)
                     || (action==Action.BUY)!=(quote!=null)) throw new IllegalArgumentException("Invalid shop command");
         }
@@ -118,7 +117,7 @@ public final class Rac1ShopNetwork {
     }
     static boolean validQuote(Rac1ShopPurchases.Quote q,boolean portable) {
         if (q.id()==null || q.kind()==null || q.offer()==null || !q.offer().permitted(portable)
-                || q.quantity()<1 || q.quantity()>Rac1AmmoPolicy.MAX_ORDER || q.currentAmmo()<0 || q.expires()<0)
+                || q.quantity()<1 || q.quantity()>q.offer().maxRequestQuantity() || q.currentAmmo()<0 || q.expires()<0)
             return false;
         var stock=q.offer().stock();
         if (q.kind()==Rac1ShopDelivery.Kind.WEAPON)

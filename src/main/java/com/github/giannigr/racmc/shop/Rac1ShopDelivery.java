@@ -61,7 +61,7 @@ public final class Rac1ShopDelivery {
     static Staged stageStock(Inventory inventory,Item weapon,Item ammo,Rac1ShopOffer offer,Kind expected,int quantity,
                              int count,boolean portable) {
         var stock=offer.stock();
-        if (quantity<1 || quantity>Rac1AmmoPolicy.MAX_ORDER || expected==Kind.WEAPON && quantity!=1)
+        if (quantity<1 || quantity>offer.maxRequestQuantity() || expected==Kind.WEAPON && quantity!=1)
             return new Staged(null,Failure.INVALID_QUANTITY);
         if (!offer.permitted(portable) || offer(inventory,weapon)!=expected || portable && expected!=Kind.AMMO)
             return new Staged(null,Failure.STALE_OFFER);

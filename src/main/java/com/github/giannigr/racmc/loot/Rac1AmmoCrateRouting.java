@@ -24,7 +24,8 @@ final class Rac1AmmoCrateRouting {
         var inventory = player.getInventory();
         List<Stock> owned = new ArrayList<>();
         for (var policy : Rac1AmmoPolicy.values())
-            if (policy.ammo().isPresent() && policy.owns(inventory)) owned.add(new Stock(policy, policy.count(inventory)));
+            if (policy.ordinaryCrate() && policy.ammo().isPresent() && policy.owns(inventory))
+                owned.add(new Stock(policy, policy.count(inventory)));
         return choose(owned, level.random::nextInt);
     }
 

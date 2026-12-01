@@ -36,6 +36,7 @@ class Rac1AmmoCrateRoutingTest {
         assertEquals(TESLA_CLAW,Rac1AmmoCrateRouting.choose(List.of(pyro,tesla),bound -> fail("Unexpected RNG")));
         assertEquals(PYROCITOR,Rac1AmmoCrateRouting.choose(List.of(pyro),bound -> fail("Unexpected RNG")));
         for (var stock:List.of(PYROCITOR,TESLA_CLAW)) {
+            assertTrue(stock.ordinaryCrate());
             assertEquals(20,stock.pickupUnits());
             assertEquals(40,BlasterAmmoCratePolicy.pickups(0)*stock.pickupUnits());
         }

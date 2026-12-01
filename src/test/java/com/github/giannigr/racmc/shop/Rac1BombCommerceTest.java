@@ -122,7 +122,7 @@ class Rac1BombCommerceTest {
     @Test void arsenalStarterFloorsAndFullRefillsUseCompleteMultiStackDelivery() {
         for (var stock:java.util.List.of(PYROCITOR,TESLA_CLAW)) {
             var inventory=new Inventory(null);
-            inventory.setItem(1,new ItemStack(Items.EGG,64));
+            inventory.setItem(1,new ItemStack(Items.EGG,16));
             inventory.setItem(40,new ItemStack(Items.PAPER,9));
             var unowned=Rac1ShopDelivery.stageStock(inventory,Items.SPYGLASS,Items.PAPER,stock,AMMO,1,9,true);
             assertEquals(Rac1ShopDelivery.Failure.STALE_OFFER,unowned.failure());
@@ -133,7 +133,7 @@ class Rac1BombCommerceTest {
             assertEquals(9,Rac1AmmoPolicy.count(inventory,Items.PAPER)); // staging did not mutate
             Rac1ShopDelivery.install(inventory,starter.replacements());
             assertEquals(120,Rac1AmmoPolicy.count(inventory,Items.PAPER));
-            assertEquals(64,Rac1AmmoPolicy.count(inventory,Items.EGG));
+            assertEquals(16,Rac1AmmoPolicy.count(inventory,Items.EGG));
             assertTrue(Rac1AmmoPolicy.owns(inventory,Items.SPYGLASS));
 
             var refill=Rac1ShopDelivery.stageStock(inventory,Items.SPYGLASS,Items.PAPER,stock,AMMO,120,120,true).delivery();

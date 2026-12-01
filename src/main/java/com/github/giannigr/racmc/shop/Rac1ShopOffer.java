@@ -27,6 +27,10 @@ public enum Rac1ShopOffer {
     }
 
     public Rac1AmmoPolicy stock() { return stock; }
+    /** Preserve legacy command admission for smaller catalogs; inventory quotes still enforce their own cap. */
+    public int maxRequestQuantity() {
+        return Math.clamp(stock.cap(),Rac1AmmoPolicy.BLASTER.cap(),Rac1AmmoPolicy.MAX_ORDER);
+    }
     public String label() {
         return switch (this) {
             case BLASTER -> "Blaster";

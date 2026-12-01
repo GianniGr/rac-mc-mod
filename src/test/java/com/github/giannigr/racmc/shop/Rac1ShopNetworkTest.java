@@ -31,7 +31,7 @@ class Rac1ShopNetworkTest {
     }
     @Test void malformedUnknownEnumTruncationQuantityAndSequenceAreRejectedBeforeDispatch() {
         UUID token=UUID.randomUUID();
-        for (int qty:new int[]{0,241,65535}) assertThrows(IllegalArgumentException.class,() ->
+        for (int qty:new int[]{0,201,65535}) assertThrows(IllegalArgumentException.class,() ->
                 new Rac1ShopNetwork.Command(token,1,Rac1ShopNetwork.Action.QUOTE,qty,null));
         assertThrows(IllegalArgumentException.class,() -> new Rac1ShopNetwork.Command(token,0,Rac1ShopNetwork.Action.BUY,0,UUID.randomUUID()));
         assertThrows(IllegalArgumentException.class,() -> new Rac1ShopNetwork.Command(token,258,Rac1ShopNetwork.Action.BUY,0,UUID.randomUUID()));
@@ -55,7 +55,7 @@ class Rac1ShopNetworkTest {
                 Rac1ShopNetwork.Command.CODEC.encode(b,command);
                 assertEquals(stock.wireId(),b.getUnsignedByte(b.writerIndex()-1));
                 assertEquals(command,Rac1PdaNetwork.Command.CODEC.decode(b).intent());
-                b.setReaderIndex(0);
+                b.readerIndex(0);
                 b.setByte(b.writerIndex()-1,3);
                 assertThrows(IllegalArgumentException.class,() -> Rac1PdaNetwork.Command.CODEC.decode(b));
                 b.clear();
