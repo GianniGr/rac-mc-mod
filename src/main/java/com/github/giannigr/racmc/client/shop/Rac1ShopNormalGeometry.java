@@ -19,17 +19,35 @@ public final class Rac1ShopNormalGeometry {
     private final int[] skin,indices,selectors,multipliers;
 
     public static Rac1ShopNormalGeometry read(Rac1LevelAssets level,int id) throws AssetFormatException {
-        if (level.level()!=1 || !Set.of(11,12,13,168,1006,1137,1143).contains(id))
+        if (level.level()!=1 || !Set.of(11,12,13,168,BombGloveArt.GLOVE_CLASS,BombGloveArt.AMMO_CLASS,1006,1137,1143).contains(id))
             throw new AssetFormatException("Unsupported shop normal identity");
         try {
             var entry=level.coreIndex().mobyClass(id);
-            if (entry==null || id!=168 && entry.offset()<=0) throw new AssetFormatException("Missing normal source");
-            var reader=MobyClassReader.of(id==168 ? level.gadgetClass(id):level.classBlob(entry.offset()));
-            if (id==1006 && reader.jointCount()!=0) throw new AssetFormatException("Ammo must use rigid source geometry");
-            return new Rac1ShopNormalGeometry(id,Math.max(1,reader.jointCount()),reader.scale(),reader.readMesh(),reader.readMaterialMetadata());
+            boolean gadget=id==168 || id==BombGloveArt.GLOVE_CLASS;
+            if (entry==null || !gadget && entry.offset()<=0) throw new AssetFormatException("Missing normal source");
+            var reader=MobyClassReader.of(gadget ? level.gadgetClass(id):level.classBlob(entry.offset()));
+            if ((id==1006 || id==BombGloveArt.AMMO_CLASS) && reader.jointCount()!=0)
+                throw new AssetFormatException("Ammo must use rigid source geometry");
+            var metadata=reader.readMaterialMetadata();
+            if (id==BombGloveArt.GLOVE_CLASS || id==BombGloveArt.AMMO_CLASS) verifyBombMaterials(id,metadata);
+            return new Rac1ShopNormalGeometry(id,Math.max(1,reader.jointCount()),reader.scale(),reader.readMesh(),metadata);
         } catch (DiscFormatException | com.github.giannigr.racmc.wad.WadFormatException | IllegalArgumentException failure) {
             throw new AssetFormatException("Invalid shop normal geometry",failure);
         }
+    }
+    private static void verifyBombMaterials(int id,MobyClassReader.ClassMaterialMetadata metadata) throws AssetFormatException {
+        var normal=metadata.packets().stream().filter(p -> !p.metal()).flatMap(p -> p.materials().stream()).toList();
+        var metal=metadata.packets().stream().filter(MobyClassReader.PacketMetadata::metal).toList();
+        var environment=metal.stream().flatMap(p -> p.materials().stream()).toList();
+        boolean glove=id==BombGloveArt.GLOVE_CLASS;
+        long tex1=glove ? 0x40000ff27L:0x40000ff82L;
+        // The existing normal compositor does not submit chrome packets. Verify and identify
+        // these separately; neither the opaque palette nor the effect mesh can replace them.
+        if (!normal.equals(List.of(new MobyClassReader.PacketMaterial(0,tex1,0)))
+                || (glove && (metal.size()!=2
+                || !environment.equals(List.of(new MobyClassReader.PacketMaterial(-2,tex1,0)))))
+                || (!glove && !metal.isEmpty()))
+            throw new AssetFormatException("Unexpected Novalis item-10 normal/chrome material binding: class "+id);
     }
     private Rac1ShopNormalGeometry(int id,int joints,float scale,MobyClassReader.Mesh mesh,
                                   MobyClassReader.ClassMaterialMetadata metadata) {

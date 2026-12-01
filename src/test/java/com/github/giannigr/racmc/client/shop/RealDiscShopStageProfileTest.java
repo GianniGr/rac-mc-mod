@@ -32,11 +32,12 @@ class RealDiscShopStageProfileTest {
                         var ticker=new Rac1ShopTickerDrawing.Target(source.led())) {
                         Rac1ShopFrameProfile.end(Rac1ShopFrameProfile.Stage.PANEL_CREATE,start);
                         var motion=new Rac1ShopLocalMotion();
+                        var facing=new Rac1ShopFacing(0);
                         var line=new Rac1ShopTicker(source.shop().sceneTables().led(),source.shop().text(),
                                 source.shop().sceneTables().tickerIds(),bound -> 0);
                         for(int i=0;i<24;i++) {
                             Rac1ShopFrameProfile.frameStart();
-                            Rac1ShopFrameProfile.phase(motion.tick(i<18).phase().name());
+                            Rac1ShopFrameProfile.phase(motion.tick(i<18 ? facing:null).phase().name());
                             start=Rac1ShopFrameProfile.begin(); presenter.frame(i*3L);
                             Rac1ShopFrameProfile.end(Rac1ShopFrameProfile.Stage.PRESENTER,start);
                             line.advance(3);

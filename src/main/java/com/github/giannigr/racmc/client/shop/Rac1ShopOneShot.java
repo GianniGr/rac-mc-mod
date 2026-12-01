@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.client.sound.Rac1PcmStream;
+import com.github.giannigr.racmc.asset.pda.Rac1PdaRemoteAudio.Role;
 import com.github.giannigr.racmc.sound.Rac1AudioCatalog;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.resources.sounds.*;
@@ -11,12 +12,18 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.util.valueproviders.ConstantFloat;
 
 /** One buyer-owned, nonlooping transport instance. No broadcast or synthetic substitute. */
-final class Rac1ShopDeniedSound extends AbstractSoundInstance implements TickableSoundInstance {
+final class Rac1ShopOneShot extends AbstractSoundInstance implements TickableSoundInstance {
     private final Rac1PcmStream stream;
     private boolean stopped;
-    Rac1ShopDeniedSound(Rac1AudioCatalog.Clip clip) {
-        super(ResourceLocation.fromNamespaceAndPath("racmc","shop_denied_pcm"),SoundSource.PLAYERS,RandomSource.create(0));
-        if (clip.cueId()!=70 || clip.repeat() || clip.loopStart()!=-1) throw new IllegalArgumentException("Verified one-shot required");
+    Rac1ShopOneShot(Rac1AudioCatalog.Clip clip,Role role) {
+        super(ResourceLocation.fromNamespaceAndPath("racmc",switch (role) {
+            case CURSOR -> "shop_cursor_pcm";
+            case DENIED -> "shop_denied_pcm";
+            case PURCHASE -> "shop_purchase_pcm";
+            default -> throw new IllegalArgumentException("Unsupported kiosk cue: "+role);
+        }),SoundSource.PLAYERS,RandomSource.create(0));
+        if (clip.cueId()!=68+role.slot() || clip.repeat() || clip.loopStart()!=-1)
+            throw new IllegalArgumentException("Verified vendor one-shot required");
         stream=new Rac1PcmStream(clip.pcm(),clip.rate());
         volume=clip.gain(); pitch=1; looping=false; relative=true; attenuation=Attenuation.NONE;
     }
