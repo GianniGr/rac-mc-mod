@@ -1,9 +1,13 @@
 package com.github.giannigr.racmc.item.weapon.pyrocitor;
 
 import com.github.giannigr.racmc.item.PyrocitorItem;
+import com.github.giannigr.racmc.item.weapon.FireService;
 import com.github.giannigr.racmc.item.weapon.pyrocitor.PyrocitorSignal.Kind;
 import io.netty.buffer.Unpooled;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.LongStream;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -45,6 +49,77 @@ class PyrocitorGameplayTest {
         assertNull(PyrocitorFlame.contact(Vec3.ZERO, terminal, target.move(0, 0, .35)));
         assertNull(PyrocitorFlame.contact(Vec3.ZERO, terminal, target.move(0, 0, -3)));
         assertNull(PyrocitorFlame.contact(Vec3.ZERO, Vec3.ZERO, target));
+    }
+
+    @Test void groundedCallbackThatExchangesThePullCannotDeliverAnotherContact() {
+        var current = new AtomicBoolean(true);
+        var hits = new ArrayList<String>();
+        var contacts = new ArrayList<Runnable>();
+        contacts.add(() -> {
+            hits.add("grounded crate");
+            current.set(false);
+            contacts.add(() -> hits.add("inserted target"));
+        });
+        contacts.add(() -> hits.add("original target"));
+
+        assertFalse(sample(contacts).deliver(current::get));
+        assertEquals(List.of("grounded crate"), hits);
+    }
+
+    @Test void callbackThatKeepsThePullCanReachAnOriginalContactButNotAnInsertedOne() {
+        var hits = new ArrayList<String>();
+        var contacts = new ArrayList<Runnable>();
+        contacts.add(() -> contacts.add(() -> hits.add("inserted target")));
+        contacts.add(() -> hits.add("original target"));
+
+        assertTrue(sample(contacts).deliver(() -> true));
+        assertEquals(List.of("original target"), hits);
+    }
+
+    @Test void paidCallbackAbortDoesNotRefundFuelOrPublishAnAcceptedSample() {
+        var current = new AtomicBoolean(true);
+        var events = new ArrayList<String>();
+        var sample = sample(List.of(
+                () -> events.add("grounded crate"),
+                () -> {
+                    events.add("falling crate");
+                    current.set(false);
+                },
+                () -> events.add("living target")));
+        assertTrue(FireService.fire(() -> {
+            events.add("reserve");
+            return new FireService.AmmoReservation() {
+                @Override public void commit() { events.add("commit"); }
+                @Override public void refund() { events.add("refund"); }
+            };
+        }, new FireService.ProjectileFactory<PyrocitorFlame.Sample>() {
+            @Override public PyrocitorFlame.Sample prepare() { return sample; }
+            @Override public boolean admit(PyrocitorFlame.Sample candidate) { return current.get(); }
+            @Override public void discard(PyrocitorFlame.Sample discarded) { events.add("discard"); }
+        }, admitted -> {
+            if (admitted.deliver(current::get)) events.add("presentation");
+        }));
+        assertEquals(List.of("reserve", "commit", "grounded crate", "falling crate"), events);
+    }
+
+    @Test void staleBeforeDeliveryOrInvalidatedByTheLastHurtSuppressesPresentation() {
+        var current = new AtomicBoolean(false);
+        var hits = new ArrayList<String>();
+        var sample = sample(List.of(() -> {
+            hits.add("hurt");
+            current.set(false);
+        }));
+        assertFalse(sample.deliver(current::get));
+        assertTrue(hits.isEmpty());
+        current.set(true);
+        assertFalse(sample.deliver(current::get));
+        assertEquals(List.of("hurt"), hits);
+    }
+
+    private static PyrocitorFlame.Sample sample(List<Runnable> contacts) {
+        var end = new Vec3(0, 0, 4);
+        return new PyrocitorFlame.Sample(Vec3.ZERO, Vec3.ZERO, end,
+                new AABB(Vec3.ZERO, end), contacts);
     }
 
     @Test void wireCarriesAcceptedSessionAndClippedEndpointsWithoutMedia() {

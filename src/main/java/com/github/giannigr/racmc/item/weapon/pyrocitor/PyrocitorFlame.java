@@ -1,6 +1,11 @@
 package com.github.giannigr.racmc.item.weapon.pyrocitor;
 
+import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
@@ -25,7 +30,26 @@ final class PyrocitorFlame {
     private static final double WALL_CLEARANCE = .25;
     static final float DAMAGE = 1f * 5f * 1.5f;
 
-    record Sample(Vec3 muzzle, Vec3 end, Vec3 contactEnd, BlockPos block) {}
+    record Sample(Vec3 eye, Vec3 muzzle, Vec3 end, AABB bounds, List<Runnable> contacts) {
+        Sample {
+            contacts = List.copyOf(contacts);
+        }
+
+        boolean clearMuzzle(ServerPlayer owner, ServerLevel level) {
+            return eye.equals(owner.getEyePosition()) && loaded(level, bounds)
+                    && level.getWorldBorder().isWithinBounds(BlockPos.containing(muzzle))
+                    && clip(level, owner, eye, muzzle).getType() == HitResult.Type.MISS;
+        }
+
+        // Each delivery can synchronously call external code. Even the last one can end the pull.
+        boolean deliver(BooleanSupplier current) {
+            for (var hit : contacts) {
+                if (!current.getAsBoolean()) return false;
+                hit.run();
+            }
+            return current.getAsBoolean();
+        }
+    }
 
     private PyrocitorFlame() {}
 
@@ -38,40 +62,87 @@ final class PyrocitorFlame {
                 .add(-Math.cos(yaw) * .24 * side, 0, -Math.sin(yaw) * .24 * side);
         Vec3 far = muzzle.add(forward.scale(RANGE));
         AABB bounds = new AABB(eye, far).minmax(new AABB(muzzle, muzzle)).inflate(RADIUS);
-        if (!level.hasChunksAt(BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ),
-                BlockPos.containing(bounds.maxX, bounds.maxY, bounds.maxZ))
+        if (!loaded(level, bounds)
                 || !level.getWorldBorder().isWithinBounds(BlockPos.containing(muzzle))
                 || clip(level, owner, eye, muzzle).getType() != HitResult.Type.MISS) return null;
         BlockHitResult terminal = clip(level, owner, muzzle, far);
-        if (terminal.getType() == HitResult.Type.MISS) return new Sample(muzzle, far, far, null);
-        Vec3 contact = terminal.getLocation();
-        double visible = Math.max(0, muzzle.distanceTo(contact) - WALL_CLEARANCE);
-        var pos = terminal.getBlockPos();
-        return new Sample(muzzle, muzzle.add(forward.scale(visible)), contact,
-                RangedCrateHits.ordinary(level.getBlockState(pos)) ? pos : null);
+        boolean blocked = terminal.getType() != HitResult.Type.MISS;
+        Vec3 cutoff = blocked ? terminal.getLocation() : far;
+        Vec3 end = blocked ? muzzle.add(forward.scale(Math.max(0, muzzle.distanceTo(cutoff) - WALL_CLEARANCE))) : far;
+        var contacts = new ArrayList<Runnable>();
+        if (blocked) captureGrounded(contacts, owner, level, muzzle, far, terminal.getBlockPos());
+        captureEntities(contacts, owner, level, muzzle, cutoff);
+        return new Sample(eye, muzzle, end, bounds, contacts);
     }
 
-    static void apply(ServerPlayer owner, ServerLevel level, Sample sample) {
-        if (sample.block() != null) RangedCrateHits.groundedOrdinary(owner, level, sample.block());
+    private static void captureGrounded(List<Runnable> contacts, ServerPlayer owner, ServerLevel level,
+                                        Vec3 muzzle, Vec3 far, BlockPos pos) {
+        var state = level.getBlockState(pos);
+        if (!RangedCrateHits.ordinary(state) || !(level.getBlockEntity(pos) instanceof Rac1CrateBlockEntity crate)) return;
+        var reward = crate.rewardId();
+        contacts.add(() -> {
+            if (level.getBlockState(pos) == state && level.getBlockEntity(pos) == crate
+                    && !crate.isRemoved() && !crate.rewardConsumed() && Objects.equals(reward, crate.rewardId())) {
+                var terminal = clip(level, owner, muzzle, far);
+                if (terminal.getType() == HitResult.Type.BLOCK && terminal.getBlockPos().equals(pos)) {
+                    RangedCrateHits.groundedOrdinary(owner, level, pos);
+                }
+            }
+        });
+    }
+
+    private static void captureEntities(List<Runnable> contacts, ServerPlayer owner, ServerLevel level,
+                                        Vec3 muzzle, Vec3 cutoff) {
         var source = new DamageSource(level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE)
                 .getHolderOrThrow(DamageTypes.IN_FIRE), owner);
-        var bounds = new AABB(sample.muzzle(), sample.contactEnd()).inflate(RADIUS);
+        var bounds = new AABB(muzzle, cutoff).inflate(RADIUS);
         for (var entity : level.getEntities(owner, bounds,
                 candidate -> candidate instanceof LivingEntity || candidate instanceof FallingBlockEntity)) {
-            if (!PyrocitorServer.valid(owner, level)) return;
-            Vec3 contact = contact(sample.muzzle(), sample.contactEnd(), entity.getBoundingBox());
-            if (contact == null || clip(level, owner, sample.muzzle(), contact).getType() != HitResult.Type.MISS) {
-                continue;
-            }
+            if (!visible(level, owner, muzzle, cutoff, entity.getBoundingBox())) continue;
+            int entityId = entity.getId();
+            BooleanSupplier stillInContact = () -> !entity.isRemoved() && entity.level() == level
+                    && level.getEntity(entityId) == entity && visible(level, owner, muzzle, cutoff, entity.getBoundingBox());
             if (entity instanceof FallingBlockEntity carrier) {
-                RangedCrateHits.airborneOrdinary(owner, level, carrier);
-            } else if (entity instanceof LivingEntity living && living.isAlive() && !living.isRemoved()
-                    && !living.isSpectator()
-                    && (!(living instanceof Player other)
-                    || level.getServer().isPvpAllowed() && owner.canHarmPlayer(other))) {
-                living.hurt(source, DAMAGE);
+                captureFalling(contacts, owner, level, carrier, stillInContact);
+            } else if (entity instanceof LivingEntity living && canHurt(owner, level, living)) {
+                contacts.add(() -> {
+                    if (stillInContact.getAsBoolean() && canHurt(owner, level, living)) living.hurt(source, DAMAGE);
+                });
             }
         }
+    }
+
+    private static void captureFalling(List<Runnable> contacts, ServerPlayer owner, ServerLevel level,
+                                       FallingBlockEntity carrier, BooleanSupplier stillInContact) {
+        var state = carrier.getBlockState();
+        var data = carrier.blockData;
+        if (!RangedCrateHits.ordinary(state) || data == null || !data.hasUUID("BoltRewardId")
+                || data.getBoolean("BoltRewardConsumed")) return;
+        var reward = data.getUUID("BoltRewardId");
+        var position = carrier.position();
+        contacts.add(() -> {
+            if (carrier.getBlockState() == state && carrier.blockData == data && carrier.position().equals(position)
+                    && data.hasUUID("BoltRewardId") && reward.equals(data.getUUID("BoltRewardId"))
+                    && !data.getBoolean("BoltRewardConsumed") && stillInContact.getAsBoolean()) {
+                RangedCrateHits.airborneOrdinary(owner, level, carrier);
+            }
+        });
+    }
+
+    private static boolean canHurt(ServerPlayer owner, ServerLevel level, LivingEntity target) {
+        return target.isAlive() && !target.isRemoved() && !target.isSpectator()
+                && (!(target instanceof Player other)
+                || level.getServer().isPvpAllowed() && owner.canHarmPlayer(other));
+    }
+
+    private static boolean visible(ServerLevel level, ServerPlayer owner, Vec3 muzzle, Vec3 cutoff, AABB target) {
+        Vec3 point = contact(muzzle, cutoff, target);
+        return point != null && clip(level, owner, muzzle, point).getType() == HitResult.Type.MISS;
+    }
+
+    private static boolean loaded(ServerLevel level, AABB bounds) {
+        return level.hasChunksAt(BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ),
+                BlockPos.containing(bounds.maxX, bounds.maxY, bounds.maxZ));
     }
 
     /**

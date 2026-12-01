@@ -6,10 +6,12 @@ import com.github.giannigr.racmc.item.weapon.FireService;
 import com.github.giannigr.racmc.item.weapon.pyrocitor.PyrocitorSignal.Kind;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameType;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
@@ -39,6 +41,7 @@ public final class PyrocitorServer {
         final ItemStack stack;
         final int slot;
         final long start;
+        final GameType mode;
         final boolean creative;
         long session;
         boolean empty;
@@ -47,6 +50,7 @@ public final class PyrocitorServer {
             this.stack = stack;
             this.start = start;
             slot = owner.getInventory().selected;
+            mode = owner.gameMode.getGameModeForPlayer();
             creative = owner.getAbilities().instabuild;
         }
     }
@@ -66,7 +70,7 @@ public final class PyrocitorServer {
         var sample = dry ? null : PyrocitorFlame.prepare(player, level);
         if (!dry && sample == null) return;
         player.startUsingItem(InteractionHand.MAIN_HAND);
-        if (!ownsUse(player, input, pull)) return;
+        if (INPUT.get(player) != input || level.getGameTime() != tick || !ownsUse(player, input, pull)) return;
         input.pull = pull;
         if (dry) runDry(player, input, pull);
         else commit(player, input, pull, sample, true, tick);
@@ -102,24 +106,34 @@ public final class PyrocitorServer {
 
     private static void commit(ServerPlayer player, Input input, Pull pull, PyrocitorFlame.Sample sample,
                                boolean charge, long tick) {
+        BooleanSupplier current = () -> INPUT.get(player) == input && input.pull == pull
+                && input.level.getGameTime() == tick && ownsUse(player, input, pull)
+                && sample.clearMuzzle(player, input.level);
         boolean accepted = FireService.fire(() -> PyrocitorAmmo.reserve(player, charge),
                 new FireService.ProjectileFactory<PyrocitorFlame.Sample>() {
                     @Override public PyrocitorFlame.Sample prepare() { return sample; }
                     @Override public boolean admit(PyrocitorFlame.Sample prepared) {
-                        return input.pull == pull && ownsUse(player, input, pull);
+                        return current.getAsBoolean();
                     }
                     @Override public void discard(PyrocitorFlame.Sample discarded) {
                         // The immutable contact sample was never spawned.
                     }
                 }, admitted -> {
                     input.lastSample = tick;
+                    if (!admitted.deliver(current)) {
+                        finishIfCurrent(player, input, pull);
+                        return;
+                    }
                     long edge = ++revision;
                     if (pull.session == 0) pull.session = edge;
                     PyrocitorSignal.send(player, input.level, Kind.SAMPLE, edge, pull.session,
                             admitted.muzzle(), admitted.end());
-                    PyrocitorFlame.apply(player, input.level, admitted);
                 });
-        if (!accepted && input.pull == pull) finish(player, input, true);
+        if (!accepted) finishIfCurrent(player, input, pull);
+    }
+
+    private static void finishIfCurrent(ServerPlayer player, Input input, Pull pull) {
+        if (INPUT.get(player) == input && input.pull == pull) finish(player, input, true);
     }
 
     public static void release(ServerPlayer player, ItemStack stack) {
@@ -135,16 +149,17 @@ public final class PyrocitorServer {
         return !player.getAbilities().instabuild && PyrocitorAmmo.count(player) == 0;
     }
 
-    static boolean valid(ServerPlayer player, ServerLevel level) {
+    private static boolean valid(ServerPlayer player, ServerLevel level) {
         return player.level() == level && level.getServer().isSameThread() && !player.hasDisconnected()
                 && player.isAlive() && !player.isRemoved() && !player.isSpectator();
     }
 
     private static boolean ownsUse(ServerPlayer player, Input input, Pull pull) {
-        return valid(player, input.level) && pull.stack == player.getMainHandItem()
+        return valid(player, input.level) && !pull.stack.isEmpty() && pull.stack == player.getMainHandItem()
                 && pull.slot == player.getInventory().selected && player.isUsingItem()
                 && player.getUseItemRemainingTicks() > 0
                 && player.getUsedItemHand() == InteractionHand.MAIN_HAND && player.getUseItem() == pull.stack
+                && pull.mode == player.gameMode.getGameModeForPlayer()
                 && pull.creative == player.getAbilities().instabuild;
     }
 
