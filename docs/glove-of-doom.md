@@ -33,7 +33,10 @@ Novalis overlays, glove/canister/agent updates are at `0x2de948`/`0x2df958`/
 - Vanilla navigation and short jumps replace the retail terrain walker and
   carrier scripts. The search stays within 40 blocks and favors closer agents'
   targets, with visible terrain and height costs. Player characters are excluded
-  from autonomous acquisition. The one-block blast uses normal PvP and
+  from autonomous acquisition. Class 186's authored forward is +X in the
+  imported mesh. Walking, running and airborne poses face their displayed
+  travel; a stationary Agent uses its interpolated native steering yaw.
+  The one-block blast uses normal PvP and
   friendly-fire permissions and skips the owner, allied mobs and pets, and all
   Agents of Doom. The original 3 damage uses the existing arsenal conversion
   (22.5 HP before native mitigation), applied once per admitted blast.
@@ -73,7 +76,8 @@ the converted local offset places the carried canister at
 `(.028774, −.093042, .285872)`. The camera fit positions the right/left wrist
 near `(±.62, −.51)` NDC before vanilla bob, while world carry uses a `.94`
 palm scale (about `.45` blocks long on a default `.9375` avatar). The
-third-person socket follows the actual animated Steve/Alex arm and sleeve.
+third-person socket follows the actual animated Steve/Alex arm. The visible
+skin and sleeve end at the fitted cuff on the physical hand.
 Minecraft shows the loaded canister in first person. A short visual blend
 joins the visible screen release to the authoritative projectile path when the
 join is clear, and uses the native location otherwise.

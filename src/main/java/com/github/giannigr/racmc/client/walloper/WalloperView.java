@@ -77,12 +77,4 @@ final class WalloperView {
                 .translate(-side / 16, slim ? .48f : .50f, 0)
                 .rotateX(-(float) (Math.PI / 2)).rotateZ((float) (Math.PI / 2)).scale(PALM_SCALE);
     }
-
-    static Matrix4f firstPersonArm(boolean left, boolean slim) {
-        float side = left ? -1 : 1;
-        // The native forearm runs up from off-screen; its distal face seats just inside the cuff.
-        return new Matrix4f().translate(0, 0, -.025f)
-                .rotateZ(-(float) (Math.PI / 2)).rotateX((float) (Math.PI / 2))
-                .scale(.82f, .94f, .82f).translate(side * (slim ? .5f : 1f) / 16, -.60f, 0);
-    }
 }

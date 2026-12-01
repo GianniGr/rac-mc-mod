@@ -77,7 +77,8 @@ is 826 triangles, measuring approximately `0.378 × 0.246 × 0.590` units.
 The original hides the held mine in its first-person view; Minecraft still
 shows the glove and the ground landing preview. The standard/slim world
 wearable scale is `.75`/`.63` along the arm, centered for the two vanilla
-palm widths with independent depth to cover the sleeve. The hand-camera
+palm widths with independent depth. The visible skin and sleeve end at the
+existing fitted opening on either physical hand. The hand-camera
 uses a separate `1.10` scale and model-specific off-center fit, mirrored for
 either physical hand. A CPU raster of indexed geometry on both discs spans
 **4.73–20.83%** visible viewport coverage over 60°/70°/90°, 4:3/16:9/21:9,

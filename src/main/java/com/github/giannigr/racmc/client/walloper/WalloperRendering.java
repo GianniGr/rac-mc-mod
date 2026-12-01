@@ -58,7 +58,6 @@ public final class WalloperRendering extends BlockEntityWithoutLevelRenderer {
     static void clearTextures() {
         HELD.clear();
         WalloperFx.clear();
-        WalloperForearm.clear();
         sampled = null;
         idle = null;
     }
@@ -100,9 +99,8 @@ public final class WalloperRendering extends BlockEntityWithoutLevelRenderer {
             float age = main ? WalloperClient.age(player, WalloperClient.action(player), partial) : Float.POSITIVE_INFINITY;
             var sample = WalloperView.at(media.held(), idle, age,
                     main ? WalloperClient.drawAge(player, partial) : Float.POSITIVE_INFINITY);
-            if (display.firstPerson() && player instanceof AbstractClientPlayer local && !local.isInvisible()) {
-                WalloperForearm.draw(local, left, poses, buffers, light, overlay);
-            }
+            // First person is the fitted glove alone, as for the Bomb Glove.
+            // The native held-item path doesn't draw a player arm for this item.
             var textures = HELD.get(media, epoch, media.held().textures()).toArray(ResourceLocation[]::new);
             Rac1MeshRenderer.render(poses, buffers, media.held().mesh(), sample.vertices(), sample.normals(),
                     textures, light, buffers instanceof MultiBufferSource.BufferSource);

@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.doom.DoomMedia;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
 import com.github.giannigr.racmc.client.Rac1ImportedItemPose;
+import com.github.giannigr.racmc.client.bomb.GloveSkinCuff;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
@@ -37,6 +38,14 @@ public final class DoomItemDrawing extends BlockEntityWithoutLevelRenderer {
     private static Rac1ImportedItemPose.Sample idle;
     private static Vector3f idleSocket;
     private final boolean ammo;
+
+    public static GloveSkinCuff.Profile skinCuff(boolean slim) {
+        return DoomResources.get() == null ? null : cuffProfile(slim);
+    }
+
+    static GloveSkinCuff.Profile cuffProfile(boolean slim) {
+        return new GloveSkinCuff.Profile(3.9f, 0, .8f, slim ? .50f : .40f, .35f);
+    }
 
     private DoomItemDrawing(boolean ammo) {
         super(Minecraft.getInstance().getBlockEntityRenderDispatcher(), Minecraft.getInstance().getEntityModels());

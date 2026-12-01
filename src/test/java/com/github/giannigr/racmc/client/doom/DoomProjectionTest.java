@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.doom;
 
 import com.github.giannigr.racmc.asset.doom.DoomMedia;
 import com.github.giannigr.racmc.client.Rac1ImportedItemPose;
+import com.github.giannigr.racmc.client.glove.GloveCuffContactEvidence;
 import java.util.List;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -44,6 +45,17 @@ public class DoomProjectionTest {
         assertEquals(.0287738f, socket.x, .0001f);
         assertEquals(-.093042f, socket.y, .0001f);
         assertEquals(.285871f, socket.z, .0001f);
+        for (boolean left : new boolean[]{true, false}) for (boolean slim : new boolean[]{true, false}) {
+            GloveCuffContactEvidence.verify(vertices, art.mesh().indices(), DoomGloveView.inPalm(left, slim),
+                    DoomItemDrawing.cuffProfile(slim), left, slim, "Glove of Doom");
+        }
+        var rig = media.bot().skeleton();
+        // The paired toe chains point forward. The centered tail chain points back.
+        assertTrue(rig.restTranslations()[3 * 26] > 0 && rig.restTranslations()[3 * 33] > 0);
+        assertTrue(rig.restTranslations()[3 * 12] < 0);
+        for (int seq : new int[]{0, 2, 3, 4, 6, 7}) {
+            assertTrue(Rac1ImportedItemPose.sample(media.bot(), seq, 0).positions().length > 0);
+        }
         var motions = List.of(DoomGloveView.motion(-1, -1), DoomGloveView.motion(2, -1),
                 DoomGloveView.motion(5, -1), DoomGloveView.motion(-1, 2));
         for (float degrees : new float[]{60, 70, 90}) {
@@ -71,6 +83,19 @@ public class DoomProjectionTest {
                     }
                 }
             }
+        }
+    }
+
+    @Test void agentForwardTracksTravelAndFallsBackToSteeringDuringStationaryTurns() {
+        for (int yaw : new int[]{0, 45, 90, 135, 180, 225, 270, 315}) {
+            float radians = (float) Math.toRadians(yaw);
+            var travel = new Vector3f(-(float) Math.sin(radians), 0, (float) Math.cos(radians));
+            var old = new Matrix4f().rotateY((float) Math.toRadians(180 - yaw)).transformDirection(new Vector3f(1, 0, 0));
+            assertEquals(0, old.dot(travel), .00001, "Pinned renderer reproduces a 90° stride mismatch");
+            var facing = new Matrix4f().rotateY((float) Math.toRadians(
+                    DoomEntityDrawing.Bot.travelRotation(.08 * travel.x, .08 * travel.z, yaw + 80)));
+            assertTrue(facing.transformDirection(new Vector3f(1, 0, 0)).dot(travel) > .99999f);
+            assertEquals(-90 - yaw, DoomEntityDrawing.Bot.travelRotation(0, 0, yaw));
         }
     }
 }
