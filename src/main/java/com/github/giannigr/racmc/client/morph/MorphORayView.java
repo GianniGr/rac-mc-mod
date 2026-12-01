@@ -88,20 +88,34 @@ final class MorphORayView {
         return span > 1e-6 ? camera.add(origin.add(line.scale((depth - origin.dot(forward)) / span))) : null;
     }
 
+    static Emitter liftEmitter(Matrix4fc handProjection, Matrix4fc inverseWorldClip, Vector3f tip, Vector3f ahead,
+                               Vec3 camera, Vec3 forward, Vec3 acceptedStart) {
+        Vec3 a = lift(handProjection, inverseWorldClip, tip, camera, forward, acceptedStart);
+        if (a == null) return null;
+        // Use the same depth scale for both projected bore points. A fixed world
+        // offset at the second point makes a close muzzle flare outward at wide FOV.
+        double depth = acceptedStart.subtract(camera).dot(forward);
+        Vec3 aheadDepth = camera.add(forward.scale(depth * ahead.z / tip.z));
+        Vec3 b = lift(handProjection, inverseWorldClip, ahead, camera, forward, aheadDepth);
+        return b == null ? null : new Emitter(a, b.subtract(a));
+    }
+
     static Vec3[] chain(Vec3 start, Vec3 end, Emitter emitter, Vec3 eye, Vec3 camera,
                         BiPredicate<Vec3, Vec3> clear) {
         Vec3[] points = new Vec3[POINTS];
         for (int i = 0; i < POINTS; i++) points[i] = start.lerp(end, i / (double) (POINTS - 1));
-        if (emitter == null || start.distanceToSqr(end) < .36 || emitter.position().distanceToSqr(start) > .81
+        if (emitter == null || emitter.position().distanceToSqr(start) > .81
                 || !clear.test(eye, emitter.position()) || !clear.test(camera, emitter.position())
                 || !clear.test(emitter.position(), start)) return points;
-        Vec3 ray = end.subtract(start);
-        Vec3 tangent = emitter.bore().normalize();
-        if (tangent.dot(ray.normalize()) < .35) return points;
-        double length = ray.length();
-        int steps = Math.clamp((int) Math.ceil(1.35 / length * (POINTS - 1)), 3, POINTS - 2);
+        double length = start.distanceTo(end);
+        int steps = length < 1.35 ? POINTS - 1 : Math.clamp(
+                (int) Math.ceil(1.35 / length * (POINTS - 1)), 3, POINTS - 2);
         Vec3 goal = points[steps];
-        Vec3 handle = emitter.position().add(tangent.scale(Math.min(.27, emitter.position().distanceTo(goal) * .3)));
+        Vec3 tangent = emitter.bore().normalize();
+        Vec3 toGoal = goal.subtract(emitter.position());
+        double forward = tangent.dot(toGoal);
+        if (forward <= .01) return points;
+        Vec3 handle = emitter.position().add(tangent.scale(Math.min(.27, forward * .7)));
         Vec3[] joined = points.clone();
         joined[0] = emitter.position();
         for (int i = 1; i <= steps; i++) {

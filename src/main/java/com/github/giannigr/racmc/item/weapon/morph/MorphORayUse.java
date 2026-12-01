@@ -97,10 +97,11 @@ final class MorphORayUse {
         }
         long now = pull.level.getGameTime();
         if (now == pull.lastSample) return;
+        if (pull.lastSample != Long.MIN_VALUE && now != pull.lastSample + 1) pull.target(null);
         pull.lastSample = now;
         if (now < observeEquipped(owner).readyAt()) return;
         var contact = MorphORayAim.resolve(owner, pull.target);
-        if (contact == null || contact.start().distanceToSqr(contact.end()) < .0001) {
+        if (contact == null || (contact.target() == null && contact.start().distanceToSqr(contact.end()) < .0001)) {
             pull.target(null);
             stopBeam(owner, pull);
             return;

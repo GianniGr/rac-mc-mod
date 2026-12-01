@@ -33,6 +33,7 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
 import org.joml.Matrix4f;
@@ -190,6 +191,7 @@ public final class MorphORayClient {
             var sample = beam.sample;
             var player = actor(sample);
             if (player == null || sample.start().distanceToSqr(camera) > 48 * 48
+                    || sample.start().distanceToSqr(sample.end()) < .0001
                     || !MorphORayAim.clear(player, sample.start(), sample.end())) continue;
             boolean local = player == mc.player && player == event.getCamera().getEntity()
                     && mc.options.getCameraType().isFirstPerson();
@@ -206,6 +208,20 @@ public final class MorphORayClient {
             }
         }
         EMITTERS.clear();
+    }
+
+    @SubscribeEvent public static void meter(RenderGuiEvent.Post event) {
+        var mc = Minecraft.getInstance();
+        var player = mc.player;
+        if (player == null || mc.screen != null || mc.options.hideGui || !player.isUsingItem()
+                || player.getUsedItemHand() != InteractionHand.MAIN_HAND || !beaming(player)) return;
+        int charge = BEAMS.get(player.getUUID()).sample.charge();
+        if (charge == 0) return;
+        var graphics = event.getGuiGraphics();
+        int x = graphics.guiWidth() / 2 - 12;
+        int y = graphics.guiHeight() / 2 + 9;
+        graphics.fill(x - 1, y - 1, x + 25, y + 3, 0xbc28152d);
+        graphics.fill(x, y, x + (24 * charge + 99) / 100, y + 2, 0xffff92f0);
     }
 
     private static MorphORayView.Emitter firstPerson(Minecraft mc, RenderLevelStageEvent event, Vec3 start) {
@@ -237,9 +253,7 @@ public final class MorphORayClient {
         var ahead = pose.last().pose().transformPosition(new Vector3f(tip).add(0, 0, .18f));
         var inverse = new Matrix4f(event.getProjectionMatrix()).mul(event.getModelViewMatrix()).invert();
         var forward = MorphORayView.vec(camera.rotation().transform(new Vector3f(0, 0, -1)));
-        var a = MorphORayView.lift(handProjection, inverse, emitter, camera.getPosition(), forward, start);
-        var b = MorphORayView.lift(handProjection, inverse, ahead, camera.getPosition(), forward, start.add(forward.scale(.18)));
-        return a == null || b == null ? null : new MorphORayView.Emitter(a, b.subtract(a));
+        return MorphORayView.liftEmitter(handProjection, inverse, emitter, ahead, camera.getPosition(), forward, start);
     }
 
     @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
