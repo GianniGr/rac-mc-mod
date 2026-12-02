@@ -126,16 +126,13 @@ final class GalacticMapScreen extends Screen {
 
     @Override
     protected void init() {
-        int buttonWidth = Math.min(Button.SMALL_WIDTH, width);
-        back = new SilentButton(Button.builder(Component.translatable(TEXT + "back"), button -> onClose())
-                .bounds((width - buttonWidth) / 2, Math.max(0, height - Button.DEFAULT_HEIGHT - 2),
-                        buttonWidth, Button.DEFAULT_HEIGHT));
-        addRenderableWidget(back);
         select = addRenderableWidget(new SilentButton(Button.builder(Component.empty(), button -> selectDestination())));
         blastOff = addRenderableWidget(new SilentButton(Button.builder(
                 Component.translatable(TEXT + "blast_off"), button -> requestBlastOff())));
+        back = addRenderableWidget(new SilentButton(Button.builder(
+                Component.translatable(TEXT + "back_to_map"), button -> onClose())));
         updateButtons();
-        setInitialFocus(page == Page.CONFIRM && blastOff.active ? blastOff : back);
+        if (back.visible) setInitialFocus(page == Page.CONFIRM && blastOff.active ? blastOff : back);
     }
 
     void update() {
@@ -238,7 +235,9 @@ final class GalacticMapScreen extends Screen {
         graphics.fill(0, canvasHeight, width, height, 0xE00D1828);
         boolean routeSelected = viewedRoute() != null;
         var reference = Component.translatable(TEXT + (routeSelected ? "browse"
-                : state == State.READY && displayed && destinations.size() > 1 ? "reference_browse" : "reference_only"));
+                : state == State.READY && displayed && destinations.size() > 1 ? "reference_browse" : "reference_only"))
+                .append("  |  ").append(Component.translatable("key.keyboard.escape"))
+                .append(": ").append(Component.translatable(TEXT + "back"));
         drawLine(graphics, reference, canvasHeight + 1, 0xCBD9EC);
         drawLine(graphics, routeStatus(routeSelected), canvasHeight + 1 + font.lineHeight, 0xFFFFFF);
     }
@@ -366,7 +365,6 @@ final class GalacticMapScreen extends Screen {
         }
         if (leavingConfirmation && !invalidated) {
             updateButtons();
-            setInitialFocus(select.visible ? select : back);
         }
     }
 
@@ -412,19 +410,21 @@ final class GalacticMapScreen extends Screen {
         blastOff.visible = page == Page.CONFIRM;
         blastOff.active = blastOff.visible && preparation != null
                 && preparation.state() == ShipTravelPreparation.State.READY;
-        back.setMessage(Component.translatable(TEXT + (page == Page.BROWSE ? "back" : "back_to_map")));
-        boolean twoButtons = select.visible || blastOff.visible;
-        int buttonWidth = Math.min(Button.SMALL_WIDTH, twoButtons ? Math.max(1, (width - 4) / 2) : width);
+        back.visible = page != Page.BROWSE;
+        int buttonWidth = Math.min(Button.SMALL_WIDTH, blastOff.visible ? Math.max(1, (width - 4) / 2) : width);
         int y = Math.max(0, height - Button.DEFAULT_HEIGHT - 2);
-        int left = width / 2 - buttonWidth - 2;
-        int right = width / 2 + 2;
-        back.setRectangle(buttonWidth, Button.DEFAULT_HEIGHT,
-                twoButtons ? (select.visible ? right : left) : (width - buttonWidth) / 2, y);
-        select.setRectangle(buttonWidth, Button.DEFAULT_HEIGHT, left, y);
-        blastOff.setRectangle(buttonWidth, Button.DEFAULT_HEIGHT, right, y);
+        int center = (width - buttonWidth) / 2;
+        back.setRectangle(buttonWidth, Button.DEFAULT_HEIGHT, blastOff.visible ? width / 2 + 2 : center, y);
+        select.setRectangle(buttonWidth, Button.DEFAULT_HEIGHT, center, y);
+        blastOff.setRectangle(buttonWidth, Button.DEFAULT_HEIGHT, width / 2 - buttonWidth - 2, y);
         if ((getFocused() == select && !select.visible)
-                || (getFocused() == blastOff && !blastOff.visible)) {
-            setInitialFocus(back);
+                || (getFocused() == blastOff && !blastOff.active)
+                || (getFocused() == back && !back.visible)) {
+            setFocused(null);
+        }
+        if (getFocused() == null) {
+            if (select.visible) setInitialFocus(select);
+            else if (back.visible) setInitialFocus(back);
         }
     }
 

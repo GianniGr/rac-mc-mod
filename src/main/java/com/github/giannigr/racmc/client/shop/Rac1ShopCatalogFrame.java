@@ -27,6 +27,18 @@ public record Rac1ShopCatalogFrame(List<Row> rows, int selection) {
         return Math.min(1,Math.min(strip.width()/frameX(rows.size()),strip.height()/58));
     }
 
+    /** Look up the cell in this drawn slice, using the monitor RTT's nearest-texel copy. */
+    public Rac1ShopOffer stockAt(Rac1ShopLayout.Rectangle strip,double sourceX,double sourceY) {
+        if (!strip.contains(sourceX,sourceY)) return null;
+        double x=Math.floor(sourceX-strip.x())+.5,y=Math.floor(sourceY-strip.y())+.5;
+        double scale=cellScale(strip);
+        if (y<2*scale || y>=58*scale) return null;
+        for (int i=0;i<rows.size();i++) {
+            if (x>=frameX(i)*scale && x<frameX(i+1)*scale) return rows.get(i).stock();
+        }
+        return null;
+    }
+
     static int frameColor(long tick) {
         int intensity=64+Math.max(0,((int)tick&15)*4-32);
         // Retail packs the pulse via 0x10202 in GS AABBGGRR; 0x80 is opaque.
