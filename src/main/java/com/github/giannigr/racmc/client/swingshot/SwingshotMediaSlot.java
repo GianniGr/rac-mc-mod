@@ -1,0 +1,78 @@
+package com.github.giannigr.racmc.client.swingshot;
+
+import com.github.giannigr.racmc.RacMcMod;
+import com.github.giannigr.racmc.asset.SwingshotMedia;
+import com.github.giannigr.racmc.client.RacMcClient;
+import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.function.Supplier;
+
+/** Main-thread publication; a revoked worker still occupies the single slot until it returns. */
+final class SwingshotMediaSlot {
+    record Key(Path path, String disc, long generation, long reload) {}
+
+    private static final SwingshotMediaSlot CLIENT = new SwingshotMediaSlot();
+    private record Job(Key key, CompletableFuture<SwingshotMedia> result) {}
+
+    private Key requested;
+    private Job pending;
+    private SwingshotMedia ready;
+
+    static Key currentKey() {
+        var manager = RacMcClient.media();
+        if (!manager.isReady() || manager.isChecking()) return null;
+        var cache = RacMcClient.assets();
+        var assets = cache.isReady() ? cache.content().orElse(null) : null;
+        var path = manager.configuredPath().orElse(null);
+        return assets == null || path == null ? null
+                : new Key(path, assets.discKey(), manager.generation(), Rac1ImportedItemDrawing.epoch());
+    }
+
+    static SwingshotMedia get() {
+        Key key = currentKey();
+        var media = CLIENT.update(key, () -> CompletableFuture.supplyAsync(() -> {
+            try (var lease = RacMcClient.media().lease(key.path(), key.disc())) {
+                if (lease.generation() != key.generation()) throw new IOException("Stale Swingshot lease");
+                return SwingshotMedia.read(lease);
+            } catch (IOException failure) {
+                throw new CompletionException(failure);
+            }
+        }, task -> {
+            var worker = new Thread(task, "racmc-swingshot-media");
+            worker.setDaemon(true);
+            worker.start();
+        }));
+        return Objects.equals(key, currentKey()) ? media : null;
+    }
+
+    SwingshotMedia update(Key key, Supplier<CompletableFuture<SwingshotMedia>> begin) {
+        if (!Objects.equals(requested, key)) {
+            requested = null;
+            ready = null;
+        }
+        if (pending != null && pending.result().isDone()) {
+            Job completed = pending;
+            pending = null;
+            if (completed.key().equals(key)) {
+                requested = key;
+                try {
+                    ready = completed.result().join();
+                    if (!ready.unavailable().isEmpty()) {
+                        RacMcMod.LOGGER.warn("Some original Swingshot media is unavailable: {}", ready.unavailable());
+                    }
+                } catch (CompletionException failure) {
+                    RacMcMod.LOGGER.debug("Original Swingshot media generation unavailable");
+                }
+            }
+        }
+        if (key != null && requested == null && pending == null) {
+            requested = key;
+            pending = new Job(key, begin.get());
+        }
+        return ready;
+    }
+}
