@@ -83,6 +83,12 @@ final class NovalisLevelScenery {
         for (int i = 0; i < TIES; i++) {
             checkpoint(lease);
             int at = i * TIE_STRIDE;
+            int mapped = (NovalisLevelTerrain.FRAGMENTS + i) * 8;
+            require(mapping.getInt(mapped + 4) == placements.getInt(at + 0x0c), "stale tie visibility key");
+            int distance = tieDistance(placements, at);
+            if (distance == 0) {
+                continue; // TieProc does not draw a zero-distance instance.
+            }
             var key = new ClassKey(SceneryKind.TIE, placements.getInt(at));
             Mesh mesh = meshes.get(key);
             if (mesh == null) {
@@ -95,11 +101,9 @@ final class NovalisLevelScenery {
                 }
                 meshes.put(key, mesh);
             }
-            int mapped = (NovalisLevelTerrain.FRAGMENTS + i) * 8;
-            require(mapping.getInt(mapped + 4) == placements.getInt(at + 0x0c), "stale tie visibility key");
             var transform = matrix(placements, at + 0x10);
             var palette = palette(mesh, 64, transform, placements.getInt(at + 0xd0), placements, at + 0x50, true);
-            addInstance(i, key, mapping.getInt(mapped), distance(placements, at), transform, mesh, palette);
+            addInstance(i, key, mapping.getInt(mapped), distance, transform, mesh, palette);
         }
     }
 
@@ -191,7 +195,7 @@ final class NovalisLevelScenery {
             }
             var transform = matrix(placements, at + 0x10);
             var palette = palette(mesh, 24, transform, placements.getInt(at + 0x60), placements, at + 0x50, false);
-            addInstance(i, key, NovalisLevelVisibility.ALWAYS_VISIBLE, distance(placements, at),
+            addInstance(i, key, NovalisLevelVisibility.ALWAYS_VISIBLE, shrubDistance(placements, at),
                     transform, mesh, palette);
         }
     }
@@ -231,9 +235,15 @@ final class NovalisLevelScenery {
 
     NovalisLevelLights lights() { return lights; }
 
-    private static float distance(ByteBuffer placements, int at) throws AssetFormatException {
+    static int tieDistance(ByteBuffer placements, int at) throws AssetFormatException {
+        int distance = placements.getInt(at + 4);
+        require(distance >= 0 && distance <= 4096, "invalid tie draw distance");
+        return distance;
+    }
+
+    static float shrubDistance(ByteBuffer placements, int at) throws AssetFormatException {
         float distance = placements.getFloat(at + 4);
-        require(Float.isFinite(distance) && distance >= 0 && distance <= 4096, "invalid scenery draw distance");
+        require(Float.isFinite(distance) && distance >= 0 && distance <= 4096, "invalid shrub draw distance");
         return distance;
     }
 

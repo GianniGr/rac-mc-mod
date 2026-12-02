@@ -25,6 +25,26 @@ class NovalisLevelImporterTest {
     @TempDir Path temp;
 
     @Test
+    void tieAndShrubDistanceFieldsUseDifferentEncodings() throws Exception {
+        var placement = NovalisRoomMedia.view(new byte[24]);
+        placement.putInt(12, 720);
+        assertEquals(720, NovalisLevelScenery.tieDistance(placement, 8));
+        placement.putInt(12, 0);
+        assertEquals(0, NovalisLevelScenery.tieDistance(placement, 8));
+        placement.putInt(12, 125);
+        assertEquals(125, NovalisLevelScenery.tieDistance(placement, 8));
+        placement.putInt(12, -1);
+        assertThrows(AssetFormatException.class, () -> NovalisLevelScenery.tieDistance(placement, 8));
+        placement.putInt(12, 4097);
+        assertThrows(AssetFormatException.class, () -> NovalisLevelScenery.tieDistance(placement, 8));
+
+        placement.putFloat(12, 37.5f);
+        assertEquals(37.5f, NovalisLevelScenery.shrubDistance(placement, 8));
+        placement.putFloat(12, Float.NaN);
+        assertThrows(AssetFormatException.class, () -> NovalisLevelScenery.shrubDistance(placement, 8));
+    }
+
+    @Test
     void nestedVisibilityUsesOriginalFourUnitCellsAndConservativeFallback() throws Exception {
         var bytes = NovalisRoomMedia.view(new byte[28 + 128]);
         bytes.putInt(0, 28);
@@ -142,6 +162,9 @@ class NovalisLevelImporterTest {
             assertNotNull(mesh);
             int slots = switch (kind) { case TIE -> 64; case SHRUB -> 24; case MOBY -> 0; };
             assertEquals(slots, instance.lightArgb().size());
+            if (kind == SceneryKind.TIE) {
+                assertEquals(720f, instance.drawDistance(), "Level 01 tie " + instance.id());
+            }
             placedFaces.merge(kind, mesh.faces().size(), Integer::sum);
             if (instance.key().equals(new ClassKey(SceneryKind.MOBY, 1135))) pads.add(instance);
             if (instance.key().equals(new ClassKey(SceneryKind.MOBY, 315))) arms.add(instance);
