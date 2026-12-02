@@ -34,8 +34,9 @@ action writes a new Overworld berth. Only a linked room visit returns to Novalis
 on a beta or operator visit returns directly to the saved Overworld anchor. There is no saved
 cinematic offer, pad activation or stale exterior coordinate to replay.
 
-The server loads only the required native destination chunks; it uses loaded-state rechecks
-at approval and at the final native transition. A failed transfer does not consume the visit or
+The server loads only the required native destination chunks. At return it can prepare the
+saved berth's local collision halo even before the background ticket finishes after rejoin.
+The approval and final native transfer use loaded-state rechecks. A failed transfer does not consume the visit or
 detach a pilot who has not departed. Logout drops temporary tickets; a supported saved visit
 resumes after rejoin or restart. If the saved position or dimension cannot be restored safely,
 the server tries the exact saved Overworld berth. If that is also unavailable, it refuses the

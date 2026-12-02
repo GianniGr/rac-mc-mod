@@ -277,9 +277,20 @@ public final class NovalisRoomVisit {
 
     private static Result returnToOverworld(ServerPlayer player, NovalisVisitAnchor visit, Supplier<Result> verify) {
         var berth = visit.overworld();
+        ServerLevel source = player.serverLevel();
         ServerLevel target = player.server.overworld();
-        return transfer(player, target, berth.feet(), berth.yaw(), berth.pitch(), visit, null, null,
-                () -> checkBoth(verify, () -> safeReturn(player, target, berth) ? Result.OK : Result.BLOCKED_RETURN));
+        AABB body = standingBody(player, berth.feet());
+        List<ChunkPos> chunks = chunksCovering(body.inflate(1));
+        if (chunks.isEmpty() || body.minY <= target.getMinBuildHeight() || body.maxY >= target.getMaxBuildHeight()
+                || !target.getWorldBorder().isWithinBounds(body)) return Result.BLOCKED_RETURN;
+        // After rejoin the persistent berth ticket may not have reached full status yet.
+        // Prepare only the saved stand's halo, then recheck the original action and berth.
+        try (var lease = new ArrivalLease(target, chunks, UUID.randomUUID())) {
+            if (!lease.prepare()) return Result.BLOCKED_RETURN;
+            if (player.serverLevel() != source) return Result.TRANSFER_DENIED;
+            return transfer(player, target, berth.feet(), berth.yaw(), berth.pitch(), visit, null, null,
+                    () -> checkBoth(verify, () -> safeReturn(player, target, berth) ? Result.OK : Result.BLOCKED_RETURN));
+        }
     }
 
     private static Result checkBoth(Supplier<Result> first, Supplier<Result> second) {
@@ -494,25 +505,13 @@ public final class NovalisRoomVisit {
             try {
                 originTicket(player, visit.overworld(), true);
                 if (current.equals(visit.phase().level) && canResume(player, visit)) return;
-                if (recoverOverworld(player, visit) == Result.OK) return;
+                if (returnToOverworld(player, visit, () -> Result.OK) == Result.OK) return;
             } finally {
                 BUSY.remove(player);
             }
         }
         player.connection.disconnect(Component.literal("Your Novalis visit could not be safely restored. "
                 + "The saved Overworld return may be blocked or unavailable."));
-    }
-
-    private static Result recoverOverworld(ServerPlayer player, NovalisVisitAnchor visit) {
-        ServerLevel overworld = player.server.overworld();
-        List<ChunkPos> chunks = chunksCovering(standingBody(player, visit.overworld().feet()).inflate(1));
-        if (chunks.isEmpty() || !overworld.getWorldBorder().isWithinBounds(standingBody(player, visit.overworld().feet()))) {
-            return Result.BLOCKED_RETURN;
-        }
-        try (var lease = new ArrivalLease(overworld, chunks, UUID.randomUUID())) {
-            if (!lease.prepare()) return Result.BLOCKED_RETURN;
-            return returnToOverworld(player, visit, () -> Result.OK);
-        }
     }
 
     private static boolean canResume(ServerPlayer player, NovalisVisitAnchor visit) {

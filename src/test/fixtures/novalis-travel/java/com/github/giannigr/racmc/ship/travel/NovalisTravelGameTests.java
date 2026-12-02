@@ -29,6 +29,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -360,7 +361,10 @@ public final class NovalisTravelGameTests {
 
     private static void assertOverworld(GameTestHelper h, ServerPlayer player, Vec3 berth) {
         h.assertTrue(player.serverLevel() == h.getLevel() && player.position().distanceToSqr(berth) < .001
-                        && !player.getPersistentData().contains(ANCHOR), "Return did not consume the exact Overworld anchor");
+                        && !player.getPersistentData().contains(ANCHOR),
+                "Return did not consume the exact Overworld anchor: current=" + player.serverLevel().dimension()
+                        + ", feet=" + player.position() + ", berth=" + berth + ", feedback="
+                        + ((PacketSink) connection(player)).feedback);
     }
 
     private static CompoundTag context(ServerPlayer player) {
@@ -421,6 +425,7 @@ public final class NovalisTravelGameTests {
 
     private static final class PacketSink extends Connection {
         private Status latest;
+        private String feedback = "";
 
         private PacketSink() {
             super(PacketFlow.SERVERBOUND);
@@ -430,6 +435,9 @@ public final class NovalisTravelGameTests {
         public void send(Packet<?> packet, PacketSendListener listener, boolean flush) {
             if (packet instanceof ClientboundCustomPayloadPacket payload && payload.payload() instanceof Status status) {
                 latest = status;
+            }
+            if (packet instanceof ClientboundSystemChatPacket chat && chat.overlay()) {
+                feedback = chat.content().getString();
             }
             super.send(packet, listener, flush);
         }
