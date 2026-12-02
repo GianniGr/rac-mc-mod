@@ -258,17 +258,18 @@ public final class SwingshotPresentation {
         var mc = Minecraft.getInstance();
         var media = SwingshotMediaSlot.get();
         if (media == null || media.hook() == null) return;
-        float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         var buffers = mc.renderBuffers().bufferSource();
         var pose = new PoseStack();
         for (var actor : world.players()) {
             var frame = latest(actor);
             if (frame == null) continue;
+            boolean localFirstPerson = actor == mc.player && actor == event.getCamera().getEntity()
+                    && mc.options.getCameraType().isFirstPerson();
+            float partial = event.getPartialTick().getGameTimeDeltaPartialTick(localFirstPerson
+                    || !world.tickRateManager().isEntityFrozen(actor));
             var track = HISTORY.track(frame);
             Vec3 hook = track == null ? frame.hook() : track.hook(partial);
             if (hook.distanceToSqr(frameCamera) > 64 * 64 || !world.hasChunkAt(BlockPos.containing(hook))) continue;
-            boolean localFirstPerson = actor == mc.player && actor == event.getCamera().getEntity()
-                    && mc.options.getCameraType().isFirstPerson();
             Vec3 joint = localFirstPerson ? firstPerson(event, actor, frame) : observerJoint(actor, frame);
             long latch = track == null ? frame.phaseTick() : track.latchTick();
             boolean contact = frame.phase() != SwingshotPresentationFrame.Phase.FIRE;

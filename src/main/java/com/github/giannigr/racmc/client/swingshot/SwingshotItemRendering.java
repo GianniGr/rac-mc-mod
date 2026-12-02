@@ -104,7 +104,9 @@ final class SwingshotItemRendering extends BlockEntityWithoutLevelRenderer {
                 || display == ItemDisplayContext.THIRD_PERSON_LEFT_HAND;
         var frame = player == null ? null : SwingshotPresentation.latest(player);
         if (frame != null && (arm(player, frame.hand()) == HumanoidArm.LEFT) != left) frame = null;
-        float partial = player == null ? 0 : Rac1BlasterClient.renderPartial(player);
+        float partial = player == null ? 0 : display.firstPerson()
+                ? Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(true)
+                : Rac1BlasterClient.renderPartial(player);
         var arm = left ? HumanoidArm.LEFT : HumanoidArm.RIGHT;
         var hand = player != null && player.getMainArm() != arm ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
         float age = frame == null ? SwingshotPresentation.heldAge(player, hand, stack, partial)
