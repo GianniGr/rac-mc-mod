@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.github.giannigr.racmc.hoverboard.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["HoverboardSneakMixin"],
+  "client": ["HoverboardPlayerModelMixin", "HoverboardPlayerRendererMixin"],
+  "injectors": {"defaultRequire": 1}
+}
