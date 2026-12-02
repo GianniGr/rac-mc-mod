@@ -1,0 +1,142 @@
+package com.github.giannigr.racmc.novalis.collision;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.github.giannigr.racmc.novalis.NovalisLevel;
+import io.netty.buffer.Unpooled;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.storage.RegionFile;
+import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import net.neoforged.neoforge.attachment.AttachmentHolder;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class NovalisCollisionStorageTest {
+    private static final String DIGEST = "a".repeat(64);
+    private static final NovalisCollisionIdentity ORIGINAL = new NovalisCollisionIdentity(1, DIGEST);
+    private static final NovalisCollisionIdentity NATIVE = NovalisCollisionIdentity.NATIVE;
+    private static final String STAMP = "racmc:novalis_collision_profile";
+    @TempDir Path world;
+
+    @Test
+    void activationIsExplicitAndImmutable() throws Exception {
+        assertEquals(NATIVE, NovalisCollisionStorage.read(world));
+        assertFalse(NovalisCollisionStorage.hasRegionStorage(world));
+        NovalisCollisionStorage.activate(world, ORIGINAL);
+        assertEquals(ORIGINAL, NovalisCollisionStorage.read(world));
+        assertThrows(IOException.class, () -> NovalisCollisionStorage.activate(world, ORIGINAL));
+        assertEquals(ORIGINAL, NovalisCollisionStorage.read(world));
+        Files.writeString(world.resolve("racmc_novalis_collision"), "malformed");
+        assertThrows(IOException.class, () -> NovalisCollisionStorage.read(world));
+    }
+
+    @Test
+    void rejectsUnmarkedGeneratedAndWrongOwnershipButKeepsEmptyProtochunks() throws Exception {
+        var pos = new ChunkPos(-8, -13);
+        for (String stage : new String[]{"noise", "full"}) {
+            assertThrows(IOException.class, () -> NovalisCollisionStorage.checkChunk(pos, chunk(stage, null), ORIGINAL));
+            assertDoesNotThrow(() -> NovalisCollisionStorage.checkChunk(pos, chunk(stage, null), NATIVE));
+            assertDoesNotThrow(() -> NovalisCollisionStorage.checkChunk(pos, chunk(stage, "1:" + DIGEST), ORIGINAL));
+            assertThrows(IOException.class, () -> NovalisCollisionStorage.checkChunk(pos, chunk(stage, "1:" + DIGEST), NATIVE));
+            assertThrows(IOException.class, () -> NovalisCollisionStorage.checkChunk(pos, chunk(stage, "1:" + "b".repeat(64)), ORIGINAL));
+        }
+        var proto = chunk("biomes", null);
+        assertDoesNotThrow(() -> NovalisCollisionStorage.checkChunk(pos, proto, ORIGINAL));
+        var sections = new ListTag();
+        var section = new CompoundTag();
+        var states = new CompoundTag();
+        var state = new CompoundTag();
+        state.putString("Name", "minecraft:glass");
+        var palette = new ListTag();
+        palette.add(state);
+        states.put("palette", palette);
+        section.put("block_states", states);
+        sections.add(section);
+        proto.put("sections", sections);
+        assertThrows(IOException.class, () -> NovalisCollisionStorage.checkChunk(pos, proto, ORIGINAL));
+        assertDoesNotThrow(() -> NovalisCollisionStorage.checkChunk(pos, proto, NATIVE));
+    }
+
+    @Test
+    void preflightReadsExistingRegionsWithoutChangingBytes() throws Exception {
+        var directory = Files.createDirectories(NovalisCollisionStorage.regionDirectory(world));
+        var file = directory.resolve("r.-1.-1.mca");
+        var pos = new ChunkPos(-8, -13);
+        try (var region = new RegionFile(new RegionStorageInfo("test", NovalisLevel.LEVEL, "chunk"),
+                file, directory, false); var stream = region.getChunkDataOutputStream(pos)) {
+            NbtIo.write(chunk("full", "1:" + DIGEST), stream);
+        }
+        byte[] before = Files.readAllBytes(file);
+        assertTrue(NovalisCollisionStorage.hasRegionStorage(world));
+        assertThrows(IOException.class, () -> NovalisCollisionStorage.checkOwnership(world, NATIVE));
+        assertDoesNotThrow(() -> NovalisCollisionStorage.checkOwnership(world, ORIGINAL));
+        assertArrayEquals(before, Files.readAllBytes(file));
+    }
+
+    @Test
+    void configurationPayloadContainsOnlyBoundedIdentity() {
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            var offer = new NovalisCollisionNetwork.Offer(ORIGINAL);
+            NovalisCollisionNetwork.Offer.CODEC.encode(buffer, offer);
+            assertEquals(66, buffer.readableBytes());
+            assertEquals(offer, NovalisCollisionNetwork.Offer.CODEC.decode(buffer));
+            assertEquals(0, buffer.readableBytes());
+            NovalisCollisionNetwork.Confirm.CODEC.encode(buffer, new NovalisCollisionNetwork.Confirm(NATIVE));
+            assertEquals(2, buffer.readableBytes());
+            assertEquals(NATIVE, NovalisCollisionNetwork.Confirm.CODEC.decode(buffer).identity());
+            buffer.writeVarInt(2).writeUtf(DIGEST);
+            assertThrows(IllegalArgumentException.class, () -> NovalisCollisionNetwork.Offer.CODEC.decode(buffer));
+        } finally {
+            buffer.release();
+        }
+    }
+
+    @Test
+    void integratedLaunchConsultsTheHostSelectionOnlyForGenuineCreation() throws Exception {
+        var storage = LevelStorageSource.createDefault(world);
+        var opened = new AtomicInteger();
+        NovalisCollisionMedia.Source unavailableSelection = () -> {
+            opened.incrementAndGet();
+            throw new IOException("No verified current media selection");
+        };
+        try (var existing = storage.validateAndCreateAccess("existing")) {
+            Files.createFile(existing.getLevelPath(LevelResource.ROOT).resolve("level.dat"));
+            NovalisCollisionWorld.integratedLaunch(existing, true, unavailableSelection);
+        }
+        try (var ambiguous = storage.validateAndCreateAccess("ambiguous")) {
+            var region = Files.createDirectories(NovalisCollisionStorage.regionDirectory(ambiguous.getLevelPath(LevelResource.ROOT)));
+            Files.createFile(region.resolve("unrecognized-record"));
+            NovalisCollisionWorld.integratedLaunch(ambiguous, true, unavailableSelection);
+        }
+        assertEquals(0, opened.get());
+        try (var fresh = storage.validateAndCreateAccess("fresh")) {
+            assertThrows(IllegalStateException.class, () -> NovalisCollisionWorld.integratedLaunch(fresh, true, unavailableSelection));
+            assertEquals(1, opened.get());
+            assertEquals(NATIVE, NovalisCollisionStorage.read(fresh.getLevelPath(LevelResource.ROOT)));
+        }
+    }
+
+    private static CompoundTag chunk(String stage, String stamp) {
+        var result = new CompoundTag();
+        result.putInt("xPos", -8);
+        result.putInt("zPos", -13);
+        result.putString("Status", "minecraft:" + stage);
+        if (stamp != null) {
+            var attachments = new CompoundTag();
+            attachments.putString(STAMP, stamp);
+            result.put(AttachmentHolder.ATTACHMENTS_NBT_KEY, attachments);
+        }
+        return result;
+    }
+}

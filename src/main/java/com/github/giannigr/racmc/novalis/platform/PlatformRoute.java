@@ -1,7 +1,9 @@
 package com.github.giannigr.racmc.novalis.platform;
 
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import java.util.List;
 import org.jetbrains.annotations.Nullable;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -16,6 +18,11 @@ public record PlatformRoute(int placement, int sourceClass, double halfWidth, do
             new Vec3(2.75, 58.75, -13.875),
             new Vec3(5.625, 54.5, -15.75),
             new Vec3(9.5, 50.75, -16.875)));
+
+    // The original upper bank crosses the legacy slab. Retain the full top width and lower stop.
+    private static final PlatformRoute ORIGINAL_CRATER = new PlatformRoute(1, 726, 1.375, .0625, 80, 5, 10, List.of(
+            CRATER.stops.get(0).add(0, .25, 0), CRATER.stops.get(1).add(0, .25, 0),
+            CRATER.stops.get(2), CRATER.stops.get(3), CRATER.stops.get(4), CRATER.stops.get(5)));
 
     public static final List<PlatformRoute> ALL = List.of(CRATER,
             piston(714, 703, 41.75, 76.625, 12.25, -3.375, 15),
@@ -42,6 +49,14 @@ public record PlatformRoute(int placement, int sourceClass, double halfWidth, do
             if (route.placement == placement) return route;
         }
         return null;
+    }
+
+    PlatformRoute forLevel(Level level) {
+        return forTerrain(this == CRATER && LevelTriangleMeshes.get(level).isPresent());
+    }
+
+    PlatformRoute forTerrain(boolean original) {
+        return original && this == CRATER ? ORIGINAL_CRATER : this;
     }
 
     boolean cyclic() {

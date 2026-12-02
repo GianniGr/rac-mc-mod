@@ -862,7 +862,8 @@ public final class NovalisTravelGameTests {
             return;
         }
         // This fixture isolates platform motion from the separately authored static geometry.
-        BlockPos.betweenClosedStream(-2, 50, -19, 11, 68, -5)
+        // The dismount body's minimum Z is -19.05; also clear the neighboring lip it overlaps.
+        BlockPos.betweenClosedStream(-2, 50, -20, 11, 68, -5)
                 .forEach(pos -> exterior.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState()));
         for (int x = -2; x <= 2; x++) exterior.setBlockAndUpdate(new BlockPos(x, 64, -5), Blocks.STONE.defaultBlockState());
         for (int x = 7; x <= 11; x++) exterior.setBlockAndUpdate(new BlockPos(x, 49, -19), Blocks.STONE.defaultBlockState());

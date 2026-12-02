@@ -45,6 +45,7 @@ public abstract class NativeTerrainGenerator extends ChunkGenerator {
 
     protected abstract boolean containsChunk(ChunkPos pos);
     protected abstract Column column(int bottom, int top);
+    protected void generatedTerrain(ChunkAccess chunk) {}
 
     @Override
     public final CompletableFuture<ChunkAccess> fillFromNoise(
@@ -66,6 +67,7 @@ public abstract class NativeTerrainGenerator extends ChunkGenerator {
                 }
             }
         }
+        generatedTerrain(chunk);
         return CompletableFuture.completedFuture(chunk);
     }
 

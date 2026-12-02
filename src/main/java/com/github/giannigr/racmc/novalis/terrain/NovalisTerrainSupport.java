@@ -77,17 +77,22 @@ public final class NovalisTerrainSupport {
             }
             available.put(pos.toLong(), chunk);
         }
-        return safeBlocks(new LoadedBlocks(level, available), entity, body);
+        return safePose(new LoadedBlocks(level, available), entity, body,
+                NovalisMeshContacts.clear(level, body), NovalisMeshContacts.supports(level, body, CONTACT_DEPTH));
     }
 
     static boolean safeBlocks(CollisionGetter level, Entity entity, AABB body) {
+        return safePose(level, entity, body, true, false);
+    }
+
+    private static boolean safePose(CollisionGetter level, Entity entity, AABB body, boolean meshClear, boolean meshSupport) {
         double centerX = (body.minX + body.maxX) / 2;
         double centerZ = (body.minZ + body.maxZ) / 2;
         double radius = Math.min(0.125, Math.min(body.getXsize(), body.getZsize()) / 4);
         var contact = new AABB(centerX - radius, body.minY - CONTACT_DEPTH, centerZ - radius,
                 centerX + radius, body.minY, centerZ + radius);
-        return level.noBlockCollision(entity, body)
-                && level.getBlockCollisions(entity, contact).iterator().hasNext()
+        return meshClear && level.noBlockCollision(entity, body)
+                && (meshSupport || level.getBlockCollisions(entity, contact).iterator().hasNext())
                 && BlockPos.betweenClosedStream(body.expandTowards(0, -CONTACT_DEPTH, 0).deflate(EPSILON))
                         .noneMatch(pos -> EntityType.PLAYER.isBlockDangerous(level.getBlockState(pos))
                                 || !level.getFluidState(pos).isEmpty());

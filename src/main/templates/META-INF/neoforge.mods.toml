@@ -59,6 +59,9 @@ config="racmc.hoverboard.mixins.json"
 config="racmc.novalis-platform.mixins.json"
 
 [[mixins]]
+config="racmc.novalis-collision.mixins.json"
+
+[[mixins]]
 config="racmc.triangle-movement.mixins.json"
 
 [[mixins]]

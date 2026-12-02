@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.novalis;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
+
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.novalis.NovalisExteriorRoute.Arrival;
@@ -49,7 +51,6 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
@@ -561,9 +562,9 @@ public final class NovalisRoomVisit {
         Vec3 end = aimedSurface.getLocation().add(look.scale(1.0e-5));
         List<ChunkPos> chunks = chunksCovering(new AABB(eye, end).inflate(1.0e-7));
         if (chunks.isEmpty() || chunks.stream().anyMatch(chunk -> !loaded(source, chunk))) return false;
-        // The visible target must also be the first native solid hit, including unpickable room walls.
-        var actual = source.clip(new ClipContext(eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-        return actual.getType() == HitResult.Type.BLOCK && actual.getBlockPos().equals(pos)
+        // The visible target must be the first solid hit, including unpickable walls.
+        var actual = TriangleRays.clip(source, new ClipContext(eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        return TriangleRays.hitsBlock(actual, pos)
                 && actual.getLocation().distanceToSqr(aimedSurface.getLocation()) < 1.0e-12;
     }
 

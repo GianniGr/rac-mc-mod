@@ -82,6 +82,7 @@ public class RacMcMod {
         RacMcCreativeTabs.register(modEventBus);
         StructureSupplies.register(modEventBus);
         RilgarCityUpgrade.register(modEventBus);
+        com.github.giannigr.racmc.novalis.collision.NovalisCollisionStorage.register(modEventBus);
         com.github.giannigr.racmc.sound.Rac1Sounds.register(modEventBus);
         com.github.giannigr.racmc.item.Rac1WrenchCrateHits.install((player, pos, state) -> {
             com.github.giannigr.racmc.loot.Rac1CrateRewards.destroy(

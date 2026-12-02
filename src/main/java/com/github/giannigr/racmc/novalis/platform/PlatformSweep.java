@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.novalis.platform;
 
+import com.github.giannigr.racmc.novalis.terrain.NovalisMeshContacts;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import java.util.List;
 import net.minecraft.server.level.FullChunkStatus;
@@ -34,7 +35,8 @@ final class PlatformSweep {
                 if (hits(start, step, obstacle)) return false;
             }
         }
-        return occupied.stream().noneMatch(body -> hits(start, step, body));
+        return NovalisMeshContacts.clearSweep(level, start, step)
+                && occupied.stream().noneMatch(body -> hits(start, step, body));
     }
 
     /** Sweep the center against the obstacle expanded by the moving body's half size. */

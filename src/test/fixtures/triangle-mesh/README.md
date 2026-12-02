@@ -1,8 +1,8 @@
 # Triangle mesh collision proof (#87)
 
 These are opt-in NeoForge 1.21.1 fixtures on independently authored synthetic
-geometry in the overworld. No Novalis level enables the shared mesh lookup.
-The fixtures do not read a disc, a retail export, or an import cache.
+geometry in the overworld. The fixtures do not read a disc, a retail export,
+or an import cache.
 
 ## Reproduce
 
@@ -77,8 +77,8 @@ Movement and ray callers share `LevelTriangleMeshes.get(Level)`. It returns an
 `Optional<TriangleMesh>` for the exact loaded level instance; callers should keep
 their ordinary behavior when empty and query again for each operation. The common
 mesh lifecycle owner must call `register(Level, TriangleMesh)` once per logical
-side during level setup. Level unload clears the binding. No production
-level, including Novalis, currently registers geometry.
+side during level setup. Level unload clears the binding. The production
+Novalis exterior registers only for its validated original-collision profile.
 
 | API | Contract |
 | --- | --- |
@@ -150,14 +150,9 @@ The [common-side disc importer](../../../../docs/novalis-baked-collision.md)
 supplies Novalis exterior geometry and an identity to compare on both sides.
 The synthetic fixtures do not use Novalis geometry.
 
-## Remaining production hooks
+## Independent acceptance
 
-- **P141 — world lifecycle:** compose with water and moving lifts, existing
-  `PlatformMovePlayerMixin` carry/footing, and saved-player arrival/recovery
-  through the real world lifecycle. Static mesh sweeps cannot stand in for
-  moving or time-dependent surfaces.
-- **T63 — independent acceptance:** verify the integrated package's geometry
-  provenance, both-disc fit witnesses, missing or false solids (including
-  intentionally non-solid art), connected prediction and movement authority,
-  district routes/navigation and land/return, old/new saves and edits, and
-  comparable warm tick, movement, ray and memory costs on the same route.
+Verify the integrated package's geometry provenance, both-disc fit witnesses,
+missing or false solids, connected prediction and movement authority,
+district routes and land/return, old/new saves and edits, and comparable
+warm tick, movement, ray and memory costs on the same route.

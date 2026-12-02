@@ -6,8 +6,8 @@ Call it on a loader thread with a current `Rac1MediaLease` from a manager that h
 verified a supported local ISO. The importer checks the lease and retail identity
 before opening level sections, and checks the lease again before returning. The
 caller owns the lease and must still check its selection when publishing results
-from an asynchronous job. Missing or invalid media cannot produce a mesh. The
-normal game path does not call this API.
+from an asynchronous job. Missing or invalid media cannot produce a mesh.
+Production uses it through the [Novalis world collision profile](#original-collision-in-new-worlds).
 
 The immutable result has a `TriangleMesh`, a full surface type byte per solid
 triangle ID, a separate `waterFaces()` list, optional solid bounds, and a
@@ -108,18 +108,47 @@ crouched starts were clear. From those starts, 123 of 128 cardinal sweeps
 met a steep face and five completed. This is a local clearance check,
 with no walking or swim connectivity inference.
 
-P141 owns selection, publication on both logical sides, player-safe entry
-and recovery, generation and save compatibility, and composition with
-existing blocks, water and moving objects. Keep the separately mapped Gold
-room's native route and collision. Validate full player footprints, body
-headroom and wall approaches in both directions; two-sided backs, dense
-overlaps, the off-route remainder, and original-vs-visible disagreements are
-real limits. In particular check the tight tunnel (a point opening can still
-embed a player-sized box), the crater ridge (the baked bed is about .945 block
-below the visible crossing), the lift and bridge gaps, and water connectivity
-at banks, sills and doors. Witnesses here do not establish continuous
-walking or swimming routes, native liquid behavior, packet prediction,
-seam safety or a server tick budget.
+## Original collision in new worlds
+
+Singleplayer uses the host instance's already verified ISO when creating a
+world. Opening that integrated server to LAN, or hosting it through Essential,
+uses the same collision source. A dedicated server remains ISO-free by default.
+To opt a **new** dedicated save into original Novalis collision, create
+`config/racmc/novalis-original-collision.path` with one literal path to the
+server's own ISO, absolute or relative to that file's directory. The server
+verifies it independently. Guests on an original-collision server need their
+own verified ISO. Supported PAL and NTSC editions compare equal; configuration
+sends only the collision profile and digest, before play starts.
+
+The whole exterior in an existing unstamped save stays on native terrain.
+That includes previously generated full and partial chunks, edits, and future
+generation in that exterior. There is no in-place converter or mixed seam.
+An original-collision world stores its activation record and writes matching
+ownership to each generated chunk in the collision envelope. Copy or back up
+the whole stopped world, including `racmc_novalis_collision`. If media is
+missing or invalid, or the activation and existing chunks disagree, startup
+refuses the world instead of changing its terrain mode.
+
+Original mode replaces the dry static proxies and keeps native travel pad and
+departure blocks, dock interfaces, water source blocks, and the supporting
+shapes of the authored liquid basins. The generated runout, reservoirs,
+caves, and rivers retain bounded native water; source water does not flow out
+of these authored volumes. The placement-1 crater lift in original mode has a
+1/16-block native cap and its first two deck positions are 1/4 block higher:
+the legacy cap crosses the original upper bank. Its width and lower stop are
+unchanged. The remaining seven piston routes and the separately mapped Gold
+room retain their native mechanics.
+
+The loaded crater ridge uses baked support, about .945 block below the
+visible crossing at the documented witness. The bridge-area water remains
+below an open gap, with no synthetic bridge deck. Tight tunnel point rays are
+not proof that a standing or crouching player fits; the narrow observed
+opening still blocks an embedded body. Original collision does not add
+retail bridge, door, crank, or progression logic.
+
+T63 still needs connected prediction and join/restart checks for singleplayer
+hosting, LAN, Essential and dedicated, plus full district traversal, rendered
+fit and comparable warm tick/ray/movement costs.
 
 [open-collision]: https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/tools/extract/collision.py
 [open-core]: https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/tools/extract/level.py

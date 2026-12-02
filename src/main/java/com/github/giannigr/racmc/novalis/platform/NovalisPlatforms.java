@@ -1,8 +1,11 @@
 package com.github.giannigr.racmc.novalis.platform;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.terrain.NovalisMeshContacts;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -89,7 +92,8 @@ public final class NovalisPlatforms extends SavedData {
     }
 
     private void tick(ServerLevel level) {
-        for (var route : PlatformRoute.ALL) {
+        for (var placement : PlatformRoute.ALL) {
+            var route = placement.forLevel(level);
             PlatformMotion state = state(route);
             Vec3 top = route.at(state.progress());
             var view = loadedView(level, route, top);
@@ -122,6 +126,7 @@ public final class NovalisPlatforms extends SavedData {
         }
         var deck = route.deck(top);
         if (chunk == null || !PlatformSweep.loaded(level, deck) || !level.noBlockCollision(null, deck)
+                || !NovalisMeshContacts.clear(level, deck)
                 || !level.getEntities((Entity) null, deck, NovalisPlatforms::body).isEmpty()) {
             return null;
         }
@@ -213,7 +218,8 @@ public final class NovalisPlatforms extends SavedData {
         Vec3 feet = entity.position();
         var sole = new AABB(feet.x - .0625, feet.y - CONTACT, feet.z - .0625,
                 feet.x + .0625, feet.y, feet.z + .0625);
-        return level.getBlockCollisions(entity, sole).iterator().hasNext();
+        return level.getBlockCollisions(entity, sole).iterator().hasNext()
+                || NovalisMeshContacts.supports(level, sole.move(0, CONTACT, 0), CONTACT);
     }
 
     private static double horizontalDistance(Entity entity, Vec3 top) {
@@ -244,7 +250,8 @@ public final class NovalisPlatforms extends SavedData {
             var deck = view.getBoundingBox();
             if (Math.abs(body.minY - deck.maxY) < .001 && supported(deck, body)
                     && !view.isRemoved() && level.getEntity(view.getUUID()) == view
-                    && PlatformSweep.loaded(level, body.minmax(deck)) && level.noBlockCollision(view, deck)) {
+                    && PlatformSweep.loaded(level, body.minmax(deck)) && level.noBlockCollision(view, deck)
+                    && NovalisMeshContacts.clear(level, deck) && NovalisMeshContacts.clear(level, body)) {
                 return true;
             }
         }
@@ -257,8 +264,9 @@ public final class NovalisPlatforms extends SavedData {
         if (!level.getServer().isSameThread() || !level.dimension().equals(NovalisLevel.LEVEL)
                 || !eligible(player)) return false;
         var tag = player.getPersistentData().getCompound(RIDE_TAG);
-        var route = PlatformRoute.byPlacement(tag.getInt("Placement"));
-        if (route == null || !tag.hasUUID("Entity") || !tag.contains("Progress", Tag.TAG_DOUBLE)) return false;
+        var placement = PlatformRoute.byPlacement(tag.getInt("Placement"));
+        if (placement == null || !tag.hasUUID("Entity") || !tag.contains("Progress", Tag.TAG_DOUBLE)) return false;
+        var route = placement.forLevel(level);
         var platforms = get(level);
         var view = platforms.views.get(route.placement());
         double progress = platforms.state(route).progress();
@@ -278,10 +286,30 @@ public final class NovalisPlatforms extends SavedData {
                 // Vanilla's entity-collision query expands the box and reports a flush floor as an
                 // obstacle. Test exact overlap separately while retaining native block clearance.
                 && !body.intersects(deck) && level.noBlockCollision(view, deck) && level.noBlockCollision(player, body)
+                && NovalisMeshContacts.clear(level, deck) && NovalisMeshContacts.clear(level, body)
                 && level.getEntityCollisions(player, body).stream()
                     .noneMatch(shape -> Shapes.joinIsNotEmpty(shape, standing, BooleanOp.AND))
                 && level.getEntities(player, body, NovalisPlatforms::body).isEmpty()
                 && BlockPos.betweenClosedStream(body.expandTowards(0, -1.0 / 1024, 0).deflate(1E-7)).noneMatch(pos ->
-                    EntityType.PLAYER.isBlockDangerous(level.getBlockState(pos)) || !level.getFluidState(pos).isEmpty());
+                     EntityType.PLAYER.isBlockDangerous(level.getBlockState(pos)) || !level.getFluidState(pos).isEmpty());
+    }
+
+    /** Reject a profile that would embed a cap or grounded center rider anywhere on a supported stroke. */
+    public static void validateOriginal(TriangleMesh mesh) throws IOException {
+        var standing = new AABB(-.3, 0, -.3, .3, 1.8, .3);
+        for (var placement : PlatformRoute.ALL) {
+            PlatformRoute route = placement.forTerrain(true);
+            Vec3 from = route.stops().getFirst();
+            for (int tick = 1; tick <= route.travelTicks(); tick++) {
+                Vec3 to = route.at(tick / (double) route.travelTicks());
+                if (!NovalisMeshContacts.clearSweep(mesh, route.deck(from), to.subtract(from))
+                        || !NovalisMeshContacts.clearSweep(mesh, route.deck(to), from.subtract(to))
+                        || !NovalisMeshContacts.clearSweep(mesh, standing.move(from), to.subtract(from))
+                        || !NovalisMeshContacts.clearSweep(mesh, standing.move(to), from.subtract(to))) {
+                    throw new IOException("Original Novalis lift stroke intersects terrain at placement " + route.placement());
+                }
+                from = to;
+            }
+        }
     }
 }
