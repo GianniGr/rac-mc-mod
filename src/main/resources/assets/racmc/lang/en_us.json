@@ -304,5 +304,19 @@
   "message.racmc.travel_ship.place_pad": "Use the placement item on a solid, dry block with clear space above it.",
   "entity.racmc.big_al": "Big Al",
   "item.racmc.big_al_spawn_egg": "Big Al Spawn Egg",
-  "message.racmc.big_al.greeting": "Big Al: Hey there! Welcome to my RoboShack."
+  "message.racmc.big_al.greeting": "Big Al: Hey there! Welcome to my RoboShack.",
+  "entity.racmc.helga": "Helga",
+  "item.racmc.helga_spawn_egg": "Helga Spawn Egg",
+  "message.racmc.helga.greeting": "Helga: Looking for a Swingshot?",
+  "screen.racmc.helga.offer": "%1$s × %2$s for %3$s bolts",
+  "screen.racmc.helga.confirm": "Buy Swingshot",
+  "screen.racmc.helga.wait": "Confirming your purchase…",
+  "screen.racmc.helga.result.purchased": "You bought a Swingshot.",
+  "screen.racmc.helga.result.invalid_session": "This offer is no longer available.",
+  "screen.racmc.helga.result.expired": "This offer expired. Talk to Helga again.",
+  "screen.racmc.helga.result.already_carrying": "You are already carrying a Swingshot.",
+  "screen.racmc.helga.result.full": "Make room in your inventory first.",
+  "screen.racmc.helga.result.insufficient": "You don't have enough bolts.",
+  "screen.racmc.helga.result.stale_balance": "Your bolt balance changed. Talk to Helga again.",
+  "screen.racmc.helga.result.commit_rejected": "The purchase could not be completed."
 }
