@@ -74,11 +74,19 @@ visible; unavailable original cues are silent. No disc data is included in the
 mod. The original rig is used for the board; the player's Minecraft skin,
 armor and held items remain native.
 
+The board and its native fallback are drawn 25% larger, including the Creative
+item. The deck still meets the rider at the same height. A tighter native
+stance fits boots on the enlarged deck, and the renderer limits bank and
+selects the neutral pose close to support to keep the underside clear.
+Placement, collision and movement retain their original dimensions.
+
 ## Focused verification
 
 `gradlew.bat test --tests "*HoverboardInputTest" --tests "*RealDiscHoverboardTest"`
 uses `RACMC_P118_NTSC` and `RACMC_P118_PAL` only for optional in-place media
-checks. The isolated native tests use the opt-in
+checks. `--tests "*HoverboardVisualFitTest"` uses the same optional inputs to
+measure the deck, native and imported rider fit, and culling without opening
+a client. The isolated native tests use the opt-in
 `src/test/fixtures/hoverboard/hoverboard.init.gradle` and a fresh absolute
 `-PhoverboardGameTestDirectory` with `runGameTestServer`. They exercise native
 seating, tracker pairing, race Shift lock and explicit cancellation, Creative
