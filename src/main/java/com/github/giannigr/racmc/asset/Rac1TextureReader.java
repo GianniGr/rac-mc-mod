@@ -30,39 +30,35 @@ public final class Rac1TextureReader {
      */
     public static Rac1Texture read(byte[] coreData, int texturesBase, byte[] gsRam,
                                    Rac1TextureEntry entry) throws AssetFormatException {
-        int width = entry.width();
-        int height = entry.height();
-        if (width <= 0 || height <= 0) {
-            throw new AssetFormatException("A texture of the game has no size.");
+        return readIndexed(coreData, texturesBase + (long) entry.pixelOffset(), entry.width(),
+                entry.height(), gsRam, entry.paletteOffset());
+    }
+
+    /** Decodes a PS2 indexed image where pixels and the CLUT can reside in different sections. */
+    public static Rac1Texture readIndexed(byte[] pixelData, long pixelOffset, int width, int height,
+                                         byte[] paletteData, int paletteOffset) throws AssetFormatException {
+        long count = (long) width * height;
+        if (width <= 0 || height <= 0 || count > Integer.MAX_VALUE / 4) {
+            throw new AssetFormatException("Invalid indexed texture size.");
         }
-        int pixels = width * height;
-        int pixelOffset = texturesBase + entry.pixelOffset();
-        if (pixelOffset < 0 || pixelOffset > coreData.length - pixels) {
+        int pixels = (int) count;
+        if (pixelOffset < 0 || pixelOffset > pixelData.length - pixels) {
             throw new AssetFormatException("The pixels of a texture of the game lie outside of "
                     + "the core data of the level.");
         }
-        int paletteOffset = entry.paletteOffset();
-        if (paletteOffset < 0 || paletteOffset > gsRam.length - 1024) {
+        if (paletteOffset < 0 || paletteOffset > paletteData.length - 1024) {
             throw new AssetFormatException("The palette of a texture of the game lies outside of "
                     + "the image of the graphics memory.");
         }
 
-        byte[] palette = new byte[1024];
-        System.arraycopy(gsRam, paletteOffset, palette, 0, 1024);
-        int[] order = new int[256];
-        for (int index = 0; index < 256; index++) {
-            boolean different = ((index >> 3) & 1) != ((index >> 4) & 1);
-            order[index] = different ? index ^ 0x18 : index;
-        }
-
         byte[] result = new byte[pixels * 4];
         for (int index = 0; index < pixels; index++) {
-            int source = order[coreData[pixelOffset + index] & 0xFF] * 4;
+            int entry = Byte.toUnsignedInt(pixelData[(int) pixelOffset + index]);
+            int order = (entry & 0xe7) | ((entry & 8) << 1) | ((entry & 16) >> 1);
+            int source = paletteOffset + order * 4;
             int target = index * 4;
-            result[target] = (byte) alpha(palette[source + 3] & 0xFF);
-            result[target + 1] = palette[source];
-            result[target + 2] = palette[source + 1];
-            result[target + 3] = palette[source + 2];
+            result[target] = (byte) alpha(Byte.toUnsignedInt(paletteData[source + 3]));
+            System.arraycopy(paletteData, source, result, target + 1, 3);
         }
         return new Rac1Texture(width, height, result);
     }

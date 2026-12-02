@@ -100,6 +100,21 @@ class WadDecoderTest {
     }
 
     @Test
+    void aMatchCannotExceedTheDeclaredOutputExtent() throws WadFormatException {
+        byte[] data = stream(new byte[] {1, 'a', 'b', 'c', 'd', (byte) 0xc0, 0});
+        assertThrows(WadFormatException.class, () -> WadDecoder.decode(data, 10));
+        assertEquals(11, WadDecoder.decode(data, 11).length);
+    }
+
+    @Test
+    void truncatedPacketsCannotReadPastTheDeclaredStreamIntoSectorPadding() {
+        for (byte flag : new byte[] {0, 0x10, 0x11, 0x20, 0x21, 0x40}) {
+            byte[] data = java.util.Arrays.copyOf(stream(new byte[] {flag}), 2048);
+            assertThrows(WadFormatException.class, () -> WadDecoder.decode(data));
+        }
+    }
+
+    @Test
     @DisplayName("A match that reaches before the start of the output is refused")
     void aMatchBeforeTheStartIsRefused() {
         byte[] broken = stream(new byte[] { (byte) 0xC0, 0x00 });

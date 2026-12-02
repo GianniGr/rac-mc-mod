@@ -103,7 +103,8 @@ public final class WadDecoder {
      */
     public static byte[] decode(byte[] data, int expectedSize) throws WadFormatException {
         int total = compressedSize(data);
-        byte[] out = new byte[Math.max(total * 2, 64)];
+        int initial = Math.max(total, 64);
+        byte[] out = new byte[expectedSize >= 0 ? Math.min(expectedSize, initial) : initial];
         int length = 0;
         int pointer = HEADER_SIZE;
         int end = total;
@@ -111,12 +112,12 @@ public final class WadDecoder {
         while (pointer < end) {
             int flag = data[pointer++] & 0xFF;
             if (flag < 0x10) {
+                requireRemaining(pointer, flag == 0 ? 1 : 0, end);
                 int count = flag == 0 ? (data[pointer++] & 0xFF) + 18 : flag + 3;
-                if (pointer + count > end) {
-                    throw new WadFormatException("A literal packet of the WAD stream reaches past "
-                            + "the end of the stream.");
-                }
-                length = append(out, length, data, pointer, count);
+                requireRemaining(pointer, count, end);
+                out = ensure(out, length + count, expectedSize);
+                System.arraycopy(data, pointer, out, length, count);
+                length += count;
                 pointer += count;
                 if (pointer < end && (data[pointer] & 0xFF) < 0x10) {
                     throw new WadFormatException("The WAD stream holds two literal packets in a row.");
@@ -129,6 +130,7 @@ public final class WadDecoder {
             int little;
             if (flag < 0x20) {
                 int raw = flag & 7;
+                requireRemaining(pointer, raw == 0 ? 3 : 2, end);
                 if (raw == 0) {
                     raw = (data[pointer++] & 0xFF) + 7;
                 }
@@ -147,7 +149,10 @@ public final class WadDecoder {
                     }
                     // A dummy packet that only carries the little literals.
                     int literalCount = b0 & 3;
-                    length = append(out, length, data, pointer, literalCount);
+                    requireRemaining(pointer, literalCount, end);
+                    out = ensure(out, length + literalCount, expectedSize);
+                    System.arraycopy(data, pointer, out, length, literalCount);
+                    length += literalCount;
                     pointer += literalCount;
                     continue;
                 }
@@ -156,6 +161,7 @@ public final class WadDecoder {
                 little = b0;
             } else if (flag < 0x40) {
                 int raw = flag & 0x1F;
+                requireRemaining(pointer, raw == 0 ? 3 : 2, end);
                 if (raw == 0) {
                     raw = (data[pointer++] & 0xFF) + 0x1F;
                 }
@@ -165,6 +171,7 @@ public final class WadDecoder {
                 displacement = b2 * 0x40 + (b1 >> 2) + 1;
                 little = b1;
             } else {
+                requireRemaining(pointer, 1, end);
                 int b1 = data[pointer++] & 0xFF;
                 matchLength = (flag >> 5) + 1;
                 displacement = b1 * 8 + ((flag >> 2) & 7) + 1;
@@ -175,26 +182,23 @@ public final class WadDecoder {
                 throw new WadFormatException("A match of the WAD stream reaches before the start "
                         + "of the output.");
             }
+            int literalCount = little & 3;
+            requireRemaining(pointer, literalCount, end);
+            out = ensure(out, length + matchLength + literalCount, expectedSize);
             int source = length - displacement;
             for (int index = 0; index < matchLength; index++) {
-                out = ensure(out, length + 1);
                 out[length++] = out[source + index];
             }
-            int literalCount = little & 3;
-            if (pointer + literalCount > end) {
-                throw new WadFormatException("The little literals of a WAD packet reach past the "
-                        + "end of the stream.");
-            }
-            length = append(out, length, data, pointer, literalCount);
+            System.arraycopy(data, pointer, out, length, literalCount);
+            length += literalCount;
             pointer += literalCount;
         }
 
-        byte[] result = Arrays.copyOf(out, length);
-        if (expectedSize >= 0 && result.length != expectedSize) {
-            throw new WadFormatException("The WAD stream decoded to " + result.length
+        if (expectedSize >= 0 && length != expectedSize) {
+            throw new WadFormatException("The WAD stream decoded to " + length
                     + " bytes, but " + expectedSize + " bytes were expected.");
         }
-        return result;
+        return length == out.length ? out : Arrays.copyOf(out, length);
     }
 
     /**
@@ -208,17 +212,21 @@ public final class WadDecoder {
         return decode(data, -1);
     }
 
-    private static int append(byte[] out, int length, byte[] data, int pointer, int count) {
-        byte[] target = ensure(out, length + count);
-        System.arraycopy(data, pointer, target, length, count);
-        return length + count;
+    private static void requireRemaining(int pointer, int count, int end) throws WadFormatException {
+        if (pointer > end - count) {
+            throw new WadFormatException("A WAD packet reaches past the end of the stream.");
+        }
     }
 
-    private static byte[] ensure(byte[] out, int needed) {
+    private static byte[] ensure(byte[] out, int needed, int expectedSize) throws WadFormatException {
+        if (needed < 0 || expectedSize >= 0 && needed > expectedSize) {
+            throw new WadFormatException("WAD output exceeds its declared extent.");
+        }
         if (needed <= out.length) {
             return out;
         }
-        int size = Math.max(needed, out.length * 2);
+        int size = (int) Math.min(Integer.MAX_VALUE, Math.max(needed, 2L * out.length));
+        if (expectedSize >= 0) size = Math.min(size, expectedSize);
         return Arrays.copyOf(out, size);
     }
 
