@@ -28,7 +28,7 @@ class KerwanLevelRetailRenderTest {
     private static final int TERRAIN_FRAGMENTS = 1_006;
     private static final int CITY_TIES = 5_105;
     private static final int CITY_SHRUBS = 985;
-    private static final int STATIC_MOBYS = 40;
+    private static final int STATIC_LIGHTPOSTS = 4;
     private static final Matrix4f PROJECTION = new Matrix4f()
             .perspective((float) Math.toRadians(70), 16f / 9, 0.05f, 512);
 
@@ -60,7 +60,7 @@ class KerwanLevelRetailRenderTest {
             var selected = media.configuredPath().orElseThrow();
             long generation = media.generation();
             var scene = Rac1LevelDisplay.prepare(profile, media, selected, generation);
-            assertEquals(TERRAIN_FRAGMENTS + CITY_TIES + CITY_SHRUBS + STATIC_MOBYS, scene.parts().size(),
+            assertEquals(TERRAIN_FRAGMENTS + CITY_TIES + CITY_SHRUBS + STATIC_LIGHTPOSTS, scene.parts().size(),
                     "All supported static draw bounds");
             assertEquals(10_638, scene.visibility().maskCount());
             verifyLandingViews(scene);

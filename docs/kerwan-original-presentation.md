@@ -13,16 +13,16 @@ and draw-distance data, within the client's camera frustum and render distance.
 | First-slice coverage | Treatment |
 |---|---|
 | Level terrain and static city architecture | The 1,006 terrain fragments and 5,105 placed TIE meshes include the surrounding skyline. They use verified source textures and material passes. |
-| Static props | Authored TIE placements, 985 shrub placements, and the decoder's audited static MOBYs: statue placement `922` (class `817`) and 39 lightposts, placements `990`–`1028` (class `1827`). |
+| Static props | Authored TIE placements, 985 shrub placements, and four at-rest class `1827` lightposts: `990`, `994`, `1019`, and `1020`. The class update, collision, farther lightposts, and class `817` statue placement `922` are outside the presentation slice. |
 | Trains, traffic, actors, interactive transit and story objects | Outside this slice. These placements receive neither scenery meshes nor simulation. |
 | Native traversal and departure | Native collision and interactions remain in effect. Covered support states in `(-30, 58, -34)` through `(10, 71, 8)` show fallback quads until original art draws, and recover when art retires. Uncovered supports and the vanilla departure marker at `(-3, 64, 1)` keep their native appearance. |
 
-The skyline comes from the same world-space city meshes as the streets, including TIE
+The skyline comes from the same world-space terrain and city meshes as the streets, including TIE
 placements `615` (class `854`), `443` (`847`) and `865` (`866`). It uses their native
 visibility bits; there is no separate skyline mesh. Nearer skyline examples `834` and
 `830` (both class `861`) are in the landing's native camera mask and within the
-8-chunk viewport; `830` is also in the plaza's camera mask. Kerwan's class `994`
-liquid grid is unsupported; this slice has no water overlay strips.
+8-chunk viewport; `830` is also in the plaza's camera mask. The separate camera-relative
+sky and class `994` sea grid are deferred; this slice has no water overlay strips.
 
 Original scenery can extend beyond the authored native route. Drawing a surface does
 not make it walkable. Dedicated servers do not read player discs or run this renderer.
