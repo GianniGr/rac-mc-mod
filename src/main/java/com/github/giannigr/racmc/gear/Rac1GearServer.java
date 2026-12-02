@@ -37,11 +37,17 @@ public final class Rac1GearServer {
         Rac1GearState last;
         int returnCooldown;
         ReturnOutcome returnOutcome = ReturnOutcome.NONE;
+        Stamp droppedReturn;
 
         Scope(ServerPlayer player, long epoch) {
             this.player = player;
             this.epoch = epoch;
             detailed = player.connection != null && player.connection.hasChannel(Rac1GearNetwork.DetailedSnapshot.TYPE);
+        }
+
+        void clearReturnReceipt() {
+            returnOutcome = ReturnOutcome.NONE;
+            droppedReturn = null;
         }
     }
     private static final Map<UUID, Scope> SCOPES = new HashMap<>();
@@ -95,7 +101,7 @@ public final class Rac1GearServer {
         } else {
             if (!ledger.beginReturn(player.getUUID())) return;
         }
-        scope.returnOutcome = ReturnOutcome.NONE;
+        scope.clearReturnReceipt();
         Rac1ClankServer.applyGearBack(player);
         if (!request.worn()) deliverReturn(scope, ledger);
         player.containerMenu.broadcastChanges();
@@ -112,7 +118,7 @@ public final class Rac1GearServer {
         if (result == Rac1GearLedger.EquipResult.DENIED) return false;
         var scope = scope(player);
         if (result == Rac1GearLedger.EquipResult.EQUIPPED) {
-            scope.returnOutcome = ReturnOutcome.NONE;
+            scope.clearReturnReceipt();
             Rac1ClankServer.applyGearBack(player);
         }
         publish(scope, ledger);
@@ -181,8 +187,11 @@ public final class Rac1GearServer {
     }
 
     private static void deliverReturn(Scope scope, Rac1GearLedger ledger) {
-        scope.returnOutcome = deliverReturn(scope.player.getInventory(), scope.player.getUUID(), ledger,
-                stamp -> spawnReturn(scope.player, stamp));
+        var player = scope.player;
+        var pending = ledger.pendingReturn(player.getUUID());
+        scope.returnOutcome = deliverReturn(player.getInventory(), player.getUUID(), ledger,
+                stamp -> spawnReturn(player, stamp));
+        scope.droppedReturn = scope.returnOutcome == ReturnOutcome.DROPPED ? pending : null;
         if (scope.returnOutcome == ReturnOutcome.NONE) scope.returnCooldown = 20;
     }
 
@@ -237,9 +246,16 @@ public final class Rac1GearServer {
         boolean cursorOccupied = !player.containerMenu.getCarried().isEmpty();
         Module fixture = Rac1ClankServer.fixture(player);
         var previous = scope.last;
-        // Keep a return receipt until it has been published and the player's loose holdings change.
-        if (previous != null && previous.returnOutcome() == scope.returnOutcome
-                && previous.clankInInventory() != carried) scope.returnOutcome = ReturnOutcome.NONE;
+        // Publish the disposition before later inventory observations can clear its receipt.
+        if (previous != null && previous.returnOutcome() == scope.returnOutcome) {
+            boolean expired = switch (scope.returnOutcome) {
+                case NONE -> false;
+                case INVENTORY -> previous.clankInInventory() != carried;
+                case DROPPED -> ledger.looseAuthentic(scope.droppedReturn)
+                        && hasStamp(player.getInventory(), scope.droppedReturn);
+            };
+            if (expired) scope.clearReturnReceipt();
+        }
         if (previous != null && previous.back().equals(record.back()) && previous.clankInInventory() == carried
                 && previous.rewardPending() == rescue && previous.returnPending() == returning
                 && previous.fixture() == fixture && previous.canEquipClank() == canEquip

@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.gear;
 import com.github.giannigr.racmc.clank.Rac1ClankEquipment.Module;
 import com.github.giannigr.racmc.clank.Rac1ClankServer;
 import com.github.giannigr.racmc.clank.Rac1HydroRuntime;
+import com.github.giannigr.racmc.gear.Rac1GearState.ReturnOutcome;
 import com.github.giannigr.racmc.item.Rac1ClankItem;
 import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.rescue.Rac1PodFootprint;
@@ -199,6 +200,72 @@ public final class Rac1GearEscrowGameTests {
                     "Menu did not consume just the eligible existing gift");
         } finally {
             for (var player : java.util.List.of(donor, secondDonor, first, recipient)) {
+                var logout = new PlayerEvent.PlayerLoggedOutEvent(player);
+                Rac1GearServer.logout(logout);
+                Rac1ClankServer.logout(logout);
+                index.remove(player.getUUID());
+                player.discard();
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void droppedReceiptClearsOnlyWhenExactBackTokenIsRecovered(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        var index = playerIndex(level);
+        var wearer = player(test, index, "drop-wearer", GameType.SURVIVAL, true);
+        var donor = player(test, index, "drop-donor", GameType.SURVIVAL);
+        var inventory = wearer.getInventory();
+        var sink = (Sink) wearer.connection;
+        var tick = new net.neoforged.neoforge.event.tick.PlayerTickEvent.Post(wearer);
+        try {
+            Rac1GearServer.rescueClank(wearer, () -> {});
+            Rac1GearServer.rescueClank(donor, () -> {});
+            var staleCopy = wearer.getMainHandItem().copy();
+            var original = Rac1ClankItem.rewardId(staleCopy);
+            test.assertTrue(Rac1GearServer.useClank(wearer, InteractionHand.MAIN_HAND), "Could not wear issued Clank");
+            var unrelated = donor.getInventory().removeItemNoUpdate(0);
+            inventory.setItem(Inventory.SLOT_OFFHAND, unrelated);
+            for (int i = 0; i < inventory.items.size(); i++) inventory.setItem(i, new ItemStack(Items.STONE, 64));
+            Rac1GearServer.tick(tick);
+            var remove = new Rac1GearNetwork.EquipBack(sink.last.epoch(), sink.last.revision(), false);
+            Rac1GearServer.equipBack(wearer, remove);
+            var drops = level.getEntitiesOfClass(ItemEntity.class, new AABB(wearer.blockPosition()).inflate(2), entity -> {
+                var stamp = Rac1ClankItem.rewardId(entity.getItem());
+                return stamp != null && stamp.token().equals(original.token());
+            });
+            test.assertTrue(drops.size() == 1 && sink.last.returnOutcome() == ReturnOutcome.DROPPED
+                    && sink.last.clankInInventory(), "Initial drop was not reported while the unrelated item was carried");
+            var drop = drops.getFirst();
+            var returned = Rac1ClankItem.rewardId(drop.getItem());
+
+            inventory.setItem(Inventory.SLOT_OFFHAND, ItemStack.EMPTY);
+            inventory.setItem(9, staleCopy);
+            inventory.setItem(10, ItemStack.EMPTY);
+            Rac1GearServer.tick(tick);
+            test.assertTrue(!sink.last.clankInInventory() && sink.last.returnOutcome() == ReturnOutcome.DROPPED,
+                    "Removing the unrelated token or carrying an old seal cleared the drop receipt");
+            inventory.setItem(Inventory.SLOT_OFFHAND, unrelated);
+            inventory.setItem(9, ItemStack.EMPTY);
+            Rac1GearServer.tick(tick);
+            test.assertTrue(sink.last.clankInInventory() && sink.last.returnOutcome() == ReturnOutcome.DROPPED,
+                    "Carrying the unrelated token cleared the drop receipt");
+
+            drop.setPickUpDelay(0);
+            drop.playerTouch(wearer);
+            Rac1GearServer.tick(tick);
+            Rac1GearServer.equipBack(wearer, remove);
+            var ledger = Rac1GearLedger.get(level);
+            test.assertTrue(sink.last.returnOutcome() == ReturnOutcome.NONE && sink.last.canEquipClank()
+                    && drop.isRemoved() && inventory.getFreeSlot() == 10 && wearer.getOffhandItem() == unrelated
+                    && !returned.seal().equals(original.seal()) && returned.equals(Rac1ClankItem.rewardId(inventory.getItem(9)))
+                    && inventory.items.stream().filter(stack -> returned.equals(Rac1ClankItem.rewardId(stack))).count() == 1
+                    && ledger.looseAuthentic(returned) && !ledger.looseAuthentic(original)
+                    && ledger.pendingReturn(wearer.getUUID()) == null,
+                    "Exact pickup did not retire the drop receipt or preserve once-only custody");
+        } finally {
+            for (var player : java.util.List.of(wearer, donor)) {
                 var logout = new PlayerEvent.PlayerLoggedOutEvent(player);
                 Rac1GearServer.logout(logout);
                 Rac1ClankServer.logout(logout);
