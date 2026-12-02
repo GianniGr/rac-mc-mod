@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay;
+import com.github.giannigr.racmc.client.novalis.Rac1LevelDisplay;
 import com.github.giannigr.racmc.client.shipmap.media.GalacticMapSound;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
@@ -344,11 +345,7 @@ public final class ShipTravelScreen extends Screen {
     }
 
     private NovalisLevelDisplay.Status arrivalStatus() {
-        if (ShipTravelNetwork.KERWAN.equals(trip.route())) {
-            // Kerwan has native fallback art as soon as the exact destination section compiles.
-            return NovalisLevelDisplay.Status.READY;
-        }
-        return NovalisLevelDisplay.status(target, selection.generation());
+        return Rac1LevelDisplay.status(target, selection.generation());
     }
 
     static boolean canReveal(boolean arrived, boolean exactTarget, boolean compiled, NovalisLevelDisplay.Status status) {
