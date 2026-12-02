@@ -64,6 +64,7 @@ public final class NovalisRoomVisit {
     private static final int FULL_CHUNK = 0;
     private static final int BERTH_PREPARE_TICKS = 100;
     private static final double RILGAR_EXIT_REACH_SQR = 4;
+    private static final ChunkPos RILGAR_LANDING_CHUNK = new ChunkPos(BlockPos.containing(RilgarCity.LANDING));
     private static final double SUPPORT_DEPTH = 1.0 / 32;
     // Chunk acquisition can service server tasks. Reserve before loading and hold through the native callbacks.
     private static final Set<ServerPlayer> BUSY = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -98,12 +99,18 @@ public final class NovalisRoomVisit {
         private final ServerLevel level;
         private final List<ChunkPos> chunks;
         private final UUID token;
+        private final boolean waitForRilgarLanding;
         private boolean open = true;
 
         private ArrivalLease(ServerLevel level, List<ChunkPos> chunks, UUID token) {
+            this(level, chunks, token, false);
+        }
+
+        private ArrivalLease(ServerLevel level, List<ChunkPos> chunks, UUID token, boolean waitForRilgarLanding) {
             this.level = level;
             this.chunks = List.copyOf(chunks);
             this.token = token;
+            this.waitForRilgarLanding = waitForRilgarLanding;
             chunks.forEach(pos -> level.getChunkSource().addRegionTicket(ARRIVAL_TICKET, pos, FULL_CHUNK, token));
         }
 
@@ -118,7 +125,8 @@ public final class NovalisRoomVisit {
 
         /** Readiness can take several ticks on a fresh dimension or across a saved entity load. */
         public boolean ready() {
-            return open && chunks.stream().allMatch(pos -> readyForTransfer(level, pos));
+            return open && chunks.stream().allMatch(pos -> readyForTransfer(level, pos))
+                    && (!waitForRilgarLanding || rilgarLandingSettled(level));
         }
 
         @Override
@@ -169,7 +177,7 @@ public final class NovalisRoomVisit {
         if (ShipTravelNetwork.RILGAR.equals(route)) {
             var level = pilot.server.getLevel(RilgarRaceCourse.LEVEL);
             AABB body = standingBody(pilot, RilgarCity.LANDING);
-            if (!transferChunksReady(level, body)) return Result.ROOM_UNAVAILABLE;
+            if (!transferChunksReady(level, body) || !rilgarLandingSettled(level)) return Result.ROOM_UNAVAILABLE;
             return safeExterior(pilot, level, body)
                     && ArrivalOccupancy.clear(level, pilot, body)
                     && level.getEntities(pilot, body, entity -> entity.isAlive() && entity.isPickable()).isEmpty()
@@ -581,7 +589,10 @@ public final class NovalisRoomVisit {
         if (!level.getWorldBorder().isWithinBounds(body) || body.minY <= level.getMinBuildHeight()
                 || body.maxY >= level.getMaxBuildHeight()) return null;
         List<ChunkPos> chunks = NovalisTerrainSupport.requiredChunks(body);
-        return chunks.isEmpty() || chunks.size() > 4 ? null : new ArrivalLease(level, chunks, token);
+        if (chunks.isEmpty() || chunks.size() > 4) return null;
+        // Existing visits can resume at their saved dry stance while unrelated city work is pending.
+        boolean waitForRilgarLanding = RilgarRaceCourse.LEVEL.equals(level.dimension()) && RilgarCity.LANDING.equals(feet);
+        return new ArrivalLease(level, chunks, token, waitForRilgarLanding);
     }
 
     private static boolean safeExterior(ServerPlayer player, ServerLevel level, AABB body) {
@@ -610,7 +621,12 @@ public final class NovalisRoomVisit {
     private static boolean readyForTransfer(ServerLevel level, ChunkPos pos) {
         var chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
         return chunk != null && chunk.getFullStatus().isOrAfter(FullChunkStatus.FULL)
-                && level.areEntitiesLoaded(pos.toLong()) && RilgarCityUpgrade.settled(level, chunk);
+                && level.areEntitiesLoaded(pos.toLong());
+    }
+
+    private static boolean rilgarLandingSettled(ServerLevel level) {
+        var chunk = level.getChunkSource().getChunkNow(RILGAR_LANDING_CHUNK.x, RILGAR_LANDING_CHUNK.z);
+        return chunk != null && RilgarCityUpgrade.settled(level, chunk);
     }
 
     private static boolean prepareRoom(ServerLevel level) {
