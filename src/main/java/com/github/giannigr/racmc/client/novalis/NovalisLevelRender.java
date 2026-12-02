@@ -1,0 +1,284 @@
+package com.github.giannigr.racmc.client.novalis;
+
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Alpha;
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Material;
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.TextureKey;
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelVisibility;
+import com.github.giannigr.racmc.asset.novalis.NovalisRoomFog;
+import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Page;
+import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Part;
+import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Span;
+import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Texture;
+import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import org.joml.Matrix4dc;
+import org.lwjgl.PointerBuffer;
+import org.lwjgl.system.MemoryUtil;
+
+/** Render-thread owner of one visit. Upload and drawing never access disc data. */
+final class NovalisLevelRender implements AutoCloseable {
+    private static final int UPLOAD_BYTES = 6 * 1024 * 1024;
+    private static final int UPLOADS_PER_FRAME = 12;
+    private static final Comparator<AlphaDraw> BLEND_ORDER =
+            Comparator.comparingDouble((AlphaDraw draw) -> draw.depth).reversed()
+                    .thenComparingInt(draw -> draw.span.part().ordinal());
+    private final Matrix4dc worldToSource;
+    private final Vec3 origin;
+    private final double blocksPerUnit;
+    private final NovalisLevelVisibility visibility;
+    private final NovalisRoomFog fog;
+    private final AABB originalPadBounds;
+    private final NovalisLevelWaterRender water;
+    private final double sourceFramesPerTick;
+    private final List<Part> parts;
+    private final boolean[] visible;
+    private final ArrayDeque<Page> pendingPages;
+    private final ArrayDeque<Texture> pendingTextures;
+    private final Map<TextureKey, NovalisLevelTexture> textures = new HashMap<>();
+    private final List<GpuPage> pages = new ArrayList<>();
+    private final List<AlphaDraw> blended = new ArrayList<>();
+    private final List<AlphaDraw> visibleBlended = new ArrayList<>();
+    private ByteBuffer staging;
+    private PointerBuffer offsets;
+    private IntBuffer count;
+    private long waterStarted = Long.MIN_VALUE;
+
+    NovalisLevelRender(NovalisLevelScene scene) {
+        worldToSource = scene.worldToSource();
+        origin = scene.origin();
+        blocksPerUnit = scene.blocksPerUnit();
+        visibility = scene.visibility();
+        fog = scene.fog();
+        originalPadBounds = scene.originalPadBounds();
+        water = new NovalisLevelWaterRender(scene.waterSurfaces());
+        sourceFramesPerTick = scene.sourceFramesPerTick();
+        parts = scene.parts();
+        visible = new boolean[parts.size()];
+        pendingPages = new ArrayDeque<>(scene.pages());
+        pendingTextures = new ArrayDeque<>(scene.textures());
+    }
+
+    boolean ready() {
+        return pendingTextures.isEmpty() && pendingPages.isEmpty();
+    }
+
+    AABB originalPadBounds() {
+        return originalPadBounds;
+    }
+
+    void upload() {
+        if (ready()) {
+            return;
+        }
+        int activeTexture = GlStateManager._getActiveTexture();
+        int budget = UPLOAD_BYTES;
+        int uploads = 0;
+        try {
+            while (!pendingTextures.isEmpty() && uploads < UPLOADS_PER_FRAME) {
+                Texture texture = pendingTextures.peekFirst();
+                if (texture.bytes() > budget) {
+                    return;
+                }
+                textures.put(texture.key(), new NovalisLevelTexture(texture.chain()));
+                pendingTextures.removeFirst();
+                budget -= texture.bytes();
+                uploads++;
+            }
+            while (!pendingPages.isEmpty() && uploads < UPLOADS_PER_FRAME) {
+                Page page = pendingPages.peekFirst();
+                if (page.bytes() > budget) {
+                    return;
+                }
+                if (staging == null) {
+                    staging = MemoryUtil.memAlloc(NovalisLevelScene.PAGE_BYTES);
+                }
+                staging.clear().put(page.vertices()).put(page.indices()).flip();
+                var vertexBytes = staging.slice(0, page.vertices().length);
+                var indexBytes = staging.slice(page.vertices().length, page.indices().length);
+                var resident = new GpuPage(page.material(), page.spans(), new NovalisLevelGpuPage(vertexBytes, indexBytes));
+                pages.add(resident);
+                if (resident.material().alpha() == Alpha.BLEND) {
+                    resident.spans().forEach(span -> blended.add(new AlphaDraw(resident, span)));
+                }
+                pendingPages.removeFirst();
+                budget -= page.bytes();
+                uploads++;
+            }
+            if (ready()) {
+                MemoryUtil.memFree(staging);
+                staging = null;
+                offsets = MemoryUtil.memAllocPointer(parts.size());
+                count = MemoryUtil.memAllocInt(parts.size());
+            }
+        } finally {
+            RenderSystem.activeTexture(activeTexture);
+        }
+    }
+
+    void draw(RenderLevelStageEvent event, ShaderInstance shader, boolean alphaPass) {
+        var client = Minecraft.getInstance();
+        Vec3 eye = event.getCamera().getPosition();
+        var modelView = event.getModelViewMatrix();
+        var forward = new Vec3(-modelView.m02(), -modelView.m12(), -modelView.m22()).normalize();
+        var view = NovalisLevelView.from(eye, forward, client.options.getEffectiveRenderDistance(),
+                worldToSource, visibility, event.getFrustum()::isVisible);
+        for (Part part : parts) {
+            visible[part.ordinal()] = view.sees(part);
+        }
+        shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, modelView, event.getProjectionMatrix(), client.getWindow());
+        shader.safeGetUniform("SceneOffset").set(
+                (float) (origin.x - eye.x), (float) (origin.y - eye.y), (float) (origin.z - eye.z));
+        shader.safeGetUniform("SourceUnitsPerBlock").set((float) (1 / blocksPerUnit));
+        shader.safeGetUniform("LevelFogDistance").set(fog.near(), fog.far());
+        shader.safeGetUniform("LevelFogIntensity").set(fog.nearIntensity() / 255, fog.farIntensity() / 255);
+        int rgb = fog.rgb();
+        shader.safeGetUniform("LevelFogColor").set((rgb >>> 16 & 255) / 255f, (rgb >>> 8 & 255) / 255f, (rgb & 255) / 255f);
+        var departure = NovalisLevelDepartureAppearance.FIRST_TILE;
+        shader.safeGetUniform("DepartureSurface").set((float) (departure.getX() - origin.x),
+                (float) (departure.getY() + 1 - origin.y), (float) (departure.getZ() - origin.z));
+        int departureTiles = NovalisLevelDepartureAppearance.tiles(
+                pos -> client.level.getBlockState(pos).is(Blocks.CHISELED_STONE_BRICKS));
+
+        int activeTexture = GlStateManager._getActiveTexture();
+        RenderSystem.disableCull();
+        try {
+            if (alphaPass) {
+                RenderSystem.enableBlend();
+                // Accumulate alpha in Fabulous's current particles target as well as color.
+                RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA,
+                        GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA, GlStateManager.SourceFactor.ONE,
+                        GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+                RenderSystem.depthMask(false);
+                drawBlended(shader, view, departureTiles);
+                long tick = client.level.getGameTime();
+                if (waterStarted == Long.MIN_VALUE) {
+                    waterStarted = tick;
+                }
+                double elapsed = Math.max(0, tick - waterStarted)
+                        + event.getPartialTick().getGameTimeDeltaPartialTick(false);
+                water.draw(view, elapsed * sourceFramesPerTick, (material, opacity) -> apply(shader, material, opacity, 0));
+            } else {
+                drawOpaque(shader, departureTiles);
+            }
+        } finally {
+            shader.clear();
+            NovalisLevelGpuPage.unbind();
+            RenderSystem.activeTexture(activeTexture);
+            RenderSystem.enableCull();
+            if (alphaPass) {
+                RenderSystem.depthMask(true);
+                RenderSystem.disableBlend();
+                RenderSystem.defaultBlendFunc();
+            }
+        }
+    }
+
+    private void drawOpaque(ShaderInstance shader, int departureTiles) {
+        Material current = null;
+        for (GpuPage page : pages) {
+            if (page.material().alpha() == Alpha.BLEND) {
+                break;
+            }
+            offsets.clear();
+            count.clear();
+            for (Span span : page.spans()) {
+                if (visible[span.part().ordinal()]) {
+                    offsets.put((long) span.first() * Short.BYTES);
+                    count.put(span.count());
+                }
+            }
+            if (offsets.position() > 0) {
+                if (!page.material().equals(current)) {
+                    current = page.material();
+                    apply(shader, current, -1, departureTiles);
+                }
+                page.buffer().draw(offsets.flip(), count.flip());
+            }
+        }
+    }
+
+    private void drawBlended(ShaderInstance shader, NovalisLevelView view, int departureTiles) {
+        visibleBlended.clear();
+        for (AlphaDraw draw : blended) {
+            if (visible[draw.span.part().ordinal()]) {
+                draw.depth = view.depth(draw.span.part().bounds());
+                visibleBlended.add(draw);
+            }
+        }
+        visibleBlended.sort(BLEND_ORDER);
+        GpuPage current = null;
+        for (AlphaDraw draw : visibleBlended) {
+            if (draw.page != current) {
+                if (current == null || !draw.page.material().equals(current.material())) {
+                    apply(shader, draw.page.material(), -1, departureTiles);
+                }
+                current = draw.page;
+                current.buffer().bind();
+            }
+            current.buffer().draw(draw.span.first(), draw.span.count());
+        }
+    }
+
+    private void apply(ShaderInstance shader, Material material, float waterOpacity, int departureTiles) {
+        var texture = textures.get(material.texture());
+        texture.bind(material);
+        shader.setSampler("Sampler0", texture.getId());
+        shader.safeGetUniform("AlphaMode").set(switch (material.alpha()) {
+            case OPAQUE -> 0;
+            case CUTOUT -> 1;
+            case BLEND -> 2;
+        });
+        shader.safeGetUniform("Chrome").set(material.chrome() ? 1 : 0);
+        shader.safeGetUniform("MipBias").set(texture.mipBias(material));
+        shader.safeGetUniform("WaterOpacity").set(waterOpacity);
+        shader.safeGetUniform("DepartureTiles").set(NovalisLevelDepartureAppearance.terrainTiles(material, departureTiles));
+        shader.apply();
+    }
+
+    @Override public void close() {
+        RenderSystem.assertOnRenderThread();
+        MemoryUtil.memFree(staging);
+        MemoryUtil.memFree(offsets);
+        MemoryUtil.memFree(count);
+        staging = null;
+        offsets = null;
+        count = null;
+        textures.values().forEach(NovalisLevelTexture::close);
+        pages.forEach(page -> page.buffer().close());
+        textures.clear();
+        pages.clear();
+        blended.clear();
+        visibleBlended.clear();
+        pendingPages.clear();
+        pendingTextures.clear();
+        water.close();
+    }
+
+    private record GpuPage(Material material, List<Span> spans, NovalisLevelGpuPage buffer) {}
+
+    private static final class AlphaDraw {
+        private final GpuPage page;
+        private final Span span;
+        private double depth;
+
+        AlphaDraw(GpuPage page, Span span) {
+            this.page = page;
+            this.span = span;
+        }
+    }
+}

@@ -1,0 +1,275 @@
+package com.github.giannigr.racmc.client.novalis;
+
+import com.github.giannigr.racmc.asset.Rac1Texture;
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt;
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Bounds;
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Instance;
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Material;
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Mesh;
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.SceneryKind;
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.TextureKey;
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Vertex;
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelVisibility;
+import com.github.giannigr.racmc.asset.novalis.NovalisRoomFog;
+import com.github.giannigr.racmc.client.novalis.NovalisLevelWaterRender.Surface;
+import com.github.giannigr.racmc.iso.Rac1DiscRevision;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix3d;
+import org.joml.Matrix4d;
+import org.joml.Matrix4dc;
+import org.joml.Vector3d;
+
+/** CPU-side packing. Each material can draw its visible ranges without resubmitting vertices. */
+record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerUnit, NovalisLevelVisibility visibility,
+                         NovalisRoomFog fog, List<Part> parts, List<Page> pages, List<Texture> textures,
+                         List<Surface> waterSurfaces, double sourceFramesPerTick, AABB originalPadBounds) {
+    static final int VERTEX_BYTES = 28;
+    static final int MAX_VERTICES_PER_PAGE = 32760;
+    static final int MAX_INDICES_PER_PAGE = 65532;
+    static final int PAGE_BYTES = MAX_VERTICES_PER_PAGE * VERTEX_BYTES + MAX_INDICES_PER_PAGE * Short.BYTES;
+    private static final int GEOMETRY_LIMIT = 128 * 1024 * 1024;
+    private static final int TEXTURE_LIMIT = 64 * 1024 * 1024;
+    private static final int PART_LIMIT = 8192;
+    private static final Comparator<TextureKey> TEXTURE_ORDER = Comparator.nullsFirst(
+            Comparator.comparing(TextureKey::table).thenComparingInt(TextureKey::id));
+    private static final Comparator<Material> MATERIAL_ORDER = Comparator.comparing(Material::alpha)
+            .thenComparing(Material::texture, TEXTURE_ORDER).thenComparing(Material::clampS)
+            .thenComparing(Material::clampT).thenComparingInt(Material::mipBias).thenComparing(Material::chrome);
+
+    record Part(int ordinal, AABB bounds, int visibilityBit, double drawDistance) {}
+    record Span(Part part, int first, int count) {}
+    record Page(Material material, byte[] vertices, byte[] indices, List<Span> spans) {
+        int bytes() { return vertices.length + indices.length; }
+    }
+    record Texture(TextureKey key, List<Rac1Texture> chain, int bytes) {}
+
+    static NovalisLevelScene prepare(NovalisLevelArt art, Matrix4dc sourceToWorld, double blocksPerUnit)
+            throws InterruptedException {
+        var translation = sourceToWorld.getTranslation(new Vector3d());
+        var origin = new Vec3(translation.x, translation.y, translation.z);
+        var parts = new ArrayList<Part>();
+        var packing = new HashMap<Material, PageBuilder>();
+        long bytes = 0;
+        AABB originalPadBounds = null;
+        var terrain = art.terrain().stream().sorted(Comparator.comparingInt(NovalisLevelArt.Fragment::id)).toList();
+        for (var fragment : terrain) {
+            Part part = addPart(parts, fragment.mesh().bounds(), sourceToWorld, fragment.visibilityBit(), 0);
+            bytes = append(fragment.mesh(), sourceToWorld, origin, List.of(), part, bytes, packing);
+        }
+        for (var instance : exteriorInstances(art)) {
+            Mesh mesh = art.scenery().get(instance.key());
+            if (mesh == null) {
+                throw new IllegalArgumentException("Unresolved Novalis scenery mesh.");
+            }
+            Part part = addPart(parts, instance.bounds(), sourceToWorld, instance.visibilityBit(),
+                    instance.drawDistance() * blocksPerUnit);
+            if (instance.key().kind() == SceneryKind.MOBY && instance.key().id() == 1135
+                    && instance.id() == 961
+                    && mesh.faces().stream().anyMatch(face -> face.material().alpha() != NovalisLevelArt.Alpha.BLEND)) {
+                originalPadBounds = part.bounds();
+            }
+            var m = instance.transform();
+            var localToWorld = new Matrix4d(sourceToWorld).mul(new Matrix4d(
+                    m.xx(), m.yx(), m.zx(), 0, m.xy(), m.yy(), m.zy(), 0, m.xz(), m.yz(), m.zz(), 0,
+                    m.x(), m.y(), m.z(), 1));
+            bytes = append(mesh, localToWorld, origin, instance.lightArgb(), part, bytes, packing);
+        }
+        var water = NovalisLevelWaterRender.prepare(art.waters(), sourceToWorld, origin, blocksPerUnit);
+        var pages = new ArrayList<Page>();
+        var usedTextures = new TreeSet<>(TEXTURE_ORDER);
+        for (Material material : packing.keySet().stream().sorted(MATERIAL_ORDER).toList()) {
+            pages.addAll(packing.get(material).finish());
+            usedTextures.add(material.texture());
+        }
+        for (Surface surface : water) {
+            for (var layer : surface.layers()) {
+                usedTextures.add(layer.source().texture());
+            }
+        }
+        if (pages.isEmpty()) {
+            throw new IllegalArgumentException("No drawable Novalis geometry.");
+        }
+        var textures = new ArrayList<Texture>(usedTextures.size());
+        long textureBytes = 0;
+        for (TextureKey key : usedTextures) {
+            var chain = key == null ? List.of(new Rac1Texture(1, 1, new byte[] {-1, -1, -1, -1}))
+                    : art.textures().get(key);
+            if (chain == null) {
+                throw new IllegalArgumentException("Unresolved Novalis material texture.");
+            }
+            int size = NovalisLevelTexture.byteSize(chain);
+            textureBytes += size;
+            if (textureBytes > TEXTURE_LIMIT) {
+                throw new IllegalArgumentException("Novalis textures exceed the visit limit.");
+            }
+            textures.add(new Texture(key, chain, size));
+        }
+        double framesPerTick = art.revision() == Rac1DiscRevision.PAL_V2_00 ? 2.5 : 3;
+        return new NovalisLevelScene(new Matrix4d(sourceToWorld).invert(), origin, blocksPerUnit, art.visibility(), art.fog(),
+                List.copyOf(parts), List.copyOf(pages), List.copyOf(textures), water, framesPerTick, originalPadBounds);
+    }
+
+    static List<Instance> exteriorInstances(NovalisLevelArt art) {
+        return art.instances().stream()
+                // The linked room's body and generated arm group belong to its own display.
+                .filter(i -> i.key().kind() != SceneryKind.MOBY
+                        || (i.parentPlacementId() != 962 && !(i.key().id() == 1135 && i.id() == 962)))
+                .sorted(Comparator.comparing((Instance i) -> i.key().kind()).thenComparingInt(Instance::id)).toList();
+    }
+
+    private static Part addPart(List<Part> parts, Bounds source, Matrix4dc sourceToWorld,
+                                int visibilityBit, double drawDistance) {
+        if (parts.size() >= PART_LIMIT) {
+            throw new IllegalArgumentException("Too many Novalis draw bounds.");
+        }
+        var part = new Part(parts.size(), worldBounds(source, sourceToWorld), visibilityBit, drawDistance);
+        parts.add(part);
+        return part;
+    }
+
+    static AABB worldBounds(Bounds source, Matrix4dc sourceToWorld) {
+        var min = new Vector3d();
+        var max = new Vector3d();
+        sourceToWorld.transformAab(source.minX(), source.minY(), source.minZ(),
+                source.maxX(), source.maxY(), source.maxZ(), min, max);
+        return new AABB(min.x, min.y, min.z, max.x, max.y, max.z).inflate(0.001);
+    }
+
+    private static long append(Mesh mesh, Matrix4dc localToWorld, Vec3 origin, List<Integer> palette,
+                               Part part, long bytes, Map<Material, PageBuilder> packing) throws InterruptedException {
+        var linear = new Matrix3d(localToWorld);
+        if (linear.determinant() == 0) {
+            throw new IllegalArgumentException("Noninvertible Novalis scenery placement.");
+        }
+        var normalMatrix = linear.invert().transpose();
+        var point = new Vector3d();
+        var normal = new Vector3d();
+        int faces = 0;
+        for (var face : mesh.faces()) {
+            if ((faces++ & 255) == 0 && Thread.interrupted()) {
+                throw new InterruptedException("Novalis preparation cancelled.");
+            }
+            var target = packing.computeIfAbsent(face.material(), PageBuilder::new);
+            target.beginFace(part, mesh.vertices().size());
+            int before = target.bytes();
+            target.index(face.a(), mesh, localToWorld, normalMatrix, origin, palette, point, normal);
+            target.index(face.b(), mesh, localToWorld, normalMatrix, origin, palette, point, normal);
+            target.index(face.c(), mesh, localToWorld, normalMatrix, origin, palette, point, normal);
+            bytes += target.bytes() - before;
+            if (bytes > GEOMETRY_LIMIT) {
+                throw new IllegalArgumentException("Novalis vertices exceed the visit limit.");
+            }
+        }
+        return bytes;
+    }
+
+    private static void put(ByteBuffer bytes, Vertex v, Matrix4dc xform, Matrix3d normals, Vec3 origin,
+                            List<Integer> palette, Vector3d point, Vector3d normal) {
+        xform.transformPosition(point.set(v.x(), v.y(), v.z()));
+        normals.transform(normal.set(v.nx(), v.ny(), v.nz()));
+        if (normal.lengthSquared() > 0) {
+            normal.normalize();
+        }
+        int argb = v.lightSlot() < 0 ? v.argb() : palette.get(v.lightSlot());
+        bytes.putFloat((float) (point.x - origin.x)).putFloat((float) (point.y - origin.y))
+                .putFloat((float) (point.z - origin.z));
+        bytes.putFloat(v.u()).putFloat(v.v());
+        bytes.put((byte) (argb >>> 16)).put((byte) (argb >>> 8)).put((byte) argb).put((byte) (argb >>> 24));
+        bytes.put((byte) Math.round(normal.x * 127)).put((byte) Math.round(normal.y * 127))
+                .put((byte) Math.round(normal.z * 127)).put((byte) 0);
+    }
+
+    private static final class PageBuilder {
+        private final Material material;
+        private final List<Page> pages = new ArrayList<>();
+        private final List<Span> spans = new ArrayList<>();
+        private ByteBuffer vertices = buffer(4096);
+        private ByteBuffer indices = buffer(1024);
+        private int[] remap = new int[0];
+        private Part current;
+        private int start;
+
+        PageBuilder(Material material) {
+            this.material = material;
+        }
+
+        int bytes() {
+            return vertices.position() + indices.position();
+        }
+
+        void beginFace(Part part, int vertexCount) {
+            int vertexLimit = MAX_VERTICES_PER_PAGE * VERTEX_BYTES;
+            int indexLimit = MAX_INDICES_PER_PAGE * Short.BYTES;
+            if (vertices.position() + 3 * VERTEX_BYTES > vertexLimit
+                    || indices.position() + 3 * Short.BYTES > indexLimit) {
+                seal();
+            }
+            if (part != current) {
+                finishSpan();
+                current = part;
+                start = indices.position() / Short.BYTES;
+                if (remap.length < vertexCount) {
+                    remap = new int[vertexCount];
+                }
+                Arrays.fill(remap, 0, vertexCount, -1);
+            }
+            vertices = reserve(vertices, 3 * VERTEX_BYTES, vertexLimit);
+            indices = reserve(indices, 3 * Short.BYTES, indexLimit);
+        }
+
+        void index(int sourceIndex, Mesh mesh, Matrix4dc xform, Matrix3d normals, Vec3 origin,
+                   List<Integer> palette, Vector3d point, Vector3d normal) {
+            int resident = remap[sourceIndex];
+            if (resident < 0) {
+                resident = vertices.position() / VERTEX_BYTES;
+                remap[sourceIndex] = resident;
+                put(vertices, mesh.vertices().get(sourceIndex), xform, normals, origin, palette, point, normal);
+            }
+            indices.putShort((short) resident);
+        }
+
+        List<Page> finish() {
+            if (vertices.position() != 0) {
+                seal();
+            }
+            return pages;
+        }
+
+        private void finishSpan() {
+            if (current != null) {
+                spans.add(new Span(current, start, indices.position() / Short.BYTES - start));
+            }
+        }
+
+        private void seal() {
+            finishSpan();
+            pages.add(new Page(material, Arrays.copyOf(vertices.array(), vertices.position()),
+                    Arrays.copyOf(indices.array(), indices.position()), List.copyOf(spans)));
+            spans.clear();
+            vertices = buffer(4096);
+            indices = buffer(1024);
+            current = null;
+        }
+
+        private static ByteBuffer reserve(ByteBuffer bytes, int extra, int limit) {
+            if (bytes.remaining() >= extra) {
+                return bytes;
+            }
+            return buffer(Math.min(limit, bytes.capacity() * 2)).put(bytes.flip());
+        }
+
+        private static ByteBuffer buffer(int capacity) {
+            return ByteBuffer.allocate(capacity).order(ByteOrder.nativeOrder());
+        }
+    }
+}
