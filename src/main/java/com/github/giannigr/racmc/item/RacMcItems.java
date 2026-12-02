@@ -16,6 +16,7 @@ import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonMagazine;
 import com.github.giannigr.racmc.item.weapon.taunter.TaunterItem;
 import com.github.giannigr.racmc.item.weapon.visibomb.VisibombGunItem;
 import com.github.giannigr.racmc.item.weapon.walloper.WalloperItem;
+import com.github.giannigr.racmc.swingshot.SwingshotItem;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -143,6 +144,8 @@ public final class RacMcItems {
     public static final DeferredItem<Rac1ClankPackItem> CLANK_THRUSTER_PACK =
             ITEMS.registerItem("clank_thruster_pack", properties -> new Rac1ClankPackItem(properties,
                     com.github.giannigr.racmc.clank.Rac1ClankEquipment.Module.THRUSTER));
+    public static final DeferredItem<SwingshotItem> SWINGSHOT =
+            ITEMS.registerItem("swingshot", SwingshotItem::new, new Item.Properties().stacksTo(1));
 
     /**
      * The picture of the tab of the creative mode of the mod.

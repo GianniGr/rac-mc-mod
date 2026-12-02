@@ -75,6 +75,7 @@
   "item.racmc.omniwrench": "OmniWrench 8000",
   "item.racmc.clank_heli_pack": "Clank Heli-Pack",
   "item.racmc.clank_thruster_pack": "Clank Thruster-Pack",
+  "item.racmc.swingshot": "Swingshot",
   "item.racmc.decorative_crashed_pod": "Decorative Crash Pod",
   "message.racmc.crashed_pod.empty": "This ship has already been rescued.",
   "item.racmc.clank_pack.creative_hint": "Creative-only session setup: right-click to equip or switch. Cleared on death/logout.",

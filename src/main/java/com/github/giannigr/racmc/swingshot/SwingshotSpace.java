@@ -1,0 +1,68 @@
+package com.github.giannigr.racmc.swingshot;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.Shapes;
+
+/** Every native ray or swept-body check is fenced to an already-loaded envelope. */
+final class SwingshotSpace {
+    private SwingshotSpace() {}
+
+    static Vec3 lineOrigin(ServerPlayer player) {
+        return player.position().add(0, .5, 0);
+    }
+
+    static Vec3 handOrigin(ServerPlayer player, InteractionHand hand) {
+        HumanoidArm arm = hand == InteractionHand.MAIN_HAND ? player.getMainArm() : player.getMainArm().getOpposite();
+        double yaw = Math.toRadians(player.getYRot());
+        double side = arm == HumanoidArm.RIGHT ? .27 : -.27;
+        return player.getEyePosition().add(-.32 * Math.sin(yaw) - side * Math.cos(yaw), -.47,
+                .32 * Math.cos(yaw) - side * Math.sin(yaw));
+    }
+
+    static boolean clear(ServerPlayer player, Vec3 from, Vec3 to) {
+        if (!SwingshotFrame.validPoint(from) || !SwingshotFrame.validPoint(to)) return false;
+        var level = player.serverLevel();
+        return loaded(level, new AABB(from, to))
+                && level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player))
+                .getType() == HitResult.Type.MISS;
+    }
+
+    static boolean swept(ServerPlayer player, Vec3 displacement) {
+        var box = player.getBoundingBox();
+        // Native collision may try the player's step-up height as well as the direct displacement.
+        return loaded(player.serverLevel(), box.expandTowards(displacement).expandTowards(0, player.maxUpStep(), 0));
+    }
+
+    static boolean airborneAbove(ServerPlayer player, double height) {
+        var box = player.getBoundingBox();
+        AABB below = box.expandTowards(0, -height, 0);
+        return loaded(player.serverLevel(), below)
+                && Shapes.collide(Direction.Axis.Y, box, player.level().getBlockCollisions(player, below), -height)
+                    == -height;
+    }
+
+    private static boolean loaded(ServerLevel level, AABB area) {
+        if (area.minY < level.getMinBuildHeight() || area.maxY > level.getMaxBuildHeight()
+                || !level.getWorldBorder().isWithinBounds(area)) return false;
+        // Native collision and context-dependent block shapes can inspect adjacent blocks.
+        AABB halo = area.inflate(1);
+        BlockPos first = BlockPos.containing(halo.minX, halo.minY, halo.minZ);
+        BlockPos last = BlockPos.containing(halo.maxX, halo.maxY, halo.maxZ);
+        for (int x = SectionPos.blockToSectionCoord(first.getX()); x <= SectionPos.blockToSectionCoord(last.getX()); x++) {
+            for (int z = SectionPos.blockToSectionCoord(first.getZ()); z <= SectionPos.blockToSectionCoord(last.getZ()); z++) {
+                if (level.getChunkSource().getChunkNow(x, z) == null) return false;
+            }
+        }
+        return true;
+    }
+}
