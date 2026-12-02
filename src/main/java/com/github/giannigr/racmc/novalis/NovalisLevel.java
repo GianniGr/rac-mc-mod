@@ -31,6 +31,6 @@ public final class NovalisLevel {
 
     /** Source yaw rotates +X around +Z; Minecraft yaw rotates +Z toward -X. */
     public static float sourceToWorldYaw(double radians) {
-        return (float) Mth.wrapDegrees(90 + Math.toDegrees(radians));
+        return (float) Mth.wrapDegrees(-90 - Math.toDegrees(radians));
     }
 }
