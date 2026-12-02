@@ -6,8 +6,9 @@ allprojects {
     }
     def stage = project.findProperty('novalisTravelStage') ?: 'check'
     if (!(stage in ['check', 'write', 'read', 'platformCheck', 'platformWrite', 'platformRead',
-                    'kerwanCheck', 'kerwanWrite', 'kerwanRead', 'rilgarCheck', 'rilgarRead'])) {
-        throw new GradleException('Use check/write/read, platformCheck/Write/Read, kerwanCheck/Write/Read or rilgarCheck/Read')
+                    'kerwanCheck', 'kerwanWrite', 'kerwanRead', 'rilgarCheck', 'rilgarRead', 'rilgarLegacyRead',
+                    'rilgarUpgradeRead', 'rilgarOccupiedRead'])) {
+        throw new GradleException('Use check/write/read, platformCheck/Write/Read, kerwanCheck/Write/Read or rilgarCheck/Read/LegacyRead/UpgradeRead/OccupiedRead')
     }
     def directory = file(requested)
     layout.buildDirectory.set(new File(directory, 'build'))

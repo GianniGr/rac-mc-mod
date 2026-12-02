@@ -1,8 +1,10 @@
 package com.github.giannigr.racmc.hoverboard;
 
+import com.github.giannigr.racmc.item.RacMcItems;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -17,6 +19,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -48,6 +51,7 @@ public final class Rac1Hoverboard extends Entity {
     private static final byte GROUNDED = 2;
     private static final byte BOOSTING = 4;
     private static final byte RAMP_JUMP = 8;
+    private static final String PLACED_FOR_FREE_RIDE = "PlacedForFreeRide";
 
     private final HoverboardMotion motion = new HoverboardMotion();
     private HoverboardInput input = new HoverboardInput();
@@ -58,6 +62,7 @@ public final class Rac1Hoverboard extends Entity {
     private Vec3 recoveryFeet;
     private float recoveryYaw;
     private int mountSession;
+    private boolean placedForFreeRide;
     private boolean released;
     private boolean grounded;
     private boolean retired;
@@ -79,8 +84,13 @@ public final class Rac1Hoverboard extends Entity {
         builder.define(PICKUP_BEAT, 0);
     }
 
-    @Override protected void readAdditionalSaveData(CompoundTag tag) {}
-    @Override protected void addAdditionalSaveData(CompoundTag tag) {}
+    @Override protected void readAdditionalSaveData(CompoundTag tag) {
+        placedForFreeRide = tag.getBoolean(PLACED_FOR_FREE_RIDE);
+    }
+
+    @Override protected void addAdditionalSaveData(CompoundTag tag) {
+        if (placedForFreeRide) tag.putBoolean(PLACED_FOR_FREE_RIDE, true);
+    }
     @Override public boolean shouldBeSaved() { return eventOwner == null && super.shouldBeSaved(); }
     @Override public boolean saveAsPassenger(CompoundTag tag) {
         return eventOwner == null && super.saveAsPassenger(tag);
@@ -107,6 +117,24 @@ public final class Rac1Hoverboard extends Entity {
                 && rider.level() == level() && rider.getVehicle() == this && getFirstPassenger() == rider;
     }
 
+    static boolean placeForFreeRide(ServerPlayer placer, BlockPos support) {
+        ServerLevel level = placer.serverLevel();
+        BlockPos target = support.above();
+        if (!placer.canInteractWithBlock(support, 0) || !level.mayInteract(placer, support)
+                || !level.mayInteract(placer, target)) return false;
+
+        var board = new Rac1Hoverboard(Hoverboards.TYPE.get(), level);
+        Vec3 feet = Vec3.atBottomCenterOf(target);
+        board.snap(feet, placer.getYRot());
+        var bounds = HoverboardSpace.bounds(board, placer, feet);
+        if (!HoverboardSpace.safeBoard(level, board, placer, feet)
+                || !level.getEntities(board, bounds, entity -> entity.isAlive() && !entity.isSpectator()).isEmpty()) {
+            return false;
+        }
+        board.placedForFreeRide = true;
+        return level.addFreshEntity(board);
+    }
+
     /** A transient race-owned board, parked until release. The rider must already be near the spot. */
     public static @Nullable Rac1Hoverboard spawnForEvent(ServerPlayer rider, Vec3 startFeet, float yaw,
                                                          RideListener listener) {
@@ -130,7 +158,30 @@ public final class Rac1Hoverboard extends Entity {
             return InteractionResult.PASS;
         }
         if (level().isClientSide) return InteractionResult.SUCCESS;
-        return player instanceof ServerPlayer rider && tryMount(rider) ? InteractionResult.CONSUME : InteractionResult.FAIL;
+        if (!(player instanceof ServerPlayer rider)) return InteractionResult.FAIL;
+        boolean used = rider.isSecondaryUseActive() ? tryReclaim(rider) : tryMount(rider);
+        return used ? InteractionResult.CONSUME : InteractionResult.FAIL;
+    }
+
+    private boolean tryReclaim(ServerPlayer player) {
+        if (!(level() instanceof ServerLevel level) || !placedForFreeRide || eventOwner != null || !isAlive()
+                || isVehicle() || mounting != null || !player.isAlive() || player.level() != level
+                || !canReachBoard(level, player)) return false;
+
+        // Inventory.add can consume an undeliverable stack in Creative. Reserve an actual main slot.
+        var inventory = player.getInventory();
+        int slot = inventory.getFreeSlot();
+        if (slot < 0) return false;
+        inventory.setItem(slot, new ItemStack(RacMcItems.HOVERBOARD.get()));
+        inventory.setChanged();
+        discard();
+        return true;
+    }
+
+    private boolean canReachBoard(ServerLevel level, ServerPlayer player) {
+        return player.canInteractWithEntity(this, 0)
+                && HoverboardSpace.loaded(level, new AABB(player.getEyePosition(), getEyePosition()))
+                && player.hasLineOfSight(this);
     }
 
     public boolean tryMount(ServerPlayer rider) {
@@ -138,10 +189,9 @@ public final class Rac1Hoverboard extends Entity {
         if (!(level() instanceof ServerLevel level) || retired || isRemoved() || isVehicle() || rider.isPassenger()
                 || rider.isVehicle() || rider.level() != level || !rider.isAlive() || rider.isRemoved()
                 || rider.isSpectator() || rider.isSleeping() || rider.isFallFlying() || rider.getAbilities().flying
-                || rider.isInWater() || !rider.canInteractWithEntity(this, 0)
+                || rider.isInWater()
                 || eventOwner != null && !eventOwner.equals(rider.getUUID())
-                || !HoverboardSpace.loaded(level, new AABB(rider.getEyePosition(), getEyePosition()))
-                || !rider.hasLineOfSight(this) || !HoverboardSpace.safeBoard(level, this, rider, position())) return false;
+                || !canReachBoard(level, rider) || !HoverboardSpace.safeBoard(level, this, rider, position())) return false;
         mounting = rider;
         try {
             if (!rider.startRiding(this, eventOwner != null)) return false;
@@ -271,9 +321,12 @@ public final class Rac1Hoverboard extends Entity {
 
     boolean receive(ServerPlayer rider, HoverboardPayload frame) {
         int countdownMask = HoverboardInput.ACTIVE | HoverboardInput.EXIT;
-        return isMountedBy(rider) && (released || (frame.flags() & ~countdownMask) == 0)
+        // Keep the heartbeat and steering while Shift is held, but only free ride can request exit.
+        int flags = frame.flags();
+        if (eventOwner != null && (flags & HoverboardInput.ACTIVE) != 0) flags &= ~HoverboardInput.EXIT;
+        return isMountedBy(rider) && (released || (flags & ~countdownMask) == 0)
                 && inputEpoch() != 0 && frame.epoch() == inputEpoch()
-                && input.accept(frame.sequence(), frame.flags(), level().getGameTime());
+                && input.accept(frame.sequence(), flags, level().getGameTime());
     }
 
     private void resetInput() {

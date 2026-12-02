@@ -6,10 +6,12 @@ import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse.Pose;
 import java.util.ArrayList;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
@@ -75,7 +77,74 @@ public final class RilgarCourseGameTests {
                 "Crash plane lost the measured difference between water and the low road");
         System.out.printf("P117 NATIVE COURSE PASS: %d generated ready poses, probes for bank, tunnel and gap%n",
                 sites.size());
+        verifyCity(test, course);
         test.succeed();
+    }
+
+    private static void verifyCity(GameTestHelper test, ServerLevel level) {
+        assertDry(test, level, RilgarCity.LANDING);
+        assertDry(test, level, RilgarCity.STATION_2_STAND);
+        assertDry(test, level, RilgarCity.STATION_4_STAND);
+        for (var lip : BlockPos.betweenClosed(44, 82, 59, 47, 82, 60)) {
+            if (lip.getZ() == 59 && (lip.getX() == 44 || lip.getX() == 47)) continue;
+            test.assertTrue(level.getBlockState(lip).isAir(), "Solid block in the station 4 taxi recess: " + lip);
+        }
+        assertDry(test, level, RilgarCity.HOST_STAND);
+        assertDry(test, level, RilgarCity.HOST_RESULT_STAND);
+        assertDry(test, level, new Vec3(13.625, 83, 72.125)); // upper station 3
+        assertDry(test, level, new Vec3(116.375, 61, 39.875)); // mid-height station 0
+        assertDry(test, level, new Vec3(118.5, 55, 14.5)); // lower station 1
+        assertDry(test, level, new Vec3(126.5, 55, -5.5)); // lower city
+        assertDry(test, level, new Vec3(-36.5, 41, 10.5)); // covered sewer switch lane
+        assertDry(test, level, new Vec3(-54.5, 18, -5.5)); // deep underpass
+
+        assertWalk(test, level, new Vec3(66.5, 54, 127.5), new Vec3(66.5, 54, 124.5), RilgarCity.STATION_2_STAND);
+        assertGround(test, level, "quay stair's upper step", new Vec3(66.5, 55, 128.75), .01);
+        assertGround(test, level, "quay stair's lower step", new Vec3(66.5, 54.5, 128.25), .01);
+        assertWalk(test, level, RilgarCity.STATION_4_STAND, new Vec3(44.5, 83, 53.5),
+                new Vec3(37.5, 83, 53.5), new Vec3(37.5, 83, 47.5), RilgarCity.HOST_STAND);
+        assertWalk(test, level, new Vec3(13.5, 83, 72.5), new Vec3(12.5, 83, 53.5),
+                new Vec3(36.5, 83, 53.5));
+        assertWalk(test, level, new Vec3(107.5, 55, 101.5), new Vec3(107.5, 55, 109.5));
+        assertDry(test, level, new Vec3(107.5, 58, 105.5)); // distinct tide gate roof
+        assertDry(test, level, new Vec3(46.5, 108, 38.5)); // skyline roof
+        assertDry(test, level, new Vec3(84.5, 53, 118.5));
+        assertDry(test, level, new Vec3(86.5, 53, 118.5));
+        test.assertTrue(level.getFluidState(new BlockPos(85, 52, 118)).isSource()
+                        && level.getFluidState(new BlockPos(-61, 17, -8)).isSource(),
+                "The waterfront stepping gap and sewer sump must have independent water");
+        test.assertFalse(level.getBlockState(new BlockPos(61, 55, 122)).isSolidRender(level, new BlockPos(61, 55, 122)),
+                "City terrain intrudes into the station 2 overhang");
+        test.assertTrue(RilgarRaceCourse.isOutOfBounds(RilgarCity.LANDING), "City landing expanded race bounds");
+
+        assertWalk(test, level, new Vec3(12.5, 83, 53.5), new Vec3(12.5, 83, 42.5),
+                new Vec3(1.5, 83, 42.5), new Vec3(1.5, 83, 38.5));
+        for (int y = 41; y < 83; y++) {
+            var rung = level.getBlockState(new BlockPos(2, y, 38));
+            test.assertTrue(rung.getBlock() instanceof LadderBlock && rung.getValue(LadderBlock.FACING) == Direction.EAST,
+                    "Plaza shaft lost its continuous climb at y=" + y);
+            test.assertTrue(level.getBlockState(new BlockPos(5, y, 38)).isAir(), "Plaza shaft blocked at y=" + y);
+        }
+        assertWalk(test, level, new Vec3(6.5, 41, 38.5), new Vec3(6.5, 41, 36.5), new Vec3(-9.5, 41, 36.5),
+                new Vec3(-9.5, 41, 21.5), new Vec3(-36.5, 41, 21.5), new Vec3(-36.5, 41, 5.5));
+        System.out.println("P124 NATIVE CITY PASS: exact landing, docks, host paths, roof/road/water, plaza shaft and sewer");
+    }
+
+    private static void assertWalk(GameTestHelper test, ServerLevel level, Vec3... path) {
+        for (int part = 1; part < path.length; part++) {
+            Vec3 from = path[part - 1];
+            Vec3 to = path[part];
+            int steps = (int) Math.ceil(from.distanceTo(to) * 4);
+            for (int step = 0; step <= steps; step++) {
+                assertDry(test, level, from.lerp(to, step / (double) steps));
+            }
+        }
+    }
+
+    private static void assertDry(GameTestHelper test, ServerLevel level, Vec3 feet) {
+        var body = new AABB(feet.x - .3, feet.y, feet.z - .3, feet.x + .3, feet.y + 1.8, feet.z + .3);
+        for (var chunk : NovalisTerrainSupport.requiredChunks(body)) level.getChunk(chunk.x, chunk.z);
+        test.assertTrue(NovalisTerrainSupport.hasSafeSupport(level, null, body), "Unsafe city footing at " + feet);
     }
 
     private static AABB body(Vec3 feet) {

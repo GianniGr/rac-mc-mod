@@ -84,6 +84,7 @@ public final class RacMcCreativeTabs {
                         output.accept(RacMcItems.BOLT_GRABBER.get());
                         output.accept(Rac1PodRegistration.DECORATIVE.get());
                         output.accept(Rac1Ships.PLACEMENT_ITEM.get());
+                        output.accept(RacMcItems.HOVERBOARD.get());
                         // Every crate of the game is in the tab, in the order of the table of
                         // the crates.
                         for (Rac1CrateDefinition definition : Rac1Crates.definitions()) {

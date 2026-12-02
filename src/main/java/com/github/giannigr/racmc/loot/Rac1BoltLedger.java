@@ -27,6 +27,12 @@ public final class Rac1BoltLedger extends SavedData {
     private final Map<UUID, Integer> goldWeapons = new HashMap<>();
     private final Map<UUID, Pickup> pickups = new LinkedHashMap<>();
     private final Set<UUID> rewarded = new HashSet<>();
+    private final Map<RaceResult, RaceAward> raceAwards = new LinkedHashMap<>();
+
+    private record RaceResult(UUID race, UUID rider) {}
+    private record RaceAward(int amount, boolean paid) {}
+
+    public enum RaceCredit { PAID, ALREADY_PAID, PENDING, NONE }
 
     public record Pickup(UUID id, ResourceKey<Level> dimension, double x, double y, double z,
                          int value, State motion) {}
@@ -74,6 +80,45 @@ public final class Rac1BoltLedger extends SavedData {
         return true;
     }
 
+    /** Called only for a server-confirmed race finish. Balance and receipt share one SavedData update. */
+    public static RaceCredit confirmRaceFinish(ServerPlayer rider, UUID race, int place) {
+        if (!rider.server.isSameThread()) throw new IllegalStateException("Race prize off the server thread");
+        var ledger = get(rider.serverLevel());
+        var result = ledger.confirmRaceFinish(new RaceResult(race, rider.getUUID()), place);
+        if (result == RaceCredit.PAID && rider.connection != null && rider.connection.isAcceptingMessages()
+                && rider.connection.hasChannel(Rac1BoltNetwork.Balance.TYPE)) {
+            Rac1BoltNetwork.send(rider, ledger, false);
+        }
+        return result;
+    }
+
+    RaceCredit confirmRaceFinish(UUID race, UUID rider, int place) {
+        return confirmRaceFinish(new RaceResult(race, rider), place);
+    }
+
+    private RaceCredit confirmRaceFinish(RaceResult result, int place) {
+        var award = raceAwards.get(result);
+        if (award != null && award.paid()) return RaceCredit.ALREADY_PAID;
+        int amount = award != null ? award.amount() : racePrize(place);
+        if (amount == 0) return RaceCredit.NONE;
+        boolean paid = credit(result.rider(), amount);
+        if (paid || award == null) {
+            // A full account keeps the confirmed award for replay or settlement after spending.
+            raceAwards.put(result, new RaceAward(amount, paid));
+            setDirty();
+        }
+        return paid ? RaceCredit.PAID : RaceCredit.PENDING;
+    }
+
+    public static int racePrize(int place) {
+        return switch (place) {
+            case 1 -> 2000;
+            case 2 -> 1000;
+            case 3 -> 500;
+            default -> 0;
+        };
+    }
+
     public void reward(UUID incarnation, ServerLevel level, BlockPos pos, int total) {
         rewardOnce(incarnation, level, pos, total);
     }
@@ -116,6 +161,12 @@ public final class Rac1BoltLedger extends SavedData {
         balances.put(id, balance - amount);
         revisions.merge(id, 1L, Long::sum);
         setDirty();
+        for (var entry : raceAwards.entrySet()) {
+            var award = entry.getValue();
+            if (!award.paid() && entry.getKey().rider().equals(id) && credit(id, award.amount())) {
+                entry.setValue(new RaceAward(award.amount(), true));
+            }
+        }
         Rac1BoltNetwork.send(player, this, false);
         return true;
     }
@@ -206,6 +257,16 @@ public final class Rac1BoltLedger extends SavedData {
         ListTag consumed = new ListTag();
         rewarded.forEach(id -> { CompoundTag entry = new CompoundTag(); entry.putUUID("id", id); consumed.add(entry); });
         tag.put("rewarded", consumed);
+        ListTag awards = new ListTag();
+        raceAwards.forEach((result, award) -> {
+            CompoundTag entry = new CompoundTag();
+            entry.putUUID("race", result.race());
+            entry.putUUID("rider", result.rider());
+            entry.putInt("amount", award.amount());
+            entry.putBoolean("paid", award.paid());
+            awards.add(entry);
+        });
+        if (!awards.isEmpty()) tag.put("raceAwards", awards);
         return tag;
     }
 
@@ -241,6 +302,15 @@ public final class Rac1BoltLedger extends SavedData {
         }
         for (Tag entry : tag.getList("rewarded", Tag.TAG_COMPOUND))
             ledger.rewarded.add(((CompoundTag) entry).getUUID("id"));
+        for (Tag tagEntry : tag.getList("raceAwards", Tag.TAG_COMPOUND)) {
+            CompoundTag entry = (CompoundTag) tagEntry;
+            int amount = entry.getInt("amount");
+            if (amount != 500 && amount != 1000 && amount != 2000) {
+                throw new IllegalArgumentException("Invalid saved race prize");
+            }
+            ledger.raceAwards.put(new RaceResult(entry.getUUID("race"), entry.getUUID("rider")),
+                    new RaceAward(amount, entry.getBoolean("paid")));
+        }
         return ledger;
     }
 }

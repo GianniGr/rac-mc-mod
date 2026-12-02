@@ -101,7 +101,7 @@ final class HoverboardResources {
         }
     }
 
-    private static Rac1ImportedItemPose.Sample[] bake(Rac1AnimatedAsset art, int sequence) {
+    static Rac1ImportedItemPose.Sample[] bake(Rac1AnimatedAsset art, int sequence) {
         var frames = new Rac1ImportedItemPose.Sample[40];
         // Source jump starts at key 5; clamp before the loop wraps. Timed from tracked airtime.
         for (int frame = 0; frame < frames.length; frame++) {

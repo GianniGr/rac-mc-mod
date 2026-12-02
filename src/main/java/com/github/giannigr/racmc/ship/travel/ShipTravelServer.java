@@ -2,7 +2,7 @@ package com.github.giannigr.racmc.ship.travel;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.novalis.NovalisRoomVisit;
-import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
+import com.github.giannigr.racmc.rilgar.RilgarCity;
 import com.github.giannigr.racmc.ship.Rac1TravelShip;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.BlastOff;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
@@ -248,7 +248,7 @@ public final class ShipTravelServer {
         if (result == NovalisRoomVisit.Result.OK) {
             finish(pilot, session, trip, Stage.ARRIVED, Failure.NONE);
             if (ShipTravelNetwork.RILGAR.equals(trip.route())) {
-                var exit = BlockPos.containing(RilgarRaceCourse.exit().position());
+                var exit = BlockPos.containing(RilgarCity.LANDING);
                 pilot.displayClientMessage(Component.translatable("command.racmc.rilgar.ship.arrived",
                         exit.getX(), exit.getY(), exit.getZ()), false);
             }

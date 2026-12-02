@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.asset.Rac1CrateDefinition;
 import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.bigal.BigAlSpawnEgg;
 import com.github.giannigr.racmc.block.RacMcBlocks;
+import com.github.giannigr.racmc.hoverboard.HoverboardItem;
 import com.github.giannigr.racmc.item.weapon.decoy.DecoyGloveItem;
 import com.github.giannigr.racmc.item.weapon.doom.GloveOfDoomItem;
 import com.github.giannigr.racmc.item.weapon.drone.DroneDeviceItem;
@@ -151,6 +152,8 @@ public final class RacMcItems {
                     com.github.giannigr.racmc.clank.Rac1ClankEquipment.Module.THRUSTER));
     public static final DeferredItem<SwingshotItem> SWINGSHOT =
             ITEMS.registerItem("swingshot", SwingshotItem::new, new Item.Properties().stacksTo(1));
+    public static final DeferredItem<HoverboardItem> HOVERBOARD =
+            ITEMS.registerItem("hoverboard", HoverboardItem::new, new Item.Properties().stacksTo(1));
 
     /**
      * The picture of the tab of the creative mode of the mod.

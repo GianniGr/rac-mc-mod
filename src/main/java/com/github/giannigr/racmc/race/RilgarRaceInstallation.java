@@ -40,6 +40,7 @@ final class RilgarRaceInstallation implements RaceCourse {
     @Override public ResourceKey<Level> level() { return RilgarRaceCourse.LEVEL; }
     @Override public Pose entry() { return entry; }
     @Override public Pose start() { return grid.getFirst(); }
+    @Override public List<Pose> grid() { return grid; }
     @Override public Pose exit() { return exit; }
     @Override public RaceRoute route() { return route; }
     @Override public List<RaceRival.Lane> rivals() { return rivals; }
@@ -81,6 +82,8 @@ final class RilgarRaceInstallation implements RaceCourse {
         Rac1Hoverboard board;
 
         @Override public Vec3 feet() { return board.position(); }
+        @Override public int entityId() { return board.getId(); }
+        @Override public float yaw() { return board.getYRot(); }
         @Override public int mountSession() { return board.mountSession(); }
         @Override public boolean mountedBy(ServerPlayer rider) { return board.isMountedBy(rider); }
         @Override public boolean release(ServerPlayer rider, boolean released) {

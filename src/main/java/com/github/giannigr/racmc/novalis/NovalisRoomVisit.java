@@ -8,6 +8,8 @@ import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.NovalisVisitAnchor.Phase;
 import com.github.giannigr.racmc.novalis.terrain.ArrivalOccupancy;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.rilgar.RilgarCity;
+import com.github.giannigr.racmc.rilgar.RilgarCityUpgrade;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import com.github.giannigr.racmc.ship.Rac1TravelShip;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
@@ -62,6 +64,7 @@ public final class NovalisRoomVisit {
     private static final int FULL_CHUNK = 0;
     private static final int BERTH_PREPARE_TICKS = 100;
     private static final double RILGAR_EXIT_REACH_SQR = 4;
+    private static final ChunkPos RILGAR_LANDING_CHUNK = new ChunkPos(BlockPos.containing(RilgarCity.LANDING));
     private static final double SUPPORT_DEPTH = 1.0 / 32;
     // Chunk acquisition can service server tasks. Reserve before loading and hold through the native callbacks.
     private static final Set<ServerPlayer> BUSY = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -96,12 +99,18 @@ public final class NovalisRoomVisit {
         private final ServerLevel level;
         private final List<ChunkPos> chunks;
         private final UUID token;
+        private final boolean waitForRilgarLanding;
         private boolean open = true;
 
         private ArrivalLease(ServerLevel level, List<ChunkPos> chunks, UUID token) {
+            this(level, chunks, token, false);
+        }
+
+        private ArrivalLease(ServerLevel level, List<ChunkPos> chunks, UUID token, boolean waitForRilgarLanding) {
             this.level = level;
             this.chunks = List.copyOf(chunks);
             this.token = token;
+            this.waitForRilgarLanding = waitForRilgarLanding;
             chunks.forEach(pos -> level.getChunkSource().addRegionTicket(ARRIVAL_TICKET, pos, FULL_CHUNK, token));
         }
 
@@ -116,7 +125,8 @@ public final class NovalisRoomVisit {
 
         /** Readiness can take several ticks on a fresh dimension or across a saved entity load. */
         public boolean ready() {
-            return open && chunks.stream().allMatch(pos -> readyForTransfer(level, pos));
+            return open && chunks.stream().allMatch(pos -> readyForTransfer(level, pos))
+                    && (!waitForRilgarLanding || rilgarLandingSettled(level));
         }
 
         @Override
@@ -159,7 +169,7 @@ public final class NovalisRoomVisit {
         }
         if (ShipTravelNetwork.RILGAR.equals(route)) {
             return reservePose(pilot, pilot.server.getLevel(RilgarRaceCourse.LEVEL),
-                    RilgarRaceCourse.entry().position(), offer);
+                    RilgarCity.LANDING, offer);
         }
         return ShipTravelNetwork.NOVALIS.equals(route) ? reserveExterior(pilot, Arrival.LANDING, offer) : null;
     }
@@ -174,10 +184,9 @@ public final class NovalisRoomVisit {
         }
         if (ShipTravelNetwork.RILGAR.equals(route)) {
             var level = pilot.server.getLevel(RilgarRaceCourse.LEVEL);
-            var entry = RilgarRaceCourse.entry();
-            AABB body = standingBody(pilot, entry.position());
-            if (!transferChunksReady(level, body)) return Result.ROOM_UNAVAILABLE;
-            return RilgarRaceCourse.isReady(level, entry) && safeExterior(pilot, level, body)
+            AABB body = standingBody(pilot, RilgarCity.LANDING);
+            if (!transferChunksReady(level, body) || !rilgarLandingSettled(level)) return Result.ROOM_UNAVAILABLE;
+            return safeExterior(pilot, level, body)
                     && ArrivalOccupancy.clear(level, pilot, body)
                     && level.getEntities(pilot, body, entity -> entity.isAlive() && entity.isPickable()).isEmpty()
                     ? Result.OK : Result.BLOCKED_LANDING;
@@ -211,8 +220,7 @@ public final class NovalisRoomVisit {
         try {
             var landing = switch (phase) {
                 case KERWAN -> new NovalisExteriorRoute.RoutePoint(KerwanLevel.ARRIVAL, KerwanLevel.ARRIVAL_YAW);
-                case RILGAR -> new NovalisExteriorRoute.RoutePoint(RilgarRaceCourse.entry().position(),
-                        RilgarRaceCourse.entry().yaw());
+                case RILGAR -> new NovalisExteriorRoute.RoutePoint(RilgarCity.LANDING, RilgarCity.LANDING_YAW);
                 default -> NovalisExteriorRoute.point(Arrival.LANDING);
             };
             return transfer(pilot, exterior, landing.feet(), landing.yaw(), 0, anchor(pilot),
@@ -339,7 +347,7 @@ public final class NovalisRoomVisit {
         return visit != null && visit.phase() == Phase.RILGAR;
     }
 
-    /** Grounded, on-foot use at the course exit; only the persisted ship berth is eligible. */
+    /** Grounded use at the city landing or original course exit, to the persisted ship berth. */
     public static Result requestRilgarReturn(ServerPlayer player) {
         if (!player.server.isSameThread()) return Result.WRONG_USE;
         var visit = anchor(player);
@@ -349,8 +357,11 @@ public final class NovalisRoomVisit {
         if (PENDING_PREPARATIONS.containsKey(player) || BUSY.contains(player)) return Result.BUSY;
         Result admission = checkRilgarExit(player);
         if (admission != Result.OK) return admission;
-        return queuePreparedReturn(player, visit, () -> checkRilgarExit(player), result ->
-                player.displayClientMessage(rilgarReturnMessage(result == Result.OK ? "returned"
+        Vec3 departure = player.position();
+        return queuePreparedReturn(player, visit,
+                () -> departure.distanceToSqr(player.position()) <= 1.0E-8
+                        ? checkRilgarExit(player) : Result.TRANSFER_DENIED,
+                result -> player.displayClientMessage(rilgarReturnMessage(result == Result.OK ? "returned"
                         : result.name().toLowerCase(Locale.ROOT)), false)) ? Result.OK : Result.BLOCKED_RETURN;
     }
 
@@ -361,7 +372,8 @@ public final class NovalisRoomVisit {
     private static Result checkRilgarExit(ServerPlayer player) {
         var source = player.serverLevel();
         return source.dimension().equals(RilgarRaceCourse.LEVEL) && canStand(player)
-                && player.distanceToSqr(RilgarRaceCourse.exit().position()) <= RILGAR_EXIT_REACH_SQR
+                && (RilgarCity.nearReturnMarker(player.position())
+                        || player.distanceToSqr(RilgarRaceCourse.exit().position()) <= RILGAR_EXIT_REACH_SQR)
                 && NovalisTerrainSupport.hasSafeSupport(source, player, standingBody(player, player.position()))
                 ? Result.OK : Result.STAND_ON_PAD;
     }
@@ -585,7 +597,10 @@ public final class NovalisRoomVisit {
         if (!level.getWorldBorder().isWithinBounds(body) || body.minY <= level.getMinBuildHeight()
                 || body.maxY >= level.getMaxBuildHeight()) return null;
         List<ChunkPos> chunks = NovalisTerrainSupport.requiredChunks(body);
-        return chunks.isEmpty() || chunks.size() > 4 ? null : new ArrivalLease(level, chunks, token);
+        if (chunks.isEmpty() || chunks.size() > 4) return null;
+        // Existing visits can resume at their saved dry stance while unrelated city work is pending.
+        boolean waitForRilgarLanding = RilgarRaceCourse.LEVEL.equals(level.dimension()) && RilgarCity.LANDING.equals(feet);
+        return new ArrivalLease(level, chunks, token, waitForRilgarLanding);
     }
 
     private static boolean safeExterior(ServerPlayer player, ServerLevel level, AABB body) {
@@ -615,6 +630,11 @@ public final class NovalisRoomVisit {
         var chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
         return chunk != null && chunk.getFullStatus().isOrAfter(FullChunkStatus.FULL)
                 && level.areEntitiesLoaded(pos.toLong());
+    }
+
+    private static boolean rilgarLandingSettled(ServerLevel level) {
+        var chunk = level.getChunkSource().getChunkNow(RILGAR_LANDING_CHUNK.x, RILGAR_LANDING_CHUNK.z);
+        return chunk != null && RilgarCityUpgrade.settled(level, chunk);
     }
 
     private static boolean prepareRoom(ServerLevel level) {

@@ -1,10 +1,10 @@
 package com.github.giannigr.racmc.hoverboard.mixin;
 
+import com.github.giannigr.racmc.client.hoverboard.HoverboardVisuals;
 import com.github.giannigr.racmc.hoverboard.Rac1Hoverboard;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.math.Axis;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 import net.minecraft.util.Mth;
@@ -17,10 +17,8 @@ abstract class HoverboardPlayerRendererMixin {
                                  float partial, float scale, Operation<Void> original) {
         if (player.getVehicle() instanceof Rac1Hoverboard board) {
             float heading = Mth.rotLerp(partial, board.yRotO, board.getYRot());
-            pose.mulPose(Axis.YP.rotationDegrees(-heading));
-            pose.mulPose(Axis.ZP.rotationDegrees(board.visualBank(partial)));
-            pose.mulPose(Axis.YP.rotationDegrees(heading));
-            yaw = heading + 75;
+            HoverboardVisuals.posePlayerBank(pose, heading, board.visualBank(partial));
+            yaw = heading + HoverboardVisuals.PLAYER_STANCE_YAW;
         }
         original.call(player, pose, bob, yaw, partial, scale);
     }
