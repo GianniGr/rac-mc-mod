@@ -14,6 +14,9 @@ allprojects {
             throw new GradleException('Supply -PintegrationNamespace=racmc_triangle_mesh')
         }
         sourceSets.main.java.srcDir('src/test/fixtures/triangle-mesh/java')
+        tasks.named('generateModMetadata').configure {
+            into(layout.buildDirectory.dir('generated/sources/modMetadata'))
+        }
         neoForge.runs.server.gameDirectory = new File(directory, 'dedicated')
         neoForge.runs.server.systemProperty('racmc.triangleMeshDedicatedProbe', 'true')
     }

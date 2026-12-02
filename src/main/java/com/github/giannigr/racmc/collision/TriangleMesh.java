@@ -53,6 +53,10 @@ public final class TriangleMesh {
         return faces.length;
     }
 
+    Vec3 faceNormal(int triangleId) {
+        return faces[triangleId].axes.getFirst().direction;
+    }
+
     public Nearby nearby(AABB bounds) {
         requireFinite(bounds);
         Query query = new Query();

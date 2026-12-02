@@ -1,8 +1,8 @@
 # Triangle mesh collision proof (#87)
 
-This is an opt-in NeoForge 1.21.1 proof on independently authored synthetic
-geometry in the overworld. The common collision kernel has no active Novalis
-caller. Neither fixture reads a disc, a retail export, or an import cache.
+These are opt-in NeoForge 1.21.1 fixtures on independently authored synthetic
+geometry in the overworld. No Novalis level enables the shared mesh lookup.
+The fixtures do not read a disc, a retail export, or an import cache.
 
 ## Reproduce
 
@@ -10,7 +10,7 @@ Use Java 21 and a fresh absolute `$case` directory outside all worktrees. Run
 from the repository root in PowerShell:
 
 ```powershell
-.\gradlew.bat --no-daemon --no-configuration-cache test --tests com.github.giannigr.racmc.collision.TriangleMeshTest assemble
+.\gradlew.bat --no-daemon --no-configuration-cache test --tests 'com.github.giannigr.racmc.collision.*Test' assemble
 
 $case = Join-Path $env:LOCALAPPDATA 'Temp\opencode\triangle-mesh-repro'
 New-Item -ItemType Directory -Path $case -ErrorAction Stop
@@ -32,11 +32,16 @@ $fixture = @('--no-daemon', '--no-configuration-cache',
 .\gradlew.bat @fixture runServer
 ```
 
-Look for `All 4 required tests passed` in the GameTest log. The second launch is
+Look for `All 5 required tests passed` in the GameTest log. The second launch is
 a regular no-GUI dedicated server. It reruns the same four cases from a server
 tick, writes `dedicated/triangle-mesh-dedicated-passed.txt`, logs
-`P137 TRIANGLE MESH DEDICATED PASS`, then stops. A process exit code by itself
-does not establish either pass. Each route uses its own disposable world.
+`P137 TRIANGLE MESH DEDICATED PASS`, then stops. To run the production-hook
+case on a regular dedicated server, use a fresh `$case` and append
+`--init-script src/test/fixtures/triangle-movement.init.gradle` to `$fixture`
+before `runServer`. Look for `P138 TRIANGLE MOVEMENT DEDICATED PASS` and
+`dedicated/triangle-movement-dedicated-passed.txt`. Each route uses its own
+disposable world. `TriangleClientMovementTest` invokes transformed
+`LocalPlayer.move` without starting a client.
 The separate Gradle project cache keeps fixture task history and output
 cleanup isolated from ordinary builds in the same checkout.
 
@@ -80,7 +85,7 @@ when it is strictly nearer or vanilla misses. It also checks a full block
 volume touching the floor edge versus a volume crossing it. The fixture inserts
 the seam block directly; it does not intercept `BlockItem.place`.
 
-The proof feeds mesh steps into real `ServerPlayer.move(MoverType.SELF, ...)`
+The original P137 proof feeds mesh steps into real `ServerPlayer.move(MoverType.SELF, ...)`
 on standing player bounds and stops applying the remaining steps after vanilla
 clips one. This proves ramp, shared edge, diagonal wall, low ceiling, stacked
 floors, embedded-spawn rejection, and the straight placed-block seam. An
@@ -90,14 +95,33 @@ and recovery, validate the actual pose, vanilla/world availability, authored
 walkable side, and support at a known-safe anchor rather than using a
 surface-overlap result as an inside/outside classification.
 
+## Opt-in movement and placement
+
+- `Entity.move` resolves the native Y and ordered X/Z segments against voxels,
+  entity shapes, the world border, and the mesh in the same path. Native step
+  candidates reuse their original vertical start and sweep each alternate
+  segment too. On walkable mesh slopes (up to 45 degrees), a grounded move can
+  lift at contact within the native step budget; the lift and remaining motion
+  each have their own collision check. Downhill following is limited by the
+  horizontal travel and step budget. A mesh-only landing uses ordinary ground
+  physics; an actual vanilla support keeps its native material effects.
+- Both logical sides use the common move and pose checks. In an opted-in level,
+  server player packets derive footing from local geometry. Near the mesh, the
+  normal correction path rejects endpoints the composed movement did not
+  reach, even within vanilla's normal movement tolerance. An uphill endpoint
+  can also match a fully swept grounded path when a Y-first replay hits
+  overhead. Falling onto a mesh uses native fall bookkeeping.
+- `BlockItem.place` checks the actual collision shape pieces and any item
+  state properties, including the second half of a door or bed. NeoForge's
+  server placement event additionally validates the actual changed states in
+  compound transactions. Touching a surface is allowed. Direct world edits,
+  later independent block state changes, and fluids are outside item placement.
+- A normal move starting embedded is held. Pose clearance prevents ordinary
+  player pose expansion into a surface. Validating direct teleports, saved
+  spawns, moving platforms and liquids is part of the world lifecycle handoff.
+
 ## Remaining production hooks
 
-- **P138 — movement/placement:** client prediction and server
-  `ServerGamePacketListenerImpl.handleMovePlayer` (movement, new collision,
-  position acceptance/rollback, floating checks); general mesh–voxel/entity/world
-  border path composition and `Entity.move` bookkeeping (ground/support, fall,
-  speed/friction, step-up and sneak-edge checks); pose changes and all relevant
-  placement paths with actual vanilla collision shapes and server validation.
 - **P139 — rays:** wire the relevant `Level.clip` consumers, including
   `Camera.getMaxZoom`'s visual rays, `ProjectileUtil` and custom projectile
   callers with nearest-entity/block ordering, and `LivingEntity.hasLineOfSight`

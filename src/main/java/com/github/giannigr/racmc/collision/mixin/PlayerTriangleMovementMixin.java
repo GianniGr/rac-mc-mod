@@ -1,0 +1,56 @@
+package com.github.giannigr.racmc.collision.mixin;
+
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.TriangleMesh;
+import com.github.giannigr.racmc.collision.TriangleMovement;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.AABB;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+
+@Mixin(Player.class)
+abstract class PlayerTriangleMovementMixin {
+    @ModifyExpressionValue(method = "canFallAtLeast", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/level/Level;noCollision(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;)Z"))
+    private boolean racmc$meshSneakSupport(boolean vanillaEmpty, double x, double z, float distance) {
+        Player player = (Player) (Object) this;
+        TriangleMesh mesh = LevelTriangleMeshes.get(player.level()).orElse(null);
+        if (!vanillaEmpty || mesh == null || distance <= 0) {
+            return vanillaEmpty;
+        }
+        AABB body = player.getBoundingBox().move(x, 0, z);
+        if (TriangleMovement.supported(mesh, body, distance)) {
+            return false;
+        }
+        // Testing only at the old foot Y would make sneak-walking uphill see a ledge.
+        return !mesh.overlaps(body) || !TriangleMovement.supported(mesh, body.move(0, distance, 0), 2 * distance);
+    }
+
+    @ModifyExpressionValue(method = "canPlayerFitWithinBlocksAndEntitiesWhen", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/level/Level;noCollision(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;)Z"))
+    private boolean racmc$meshPoseClearance(boolean vanillaClear, Pose pose) {
+        Player player = (Player) (Object) this;
+        return vanillaClear && racmc$meshFits(player, pose);
+    }
+
+    @WrapOperation(method = "updatePlayerPose", at = @At(value = "INVOKE", ordinal = 0,
+            target = "Lnet/minecraft/world/entity/player/Player;setPose(Lnet/minecraft/world/entity/Pose;)V"))
+    private void racmc$forcedPoseClearance(Player player, Pose pose, Operation<Void> original) {
+        if (player.noPhysics || player.isPassenger() || racmc$meshFits(player, pose)) {
+            original.call(player, pose);
+        }
+    }
+
+    private static boolean racmc$meshFits(Player player, Pose pose) {
+        TriangleMesh mesh = LevelTriangleMeshes.get(player.level()).orElse(null);
+        if (mesh == null) {
+            return true;
+        }
+        AABB box = player.getDimensions(pose).makeBoundingBox(player.position());
+        return !TriangleMovement.hasVolume(box) || !mesh.overlaps(box);
+    }
+}
