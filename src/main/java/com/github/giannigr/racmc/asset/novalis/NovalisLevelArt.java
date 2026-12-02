@@ -22,7 +22,7 @@ public record NovalisLevelArt(long generation, Rac1DiscRevision revision, Bounds
         waters = List.copyOf(waters);
     }
 
-    public enum TextureTable { TERRAIN, TIE, SHRUB, MOBY, CHROME }
+    public enum TextureTable { TERRAIN, TIE, SHRUB, MOBY, CHROME, FX }
 
     public enum SceneryKind { TIE, SHRUB, MOBY }
 
@@ -53,6 +53,7 @@ public record NovalisLevelArt(long generation, Rac1DiscRevision revision, Bounds
         }
     }
 
+    /** One authored mesh tier (highest detail); native lower tiers and geomorphing are unavailable. */
     public record Mesh(List<Vertex> vertices, List<Face> faces, Bounds bounds) {
         public Mesh {
             vertices = List.copyOf(vertices);
@@ -83,7 +84,32 @@ public record NovalisLevelArt(long generation, Rac1DiscRevision revision, Bounds
         }
     }
 
-    /** Native water placement; surface and bounds are source-space presentation, not collision. */
-    public record Water(int id, int visibilityBit, Bounds bounds, double surfaceZ, int argb,
-                        float textureSpeedS, float textureSpeedT) {}
+    public enum WaterMotion { STATIC, RAPIDS_BOB, DARK_POOL_BOB }
+
+    public enum WaterCoverage { AUTHORED_STRIPS, UNSUPPORTED_RIPPLE_SIMULATION }
+
+    /** Coverage by original controller class; availability of live graphics also requires verified media. */
+    public Map<Integer, WaterCoverage> waterCoverage() {
+        return Map.of(676, WaterCoverage.AUTHORED_STRIPS, 678, WaterCoverage.AUTHORED_STRIPS,
+                761, WaterCoverage.AUTHORED_STRIPS, 1225, WaterCoverage.AUTHORED_STRIPS,
+                751, WaterCoverage.UNSUPPORTED_RIPPLE_SIMULATION);
+    }
+
+    public record WaterVertex(float x, float y, float z0, float z1, float u, float v) {}
+
+    /** Ordered original FX layers. FIX is in native GS units (128 is full source contribution). */
+    public record WaterLayer(TextureKey texture, int fix, float speed, float directionS, float directionT) {}
+
+    /**
+     * One native overlay triangle strip, in source level units and vertex order. ID is zero-based
+     * within the controller class. Vertex RGB is GS-modulation data; use the layer's FIX for blend.
+     * Positions are interpolated as {@code z0 * zBlend + z1 * (1 - zBlend)}.
+     */
+    public record Water(int classId, int id, Bounds bounds, List<WaterVertex> vertices, List<WaterLayer> layers,
+                        int argb, WaterMotion motion, float zBlend, float wobbleAmplitude, int phaseStep) {
+        public Water {
+            vertices = List.copyOf(vertices);
+            layers = List.copyOf(layers);
+        }
+    }
 }
