@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.loot;
 
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponCommerce;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import java.util.*;
 import java.util.function.Predicate;
@@ -21,6 +23,7 @@ import com.github.giannigr.racmc.loot.Rac1BoltMotion.V;
 public final class Rac1BoltLedger extends SavedData {
     private final Map<UUID, Long> balances = new HashMap<>();
     private final Map<UUID, Long> revisions = new HashMap<>();
+    private final Map<UUID, Integer> goldWeapons = new HashMap<>();
     private final Map<UUID, Pickup> pickups = new LinkedHashMap<>();
     private final Set<UUID> rewarded = new HashSet<>();
 
@@ -35,6 +38,19 @@ public final class Rac1BoltLedger extends SavedData {
     public long balance(UUID player) { return balances.getOrDefault(player, 0L); }
     public long revision(UUID player) { return revisions.getOrDefault(player, 0L); }
     public Pickup pickup(UUID id) { return pickups.get(id); }
+
+    public boolean ownsGoldWeapon(UUID player, Rac1GoldWeapon weapon) {
+        return (goldWeaponMask(player) & (1 << weapon.index())) != 0;
+    }
+
+    public int goldWeaponMask(UUID player) {
+        return goldWeapons.getOrDefault(player, 0);
+    }
+
+    public int availableGoldBolts(UUID player, int collected) {
+        int spent = Rac1GoldWeapon.GOLD_BOLT_PRICE * Integer.bitCount(goldWeaponMask(player));
+        return Math.max(0, Math.max(0, collected) - spent);
+    }
 
     /** Main server thread only. Administrative credits use the same saved account as pickups. */
     boolean credit(UUID player, long amount) {
@@ -92,6 +108,25 @@ public final class Rac1BoltLedger extends SavedData {
         return true;
     }
 
+    /**
+     * The authorized case service supplies a current collected count after validating the buyer and base weapon.
+     * Main server thread only. The debit and paid entitlement are serialized in the same SavedData account.
+     */
+    public Rac1GoldWeaponCommerce.Status commitGoldWeapon(UUID player, Rac1GoldWeapon weapon, int collected) {
+        long price = weapon.normalBoltPrice();
+        long before = balance(player);
+        if (ownsGoldWeapon(player, weapon)) return Rac1GoldWeaponCommerce.Status.ALREADY_OWNED;
+        if (before < price) return Rac1GoldWeaponCommerce.Status.SHORT_NORMAL;
+        if (availableGoldBolts(player, collected) < Rac1GoldWeapon.GOLD_BOLT_PRICE)
+            return Rac1GoldWeaponCommerce.Status.SHORT_GOLD;
+
+        goldWeapons.put(player, goldWeaponMask(player) | (1 << weapon.index()));
+        balances.put(player, before - price);
+        revisions.put(player, revision(player) + 1);
+        setDirty();
+        return Rac1GoldWeaponCommerce.Status.PURCHASED;
+    }
+
     public void move(UUID id, double x, double y, double z) {
         Pickup old = pickups.get(id);
         if (old == null) return;
@@ -139,6 +174,8 @@ public final class Rac1BoltLedger extends SavedData {
             CompoundTag account = new CompoundTag();
             account.putUUID("id", id); account.putLong("balance", value);
             account.putLong("revision", revision(id));
+            int paid = goldWeaponMask(id);
+            if (paid != 0) account.putInt("goldWeapons", paid);
             accounts.add(account);
         });
         tag.put("accounts", accounts);
@@ -165,6 +202,12 @@ public final class Rac1BoltLedger extends SavedData {
             UUID id = account.getUUID("id");
             ledger.balances.put(id, Math.max(0, account.getLong("balance")));
             ledger.revisions.put(id, account.getLong("revision"));
+            int mask = account.getInt("goldWeapons");
+            int paid = 0;
+            for (Rac1GoldWeapon weapon : Rac1GoldWeapon.values()) {
+                paid |= mask & (1 << weapon.index());
+            }
+            if (paid != 0) ledger.goldWeapons.put(id, paid);
             // Legacy accounts may also contain shiftyPurchase. Sale eligibility now uses carried stock.
         }
         for (Tag entry : tag.getList("pickups", Tag.TAG_COMPOUND)) {
