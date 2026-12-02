@@ -1,0 +1,133 @@
+package com.github.giannigr.racmc.race;
+
+import com.github.giannigr.racmc.RacMcConstants;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+@EventBusSubscriber(modid = RacMcConstants.MOD_ID)
+public final class RilgarRaceEvents {
+    private static final Map<MinecraftServer, State> SERVERS = new IdentityHashMap<>();
+
+    private RilgarRaceEvents() {}
+
+    @SubscribeEvent
+    public static void register(RegisterCommandsEvent event) {
+        event.getDispatcher().register(Commands.literal("racmc_rilgar")
+                .then(Commands.literal("enter").requires(source -> source.hasPermission(2))
+                        .executes(ctx -> travel(ctx.getSource(), ctx.getSource().getPlayerOrException(), true)))
+                .then(Commands.literal("leave").requires(source -> source.hasPermission(2))
+                        .executes(ctx -> travel(ctx.getSource(), ctx.getSource().getPlayerOrException(), false)))
+                .then(Commands.literal("start").executes(ctx -> start(ctx.getSource(), ctx.getSource().getPlayerOrException())))
+                .then(Commands.literal("retry").executes(ctx -> start(ctx.getSource(), ctx.getSource().getPlayerOrException())))
+                .then(Commands.literal("cancel").executes(ctx -> {
+                    if (state(ctx.getSource().getServer()).race.cancel(ctx.getSource().getPlayerOrException())) return 1;
+                    ctx.getSource().sendFailure(Component.translatable("command.racmc.rilgar.cancel_blocked"));
+                    return 0;
+                })));
+    }
+
+    private static int start(CommandSourceStack source, ServerPlayer player) {
+        RaceServer.Start result = state(player.server).race.start(player);
+        if (result == RaceServer.Start.STARTED) return 1;
+        source.sendFailure(Component.translatable("command.racmc.rilgar.start."
+                + result.name().toLowerCase(Locale.ROOT)));
+        return 0;
+    }
+
+    private static int travel(CommandSourceStack source, ServerPlayer player, boolean enter) {
+        var state = state(player.server);
+        RaceTravel.Request result = state.race.active(player) ? RaceTravel.Request.UNSAFE_SOURCE
+                : state.travel.request(player, enter);
+        var message = Component.translatable("command.racmc.rilgar.travel." + result.name().toLowerCase(Locale.ROOT));
+        if (result != RaceTravel.Request.WAITING) {
+            source.sendFailure(message);
+            return 0;
+        }
+        source.sendSuccess(() -> message, false);
+        return 1;
+    }
+
+    private static State state(MinecraftServer server) {
+        return SERVERS.computeIfAbsent(server, ignored -> {
+            RaceCourse course = new RilgarRaceInstallation();
+            return new State(new RaceServer(List.of(course), RilgarRaceInstallation::spawn, RaceNetwork::send),
+                    new RaceTravel(course));
+        });
+    }
+
+    @SubscribeEvent
+    public static void tick(ServerTickEvent.Post event) {
+        var state = SERVERS.get(event.getServer());
+        if (state != null) {
+            state.race.tick();
+            state.travel.tick();
+        }
+    }
+
+    @SubscribeEvent
+    public static void changedLevel(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        var state = SERVERS.get(player.server);
+        if (state != null) {
+            state.race.departed(player);
+            state.travel.dimensionChanged(player);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void verifyTransfer(EntityTravelToDimensionEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        var state = SERVERS.get(player.server);
+        if (state != null && !state.travel.allowNativeTransfer(player, event.getDimension())) event.setCanceled(true);
+    }
+
+    @SubscribeEvent
+    public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) departed(player);
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void death(LivingDeathEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player && !event.isCanceled()) departed(player);
+    }
+
+    @SubscribeEvent
+    public static void replace(PlayerEvent.Clone event) {
+        if (event.getOriginal() instanceof ServerPlayer player) departed(player);
+    }
+
+    private static void departed(ServerPlayer player) {
+        var state = SERVERS.get(player.server);
+        if (state != null) {
+            state.race.departed(player);
+            state.travel.departed(player);
+        }
+    }
+
+    @SubscribeEvent
+    public static void stopping(ServerStoppingEvent event) {
+        var state = SERVERS.remove(event.getServer());
+        if (state != null) {
+            state.race.close();
+            state.travel.close();
+        }
+    }
+
+    private record State(RaceServer race, RaceTravel travel) {}
+}
