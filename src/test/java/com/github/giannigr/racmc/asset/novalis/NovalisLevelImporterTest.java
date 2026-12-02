@@ -199,6 +199,11 @@ class NovalisLevelImporterTest {
         assertEquals(82.25, art.waters().get(8).bounds().minZ());
         assertEquals(WaterMotion.RAPIDS_BOB, art.waters().get(10).motion());
         assertTrue(art.waters().get(10).vertices().stream().allMatch(v -> Math.abs(v.z0() - v.z1()) > 0.09f));
+        var rapids = art.waters().get(10).vertices();
+        assertTrue(rapids.get(0).z0() < rapids.get(0).z1());
+        assertTrue(rapids.get(1).z0() > rapids.get(1).z1());
+        assertTrue(rapids.get(2).z0() > rapids.get(2).z1());
+        assertTrue(art.waters().get(11).vertices().getFirst().z0() > art.waters().get(11).vertices().getFirst().z1());
         assertEquals(WaterMotion.DARK_POOL_BOB, art.waters().getLast().motion());
         for (var water : art.waters()) {
             assertEquals(WaterCoverage.AUTHORED_STRIPS, art.waterCoverage().get(water.classId()));
