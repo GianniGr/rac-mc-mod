@@ -231,7 +231,8 @@ final class SwingshotItemRendering extends BlockEntityWithoutLevelRenderer {
             }
             pose.mulPose(SwingshotWrist.inFirstPerson(left, slim));
         } else {
-            pose.mulPose(SwingshotWrist.inThirdPerson(left, slim));
+            pose.mulPose(SwingshotWrist.inThirdPerson(left, slim,
+                    slim ? Rac1BlasterClient.renderArm(player, left) : null));
         }
         draw(media.item(), sample, ITEM, pose, buffers, light, false);
         if (frame != null && !display.firstPerson()) {

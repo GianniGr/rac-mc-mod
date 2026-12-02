@@ -12,6 +12,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
@@ -20,6 +21,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemDisplayContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -81,6 +83,9 @@ class RealSwingshotMediaTest {
                 float[] joint = Rac1AttachmentSampler.sample(art.item(), "sequence_1", 0, 0).orElseThrow();
                 for (float channel : joint) assertTrue(Float.isFinite(channel));
                 assertTrue(joint[12] * joint[12] + joint[13] * joint[13] + joint[14] * joint[14] < 1);
+                // The original dock is above the cuff (+Y), past the wrist toward the palm (+Z).
+                assertEquals(.20672f, joint[13], .00003f);
+                assertEquals(.24881f, joint[14], .00003f);
                 verifyPoses(art);
                 System.out.printf("%s held chain joint0=%s at [%.5f %.5f %.5f], cable %dx%d%n",
                         revision.label(), Arrays.toString(art.item().attachmentChain(0)),
@@ -103,6 +108,19 @@ class RealSwingshotMediaTest {
         Vec3 forward = new Vec3(0, 0, -1);
         Vec3 serverOrigin = camera.add(.2, -.2, -.4);
         for (boolean slim : new boolean[] {false, true}) {
+            var idle = SwingshotWrist.worn(SwingshotPose.item(item, false, Float.POSITIVE_INFINITY), slim);
+            for (boolean left : new boolean[] {false, true}) {
+                var first = SwingshotWrist.inFirstPerson(left, slim);
+                var wrist = first.getTranslation(new Vector3f());
+                var dock = new Matrix4f(first).translate(idle.joint()).getTranslation(new Vector3f());
+                var barrel = first.transformDirection(new Vector3f(0, 0, 1)).normalize();
+                var aboveWrist = new Vector3f(dock).sub(wrist);
+                aboveWrist.fma(-aboveWrist.dot(barrel), barrel);
+                System.out.printf("First-person %s %s dock height across forearm: %.6f%n",
+                        slim ? "Alex" : "Steve", left ? "left" : "right", aboveWrist.y);
+                assertTrue(aboveWrist.y > 0, "Docked hook is below the first-person wrist");
+                assertEquals(first.transformPosition(new Vector3f(idle.joint())), dock);
+            }
             for (int seq : new int[] {0, 1, 3, 4}) {
                 var source = SwingshotPose.sample(item, seq, .08f, true);
                 var worn = SwingshotWrist.worn(source, slim);
@@ -130,7 +148,38 @@ class RealSwingshotMediaTest {
         assertFalse(strip.isEmpty());
         assertEquals(origin, strip.getFirst().low().lerp(strip.getFirst().high(), .5));
         assertEquals(hook, strip.getLast().low().lerp(strip.getLast().high(), .5));
+        verifyRotatedWristSockets(art);
         verifyItemPreviews(art);
+    }
+
+    private static void verifyRotatedWristSockets(SwingshotMedia art) {
+        var checks = new ArrayList<Executable>();
+        for (boolean slim : new boolean[] {false, true}) {
+            var model = SwingshotWristTest.rotatedPlayerModel(slim);
+            for (boolean left : new boolean[] {false, true}) {
+                var arm = left ? model.leftArm : model.rightArm;
+                var rawArm = new PoseStack();
+                arm.translateAndRotate(rawArm);
+                var expected = new Matrix4f(rawArm.last().pose()).mul(SwingshotWrist.inArm(left, slim));
+                var held = SwingshotWristTest.nativeGrip(model, left)
+                        .mul(SwingshotWrist.inThirdPerson(left, slim, slim ? arm : null));
+                var offset = held.getTranslation(new Vector3f()).sub(expected.getTranslation(new Vector3f()));
+                String hand = (slim ? "Alex " : "Steve ") + (left ? "left" : "right");
+                System.out.printf("%s wrist offset: (%.6f, %.6f, %.6f) blocks, length %.6f%n",
+                        hand, offset.x, offset.y, offset.z, offset.length());
+                checks.add(() -> assertTrue(offset.length() < 1e-6f, hand + " wrist offset: " + offset));
+                for (int seq : new int[] {0, 1, 3, 4}) {
+                    for (float seconds : new float[] {0, .08f, .22f}) {
+                        var source = SwingshotPose.sample(art.item(), seq, seconds, true);
+                        var joint = SwingshotWrist.worn(source, slim).joint();
+                        var socket = held.transformPosition(new Vector3f(joint));
+                        var intended = expected.transformPosition(new Vector3f(joint));
+                        checks.add(() -> assertTrue(socket.distance(intended) < 1e-6f, hand + " socket"));
+                    }
+                }
+            }
+        }
+        assertAll("Rotated native wrists and shared cable/dock sockets", checks);
     }
 
     private static void verifyItemPreviews(SwingshotMedia art) {
