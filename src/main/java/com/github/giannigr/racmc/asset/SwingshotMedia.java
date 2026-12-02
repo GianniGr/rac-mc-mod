@@ -89,7 +89,7 @@ public record SwingshotMedia(Rac1AnimatedAsset item, Rac1AnimatedAsset hook, Rac
     private static Rac1AnimatedAsset readItem(Rac1LevelAssets level, boolean pal) throws AssetFormatException {
         var entry = level.coreIndex().gadget(ITEM);
         if (entry == null || entry.offset() != (pal ? 0x16a7040 : 0x16a5380)
-                || entry.compressedSize() <= 0 || entry.compressedSize() > 35712) {
+                || entry.compressedSize() != 15690) {
             throw new AssetFormatException("Unexpected original Swingshot gadget extent");
         }
         var art = validate(Rac1AssetExtractor.readGadgetAsset(level, ITEM), 20, 964, 10, 1, 1, 15, 1);
@@ -136,6 +136,7 @@ public record SwingshotMedia(Rac1AnimatedAsset item, Rac1AnimatedAsset hook, Rac
         var bank = new Rac1SoundBank(Rac1LevelData.read(image, header).soundBank(image));
         var result = new ArrayList<Rac1AudioCatalog.Clip>(ADPCM.length);
         byte[] blob = level.gadgetClass(ITEM);
+        if (blob.length != 35712) throw new IOException("Unexpected decoded Swingshot gadget extent");
         String bankHash = bank.digest();
         if (!expectedBank.equals(bankHash)) throw new IOException("Unexpected Novalis Swingshot sound bank");
         for (int slot = 0; slot < ADPCM.length; slot++) {

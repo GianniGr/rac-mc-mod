@@ -14,11 +14,12 @@ and [target update](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d387
 OpenRAC's pinned [class definitions](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/include/enums/moby_class.h)
 and [sound playback module](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/sound_playback.c)
 are additional format context. Offsets below are relative to the decompressed
-core. The gadget uses a compressed table entry bounded by the reported span:
+core. The gadget table points to a 15,690-byte compressed entry that decodes
+to the reported 35,712-byte class:
 
 | Asset | Level | NTSC-U offset | PAL offset | Span |
 |---|---:|---:|---:|---:|
-| 208 / `0xd0`, hand gadget | 1 | `0x16a5380` | `0x16a7040` | 35,712 |
+| 208 / `0xd0`, hand gadget | 1 | `0x16a5380` | `0x16a7040` | 15,690 compressed |
 | 209 / `0xd1`, hook moby | 1 | `0xc109c0` | `0xc11dc0` | 12,672 |
 | 758, pull target | 2 | `0xda0e40` | `0xda2240` | 5,696 |
 | 803, swing target | 2 | `0xe7f780` | `0xe80b80` | 10,176 |
