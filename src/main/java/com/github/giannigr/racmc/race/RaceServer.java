@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.race;
 
 import com.github.giannigr.racmc.loot.Rac1BoltLedger;
+import com.github.giannigr.racmc.novalis.terrain.ArrivalOccupancy;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -238,7 +239,12 @@ final class RaceServer {
             entrant.place = run.attempt.place(entrant.state.progress(), field);
             entrant.active = false;
         }
-        for (var entrant : finishers) settle(run, entrant, true, true);
+        var arrivals = new ArrayList<ArrivalOccupancy>();
+        try {
+            for (var entrant : finishers) finish(run, entrant, arrivals);
+        } finally {
+            arrivals.forEach(ArrivalOccupancy::close);
+        }
         for (var entrant : run.entrants) {
             if (!entrant.active) continue;
             var effect = effects.get(entrant);
@@ -366,48 +372,80 @@ final class RaceServer {
     private void abandon(Run run, Entrant entrant, boolean placeSafely) {
         if (!entrant.active) return;
         entrant.active = false;
-        settle(run, entrant, false, placeSafely);
-    }
-
-    private void settle(Run run, Entrant entrant, boolean finished, boolean placeSafely) {
         var player = entrant.player;
-        if (finished) {
-            entrant.prize = switch (Rac1BoltLedger.confirmRaceFinish(player, run.id, entrant.place)) {
-                case PAID, ALREADY_PAID -> RaceView.Prize.PAID;
-                case PENDING -> RaceView.Prize.PENDING;
-                case NONE -> RaceView.Prize.NONE;
-            };
-        }
-        RaceCourse.Pose exit = null;
-        if (placeSafely && eligible(player) && player.serverLevel() == run.level) {
-            if (finished && run.host != null) {
-                exit = run.host.returnSpot(player).filter(spot -> safeStanding(run.level, player, spot.feet()))
-                        .map(spot -> new RaceCourse.Pose(spot.feet(), spot.yaw())).orElse(null);
-            }
-            if (exit == null) exit = exit(run, entrant);
-        }
+        var exit = placeSafely && eligible(player) && player.serverLevel() == run.level ? exit(run, entrant) : null;
         entrant.board.retire();
         if (exit != null && eligible(player) && player.serverLevel() == run.level
                 && !player.isPassenger() && safeStanding(run.level, player, exit.feet())) place(player, exit);
-        if (player.serverLevel() == run.level) {
-            if (finished) send(run, entrant, RaceView.Phase.RESULT, 0);
-            else feedback.accept(player, RaceView.closed(run.course.level().location(), run.id));
+        if (player.serverLevel() == run.level) feedback.accept(player, RaceView.closed(run.course.level().location(), run.id));
+    }
+
+    private void finish(Run run, Entrant entrant, List<ArrivalOccupancy> arrivals) {
+        var player = entrant.player;
+        entrant.prize = switch (Rac1BoltLedger.confirmRaceFinish(player, run.id, entrant.place)) {
+            case PAID, ALREADY_PAID -> RaceView.Prize.PAID;
+            case PENDING -> RaceView.Prize.PENDING;
+            case NONE -> RaceView.Prize.NONE;
+        };
+        var boardExit = boardExit(run, entrant);
+        entrant.board.retire();
+        if (eligible(player) && player.serverLevel() == run.level && !player.isPassenger()) {
+            returnFinisher(run, entrant, boardExit, arrivals);
         }
+        if (player.serverLevel() == run.level) send(run, entrant, RaceView.Phase.RESULT, 0);
+    }
+
+    private static void returnFinisher(Run run, Entrant entrant, @Nullable RaceCourse.Pose boardExit,
+                                       List<ArrivalOccupancy> arrivals) {
+        var player = entrant.player;
+        if (run.host != null) {
+            var spot = run.host.returnSpot(player).orElse(null);
+            if (spot != null && placeFinisher(run, player, new RaceCourse.Pose(spot.feet(), spot.yaw()), arrivals)) return;
+        }
+        for (var pose : courseExits(run, entrant)) {
+            if (run.course.ready(run.level, pose) && placeFinisher(run, player, pose, arrivals)) return;
+        }
+        if (boardExit != null) placeFinisher(run, player, boardExit, arrivals);
+    }
+
+    private static boolean placeFinisher(Run run, ServerPlayer player, RaceCourse.Pose pose,
+                                         List<ArrivalOccupancy> arrivals) {
+        if (!eligible(player) || player.serverLevel() != run.level || player.isPassenger()
+                || !safeStanding(run.level, player, pose.feet())) return false;
+        var body = player.getDimensions(Pose.STANDING).makeBoundingBox(pose.feet());
+        for (var chunk : NovalisTerrainSupport.requiredChunks(body)) {
+            if (!run.level.areEntitiesLoaded(chunk.toLong())) return false;
+        }
+        var reservation = ArrivalOccupancy.reserve(run.level, player, body);
+        if (reservation == null) return false;
+        // Teleport and result packets can call back inline. Hold earlier destinations until this finish batch drains.
+        arrivals.add(reservation);
+        place(player, pose);
+        return true;
     }
 
     @Nullable
     private static RaceCourse.Pose exit(Run run, Entrant entrant) {
         var player = entrant.player;
-        var exit = run.course.exit();
-        if (ready(run.course, player, exit)) return exit;
-        for (var candidate : run.course.recovery(entrant.state.progress().nextGate(), entrant.anchor)) {
+        for (var candidate : courseExits(run, entrant)) {
             if (ready(run.course, player, candidate)) return candidate;
         }
-        if (RaceGate.finite(entrant.board.feet()) && !run.course.outOfBounds(entrant.board.feet())
-                && safeStanding(run.level, player, entrant.board.feet())) {
-            return new RaceCourse.Pose(entrant.board.feet(), player.getYRot());
-        }
-        return null;
+        var boardExit = boardExit(run, entrant);
+        return boardExit != null && safeStanding(run.level, player, boardExit.feet()) ? boardExit : null;
+    }
+
+    private static List<RaceCourse.Pose> courseExits(Run run, Entrant entrant) {
+        var poses = new ArrayList<RaceCourse.Pose>();
+        poses.add(run.course.exit());
+        poses.addAll(run.course.recovery(entrant.state.progress().nextGate(), entrant.anchor));
+        return poses;
+    }
+
+    @Nullable
+    private static RaceCourse.Pose boardExit(Run run, Entrant entrant) {
+        var feet = entrant.board.feet();
+        return RaceGate.finite(feet) && !run.course.outOfBounds(feet)
+                ? new RaceCourse.Pose(feet, entrant.player.getYRot()) : null;
     }
 
     private void send(Run run, Entrant entrant, RaceView.Phase phase, int countdownTicks) {
@@ -449,6 +487,7 @@ final class RaceServer {
     static boolean safeStanding(ServerLevel level, ServerPlayer player, Vec3 feet) {
         var body = player.getDimensions(Pose.STANDING).makeBoundingBox(feet);
         return NovalisTerrainSupport.hasSafeSupport(level, player, body)
+                && ArrivalOccupancy.clear(level, player, body)
                 && level.getEntities(player, body,
                         entity -> entity != player.getVehicle() && entity.isAlive() && entity.isPickable()).isEmpty();
     }

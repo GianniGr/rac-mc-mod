@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.race;
 
 import com.github.giannigr.racmc.loot.Rac1BoltLedger;
+import com.github.giannigr.racmc.novalis.terrain.ArrivalOccupancy;
 import com.mojang.authlib.GameProfile;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -8,18 +9,23 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -181,6 +187,88 @@ public final class RaceServerGameTests {
         });
     }
 
+    @GameTest(template = "empty", timeoutTicks = 160)
+    public static void threeSameTickPodiumsReserveDistinctReturns(GameTestHelper test) {
+        var fixture = new Fixture(test);
+        var podium = fixture.podium();
+        var host = fixture.course.p(6.5, 5.5);
+        var exit = fixture.course.exit().feet();
+        var checkpoint = fixture.course.recovery(0, exit).getFirst().feet();
+        var id = fixture.admitPodium(podium, player -> host);
+        var mounts = podium.stream().map(fixture::mount).toList();
+        int finish = fixture.driveToFinishLine(mounts);
+        fixture.tick(finish, () -> {
+            fixture.onPosition = player -> {
+                var target = player == fixture.owner ? host : exit;
+                if (player == podium.getLast()) target = checkpoint;
+                var body = player.getDimensions(Pose.STANDING).makeBoundingBox(target);
+                fixture.check(!ArrivalOccupancy.clear(fixture.level, podium.getLast() == player ? fixture.owner : podium.getLast(),
+                        body), "inline position packet could reuse the reserved destination");
+                fixture.race.tick();
+                fixture.check(!fixture.race.cancel(player), "inline position callback reopened a settled result");
+            };
+            for (int i = 0; i < mounts.size(); i++) fixture.crossFinish(mounts.get(i), i);
+        });
+        fixture.tick(finish + 1, () -> {
+            fixture.check(fixture.owner.position().equals(host) && fixture.other.position().equals(exit)
+                    && podium.getLast().position().equals(checkpoint), "three same-tick finishers did not use distinct supported returns");
+            fixture.check(ArrivalOccupancy.clear(fixture.level, podium.getLast(),
+                    fixture.owner.getBoundingBox()), "finish batch leaked its reservation");
+            fixture.verifyPodium(id, podium);
+            System.out.println("P127 FINISH BATCH PASS: host, legacy exit, checkpoint; inline reservations and exact podium receipts");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 160)
+    public static void sequentialFinishRejectsUnindexedPlayerAndChangedTerrain(GameTestHelper test) {
+        var fixture = new Fixture(test);
+        var podium = fixture.podium();
+        var third = podium.getLast();
+        var host = fixture.course.p(6.5, 5.5);
+        var missing = host.add(10000, 0, 10000);
+        var exit = fixture.course.exit().feet();
+        var checkpoint = fixture.course.recovery(0, exit).getFirst().feet();
+        var exitHead = BlockPos.containing(exit.add(0, 1, 0));
+        var id = fixture.admitPodium(podium, player -> player == third ? missing : host);
+        var mounts = podium.stream().map(fixture::mount).toList();
+        int finish = fixture.driveToFinishLine(mounts);
+        fixture.tick(finish, () -> fixture.crossFinish(mounts.getFirst(), 0));
+        fixture.tick(finish + 1, () -> {
+            fixture.check(fixture.owner.position().equals(host), "first result did not prefer the host");
+            var body = fixture.owner.getBoundingBox();
+            // Deliberately keep the live player's body outside its registered entity section.
+            fixture.owner.setPos(host.add(32, 0, 0));
+            fixture.level.addNewPlayer(fixture.owner);
+            fixture.owner.setBoundingBox(body);
+            fixture.check(fixture.level.players().contains(fixture.owner)
+                    && fixture.level.getEntities(fixture.other, body, entity -> entity == fixture.owner).isEmpty(),
+                    "fixture did not reproduce a live player missing from the spatial query");
+            mounts.get(1).onRetire = () -> fixture.level.setBlockAndUpdate(exitHead, Blocks.GLASS.defaultBlockState());
+            fixture.crossFinish(mounts.get(1), 1);
+        });
+        fixture.tick(finish + 2, () -> {
+            fixture.check(fixture.other.position().equals(checkpoint)
+                    && fixture.level.getBlockState(exitHead).is(Blocks.GLASS),
+                    "later return ignored a live occupant or the legacy exit changed during dismount");
+            fixture.onPosition = player -> {
+                if (player == third) test.fail("unsafe result emitted a return teleport");
+            };
+            fixture.level.setBlockAndUpdate(BlockPos.containing(checkpoint.add(0, 1, 0)), Blocks.GLASS.defaultBlockState());
+            var destination = fixture.crossFinish(mounts.getLast(), 2);
+            fixture.level.setBlockAndUpdate(BlockPos.containing(destination.add(0, 1, 0)), Blocks.GLASS.defaultBlockState());
+        });
+        fixture.tick(finish + 3, () -> {
+            fixture.check(!third.isPassenger() && fixture.level.getChunkSource().getChunkNow(
+                    BlockPos.containing(missing).getX() >> 4, BlockPos.containing(missing).getZ() >> 4) == null,
+                    "failed return kept the race board or loaded an absent candidate");
+            fixture.verifyPodium(id, podium);
+            fixture.level.removePlayerImmediately(fixture.owner, Entity.RemovalReason.DISCARDED);
+            System.out.println("P127 FINISH SEQUENTIAL PASS: unindexed live occupant, changed exit, loaded fallback, blocked return without teleport");
+            test.succeed();
+        });
+    }
+
     private static final class Fixture {
         final GameTestHelper test;
         final ServerLevel level;
@@ -189,12 +277,15 @@ public final class RaceServerGameTests {
         final ServerPlayer other;
         final List<RaceView> ownerFrames = new ArrayList<>();
         final List<RaceView> otherFrames = new ArrayList<>();
+        final Map<ServerPlayer, RaceView> extraFrames = new HashMap<>();
+        final Map<ServerPlayer, Board> extraMounts = new HashMap<>();
         final Map<Long, Runnable> actions = new HashMap<>();
         final RaceServer race;
         Board board;
         Board otherBoard;
         boolean rejectMount;
         boolean rejectOtherMount;
+        Consumer<ServerPlayer> onPosition = player -> {};
         int boosts;
         int contacts;
 
@@ -212,14 +303,13 @@ public final class RaceServerGameTests {
                 if (rejectMount || (rider == other && rejectOtherMount)) return null;
                 var mount = new Board(rider, start, listener);
                 if (rider == owner) board = mount;
-                else otherBoard = mount;
+                else if (rider == other) otherBoard = mount;
+                else extraMounts.put(rider, mount);
                 return mount;
             }, (target, frame) -> {
                 if (target == owner) ownerFrames.add(frame);
-                else {
-                    check(target == other, "race frame leaked to another player");
-                    otherFrames.add(frame);
-                }
+                else if (target == other) otherFrames.add(frame);
+                else extraFrames.put(target, frame);
             }, new RaceAudience((target, scene) -> {}));
             long firstTick = level.getGameTime();
             test.onEachTick(() -> {
@@ -240,12 +330,77 @@ public final class RaceServerGameTests {
         }
         void check(boolean value, String message) { test.assertTrue(value, message); }
 
+        List<ServerPlayer> podium() {
+            return List.of(owner, other, player("ThirdP127", course.p(6.5, 2.7)));
+        }
+
+        UUID admitPodium(List<ServerPlayer> podium, Function<ServerPlayer, Vec3> host) {
+            var id = UUID.randomUUID();
+            var interaction = new RilgarRaceLobby.Host() {
+                @Override public UUID id() { return id; }
+                @Override public boolean canInteract(ServerPlayer player) { return true; }
+                @Override public Optional<RilgarRaceLobby.ReturnSpot> returnSpot(ServerPlayer player) {
+                    return Optional.of(new RilgarRaceLobby.ReturnSpot(host.apply(player), 0));
+                }
+            };
+            check(race.admit(course, id, podium, interaction) == RaceServer.Start.STARTED, "three riders did not mount");
+            return id;
+        }
+
+        Board mount(ServerPlayer player) {
+            if (player == owner) return board;
+            return player == other ? otherBoard : extraMounts.get(player);
+        }
+
+        int driveToFinishLine(List<Board> mounts) {
+            var route = course.points;
+            tick(61, () -> mounts.forEach(mount -> mount.emit(route.getFirst().add(0, 0, .3), true)));
+            int next = 62;
+            for (int lap = 0; lap < 3; lap++) {
+                for (int i = 1; i < route.size(); i++) {
+                    var target = route.get(i);
+                    tick(next++, () -> mounts.forEach(mount -> mount.emit(target, true)));
+                }
+                if (lap != 2) {
+                    tick(next++, () -> mounts.forEach(mount -> mount.emit(route.getFirst(), true)));
+                    var end = route.get(1).lerp(route.getFirst(), .5);
+                    tick(next++, () -> mounts.forEach(mount -> mount.emit(end, true)));
+                }
+            }
+            return next;
+        }
+
+        Vec3 crossFinish(Board mount, int later) {
+            var target = course.points.getFirst().add(0, 0, 1.7 - later * .2);
+            mount.emit(target, true);
+            return target;
+        }
+
+        void verifyPodium(UUID id, List<ServerPlayer> podium) {
+            var wallet = Rac1BoltLedger.get(level);
+            var frames = List.of(frame(), otherFrames.getLast(), extraFrames.get(podium.getLast()));
+            for (int i = 0; i < podium.size(); i++) {
+                var player = podium.get(i);
+                var result = frames.get(i);
+                int place = i + 1;
+                int amount = List.of(2000, 1000, 500).get(i);
+                check(result.phase() == RaceView.Phase.RESULT && result.raceId().equals(id)
+                        && result.place() == place && result.bolts() == amount
+                        && result.lap() == 3 && result.milliseconds() > 0, "wrong confirmed result: " + result);
+                check(wallet.balance(player.getUUID()) == amount && wallet.revision(player.getUUID()) == 1
+                        && Rac1BoltLedger.confirmRaceFinish(player, id, place) == Rac1BoltLedger.RaceCredit.ALREADY_PAID
+                        && wallet.revision(player.getUUID()) == 1, "wrong prize or repeated credit for place " + place);
+            }
+        }
+
         private ServerPlayer player(String name, Vec3 feet) {
             var profile = new GameProfile(UUID.randomUUID(), name);
             var player = new ServerPlayer(level.getServer(), level, profile, ClientInformation.createDefault());
             player.connection = new ServerGamePacketListenerImpl(level.getServer(), new Connection(PacketFlow.SERVERBOUND),
                     player, CommonListenerCookie.createInitial(profile, false)) {
-                @Override public void send(Packet<?> packet) {}
+                @Override public void send(Packet<?> packet) {
+                    if (packet instanceof ClientboundPlayerPositionPacket) onPosition.accept(player);
+                }
             };
             player.setPos(feet);
             player.setOnGround(true);
@@ -260,6 +415,7 @@ public final class RaceServerGameTests {
             boolean released;
             boolean retired;
             int recoveries;
+            Runnable onRetire = () -> {};
 
             Board(ServerPlayer rider, RaceCourse.Pose start, Listener listener) {
                 this.rider = rider;
@@ -296,6 +452,7 @@ public final class RaceServerGameTests {
                 retired = true;
                 rider.stopRiding();
                 mount.discard();
+                onRetire.run();
             }
         }
     }
