@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.gear;
 
 import static com.github.giannigr.racmc.gear.Rac1GearLedger.EquipResult.*;
+import static com.github.giannigr.racmc.gear.Rac1GearState.ReturnOutcome.*;
 import static com.github.giannigr.racmc.gear.Rac1GearServer.RescueResult.ALREADY_UNLOCKED;
 import static com.github.giannigr.racmc.gear.Rac1GearServer.RescueResult.NEWLY_UNLOCKED;
 import static org.junit.jupiter.api.Assertions.*;
@@ -66,7 +67,7 @@ class Rac1GearLedgerTest {
         assertTrue(ledger.record(A).effectiveBack().worn());
         assertFalse(ledger.looseAuthentic(first));
         assertTrue(ledger.beginReturn(A));
-        assertTrue(Rac1GearServer.deliverReturn(a, A, ledger, stamp -> fail("Inventory has room")));
+        assertEquals(INVENTORY, Rac1GearServer.deliverReturn(a, A, ledger, stamp -> fail("Inventory has room")));
         ItemStack gift = a.removeItemNoUpdate(0);
         var sameToken = Rac1ClankItem.rewardId(gift);
         assertEquals(first.token(), sameToken.token());
@@ -89,7 +90,7 @@ class Rac1GearLedgerTest {
         assertEquals(first.token(), reopened.record(B).escrow());
         assertFalse(reopened.looseAuthentic(sameToken));
         assertTrue(reopened.beginReturn(B));
-        assertTrue(Rac1GearServer.deliverReturn(b, B, reopened, stamp -> fail("Inventory has room")));
+        assertEquals(INVENTORY, Rac1GearServer.deliverReturn(b, B, reopened, stamp -> fail("Inventory has room")));
         var returned = Rac1ClankItem.rewardId(b.getItem(0));
         assertEquals(first.token(), returned.token());
         assertEquals(DENIED, reopened.equip(C, returned, true)); // No chain of new unlocks from one reward.
@@ -108,13 +109,13 @@ class Rac1GearLedgerTest {
         assertFalse(ledger.record(A).back().worn());
         assertFalse(ledger.beginReturn(A));
         var interrupted = ledger.pendingReturn(A);
-        assertFalse(Rac1GearServer.deliverReturn(inventory, A, ledger, stamp -> false));
+        assertEquals(NONE, Rac1GearServer.deliverReturn(inventory, A, ledger, stamp -> false));
         assertFalse(ledger.looseAuthentic(interrupted));
         var reopened = reopen(ledger);
         assertEquals(interrupted, reopened.pendingReturn(A));
         var drops = new ArrayList<Stamp>();
-        assertTrue(Rac1GearServer.deliverReturn(inventory, A, reopened, drops::add));
-        assertTrue(Rac1GearServer.deliverReturn(inventory, A, reopened, drops::add));
+        assertEquals(DROPPED, Rac1GearServer.deliverReturn(inventory, A, reopened, drops::add));
+        assertEquals(NONE, Rac1GearServer.deliverReturn(inventory, A, reopened, drops::add));
         assertEquals(java.util.List.of(interrupted), drops);
         assertEquals(old.token(), interrupted.token());
         assertTrue(reopened.looseAuthentic(interrupted));

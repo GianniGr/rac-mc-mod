@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.gear;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.clank.Rac1ClankEquipment;
 import com.github.giannigr.racmc.clank.Rac1ClankEquipment.Module;
+import com.github.giannigr.racmc.gear.Rac1GearState.ReturnOutcome;
 import java.io.IOException;
 import java.util.Objects;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -41,6 +42,8 @@ public final class Rac1GearNetwork {
         registrar.playToServer(EquipBack.TYPE, EquipBack.CODEC, (packet, context) -> {
             if (context.player() instanceof ServerPlayer player) Rac1GearServer.equipBack(player, packet);
         });
+        event.registrar("gear-details-1").optional().playToClient(DetailedSnapshot.TYPE, DetailedSnapshot.CODEC,
+                (packet, context) -> selfReceiver.receive(packet.state(), context));
     }
 
     public record Snapshot(Rac1GearState state) implements CustomPacketPayload {
@@ -79,6 +82,37 @@ public final class Rac1GearNetwork {
                 });
 
         @Override public Type<Snapshot> type() { return TYPE; }
+    }
+
+    /** Negotiated owner-only replacement for Snapshot; the mandatory legacy codecs are unchanged. */
+    public record DetailedSnapshot(Rac1GearState state) implements CustomPacketPayload {
+        public static final Type<DetailedSnapshot> TYPE = new Type<>(id("gear_self_details"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, DetailedSnapshot> CODEC = StreamCodec.of(
+                (out, packet) -> {
+                    var state = packet.state();
+                    Snapshot.CODEC.encode(out, new Snapshot(state));
+                    out.writeByte((state.canEquipClank() ? 1 : 0) | (state.menuCursorOccupied() ? 2 : 0)
+                            | switch (state.returnOutcome()) {
+                                case NONE -> 0;
+                                case INVENTORY -> 4;
+                                case DROPPED -> 8;
+                            });
+                },
+                in -> {
+                    var legacy = Snapshot.CODEC.decode(in).state();
+                    int flags = in.readUnsignedByte();
+                    ReturnOutcome outcome = switch (flags >>> 2) {
+                        case 0 -> ReturnOutcome.NONE;
+                        case 1 -> ReturnOutcome.INVENTORY;
+                        case 2 -> ReturnOutcome.DROPPED;
+                        default -> throw new IllegalArgumentException("Invalid Gear return outcome");
+                    };
+                    return new DetailedSnapshot(new Rac1GearState(legacy.epoch(), legacy.revision(), legacy.back(),
+                            legacy.clankInInventory(), legacy.rewardPending(), legacy.returnPending(), legacy.fixture(),
+                            (flags & 1) != 0, (flags & 2) != 0, outcome));
+                });
+
+        @Override public Type<DetailedSnapshot> type() { return TYPE; }
     }
 
     /** A conditional equip request has no target player, grant, stack, or selectable module. */

@@ -2,8 +2,8 @@
 
 Open **RaC Gear** from the normal inventory, or from the personal inventory
 page in Creative. **Inventory** or Escape returns to the normal view. Put down
-any stack carried by the cursor before switching. On narrow Survival windows,
-close the recipe book to see the tab.
+any stack carried by the cursor before opening RaC Gear or using its Back and
+Belt actions. On narrow Survival windows, close the recipe book to see the tab.
 
 **Back** holds Clank. **Aerial** reserves one future position for either Heli
 or Thruster; **Hydro** is a separate reservation. The first **Belt** position
@@ -61,7 +61,8 @@ of the original glow behavior.
 - **Unequip Clank** stops backpack abilities and returns the same token. If
   main inventory is full the server drops the item at the player. If spawning
   fails, the Back slot is unworn and the server keeps retrying the return. It
-  will not equip another item while a return is pending.
+  will not equip another item while a return is pending. The panel reports
+  whether the item was returned to inventory, dropped, or is still pending.
 - Gift Clank after unequipping by physically transferring the loose item.
   The giver keeps the permanent unlock, but cannot wear Clank without another
   legitimate item. A chest item, a stack held on the UI cursor and the
@@ -84,7 +85,7 @@ it in Creative. The Creative catalog's client-authored slot edits and clone
 gestures cannot move or copy a legitimate reward.
 
 Right-click a Creative Heli or Thruster test item to wear that temporary pack.
-RaC Gear shows the selected test pack, and **Unequip Clank** dismisses only
+RaC Gear shows the selected test pack, and **Dismiss** ends only
 the test session. If a physical Clank was already in Back, it remains there
 and resumes as the worn pack; dismissing the fixture never returns or creates
 an item. A separate Unequip action then follows the normal physical return rules.
@@ -97,6 +98,10 @@ Clank tracking shows only the effective worn projection to others. The item
 uses original class-601 Clank artwork from verified local media where
 supported, with a neutral vanilla placeholder if the local model is unavailable.
 No original asset is bundled or required on the server.
+
+Mixed client and server versions fall back to the original Gear menu: use a
+first gift from hand. Menu gift equip and detailed cursor and return feedback
+require both sides to support the new snapshot.
 
 ## Saves and verification
 
