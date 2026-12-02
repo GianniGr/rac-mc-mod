@@ -14,7 +14,7 @@ and [target update](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d387
 OpenRAC's pinned [class definitions](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/include/enums/moby_class.h)
 and [sound playback module](https://github.com/OpenRAC/rac1-decomp/blob/84bd565ff5d079384f1b673ac8e39ea3e06c68b7/src/overlays/shared/sound_playback.c)
 are additional format context. Offsets below are relative to the decompressed
-core, and the gadget's span is its compressed table entry:
+core. The gadget uses a compressed table entry bounded by the reported span:
 
 | Asset | Level | NTSC-U offset | PAL offset | Span |
 |---|---:|---:|---:|---:|
@@ -28,7 +28,7 @@ hook sequences 0/1/3/4/5/7. The cable starts on the item's evaluated joint-list
 0 and ends at the server-tracked hook, including during normal retraction. Its
 camera-facing strip uses Novalis FX texture `0xf` (64×64), a 0.1-block width,
 segments at most 0.2 blocks long, and source wave damping. First person maps the
-projected hand joint through the world projection at the accepted hand depth;
+projected hand joint through the world projection at its rendered depth;
 third person uses the joint from that observer's actual held-item draw. Both
 paths suppress the cable on missing or obstructed geometry. Targets draw at the
 exact shared placement anchor and scale; 758 samples its 9-key sequence and 803

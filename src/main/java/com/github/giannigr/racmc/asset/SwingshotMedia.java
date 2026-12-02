@@ -88,7 +88,8 @@ public record SwingshotMedia(Rac1AnimatedAsset item, Rac1AnimatedAsset hook, Rac
 
     private static Rac1AnimatedAsset readItem(Rac1LevelAssets level, boolean pal) throws AssetFormatException {
         var entry = level.coreIndex().gadget(ITEM);
-        if (entry == null || entry.offset() != (pal ? 0x16a7040 : 0x16a5380) || entry.compressedSize() != 35712) {
+        if (entry == null || entry.offset() != (pal ? 0x16a7040 : 0x16a5380)
+                || entry.compressedSize() <= 0 || entry.compressedSize() > 35712) {
             throw new AssetFormatException("Unexpected original Swingshot gadget extent");
         }
         var art = validate(Rac1AssetExtractor.readGadgetAsset(level, ITEM), 20, 964, 10, 1, 1, 15, 1);

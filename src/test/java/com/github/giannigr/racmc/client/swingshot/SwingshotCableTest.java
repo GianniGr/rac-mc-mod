@@ -38,8 +38,12 @@ class SwingshotCableTest {
         var inHand = hand.transformProject(new Vector3f(point));
         assertEquals(inHand.x, onScreen.x, 1e-6);
         assertEquals(inHand.y, onScreen.y, 1e-6);
-        assertEquals(.4, relative.dot(forward), 1e-6);
+        assertEquals(.7, relative.dot(forward), 1e-6);
+        // A pitch-independent native origin can lie behind the camera plane on a steep look.
+        // The real rendered socket still projects correctly, as long as it is near that origin.
+        assertNotNull(SwingshotCable.firstPersonJoint(hand, new Matrix4f(world).invert(), point,
+                camera, forward, camera.add(0, -.5, .15)));
         assertNull(SwingshotCable.firstPersonJoint(hand, new Matrix4f(world).invert(), point,
-                camera, forward, camera));
+                camera, forward, camera.add(4, 0, 0)));
     }
 }

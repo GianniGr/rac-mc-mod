@@ -53,12 +53,13 @@ final class SwingshotCable {
 
     /**
      * The held item has a separate projection/FOV. Match its projected joint on the
-     * same world-screen ray, at the validated server hand origin's forward depth.
+     * same world-screen ray and forward depth as the rendered joint. An old
+     * frame cannot attach that joint to a server hand now far from it.
      */
     static Vec3 firstPersonJoint(Matrix4fc handProjection, Matrix4fc inverseWorld,
                                  Vector3f handJoint, Vec3 camera, Vec3 forward, Vec3 serverOrigin) {
-        double depth = serverOrigin.subtract(camera).dot(forward);
-        if (!(depth >= 0.1 && depth <= 3) || handJoint.z >= -0.05f) return null;
+        double depth = -handJoint.z;
+        if (!(depth >= 0.1 && depth <= 3)) return null;
         var pixel = handProjection.transformProject(handJoint, new Vector3f());
         if (!pixel.isFinite() || Math.abs(pixel.x) > 1 || Math.abs(pixel.y) > 1) return null;
         var near = inverseWorld.transformProject(pixel.x, pixel.y, -1, new Vector3f());
@@ -68,6 +69,7 @@ final class SwingshotCable {
         Vec3 ray = new Vec3(far.x, far.y, far.z).subtract(rayStart);
         double forwardSpan = ray.dot(forward);
         if (forwardSpan <= 1e-6) return null;
-        return camera.add(rayStart.add(ray.scale((depth - rayStart.dot(forward)) / forwardSpan)));
+        var joint = camera.add(rayStart.add(ray.scale((depth - rayStart.dot(forward)) / forwardSpan)));
+        return joint.distanceToSqr(serverOrigin) <= 4 ? joint : null;
     }
 }
