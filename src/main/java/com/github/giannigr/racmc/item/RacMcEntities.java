@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.item;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.bigal.BigAl;
 import com.github.giannigr.racmc.item.weapon.bomb.Rac1Bomb;
 import com.github.giannigr.racmc.item.weapon.decoy.Rac1Decoy;
 import com.github.giannigr.racmc.item.weapon.devastator.Rac1DevastatorMissile;
@@ -107,6 +108,11 @@ public final class RacMcEntities {
 
     public static final DeferredHolder<EntityType<?>, EntityType<MorphORayChicken>> MORPH_O_RAY_CHICKEN =
             ENTITIES.register(MorphORayChicken.KEY, MorphORayChicken::createType);
+
+    public static final DeferredHolder<EntityType<?>, EntityType<BigAl>> BIG_AL =
+            ENTITIES.register("big_al", () -> EntityType.Builder.<BigAl>of(BigAl::new, MobCategory.MISC)
+                    .sized(2.0F, 2.15F).eyeHeight(1.0F).clientTrackingRange(8).updateInterval(1)
+                    .fireImmune().noSummon().build("big_al"));
 
     private RacMcEntities() {
         throw new UnsupportedOperationException("Utility class");
