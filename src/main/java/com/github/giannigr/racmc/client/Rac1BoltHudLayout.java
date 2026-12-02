@@ -8,6 +8,8 @@ import java.util.OptionalLong;
 
 /** HUD-specific animation/locale policy, not part of the indexed-image decoder. */
 public final class Rac1BoltHudLayout {
+    static final int PANEL_SIZE = 32;
+    private static final int COMPANION_OFFSET = PANEL_SIZE + 2;
     // The lower edge of the taller-placed retail row: (NTSC top 18 + cap height 32) / 2.
     private static final int LOWEST_IMPORTED_EDGE = 25;
 
@@ -30,11 +32,28 @@ public final class Rac1BoltHudLayout {
     record Row(float left, float top, float right, float bottom) {}
     record Text(float x, float y, float scale) {}
     record NativeWallet(Text text, Row row, Row bounds) {}
+    record ImportedCompanion(float right, float top, float scale, int slide) {}
 
     static Row importedRow(int width, int panelTop, int slide) {
         // The mirrored cap extends to x+20 and the opposite cap begins at x-60-slide.
         // Both retail layouts keep the digit and separator quads (including shadows) within the cap height.
-        return new Row(width - 46 - slide * .5F, panelTop * .5F, width - 6, (panelTop + 32) * .5F);
+        return new Row(width - 46 - slide * .5F, panelTop * .5F, width - 6, (panelTop + PANEL_SIZE) * .5F);
+    }
+
+    static ImportedCompanion importedCompanion(int width, int bottom, int panelTop,
+                                               int digitWidth, String digits, float panelPhase) {
+        int fullSlide = digitWidth * digits.length();
+        int slide = (int) (fullSlide * panelPhase);
+        var fullRow = importedRow(width, panelTop, fullSlide);
+        float right = fullRow.right();
+        float top = fullRow.bottom() + 1;
+        // Fit the digits and caps at their full extent so scale does not jump during a pickup.
+        float scale = Math.min(.5F, Math.min(right / (2 * (right - fullRow.left())), (bottom - top) / PANEL_SIZE));
+        return panelTop < 0 || scale <= 0 ? null : new ImportedCompanion(right, top, scale, slide);
+    }
+
+    static String importedGoldDigits(OptionalLong count) {
+        return count.isPresent() && count.getAsLong() >= 0 ? Long.toString(count.getAsLong()) : null;
     }
 
     static Optional<String> goldDigits(OptionalLong count, String language) {
@@ -70,7 +89,8 @@ public final class Rac1BoltHudLayout {
 
     public static int commerceTop(int sceneAndWalletHeight, int lineHeight) {
         // Keep the footer fixed and leave at least half the available height for the scene.
-        return Math.min(LOWEST_IMPORTED_EDGE + 2 + lineHeight, sceneAndWalletHeight / 2);
+        int companionSpace = Math.max(COMPANION_OFFSET / 2, 2 + lineHeight);
+        return Math.min(LOWEST_IMPORTED_EDGE + companionSpace, sceneAndWalletHeight / 2);
     }
 
     public record CommerceViewport(int x, int y, int width, int height, double scale) {

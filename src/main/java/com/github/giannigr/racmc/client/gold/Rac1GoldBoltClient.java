@@ -146,13 +146,22 @@ public final class Rac1GoldBoltClient {
         return art == null ? null : art.bolt;
     }
 
-    private static Art pollArt() {
+    /** Read-ready only: a HUD render cannot start an import or retire a ceremony. */
+    static Rac1GoldBoltArt readyHudArt() {
+        return ready != null && Objects.equals(requested, artRequest()) ? ready.bolt : null;
+    }
+
+    private static Request artRequest() {
         var media = RacMcClient.media();
         var assets = RacMcClient.assets();
         var cache = assets.isReady() ? assets.content().orElse(null) : null;
         var path = media.configuredPath().orElse(null);
-        var current = path == null || cache == null || !media.isReady() || media.isChecking()
+        return path == null || cache == null || !media.isReady() || media.isChecking()
                 ? null : new Request(path, cache.discKey(), media.generation(), resources);
+    }
+
+    private static Art pollArt() {
+        var current = artRequest();
         if (!Objects.equals(current, requested)) {
             requested = current;
             ready = null;
@@ -173,6 +182,7 @@ public final class Rac1GoldBoltClient {
         }
         if (current != null && pending == null && !current.equals(attempted)) {
             attempted = loading = current;
+            var media = RacMcClient.media();
             pending = CompletableFuture.supplyAsync(() -> {
                 try (var lease = media.lease(current.path, current.key)) {
                     if (lease.generation() != current.generation) throw new IOException("Stale Gold Bolt media");
