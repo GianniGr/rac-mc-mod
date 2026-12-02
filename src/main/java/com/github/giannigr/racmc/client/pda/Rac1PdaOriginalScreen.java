@@ -282,7 +282,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
             }
         } finally { graphics.pose().popPose(); }
         pinnedBoltsFrame=graphics;
-        Rac1BoltHud.drawGoldBelowImported(graphics,minecraft,gold,y,width,walletBottom);
+        Rac1BoltHud.drawGoldBelowImported(graphics,minecraft,content,gold,walletBottom,(int)(frames%60)/2);
     }
     private ResourceLocation upload(ResourceLocation previous,Rac1ShopOrderedGpu.Readback frame,String name) {
         var image=new NativeImage(frame.width(),frame.height(),false);

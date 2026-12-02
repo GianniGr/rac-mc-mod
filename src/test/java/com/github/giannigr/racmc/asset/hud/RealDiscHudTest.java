@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.asset.hud;
 
+import com.github.giannigr.racmc.asset.Rac1GoldBoltArt;
 import com.github.giannigr.racmc.cache.Rac1HudCacheCodec;
 import com.github.giannigr.racmc.disc.Rac1LevelAssets;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
@@ -50,6 +51,20 @@ class RealDiscHudTest {
             var restored = Rac1HudCacheCodec.read(cached);
             assertTrue(Rac1BoltHudDefinition.complete(restored));
             assertArrayEquals(cached, Rac1HudCacheCodec.write(restored));
+            checkGoldIcon(level);
+        }
+    }
+    private static void checkGoldIcon(Rac1LevelAssets level) throws Exception {
+        var gold = Rac1GoldBoltArt.read(level);
+        var bounds = gold.idleBounds();
+        assertTrue(bounds.usable());
+        assertTrue(gold.asset().textures().length > 0);
+        var positions = gold.idle().positions();
+        assertTrue(positions.length > 0);
+        for (int i = 0; i < positions.length; i += 3) {
+            double x = positions[i] - bounds.x(), y = positions[i + 1] - bounds.y(), z = positions[i + 2] - bounds.z();
+            assertTrue(Math.sqrt(x*x + y*y + z*z) <= bounds.diameter() / 2 + 1e-6,
+                    "Every idle vertex fits the HUD slot after a rotation");
         }
     }
     private static String hash(byte[] bytes) throws Exception {
