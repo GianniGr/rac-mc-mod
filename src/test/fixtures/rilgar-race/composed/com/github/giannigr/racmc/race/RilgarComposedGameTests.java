@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.race;
 import com.github.giannigr.racmc.hoverboard.Rac1Hoverboard;
 import com.github.giannigr.racmc.hoverboard.RaceFixtureInput;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -20,9 +21,12 @@ import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -131,7 +135,7 @@ public final class RilgarComposedGameTests {
         int tick = 0;
         var targets = new ArrayList<Vec3>();
         targets.add(route.gates().getLast().center());
-        var circuit = com.github.giannigr.racmc.rilgar.RilgarRaceCourse.rankLegs();
+        var circuit = RilgarRaceCourse.rankLegs();
         for (int lap = 0; lap < 3; lap++) {
             for (List<Vec3> leg : circuit) targets.addAll(leg.subList(1, leg.size()));
         }
@@ -164,6 +168,109 @@ public final class RilgarComposedGameTests {
         }
         test.assertTrue(attempt.place() >= 1 && attempt.place() <= 5, "invalid completed field order");
         test.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "p119nativeRide", timeoutTicks = 9000)
+    public static void ridesThreeLapsUsingOnlyNativeInput(GameTestHelper test) {
+        var source = test.getLevel();
+        var course = new RilgarRaceInstallation();
+        ServerLevel destination = source.getServer().getLevel(course.level());
+        var profile = new GameProfile(UUID.randomUUID(), "P119FullRide");
+        var cookie = CommonListenerCookie.createInitial(profile, false);
+        var player = new ServerPlayer(source.getServer(), source, profile, cookie.clientInformation());
+        var connection = new Sink();
+        new EmbeddedChannel(connection);
+        NetworkRegistry.configureMockConnection(connection);
+        player.server.getPlayerList().placeNewPlayer(connection, player, cookie);
+        var entry = course.entry();
+        loadFooting(destination, entry.feet());
+        loadFooting(destination, course.start().feet());
+        test.assertTrue(player.changeDimension(new DimensionTransition(destination, entry.feet(), Vec3.ZERO,
+                entry.yaw(), 0, entity -> {})) == player, "could not stage the isolated full-lap rider");
+        player.setOnGround(true);
+        test.assertTrue(command(player, "start") == 1, "full native race start not accepted");
+        var drive = new Drive(RilgarRaceCourse.rankLegs());
+        test.onEachTick(() -> {
+            if (connection.frame != null && connection.frame.phase() == RaceView.Phase.RESULT) {
+                test.assertTrue(connection.frame.lap() == 3 && connection.frame.field() == 5
+                        && connection.frame.milliseconds() > 0 && !player.isPassenger(),
+                        "native finish did not contain three laps and the retail field");
+                System.out.printf("P119 NATIVE FULL RIDE: place=%d/%d, ms=%d, controls=%d, rebases=%d%n",
+                        connection.frame.place(), connection.frame.field(), connection.frame.milliseconds(),
+                        drive.controls, drive.rebases);
+                player.server.getPlayerList().remove(player);
+                player.remove(Entity.RemovalReason.DISCARDED);
+                test.succeed();
+                return;
+            }
+            test.assertTrue(player.getVehicle() instanceof Rac1Hoverboard, "native event lost the board at " + drive.target);
+            var board = (Rac1Hoverboard) player.getVehicle();
+            if (board.isReleased()) drive.tick(test, player, board);
+        });
+    }
+
+    private static void loadFooting(ServerLevel world, Vec3 point) {
+        var body = new AABB(point.add(-.45, 0, -.45), point.add(.45, 2, .45));
+        for (var chunk : NovalisTerrainSupport.requiredChunks(body)) {
+            if (world.getChunkSource().getChunkNow(chunk.x, chunk.z) == null) world.getChunk(chunk.x, chunk.z);
+        }
+    }
+
+    private static final class Drive {
+        final List<Vec3> targets = new ArrayList<>();
+        int target;
+        int controls;
+        int rebases;
+        long sequence;
+        long epoch;
+
+        Drive(List<List<Vec3>> legs) {
+            targets.add(legs.getFirst().getFirst());
+            for (int lap = 0; lap < 3; lap++) {
+                for (List<Vec3> leg : legs) targets.addAll(leg.subList(1, leg.size()));
+            }
+            targets.add(legs.getFirst().get(1));
+        }
+
+        void tick(GameTestHelper test, ServerPlayer player, Rac1Hoverboard board) {
+            Vec3 feet = board.position();
+            if (epoch != board.inputEpoch()) {
+                if (epoch != 0) {
+                    rebases++;
+                    int closest = target;
+                    for (int i = Math.max(0, target - 24); i <= target; i++) {
+                        if (distance(feet, targets.get(i)) < distance(feet, targets.get(closest))) closest = i;
+                    }
+                    target = closest;
+                }
+                epoch = board.inputEpoch();
+                sequence = 0;
+            }
+            while (target < targets.size() - 1 && distance(feet, targets.get(target)) < 1.15) target++;
+            Vec3 aim = targets.get(target);
+            if (target < targets.size() - 1 && distance(feet, aim) < 3) {
+                aim = aim.lerp(targets.get(target + 1), .25);
+            }
+            Vec3 delta = aim.subtract(feet);
+            // Fixture-only demand: check the next collision neighborhood before native motion; no
+            // production race or board code creates travel or force-load tickets along the course.
+            if (delta.horizontalDistance() > 0) {
+                Vec3 lead = feet.add(delta.multiply(1, 0, 1).normalize().scale(1.75));
+                loadFooting(player.serverLevel(), lead);
+            }
+            float desired = (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
+            float error = Mth.wrapDegrees(desired - board.getYRot());
+            boolean brake = Math.abs(error) > 40;
+            test.assertTrue(RaceFixtureInput.send(player, epoch, ++sequence, true, brake,
+                    error < -4, error > 4, false, false), "native frame rejected at route sample " + target);
+            controls++;
+            test.assertTrue(controls < 8700, "native drive stalled at route sample " + target + ", feet=" + feet
+                    + ", heading=" + board.getYRot() + ", rebases=" + rebases);
+        }
+
+        private static double distance(Vec3 a, Vec3 b) {
+            return a.subtract(b).horizontalDistance();
+        }
     }
 
     private static int command(ServerPlayer player, String subcommand) {

@@ -63,9 +63,11 @@ In the composition with the native Rilgar course and hoverboard, use a fresh iso
 GameTest directory:
 
 ```powershell
-.\gradlew.bat --offline --no-configuration-cache --max-workers=2 -x downloadAssets `
+.\gradlew.bat --offline --no-configuration-cache --max-workers=2 `
+  -I src/test/fixtures/rilgar-course.init.gradle `
   -I src/test/fixtures/integration.init.gradle `
   -I src/test/fixtures/rilgar-race/rilgar-race.init.gradle `
+  "-PrilgarEvidenceDir=<private course fixture directory>" -PrilgarRunId=p119race `
   "-PintegrationDirectory=<private scratch directory>" -PintegrationNamespace=p119race `
   -Pp119NativeRace=true runGameTestServer
 ```
