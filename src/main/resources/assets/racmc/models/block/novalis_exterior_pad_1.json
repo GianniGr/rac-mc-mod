@@ -1,0 +1,11 @@
+{
+  "textures": {"plate": "minecraft:block/iron_block", "particle": "minecraft:block/iron_block"},
+  "elements": [
+    {"from": [0, 0, 8], "to": [3, 3, 12], "faces": {
+      "up": {"texture": "#plate"}, "north": {"texture": "#plate"}, "east": {"texture": "#plate"}
+    }},
+    {"from": [0, 0, 12], "to": [7, 3, 16], "faces": {
+      "up": {"texture": "#plate"}, "north": {"texture": "#plate"}, "east": {"texture": "#plate"}
+    }}
+  ]
+}
