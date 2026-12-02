@@ -2,13 +2,22 @@ package com.github.giannigr.racmc.client.novalis;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.client.RacMcClient;
+import com.github.giannigr.racmc.iso.Rac1MediaManager;
+import com.github.giannigr.racmc.iso.Rac1MediaState;
+import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.mojang.blaze3d.systems.RenderSystem;
 import java.lang.reflect.Field;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -21,8 +30,11 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.BusBuilder;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.event.GameShuttingDownEvent;
 import org.joml.Matrix4d;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -173,6 +185,89 @@ class NovalisLevelTeardownTest {
         assertNull(field(NovalisTerrainAppearance.class, "coverage").get(null));
     }
 
+    @Test
+    void shutdownEventBeforeFinalPostTicksRetiresWorkAndCoverageForAnySharedLevel() throws Exception {
+        Field loaderField = field(Rac1LevelDisplay.class, "LOAD");
+        var originalLoader = loaderField.get(null);
+        var media = RacMcClient.media();
+        Field mediaState = field(Rac1MediaManager.class, "state");
+        Field mediaPath = field(Rac1MediaManager.class, "configuredPath");
+        var originalState = mediaState.get(media);
+        var originalPath = mediaPath.get(media);
+        var allowWorkerFinish = new CountDownLatch(1);
+        try (var load = new NovalisLevelLoad<NovalisLevelScene>(); var resources = new CapturingResources()) {
+            setStatic(loaderField, load);
+            // The final tick still sees an attached level and the media gate open. No ISO is accessed.
+            mediaState.set(media, Rac1MediaState.VALID);
+            mediaPath.set(media, Path.of("unused-shutdown-fixture.iso"));
+            long generation = media.generation();
+            var rendererResources = installUnuploadedRender();
+            NovalisLevelPadAppearance.cover(level, renderer, PAD);
+            NovalisTerrainAppearance.cover(level, renderer, NATIVE_ART);
+            var started = new CountDownLatch(1);
+            var interrupted = new CountDownLatch(1);
+            var prepared = new NovalisLevelScene(new Matrix4d(), Vec3.ZERO, 1, null, null,
+                    List.of(), List.of(), List.of(), List.of(), 3, null, Map.of());
+            load.start(level, generation, () -> {
+                started.countDown();
+                for (;;) {
+                    try {
+                        assertTrue(allowWorkerFinish.await(5, TimeUnit.SECONDS));
+                        return prepared;
+                    } catch (InterruptedException stopped) {
+                        // Simulate a bounded read that completes after its Future is cancelled.
+                        interrupted.countDown();
+                    }
+                }
+            });
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                var pending = (Future<?>) field(NovalisLevelLoad.class, "pending").get(load);
+                var worker = (ThreadPoolExecutor) field(NovalisLevelLoad.class, "worker").get(load);
+                var bus = BusBuilder.builder().build();
+                bus.addListener(GameShuttingDownEvent.class, Rac1LevelDisplay::shutdown);
+                bus.addListener(ClientTickEvent.Post.class, Rac1LevelDisplay::onTick);
+                bus.addListener(RenderLevelStageEvent.class, Rac1LevelDisplay::onRender);
+                Rac1LevelDisplay.Resources.reload(new RegisterClientReloadListenersEvent(resources));
+                bus.post(new GameShuttingDownEvent());
+                assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+                assertTrue(pending.isCancelled());
+                assertTrue(worker.isShutdown());
+                assertCleared(rendererResources);
+                assertEquals(4, renderer.dirtyCalls);
+
+                // T56's failing sequence, followed by the other shared dimension on the same closed loader.
+                assertDoesNotThrow(() -> bus.post(new ClientTickEvent.Post()));
+                var replacement = allocate(ClientLevel.class);
+                field(Level.class, "dimension").set(replacement, KerwanLevel.LEVEL);
+                installView(renderer, replacement);
+                client.level = replacement;
+                assertDoesNotThrow(() -> bus.post(new ClientTickEvent.Post()));
+                assertEquals(NovalisLevelDisplay.Status.STALE, Rac1LevelDisplay.status(replacement, generation));
+                ((ResourceManagerReloadListener) resources.listener).onResourceManagerReload(resources);
+                Rac1LevelDisplay.logout(null);
+                bus.post(new GameShuttingDownEvent());
+
+                allowWorkerFinish.countDown();
+                assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS));
+                assertNull(load.poll(level, generation));
+                assertNull(load.poll(replacement, generation));
+                bus.post(new RenderLevelStageEvent(RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS,
+                        renderer, null, null, null, 0, null, null, null));
+                assertCleared(rendererResources);
+                assertEquals(4, renderer.dirtyCalls);
+                assertEquals(1, worker.getTaskCount(), "Only the original preparation was admitted");
+            } finally {
+                allowWorkerFinish.countDown();
+                load.close();
+            }
+        } finally {
+            mediaState.set(media, originalState);
+            mediaPath.set(media, originalPath);
+            setStatic(loaderField, originalLoader);
+        }
+    }
+
     private static CountingPages installUnuploadedRender() throws ReflectiveOperationException {
         var scene = new NovalisLevelScene(new Matrix4d(), Vec3.ZERO, 1, null, null,
                 List.of(), List.of(), List.of(), List.of(), 3, PAD, Map.of());
@@ -201,6 +296,11 @@ class NovalisLevelTeardownTest {
     private static <T> T allocate(Class<T> type) throws ReflectiveOperationException {
         Unsafe allocator = (Unsafe) field(Unsafe.class, "theUnsafe").get(null);
         return type.cast(allocator.allocateInstance(type));
+    }
+
+    private static void setStatic(Field field, Object value) throws ReflectiveOperationException {
+        Unsafe accessor = (Unsafe) field(Unsafe.class, "theUnsafe").get(null);
+        accessor.putObjectVolatile(accessor.staticFieldBase(field), accessor.staticFieldOffset(field), value);
     }
 
     private static Field field(Class<?> owner, String name) throws ReflectiveOperationException {

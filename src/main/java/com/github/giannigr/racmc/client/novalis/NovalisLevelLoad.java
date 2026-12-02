@@ -20,13 +20,18 @@ final class NovalisLevelLoad<T> implements AutoCloseable {
     private long generation;
     private Future<T> pending;
     private Status status = Status.PREPARING;
+    private boolean closed;
 
     NovalisLevelLoad() {
         worker.allowCoreThreadTimeOut(true);
     }
 
     boolean matches(Object expectedLevel, long expectedGeneration) {
-        return level != null && level == expectedLevel && generation == expectedGeneration;
+        return !closed && level != null && level == expectedLevel && generation == expectedGeneration;
+    }
+
+    boolean isClosed() {
+        return closed;
     }
 
     Status status(Object expectedLevel, long expectedGeneration) {
@@ -47,7 +52,7 @@ final class NovalisLevelLoad<T> implements AutoCloseable {
     }
 
     void start(Object newLevel, long newGeneration, Callable<T> prepare) {
-        if (matches(newLevel, newGeneration)) {
+        if (closed || matches(newLevel, newGeneration)) {
             return;
         }
         invalidate();
@@ -82,6 +87,10 @@ final class NovalisLevelLoad<T> implements AutoCloseable {
 
     @Override
     public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
         invalidate();
         worker.shutdownNow();
     }

@@ -47,6 +47,9 @@ public final class Rac1LevelDisplay {
 
     /** Client-thread presentation status for the exact arrival level and accepted disc generation. */
     public static Status status(ClientLevel target, long generation) {
+        if (LOAD.isClosed()) {
+            return Status.STALE;
+        }
         var client = Minecraft.getInstance();
         var media = RacMcClient.media();
         if (client == null || client.level != target || presentation(target) == null
@@ -58,6 +61,10 @@ public final class Rac1LevelDisplay {
 
     @SubscribeEvent
     public static void onTick(ClientTickEvent.Post event) {
+        // Minecraft.stop can post shutdown before the enclosing tick reaches its Post event.
+        if (LOAD.isClosed()) {
+            return;
+        }
         ClientLevel level = Minecraft.getInstance().level;
         var media = RacMcClient.media();
         var presentation = presentation(level);
@@ -75,6 +82,9 @@ public final class Rac1LevelDisplay {
 
     @SubscribeEvent
     public static void onRender(RenderLevelStageEvent event) {
+        if (LOAD.isClosed()) {
+            return;
+        }
         boolean opaque = event.getStage() == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS;
         if (!opaque && event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
             return;
@@ -141,10 +151,13 @@ public final class Rac1LevelDisplay {
 
     @SubscribeEvent
     public static void shutdown(GameShuttingDownEvent event) {
+        if (LOAD.isClosed()) {
+            return;
+        }
         try {
-            releaseRender();
-        } finally {
             LOAD.close();
+        } finally {
+            releaseRender();
         }
     }
 
@@ -153,16 +166,22 @@ public final class Rac1LevelDisplay {
         private Resources() {}
 
         @SubscribeEvent public static void shaders(RegisterShadersEvent event) {
-            NovalisLevelShader.register(event);
+            if (!LOAD.isClosed()) {
+                NovalisLevelShader.register(event);
+            }
         }
 
         @SubscribeEvent public static void models(ModelEvent.ModifyBakingResult event) {
-            NovalisLevelPadAppearance.bake(event);
-            NovalisTerrainAppearance.bake(event);
+            if (!LOAD.isClosed()) {
+                NovalisLevelPadAppearance.bake(event);
+                NovalisTerrainAppearance.bake(event);
+            }
         }
 
         @SubscribeEvent public static void reload(RegisterClientReloadListenersEvent event) {
-            event.registerReloadListener((ResourceManagerReloadListener) resources -> retire());
+            if (!LOAD.isClosed()) {
+                event.registerReloadListener((ResourceManagerReloadListener) resources -> retire());
+            }
         }
     }
 
@@ -203,6 +222,9 @@ public final class Rac1LevelDisplay {
     }
 
     private static void retire() {
+        if (LOAD.isClosed()) {
+            return;
+        }
         LOAD.invalidate();
         releaseRender();
     }
