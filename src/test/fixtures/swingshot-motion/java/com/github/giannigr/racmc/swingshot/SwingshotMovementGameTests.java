@@ -23,11 +23,12 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -62,7 +63,16 @@ public final class SwingshotMovementGameTests {
 
     @GameTest(template = "empty", batch = "swingshot_chain", timeoutTicks = 115)
     public static void courseSwingReleaseReattachesAndPreservesMomentum(GameTestHelper h) {
-        BlockPos start = course(h, 0);
+        chain(h, 0, 3.65);
+    }
+
+    @GameTest(template = "empty", batch = "swingshot_later_chain", timeoutTicks = 115)
+    public static void courseAlsoLandsWithALaterRelease(GameTestHelper h) {
+        chain(h, 384, 4.12);
+    }
+
+    private static void chain(GameTestHelper h, int lane, double firstReleaseHeight) {
+        BlockPos start = course(h, lane);
         var rig = player(h, Vec3.atLowerCornerOf(start).add(15.1, 2, .5));
         var first = Vec3.atCenterOf(start.offset(SwingshotTestCourse.SWING_A));
         var second = Vec3.atCenterOf(start.offset(SwingshotTestCourse.SWING_B));
@@ -72,12 +82,22 @@ public final class SwingshotMovementGameTests {
         for (int tick = 1; tick < 100; tick++) {
             h.runAtTickTime(tick, () -> {
                 if (chain.finished) return;
-                if (chain.stage == 1) coast(rig);
                 step(rig, true);
                 var frame = rig.last();
+                if (chain.stage == 3 && rig.player.onGround()) {
+                    Vec3 local = relative(rig, start);
+                    h.assertTrue(local.x >= 32 && local.x <= 40 && Math.abs(local.y - 2) < 1e-4,
+                            "Chain missed the lime landing: " + local);
+                    h.assertTrue(frame.phase() == Phase.RESET && !SwingshotServer.ownsTravel(rig.player),
+                            "Landing retained stale cable/travel authority");
+                    System.out.println("P106 COURSE CHAIN landing=" + local);
+                    chain.finished = true;
+                    finish(h, rig);
+                    return;
+                }
                 if (frame == null || frame.phase() != Phase.SWING) return;
                 if (chain.stage == 0 && rig.player.getX() >= first.x + 5.15
-                        && rig.player.getY() >= start.getY() + 3.4 && rig.player.getDeltaMovement().y > 0) {
+                        && rig.player.getY() >= start.getY() + firstReleaseHeight && rig.player.getDeltaMovement().y > 0) {
                     chain.firstSerial = frame.serial();
                     chain.firstExit = relative(rig, start);
                     release(h, rig);
@@ -87,8 +107,8 @@ public final class SwingshotMovementGameTests {
                 } else if (chain.stage == 1 && frame.serial() > chain.firstSerial) {
                     h.assertTrue(frame.anchor().equals(chain.second), "Forward re-attach selected the wrong target");
                     chain.stage = 2;
-                } else if (chain.stage == 2 && rig.player.getX() >= chain.second.x + 2.25
-                        && rig.player.getY() >= start.getY() + 2 && rig.player.getDeltaMovement().y > 0) {
+                } else if (chain.stage == 2 && rig.player.getX() >= chain.second.x + 1.65
+                        && rig.player.getY() >= start.getY() + 1.83 && rig.player.getDeltaMovement().y > 0) {
                     var exit = relative(rig, start);
                     release(h, rig);
                     h.assertTrue(rig.cues().equals(List.of(Phase.FIRE, Phase.LATCH, Phase.FIRE, Phase.LATCH)),
@@ -100,21 +120,8 @@ public final class SwingshotMovementGameTests {
                 }
             });
         }
-        for (int tick = 1; tick < 100; tick++) {
-            h.runAtTickTime(tick, () -> {
-                if (chain.stage != 3 || chain.finished) return;
-                coast(rig);
-                Vec3 local = relative(rig, start);
-                if (!rig.player.onGround()) return;
-                h.assertTrue(local.x >= 32 && local.x <= 40 && Math.abs(local.y - 2) < 1e-4,
-                        "Chain missed the lime landing: " + local);
-                System.out.println("P106 COURSE CHAIN landing=" + local);
-                chain.finished = true;
-                finish(h, rig);
-            });
-        }
-        h.runAtTickTime(100, () -> h.fail("Chain did not land; stage " + chain.stage + " feet "
-                + relative(rig, start) + " last frame " + rig.last()));
+        h.runAtTickTime(100, () -> h.fail("Chain did not land; stage " + chain.stage + ", A release="
+                + chain.firstExit + ", feet=" + relative(rig, start) + ", last checkpoints=" + trace(rig, start)));
     }
 
     @GameTest(template = "empty", batch = "swingshot_termination", timeoutTicks = 75)
@@ -140,7 +147,8 @@ public final class SwingshotMovementGameTests {
             step(rig, true);
             h.assertTrue(rig.last().phase() == Phase.RESET && !rig.last().cue()
                     && !SwingshotServer.ownsTravel(rig.player), "Removal must clear rather than retract or rebind");
-            h.assertTrue(rig.player.position().distanceToSqr(before) < 1e-8, "Removal let the old rope move the player");
+            h.assertTrue(rig.last().feet().distanceToSqr(before) < 1e-8,
+                    "Removal let the old rope move the player before handing off native travel");
         });
         for (int tick = 24; tick <= 36; tick++) h.runAtTickTime(tick, () -> step(rig, true));
         h.runAtTickTime(37, () -> {
@@ -175,6 +183,28 @@ public final class SwingshotMovementGameTests {
         });
     }
 
+    @GameTest(template = "empty", batch = "swingshot_body_collision", timeoutTicks = 65)
+    public static void nativeBodyCollisionRetiresAClearCable(GameTestHelper h) {
+        BlockPos start = course(h, -256);
+        var rig = player(h, Vec3.atBottomCenterOf(start));
+        Vec3 pull = Vec3.atCenterOf(start.offset(SwingshotTestCourse.PULL));
+        lookAt(rig.player, pull);
+        h.getLevel().setBlockAndUpdate(start.offset(3, 2, 0), Blocks.STONE_SLAB.defaultBlockState()
+                .setValue(SlabBlock.TYPE, SlabType.TOP));
+        h.assertTrue(SwingshotSpace.clear(rig.player, SwingshotSpace.lineOrigin(rig.player), pull),
+                "The source admission ray does not clear the body-only obstacle");
+        use(h, rig);
+        for (int tick = 1; tick <= 33; tick++) h.runAtTickTime(tick, () -> step(rig, true));
+        h.runAtTickTime(34, () -> {
+            h.assertTrue(rig.cues().equals(List.of(Phase.FIRE, Phase.LATCH, Phase.PULL)),
+                    "Expected the three original pull events before body contact: " + rig.cues());
+            h.assertTrue(rig.last().phase() == Phase.RESET && rig.last().handoff()
+                    && !SwingshotServer.ownsTravel(rig.player), "Slab did not interrupt the powered body");
+            h.assertTrue(rig.last().feet().x <= start.getX() + 2.71, "Server motion crossed the obstructing slab");
+            finish(h, rig);
+        });
+    }
+
     private static final class Chain {
         final Vec3 second;
         long firstSerial;
@@ -197,20 +227,10 @@ public final class SwingshotMovementGameTests {
                 "Genuine release did not emit a silent passive retraction");
     }
 
-    private static void coast(Rig rig) {
-        if (SwingshotServer.ownsTravel(rig.player)) return;
-        var player = rig.player;
-        Vec3 before = player.position();
-        Vec3 velocity = player.getDeltaMovement();
-        var box = player.getBoundingBox();
-        Vec3 clientResolved = Entity.collideBoundingBox(player, velocity, box, player.level(),
-                player.level().getEntityCollisions(player, box.expandTowards(velocity)));
-        boolean landed = velocity.y < 0 && clientResolved.y > velocity.y + 1e-5;
-        Vec3 next = before.add(clientResolved);
-        player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.PosRot(next.x, next.y, next.z,
-                player.getYRot(), player.getXRot(), landed));
-        Vec3 actual = player.position().subtract(before);
-        player.setDeltaMovement(actual.x * .91, landed ? 0 : (actual.y - .08) * .98, actual.z * .91);
+    private static List<String> trace(Rig rig, BlockPos start) {
+        Vec3 origin = Vec3.atLowerCornerOf(start);
+        return rig.frames.stream().skip(Math.max(0, rig.frames.size() - 6))
+                .map(frame -> frame.phase() + " " + frame.feet().subtract(origin) + " v=" + frame.velocity()).toList();
     }
 
     private static BlockPos course(GameTestHelper h, int lane) {
