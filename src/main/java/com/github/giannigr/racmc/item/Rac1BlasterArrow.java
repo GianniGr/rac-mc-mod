@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.effect.Rac1EffectTriggers;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import net.minecraft.core.BlockPos;
@@ -75,6 +76,14 @@ public class Rac1BlasterArrow extends Arrow {
             com.github.giannigr.racmc.effect.Rac1EffectTriggers.end(this);
         }
     }
+
+    public void meshImpact(TriangleRays.MeshHit hit) {
+        if (!terminalVisual && !level().isClientSide()) {
+            terminalVisual = true;
+            Rac1EffectTriggers.impact(this, hit.getLocation(), getDeltaMovement(), hit.triangle().normal());
+        }
+    }
+
     @Override protected void onHitBlock(net.minecraft.world.phys.BlockHitResult hit) {
         pendingBlock = null;
         var tangent = getDeltaMovement();
@@ -132,14 +141,16 @@ public class Rac1BlasterArrow extends Arrow {
                 || !state.isFaceSturdy(level(), pos, hit.getDirection())) return false;
         Vec3 normal = Vec3.atLowerCornerOf(hit.getDirection().getNormal());
         double approach = incoming.dot(normal);
-        if (approach >= -1.0e-8 || !RangedCrateHits.sameHit(hit, level().clip(new ClipContext(
+        if (approach >= -1.0e-8 || !RangedCrateHits.sameHit(hit, TriangleRays.clip(level(), new ClipContext(
                 position(), position().add(incoming), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this)))) {
             return false;
         }
         Vec3 next = hit.getLocation().add(normal.scale(.05));
-        if (!level().hasChunkAt(BlockPos.containing(next))
-                || level().clip(new ClipContext(next, next.add(normal.scale(.01)),
-                        ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this)).isInside()) return false;
+        if (!level().hasChunkAt(BlockPos.containing(next))) return false;
+        var clearance = TriangleRays.clip(level(), new ClipContext(next, next.add(normal.scale(.01)),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
+        if (clearance instanceof TriangleRays.MeshHit
+                || clearance instanceof BlockHitResult block && block.isInside()) return false;
         reflectedMotion = incoming.subtract(normal.scale(2 * approach));
         setPos(next);
         setDeltaMovement(Vec3.ZERO);

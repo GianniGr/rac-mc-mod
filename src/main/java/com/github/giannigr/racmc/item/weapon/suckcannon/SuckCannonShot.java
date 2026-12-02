@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.suckcannon;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.Rac1ActorBurst;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonNetwork.Kind;
@@ -102,7 +103,7 @@ public final class SuckCannonShot extends Projectile {
         }
         velocity = home(level, owner, from, velocity);
         Vec3 to = from.add(velocity);
-        BlockHitResult wall = SuckCannonAim.clip(level, this, from, to);
+        HitResult wall = SuckCannonAim.clip(level, this, from, to);
         if (wall == null) {
             discard();
             return;
@@ -115,9 +116,10 @@ public final class SuckCannonShot extends Projectile {
             return;
         }
         if (solid) {
-            if (wall.getDirection().getAxis().isVertical() && wall.getDirection().getStepY() > 0
-                    && !RangedCrateHits.eligible(level.getBlockState(wall.getBlockPos()))) {
-                if (EventHooks.onProjectileImpact(this, wall) || activeOwner() != owner || isRemoved()) {
+            if (wall instanceof BlockHitResult block && block.getDirection().getAxis().isVertical()
+                    && block.getDirection().getStepY() > 0
+                    && !RangedCrateHits.eligible(level.getBlockState(block.getBlockPos()))) {
+                if (EventHooks.onProjectileImpact(this, block) || activeOwner() != owner || isRemoved()) {
                     discard();
                     return;
                 }
@@ -186,7 +188,8 @@ public final class SuckCannonShot extends Projectile {
         var from = position();
         var motion = getDeltaMovement();
         try {
-            if (hit != null && (EventHooks.onProjectileImpact(this, hit) || activeOwner() != owner)) return;
+            if (hit != null && !(hit instanceof TriangleRays.MeshHit)
+                    && (EventHooks.onProjectileImpact(this, hit) || activeOwner() != owner)) return;
             java.util.function.BooleanSupplier current = () -> activeOwner() == owner
                     && from.equals(position()) && motion.equals(getDeltaMovement());
             if (isGold() && (!current.getAsBoolean() || hit != null && !sameContact(level, owner, hit, from, end))) {
@@ -203,8 +206,8 @@ public final class SuckCannonShot extends Projectile {
                 target.hurt(damageSources().thrown(this, owner), DAMAGE);
             }
             if (isGold() && current.getAsBoolean()) {
-                var origin = hit instanceof BlockHitResult block
-                        ? at.add(Vec3.atLowerCornerOf(block.getDirection().getNormal()).scale(.01)) : at;
+                var origin = hit instanceof BlockHitResult || hit instanceof TriangleRays.MeshHit
+                        ? at.add(TriangleRays.normal(hit).scale(.01)) : at;
                 Rac1ActorBurst.hurt(level, this, owner, origin, 3, DAMAGE, primary, current);
             }
             if (activeOwner() == owner) SuckCannonNetwork.send(owner, Kind.IMPACT, at, at, isGold());
@@ -221,6 +224,8 @@ public final class SuckCannonShot extends Projectile {
         var first = firstContact(level, owner, from, stop);
         var current = first != null && (!solid || first.getLocation().distanceToSqr(from) < stop.distanceToSqr(from))
                 ? first : wall;
+        if (original instanceof TriangleRays.MeshHit mesh)
+            return current instanceof TriangleRays.MeshHit other && mesh.triangle().equals(other.triangle());
         return RangedCrateHits.sameHit(original, current);
     }
 

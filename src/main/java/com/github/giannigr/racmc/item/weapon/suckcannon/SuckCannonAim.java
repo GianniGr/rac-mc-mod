@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.suckcannon;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.Comparator;
 import java.util.function.Predicate;
@@ -15,7 +16,6 @@ import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -125,13 +125,13 @@ final class SuckCannonAim {
         return !falling.isRemoved() && RangedCrateHits.eligible(falling.getBlockState());
     }
 
-    static BlockHitResult clip(ServerLevel level, Entity context, Vec3 from, Vec3 to) {
+    static HitResult clip(ServerLevel level, Entity context, Vec3 from, Vec3 to) {
         if (!finite(from) || !finite(to)) return null;
         BlockPos first = BlockPos.containing(from), last = BlockPos.containing(to);
         if (level.isOutsideBuildHeight(first) || level.isOutsideBuildHeight(last)
                 || !level.getWorldBorder().isWithinBounds(first) || !level.getWorldBorder().isWithinBounds(last)
                 || !level.hasChunksAt(first, last)) return null;
-        return level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, context));
+        return TriangleRays.clip(level, new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, context));
     }
 
     static boolean finite(Vec3 vector) {

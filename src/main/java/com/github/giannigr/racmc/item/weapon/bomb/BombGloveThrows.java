@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.bomb;
 
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
@@ -118,7 +119,7 @@ public final class BombGloveThrows {
                 if (clipsPalm(box, root, palm)) return false;
             }
         }
-        return true;
+        return LevelTriangleMeshes.get(level).flatMap(mesh -> mesh.clip(root, palm)).isEmpty();
     }
 
     static boolean clipsPalm(AABB obstacle, Vec3 root, Vec3 palm) {

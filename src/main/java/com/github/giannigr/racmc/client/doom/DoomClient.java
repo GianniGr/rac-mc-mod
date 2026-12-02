@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.doom;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.doom.DoomMedia;
 import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponMedia;
@@ -132,7 +133,7 @@ public final class DoomClient {
     }
 
     private static boolean clear(DoomCanister source, Vec3 from, Vec3 to) {
-        return source.level().clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, source))
+        return TriangleRays.clip(source.level(), new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, source))
                 .getType() == HitResult.Type.MISS;
     }
 

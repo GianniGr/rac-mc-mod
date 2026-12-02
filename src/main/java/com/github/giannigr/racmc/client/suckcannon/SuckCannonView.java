@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.suckcannon;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.asset.suckcannon.SuckCannonMedia;
 import com.github.giannigr.racmc.client.mixin.BlasterGameRendererAccess;
 import com.github.giannigr.racmc.client.mixin.BlasterHandRendererAccess;
@@ -82,7 +83,7 @@ final class SuckCannonView {
         var b = BlockPos.containing(to);
         if (!level.hasChunksAt(a, b) || !level.getWorldBorder().isWithinBounds(a)
                 || !level.getWorldBorder().isWithinBounds(b)
-                || level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER,
+                || TriangleRays.clip(level, new ClipContext(from, to, ClipContext.Block.COLLIDER,
                         ClipContext.Fluid.NONE, player)).getType() != HitResult.Type.MISS) return false;
         for (var crate : level.getEntitiesOfClass(FallingBlockEntity.class, new AABB(from, to).inflate(.01),
                 falling -> RangedCrateHits.eligible(falling.getBlockState()))) {

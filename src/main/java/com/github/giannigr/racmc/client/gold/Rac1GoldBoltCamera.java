@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.gold;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.RacMcConstants;
 import java.util.function.Consumer;
 import java.util.function.DoubleUnaryOperator;
@@ -71,7 +72,7 @@ public final class Rac1GoldBoltCamera {
         double distance = BOOM * entity.getScale();
         event.setYaw(frontYaw(yaw, candidate -> {
             var away = Vec3.directionFromRotation(LOOK_PITCH, (float) candidate);
-            var hit = entity.level().clip(new ClipContext(eye, eye.add(away.scale(distance)),
+            var hit = TriangleRays.clip(entity.level(), new ClipContext(eye, eye.add(away.scale(distance)),
                     ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, entity));
             return eye.distanceTo(hit.getLocation());
         }));

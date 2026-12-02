@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.visibomb;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.client.mixin.BlasterGameRendererAccess;
 import com.github.giannigr.racmc.client.mixin.BlasterHandRendererAccess;
@@ -116,7 +117,7 @@ final class VisibombLaunchJoin {
     }
 
     private static boolean clear(Player owner, Vec3 from, Vec3 to) {
-        return world.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, owner))
+        return TriangleRays.clip(world, new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, owner))
                 .getType() == HitResult.Type.MISS;
     }
 }

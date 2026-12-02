@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.item;
 
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
@@ -420,7 +422,7 @@ public final class Rac1BlasterServer {
                 ClipContext context = new ClipContext(new Vec3(fromX, fromY, fromZ),
                         new Vec3(toX, toY, toZ), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE,
                         player);
-                return level.clip(context).getType() != HitResult.Type.MISS;
+                return !TriangleRays.misses(TriangleRays.clip(level, context));
             }
         };
     }
@@ -437,6 +439,11 @@ public final class Rac1BlasterServer {
      * @return the place the shot goes to
      */
     private static Vec3 target(Player player, Vec3 eyes) {
+        if (LevelTriangleMeshes.get(player.level()).isPresent()) {
+            return TriangleRays.clip(player.level(), new ClipContext(eyes,
+                    eyes.add(player.getViewVector(1).scale(SHOT_RANGE)),
+                    ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player)).getLocation();
+        }
         HitResult trace = player.pick(SHOT_RANGE, 1.0f, false);
         if (trace.getType() == HitResult.Type.MISS) {
             return eyes.add(player.getLookAngle().scale(SHOT_RANGE));

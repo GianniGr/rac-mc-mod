@@ -32,7 +32,7 @@ $fixture = @('--no-daemon', '--no-configuration-cache',
 .\gradlew.bat @fixture runServer
 ```
 
-Look for `All 5 required tests passed` in the GameTest log. The second launch is
+Look for `All 6 required tests passed` in the GameTest log. The second launch is
 a regular no-GUI dedicated server. It reruns the same four cases from a server
 tick, writes `dedicated/triangle-mesh-dedicated-passed.txt`, logs
 `P137 TRIANGLE MESH DEDICATED PASS`, then stops. To run the production-hook
@@ -41,7 +41,17 @@ case on a regular dedicated server, use a fresh `$case` and append
 before `runServer`. Look for `P138 TRIANGLE MOVEMENT DEDICATED PASS` and
 `dedicated/triangle-movement-dedicated-passed.txt`. Each route uses its own
 disposable world. `TriangleClientMovementTest` invokes transformed
-`LocalPlayer.move` without starting a client.
+`LocalPlayer.move` without starting a client. The headless camera fixture uses
+the production mixin on `Camera.getMaxZoom` with the following isolated test
+configuration. NeoForge JUnit only selects server mixins during discovery; this
+fixture enables the camera mixin and removes the camera's dist marker in its
+private dev artifact. Its camera method and all production artifacts are unchanged.
+
+```powershell
+.\gradlew.bat --no-daemon --no-configuration-cache --project-cache-dir "$case\camera-cache" `
+    --init-script src/test/fixtures/triangle-camera.init.gradle "-PtriangleCameraDirectory=$case\camera" `
+    test --tests 'com.github.giannigr.racmc.collision.TriangleClientCameraTest'
+```
 The separate Gradle project cache keeps fixture task history and output
 cleanup isolated from ordinary builds in the same checkout.
 
@@ -120,13 +130,22 @@ surface-overlap result as an inside/outside classification.
   player pose expansion into a surface. Validating direct teleports, saved
   spawns, moving platforms and liquids is part of the world lifecycle handoff.
 
+## Opt-in rays
+
+`TriangleRays.clip(Level, ClipContext)` uses the same level binding. It returns
+the vanilla block/fluid hit or miss, or a `TriangleRays.MeshHit` carrying the
+world point, triangle ID, and normal. A block/fluid hit within `1e-6` blocks of
+the mesh wins. An opted-in ray reads only available chunks for vanilla shapes.
+Use `instanceof BlockHitResult` and a non-miss check before accessing block
+identity. The native hit type enum has no separate mesh value; mesh hits never
+go to block picking or vanilla block-impact callbacks.
+
+The GameTest exercises native LOS and real arrow, snowball, small fireball,
+Blaster, and Bomb ticks, including a piercing arrow, a nearer entity, a real
+block impact, a fluid hit, ordinary picking/editing, and a remote unloaded chunk.
+
 ## Remaining production hooks
 
-- **P139 — rays:** wire the relevant `Level.clip` consumers, including
-  `Camera.getMaxZoom`'s visual rays, `ProjectileUtil` and custom projectile
-  callers with nearest-entity/block ordering, and `LivingEntity.hasLineOfSight`
-  or dedicated LOS callers. The fixture only compares a mesh segment and
-  `Level.clip` using `COLLIDER`.
 - **P140 — independently authored coverage:** supply and validate transforms,
   floors/walls/overhead topology, authored walkable side, actual route and
   server/client geometry parity. No fixture triangles describe Novalis.

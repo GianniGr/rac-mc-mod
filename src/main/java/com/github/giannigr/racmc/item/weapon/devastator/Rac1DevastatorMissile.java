@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.devastator;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.Rac1DamageConversion;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.Comparator;
@@ -146,8 +147,7 @@ public final class Rac1DevastatorMissile extends Projectile {
         setDeltaMovement(velocity);
         var solid = DevastatorFlight.clip(level, this, from, to);
         boolean hitsSolid = solid.getType() != HitResult.Type.MISS;
-        var solidPos = solid.getBlockPos();
-        var state = hitsSolid ? level.getBlockState(solidPos) : null;
+        var state = hitsSolid && solid instanceof BlockHitResult block ? level.getBlockState(block.getBlockPos()) : null;
         var groundedCrate = state != null && RangedCrateHits.ordinary(state) ? RangedCrateHits.capture(level, solid) : null;
         var redSolid = state != null && RangedCrateHits.redCrate(state)
                 ? RangedCrateHits.captureDevastatorRed(this, solid) : null;
@@ -173,6 +173,12 @@ public final class Rac1DevastatorMissile extends Projectile {
                 impact(level, direct, from, to, velocity, ordinary, null);
                 return;
             }
+        }
+        if (solid instanceof TriangleRays.MeshHit mesh) {
+            if (unchanged(level, from, velocity))
+                blast(level, mesh.getLocation(), null, velocity, mesh.triangle().normal(), () -> {});
+            else discard();
+            return;
         }
         if (hitsSolid) {
             boolean vetoed = EventHooks.onProjectileImpact(this, solid);
@@ -291,7 +297,7 @@ public final class Rac1DevastatorMissile extends Projectile {
             }
             // Keep the crate in place for the existing living splash visibility checks.
             crateContact.run();
-            continuing = isGold() && contact != null && blastIndex < MAX_GOLD_BLASTS
+            continuing = isGold() && (contact != null || normal != null) && blastIndex < MAX_GOLD_BLASTS
                     && ++flightTicks < DevastatorFlight.LIFE_TICKS && acceptedContactOwner(point) == shooter
                     && ricochet(level, contact, velocity, normal);
         } finally {
@@ -301,12 +307,14 @@ public final class Rac1DevastatorMissile extends Projectile {
         }
     }
 
-    private boolean ricochet(ServerLevel level, HitResult contact, Vec3 velocity, @Nullable Vec3 normal) {
+    private boolean ricochet(ServerLevel level, @Nullable HitResult contact, Vec3 velocity, @Nullable Vec3 normal) {
         Vec3 face = normal == null ? new Vec3(0, 1, 0) : normal;
         Vec3 next = position().add(face.scale(.05));
         if (!inFlightBounds(level, position(), next)) return false;
         // The swept point may leave the contacted plane but may not jump through a second face.
-        if (DevastatorFlight.clip(level, this, next, next.add(face.scale(.01))).isInside()) return false;
+        var clearance = DevastatorFlight.clip(level, this, next, next.add(face.scale(.01)));
+        if (clearance instanceof TriangleRays.MeshHit
+                || clearance instanceof BlockHitResult block && block.isInside()) return false;
         if (contact instanceof EntityHitResult entity) ignoredReceiver = entity.getEntity();
         Vec3 reflected = velocity.subtract(face.scale(2 * velocity.dot(face)));
         setPos(next);

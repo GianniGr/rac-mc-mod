@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.doom;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -11,7 +12,6 @@ import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -89,8 +89,8 @@ public final class DoomRules {
 
     static boolean visible(ServerLevel level, Entity viewer, Vec3 from, Vec3 to, @Nullable BlockPos allow) {
         if (!loaded(level, new AABB(from, to))) return false;
-        var trace = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, viewer));
-        return trace.getType() == HitResult.Type.MISS || trace.getBlockPos().equals(allow);
+        var trace = TriangleRays.clip(level, new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, viewer));
+        return TriangleRays.misses(trace) || TriangleRays.hitsBlock(trace, allow);
     }
 
     static Vec3 nearest(AABB box, Vec3 point) {

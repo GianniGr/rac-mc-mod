@@ -62,6 +62,9 @@ config="racmc.novalis-platform.mixins.json"
 config="racmc.triangle-movement.mixins.json"
 
 [[mixins]]
+config="racmc.triangle-rays.mixins.json"
+
+[[mixins]]
 config="racmc.bolt-hud.mixins.json"
 
 [[mixins]]

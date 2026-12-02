@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.github.giannigr.racmc.collision.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "LivingEntityTriangleRaysMixin",
+    "ProjectileRayImpactInvoker",
+    "FireworkRayImpactInvoker",
+    "WindChargeRayImpactInvoker",
+    "NativeProjectileTriangleRaysMixin",
+    "HurtingProjectileTriangleRaysMixin",
+    "ArrowTriangleRaysMixin"
+  ],
+  "client": [
+    "CameraTriangleRaysMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

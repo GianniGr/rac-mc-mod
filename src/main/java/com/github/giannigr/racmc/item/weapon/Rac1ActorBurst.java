@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -61,7 +62,7 @@ public final class Rac1ActorBurst {
         var nearest = new Vec3(Math.clamp(origin.x, box.minX, box.maxX), Math.clamp(origin.y, box.minY, box.maxY),
                 Math.clamp(origin.z, box.minZ, box.maxZ));
         if (origin.distanceToSqr(nearest) > radius * radius) return false;
-        var hit = level.clip(new ClipContext(origin, nearest, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, actor));
+        var hit = TriangleRays.clip(level, new ClipContext(origin, nearest, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, actor));
         if (hit.getType() != HitResult.Type.MISS) return false;
         for (var crate : level.getEntitiesOfClass(FallingBlockEntity.class, new AABB(origin, nearest).inflate(.01),
                 falling -> !falling.isRemoved() && RangedCrateHits.eligible(falling.getBlockState()))) {

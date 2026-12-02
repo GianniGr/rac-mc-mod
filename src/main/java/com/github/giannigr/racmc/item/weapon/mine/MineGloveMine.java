@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.mine;
 
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import com.github.giannigr.racmc.item.weapon.bomb.BombGlovePose;
 import com.github.giannigr.racmc.item.weapon.mine.MineGloveAction.Kind;
@@ -131,9 +133,11 @@ public final class MineGloveMine extends Projectile {
         var solid = clip(level, from, to, ClipContext.Fluid.NONE);
         var fluid = clip(level, from, to, ClipContext.Fluid.WATER);
         boolean wet = level.getFluidState(blockPosition()).is(FluidTags.WATER)
-                || !miss(fluid) && level.getFluidState(fluid.getBlockPos()).is(FluidTags.WATER)
+                || fluid instanceof BlockHitResult water && !miss(water)
+                && level.getFluidState(water.getBlockPos()).is(FluidTags.WATER)
                 && (miss(solid) || from.distanceToSqr(fluid.getLocation()) < from.distanceToSqr(solid.getLocation()));
-        Vec3 stop = wet ? (miss(fluid) ? from : fluid.getLocation()) : miss(solid) ? to : solid.getLocation();
+        Vec3 stop = wet ? (miss(fluid) || fluid instanceof TriangleRays.MeshHit ? from : fluid.getLocation())
+                : solid.getLocation();
         var target = ProjectileUtil.getEntityHitResult(level, this, from, stop,
                 MineGloveCast.sweptBounds(from, stop).inflate(.3), this::flightCandidate, .15f);
         var entityCrate = RangedCrateHits.capture(level, target);
@@ -154,15 +158,17 @@ public final class MineGloveMine extends Projectile {
             phase(Phase.WATER);
             emit(level, Kind.WATER_ENTRY);
         } else if (!miss(solid)) {
-            if (EventHooks.onProjectileImpact(this, solid)) {
+            var block = solid instanceof BlockHitResult hit ? hit : null;
+            if (block != null && EventHooks.onProjectileImpact(this, block)) {
                 retire(level);
                 return;
             }
-            var normal = Vec3.atLowerCornerOf(solid.getDirection().getNormal());
+            var normal = TriangleRays.normal(solid);
             boolean unchanged = from.equals(position()) && velocity.equals(getDeltaMovement());
             setPos(stop.add(normal.scale(.025)));
             if (blockCrate != null || velocity.y < -.49 || normal.y <= 0) {
-                finish(level, Kind.BLAST, null, solid.getBlockPos(), unchanged ? blockCrate : null);
+                finish(level, Kind.BLAST, null, block == null ? null : block.getBlockPos(),
+                        unchanged ? blockCrate : null);
             } else {
                 Vec3 bounced = new Vec3(.6 * velocity.x, -.3 * velocity.y, .6 * velocity.z);
                 if (bounced.lengthSqr() <= .025 * .025) {
@@ -231,6 +237,9 @@ public final class MineGloveMine extends Projectile {
         var from = position().add(0, .30, 0);
         var next = from.add(course.scale(seekSpeed));
         if (!MineGloveCast.loaded(level, MineGloveCast.sweptBounds(from, next))) return;
+        if (LevelTriangleMeshes.get(level).isPresent()) {
+            next = clip(level, from, next, ClipContext.Fluid.NONE).getLocation();
+        }
         var contact = ProjectileUtil.getEntityHitResult(level, this, from, next,
                 MineGloveCast.sweptBounds(from, next).inflate(.35), e -> proximityCandidate(level, owner, e), .35f);
         var crate = RangedCrateHits.capture(level, contact);
@@ -401,11 +410,11 @@ public final class MineGloveMine extends Projectile {
         var from = position().add(0, .12, 0);
         if (!MineGloveCast.loaded(level, new AABB(from, target))) return false;
         var hit = clip(level, from, target, ClipContext.Fluid.NONE);
-        return miss(hit) || hit.getBlockPos().equals(allowed);
+        return miss(hit) || TriangleRays.hitsBlock(hit, allowed);
     }
 
-    private BlockHitResult clip(ServerLevel level, Vec3 from, Vec3 to, ClipContext.Fluid fluids) {
-        return level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, fluids, this));
+    private HitResult clip(ServerLevel level, Vec3 from, Vec3 to, ClipContext.Fluid fluids) {
+        return TriangleRays.clip(level, new ClipContext(from, to, ClipContext.Block.COLLIDER, fluids, this));
     }
 
     private static boolean miss(HitResult result) { return result.getType() == HitResult.Type.MISS; }

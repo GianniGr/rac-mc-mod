@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.bomb;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -119,11 +120,11 @@ public final class Rac1Bomb extends Projectile {
         }
         boolean sinking = phase() == Phase.SINKING;
         if (sinking) waterTicks++;
-        BlockHitResult solid = clip(level, from, to, ClipContext.Fluid.NONE);
-        BlockHitResult surface = !sinking && velocity.y < 0
+        HitResult solid = clip(level, from, to, ClipContext.Fluid.NONE);
+        HitResult surface = !sinking && velocity.y < 0
                 ? clip(level, from, to, ClipContext.Fluid.WATER) : solid;
-        boolean entersWater = !sinking && velocity.y < 0 && surface.getType() != HitResult.Type.MISS
-                && level.getFluidState(surface.getBlockPos()).is(FluidTags.WATER)
+        boolean entersWater = !sinking && velocity.y < 0 && surface instanceof BlockHitResult water
+                && !TriangleRays.misses(water) && level.getFluidState(water.getBlockPos()).is(FluidTags.WATER)
                 && (solid.getType() == HitResult.Type.MISS
                         || from.distanceToSqr(surface.getLocation()) < from.distanceToSqr(solid.getLocation()));
         Vec3 stop = entersWater ? surface.getLocation()
@@ -137,14 +138,16 @@ public final class Rac1Bomb extends Projectile {
                     from.equals(position()) && velocity.equals(getDeltaMovement()) ? entityCrate : null);
         } else if (entersWater) {
             sink(surface.getLocation());
-        } else if (solid.getType() != HitResult.Type.MISS) {
-            if (EventHooks.onProjectileImpact(this, solid)) {
+        } else if (solid instanceof TriangleRays.MeshHit mesh) {
+            beginBurst(level, stop.add(mesh.triangle().normal().scale(.02)), null, null, null);
+        } else if (solid instanceof BlockHitResult block && !TriangleRays.misses(block)) {
+            if (EventHooks.onProjectileImpact(this, block)) {
                 discard(); // honoring a solid veto must not tunnel the projectile through it
                 return;
             }
-            var normal = solid.getDirection().getNormal();
+            var normal = block.getDirection().getNormal();
             beginBurst(level, solid.getLocation().add(.02 * normal.getX(), .02 * normal.getY(),
-                    .02 * normal.getZ()), null, solid.getBlockPos(),
+                    .02 * normal.getZ()), null, block.getBlockPos(),
                     from.equals(position()) && velocity.equals(getDeltaMovement()) ? blockCrate : null);
         } else if (!sinking && level.getFluidState(BlockPos.containing(from)).is(FluidTags.WATER)) {
             sink(from); // release inside water has no surface crossing
@@ -281,11 +284,11 @@ public final class Rac1Bomb extends Projectile {
 
     private boolean unoccluded(ServerLevel level, Vec3 point, BlockPos allow) {
         var trace = clip(level, position(), point, ClipContext.Fluid.NONE);
-        return trace.getType() == HitResult.Type.MISS || trace.getBlockPos().equals(allow);
+        return TriangleRays.misses(trace) || TriangleRays.hitsBlock(trace, allow);
     }
 
-    private BlockHitResult clip(ServerLevel level, Vec3 from, Vec3 to, ClipContext.Fluid fluid) {
-        return level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, fluid, this));
+    private HitResult clip(ServerLevel level, Vec3 from, Vec3 to, ClipContext.Fluid fluid) {
+        return TriangleRays.clip(level, new ClipContext(from, to, ClipContext.Block.COLLIDER, fluid, this));
     }
 
     private static boolean loaded(ServerLevel level, AABB bounds) {

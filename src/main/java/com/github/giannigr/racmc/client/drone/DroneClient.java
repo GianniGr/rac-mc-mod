@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.drone;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.drone.DroneArt;
 import com.github.giannigr.racmc.client.mixin.BlasterGameRendererAccess;
@@ -167,7 +168,7 @@ public final class DroneClient {
 
     private static boolean joinClear(Player owner, Vec3 a, Vec3 b) {
         if (!world.hasChunksAt(BlockPos.containing(a), BlockPos.containing(b))
-                || world.clip(new ClipContext(a, b, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, owner))
+                || TriangleRays.clip(world, new ClipContext(a, b, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, owner))
                         .getType() != HitResult.Type.MISS) return false;
         return world.getEntitiesOfClass(FallingBlockEntity.class, new AABB(a, b).inflate(.01),
                 entity -> entity.getBoundingBox().contains(a) || entity.getBoundingBox().contains(b)

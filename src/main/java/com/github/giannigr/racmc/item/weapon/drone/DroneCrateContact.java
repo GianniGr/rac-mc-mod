@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.drone;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -43,7 +44,7 @@ record DroneCrateContact(HitResult target, RangedCrateHits.Contact initial) {
     static @Nullable HitResult trace(ServerLevel level, Entity context, Vec3 from, Vec3 to) {
         var area = new AABB(from, to).inflate(.01);
         if (!DroneGeometry.loaded(level, area)) return null;
-        var wall = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, context));
+        var wall = TriangleRays.clip(level, new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, context));
         var end = wall.getType() == HitResult.Type.BLOCK ? wall.getLocation() : to;
         var owner = context instanceof DroneEntity drone ? drone.getOwner() : context;
         EntityHitResult nearest = null;
