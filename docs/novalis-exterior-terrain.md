@@ -111,9 +111,9 @@ the fitted reader with `-PnovalisTerrainExpectLegacy=true`. This checks that the
 hub state, a removed floor and a placed glass block survive while a new Hydro-Pack chunk uses
 the fitted layout.
 
-The fitted writer passed across 62 requested terrain chunks: 3,354 two-way walking samples,
-eight short hops, 961 swimming samples, a Mushroom Cave swim-to-bank seam, 16 lift-bank
-standing poses, and clearance for the crater lift and seven Waterworks caps. Floor, wall,
+The fitted writer checks more than 60 terrain chunks: two-way walking, short hops, swimming,
+Mushroom Cave dry-to-pool and swim-to-bank seams, 16 lift-bank standing poses, and clearance
+for the crater lift and seven Waterworks caps. Floor, wall,
 ceiling and gap rays use all three native pick modes. The [travel
 fixture](novalis-test-route.md#verification) exercises visits separately. GameTests move
 native bodies and trace native shapes; original player input, rendered depth/fit and visual

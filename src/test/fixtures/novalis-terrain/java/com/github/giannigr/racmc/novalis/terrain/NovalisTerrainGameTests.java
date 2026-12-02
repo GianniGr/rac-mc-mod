@@ -167,6 +167,13 @@ public final class NovalisTerrainGameTests {
         walkBothWays(test, level, player, chunks, failures, "Waterworks middle gallery", new Vec3(45.5, 76.5, 12.5),
                 new Vec3(49, 77.5, 12), new Vec3(54, 79, 12), new Vec3(57, 80, 10), new Vec3(62, 81.25, 9),
                 new Vec3(68.5, 81.25, 6.5), new Vec3(68, 81.25, 0), new Vec3(68.5, 81.25, -5.5));
+        walkBothWays(test, level, player, chunks, failures, "Waterworks reservoir west banks",
+                new Vec3(72.5, 83.5, -5.5), new Vec3(76, 84.25, -9), new Vec3(81, 84.25, -12.5),
+                new Vec3(85.5, 84.25, -8.5));
+        walkBothWays(test, level, player, chunks, failures, "Waterworks reservoir east banks",
+                new Vec3(88.5, 86.25, -8.5), new Vec3(94, 86, -12), new Vec3(97.5, 85.5, -12),
+                new Vec3(100, 84.25, -16),
+                new Vec3(102, 84.25, -25), new Vec3(96, 84.25, -34), new Vec3(91.5, 84.25, -33.5));
         walkBothWays(test, level, player, chunks, failures, "Worker hall", new Vec3(94.5, 90.75, -28.5),
                 new Vec3(88, 91.25, -26), new Vec3(81, 91.5, -26.5), new Vec3(73, 91.5, -32.5),
                 new Vec3(67, 91.75, -38));
@@ -199,6 +206,7 @@ public final class NovalisTerrainGameTests {
                 new Vec3(-92, 54.75, 9), new Vec3(-94, 55, 15));
         walkBothWays(test, level, player, chunks, failures, "Western underpass", new Vec3(-4, 65, 2),
                 new Vec3(-8, 64.25, 3.75), new Vec3(-13, 62.75, 5), new Vec3(-16, 62.75, 7));
+        verify(failures, () -> enterMushroomPool(test, level, player, chunks));
         player.setPose(Pose.SWIMMING);
         player.refreshDimensions();
         verify(failures, () -> swim(test, level, player, chunks, "Upper Waterworks reservoir",
@@ -220,6 +228,24 @@ public final class NovalisTerrainGameTests {
                 "Novalis native route fixture evaluated " + chunks.size() + " loaded terrain chunks"));
         failures.forEach(failure -> level.getServer().sendSystemMessage(Component.literal(failure)));
         test.assertTrue(failures.isEmpty(), failures.size() + " terrain probes failed");
+    }
+
+    private static void enterMushroomPool(GameTestHelper test, ServerLevel level, Player player, Set<ChunkPos> chunks) {
+        var ledge = new Vec3(2, 65.75, 18.5);
+        load(test, level, player, chunks, ledge);
+        place(player, ledge);
+        for (int i = 1; i <= 12; i++) {
+            var probe = ledge.add(0, -0.02 * i, 0.25 * i);
+            load(test, level, player, chunks, probe);
+            player.move(MoverType.SELF, probe.subtract(player.position()));
+            test.assertTrue(sameColumn(player.position(), probe),
+                    "Mushroom Cave dry entry does not open onto its pool at " + probe);
+        }
+        player.setPose(Pose.SWIMMING);
+        player.refreshDimensions();
+        player.move(MoverType.SELF, new Vec3(0, -1.5, 0.25));
+        test.assertTrue(player.getY() < 65 && level.getFluidState(player.blockPosition()).is(FluidTags.WATER),
+                "Mushroom Cave approach could not descend into the near pool");
     }
 
     private static void mushroomBank(GameTestHelper test, ServerLevel level, Player player, Set<ChunkPos> chunks) {

@@ -45,6 +45,7 @@ final class NovalisTerrainLayout {
     private static final Track UPPER_BEND = track(mark(73, -5, 83.5, 1.5), mark(76, -9, 84.25, 3),
             mark(81, -12.5, 84.25, 3.25), mark(85, -9, 84.25, 1.5));
     private static final Track UPPER_GALLERY = track(mark(88.5, -8.5, 86.25, 1.25), mark(94, -12, 86, 2.5),
+            mark(97.5, -12, 85.5, 2.25),
             mark(100, -16, 84.25, 3.5), mark(102, -25, 84.25, 3.5), mark(96, -34, 84.25, 3),
             mark(92, -34, 84.25, 1.5));
     private static final Track WORKER_HALL = track(mark(94.5, -28.5, 90.75, 1.5), mark(88, -26, 91.25, 3),
@@ -219,7 +220,9 @@ final class NovalisTerrainLayout {
 
     private static void mushroom(int x, int z, Column c) {
         c.floor(CAVE_ENTRY, x, z, 2);
-        c.wall(CAVE_ENTRY, x, z, 1.75, 3.75);
+        if (!inside(x, z, -1, 18, 5, 23)) {
+            c.wall(CAVE_ENTRY, x, z, 1.75, 3.75);
+        }
         c.cover(CAVE_ENTRY, x, z, 4.25, 1.5);
         c.basin(CAVE_POOL, CAVE_PIPE, x, z, 66, 1.75);
         c.basin(CAVE_PIPE, CAVE_POOL, x, z, x < -31 ? 63 : x < -18 ? 64 : 66, 1.75);
