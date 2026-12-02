@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.gear;
 import com.github.giannigr.racmc.clank.Rac1ClankEquipment.Module;
 import com.github.giannigr.racmc.clank.Rac1ClankServer;
 import com.github.giannigr.racmc.clank.Rac1HydroRuntime;
+import com.github.giannigr.racmc.gear.Rac1GearState.ReturnOutcome;
 import com.github.giannigr.racmc.item.Rac1ClankItem;
 import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.rescue.Rac1PodFootprint;
@@ -21,6 +22,7 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
@@ -32,6 +34,7 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -54,21 +57,29 @@ public final class Rac1GearEscrowGameTests {
 
     private static final class Sink extends ServerGamePacketListenerImpl {
         Rac1GearState last;
+        private final boolean detailed;
 
-        Sink(ServerLevel level, ServerPlayer player, GameProfile profile) {
+        Sink(ServerLevel level, ServerPlayer player, GameProfile profile, boolean detailed) {
             super(level.getServer(), new Connection(PacketFlow.SERVERBOUND) {
                 private final io.netty.channel.embedded.EmbeddedChannel channel =
                         new io.netty.channel.embedded.EmbeddedChannel();
 
                 @Override public io.netty.channel.Channel channel() { return channel; }
             }, player, CommonListenerCookie.createInitial(profile, false));
+            this.detailed = detailed;
         }
 
         @Override public boolean isAcceptingMessages() { return true; }
 
+        @Override public boolean hasChannel(CustomPacketPayload.Type<?> type) {
+            return detailed && type.equals(Rac1GearNetwork.DetailedSnapshot.TYPE);
+        }
+
         @Override public void send(Packet<?> packet) {
-            if (packet instanceof ClientboundCustomPayloadPacket custom
-                    && custom.payload() instanceof Rac1GearNetwork.Snapshot snapshot) last = snapshot.state();
+            if (packet instanceof ClientboundCustomPayloadPacket custom) {
+                if (custom.payload() instanceof Rac1GearNetwork.Snapshot snapshot) last = snapshot.state();
+                if (custom.payload() instanceof Rac1GearNetwork.DetailedSnapshot snapshot) last = snapshot.state();
+            }
         }
     }
 
@@ -82,10 +93,15 @@ public final class Rac1GearEscrowGameTests {
 
     private static ServerPlayer player(GameTestHelper test, Map<UUID, ServerPlayer> index,
                                        String name, GameType mode) {
+        return player(test, index, name, mode, false);
+    }
+
+    private static ServerPlayer player(GameTestHelper test, Map<UUID, ServerPlayer> index,
+                                       String name, GameType mode, boolean detailed) {
         var level = test.getLevel();
         var profile = new GameProfile(UUID.randomUUID(), name);
         var player = new ServerPlayer(level.getServer(), level, profile, ClientInformation.createDefault());
-        player.connection = new Sink(level, player, profile);
+        player.connection = new Sink(level, player, profile, detailed);
         var pos = test.absolutePos(new BlockPos(2, 2, 2));
         player.setPos(pos.getX() + .5, pos.getY(), pos.getZ() + .5);
         player.setGameMode(mode);
@@ -130,6 +146,129 @@ public final class Rac1GearEscrowGameTests {
         } finally {
             for (var player : java.util.List.of(a, b)) {
                 Rac1GearServer.logout(new PlayerEvent.PlayerLoggedOutEvent(player));
+                index.remove(player.getUUID());
+                player.discard();
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void menuEquipsOnlyEligibleGiftWhenCarriedAlsoContainsAnExhaustedGift(GameTestHelper test)
+            throws Exception {
+        var index = playerIndex(test.getLevel());
+        var donor = player(test, index, "menu-donor", GameType.SURVIVAL);
+        var secondDonor = player(test, index, "menu-second", GameType.CREATIVE);
+        var first = player(test, index, "menu-first", GameType.SURVIVAL);
+        var recipient = player(test, index, "menu-recipient", GameType.CREATIVE, true);
+        var ledger = Rac1GearLedger.get(test.getLevel());
+        try {
+            Rac1GearServer.rescueClank(donor, () -> {});
+            Rac1GearServer.rescueClank(secondDonor, () -> {});
+            first.setItemInHand(InteractionHand.MAIN_HAND, donor.getInventory().removeItemNoUpdate(0));
+            test.assertTrue(Rac1GearServer.useClank(first, InteractionHand.MAIN_HAND), "First native gift was denied");
+            var worn = ((Sink) first.connection).last;
+            Rac1GearServer.equipBack(first, new Rac1GearNetwork.EquipBack(worn.epoch(), worn.revision(), false));
+            var spent = first.getInventory().removeItemNoUpdate(0);
+            var eligible = secondDonor.getInventory().removeItemNoUpdate(0);
+            recipient.getInventory().setItem(0, spent);
+            recipient.getInventory().setItem(Inventory.SLOT_OFFHAND, eligible);
+            Rac1GearServer.tick(new net.neoforged.neoforge.event.tick.PlayerTickEvent.Post(recipient));
+            var sink = (Sink) recipient.connection;
+            var ready = sink.last;
+            test.assertTrue(ready.clankInInventory() && ready.allowsBackRequest(true) && !ready.clankUnlocked(),
+                    "Eligible offhand gift did not enable the locked actor's menu");
+            var old = new Rac1GearNetwork.EquipBack(ready.epoch(), ready.revision(), true);
+
+            recipient.getInventory().setItem(Inventory.SLOT_OFFHAND, ItemStack.EMPTY);
+            Rac1GearServer.equipBack(recipient, old);
+            var spentOnly = sink.last;
+            test.assertTrue(spentOnly.clankInInventory() && !spentOnly.canEquipClank()
+                    && spentOnly.revision() > ready.revision(), "Losing gift eligibility did not invalidate old Ready");
+
+            recipient.getInventory().setItem(Inventory.SLOT_OFFHAND, eligible);
+            Rac1GearServer.equipBack(recipient, old);
+            ready = sink.last;
+            test.assertTrue(ready.allowsBackRequest(true) && !ready.clankUnlocked(), "Stale Ready equipped the gift");
+            var current = new Rac1GearNetwork.EquipBack(ready.epoch(), ready.revision(), true);
+            Rac1GearServer.equipBack(recipient, current);
+            Rac1GearServer.equipBack(recipient, current);
+            test.assertTrue(sink.last.back().worn() && !sink.last.rewardPending()
+                    && recipient.getInventory().getItem(0) == spent && recipient.getOffhandItem().isEmpty()
+                    && ledger.record(recipient.getUUID()).escrow().equals(Rac1ClankItem.rewardId(eligible).token())
+                    && ledger.record(recipient.getUUID()).reward() == null,
+                    "Menu did not consume just the eligible existing gift");
+        } finally {
+            for (var player : java.util.List.of(donor, secondDonor, first, recipient)) {
+                var logout = new PlayerEvent.PlayerLoggedOutEvent(player);
+                Rac1GearServer.logout(logout);
+                Rac1ClankServer.logout(logout);
+                index.remove(player.getUUID());
+                player.discard();
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void droppedReceiptClearsOnlyWhenExactBackTokenIsRecovered(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        var index = playerIndex(level);
+        var wearer = player(test, index, "drop-wearer", GameType.SURVIVAL, true);
+        var donor = player(test, index, "drop-donor", GameType.SURVIVAL);
+        var inventory = wearer.getInventory();
+        var sink = (Sink) wearer.connection;
+        var tick = new net.neoforged.neoforge.event.tick.PlayerTickEvent.Post(wearer);
+        try {
+            Rac1GearServer.rescueClank(wearer, () -> {});
+            Rac1GearServer.rescueClank(donor, () -> {});
+            var staleCopy = wearer.getMainHandItem().copy();
+            var original = Rac1ClankItem.rewardId(staleCopy);
+            test.assertTrue(Rac1GearServer.useClank(wearer, InteractionHand.MAIN_HAND), "Could not wear issued Clank");
+            var unrelated = donor.getInventory().removeItemNoUpdate(0);
+            inventory.setItem(Inventory.SLOT_OFFHAND, unrelated);
+            for (int i = 0; i < inventory.items.size(); i++) inventory.setItem(i, new ItemStack(Items.STONE, 64));
+            Rac1GearServer.tick(tick);
+            var remove = new Rac1GearNetwork.EquipBack(sink.last.epoch(), sink.last.revision(), false);
+            Rac1GearServer.equipBack(wearer, remove);
+            var drops = level.getEntitiesOfClass(ItemEntity.class, new AABB(wearer.blockPosition()).inflate(2), entity -> {
+                var stamp = Rac1ClankItem.rewardId(entity.getItem());
+                return stamp != null && stamp.token().equals(original.token());
+            });
+            test.assertTrue(drops.size() == 1 && sink.last.returnOutcome() == ReturnOutcome.DROPPED
+                    && sink.last.clankInInventory(), "Initial drop was not reported while the unrelated item was carried");
+            var drop = drops.getFirst();
+            var returned = Rac1ClankItem.rewardId(drop.getItem());
+
+            inventory.setItem(Inventory.SLOT_OFFHAND, ItemStack.EMPTY);
+            inventory.setItem(9, staleCopy);
+            inventory.setItem(10, ItemStack.EMPTY);
+            Rac1GearServer.tick(tick);
+            test.assertTrue(!sink.last.clankInInventory() && sink.last.returnOutcome() == ReturnOutcome.DROPPED,
+                    "Removing the unrelated token or carrying an old seal cleared the drop receipt");
+            inventory.setItem(Inventory.SLOT_OFFHAND, unrelated);
+            inventory.setItem(9, ItemStack.EMPTY);
+            Rac1GearServer.tick(tick);
+            test.assertTrue(sink.last.clankInInventory() && sink.last.returnOutcome() == ReturnOutcome.DROPPED,
+                    "Carrying the unrelated token cleared the drop receipt");
+
+            drop.setPickUpDelay(0);
+            drop.playerTouch(wearer);
+            Rac1GearServer.tick(tick);
+            Rac1GearServer.equipBack(wearer, remove);
+            var ledger = Rac1GearLedger.get(level);
+            test.assertTrue(sink.last.returnOutcome() == ReturnOutcome.NONE && sink.last.canEquipClank()
+                    && drop.isRemoved() && inventory.getFreeSlot() == 10 && wearer.getOffhandItem() == unrelated
+                    && !returned.seal().equals(original.seal()) && returned.equals(Rac1ClankItem.rewardId(inventory.getItem(9)))
+                    && inventory.items.stream().filter(stack -> returned.equals(Rac1ClankItem.rewardId(stack))).count() == 1
+                    && ledger.looseAuthentic(returned) && !ledger.looseAuthentic(original)
+                    && ledger.pendingReturn(wearer.getUUID()) == null,
+                    "Exact pickup did not retire the drop receipt or preserve once-only custody");
+        } finally {
+            for (var player : java.util.List.of(wearer, donor)) {
+                var logout = new PlayerEvent.PlayerLoggedOutEvent(player);
+                Rac1GearServer.logout(logout);
+                Rac1ClankServer.logout(logout);
                 index.remove(player.getUUID());
                 player.discard();
             }

@@ -3,7 +3,10 @@ package com.github.giannigr.racmc.client.gear;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.giannigr.racmc.clank.Rac1ClankEquipment;
+import com.github.giannigr.racmc.clank.Rac1ClankEquipment.Module;
 import com.github.giannigr.racmc.gear.Rac1GearState;
+import com.github.giannigr.racmc.gear.Rac1GearState.ReturnOutcome;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import org.junit.jupiter.api.Test;
 
@@ -38,6 +41,7 @@ class Rac1GearPanelLayoutTest {
     @Test
     void onlyCurrentBackStateDrivesAvailabilityAndStarterHeliStatus() {
         assertFalse(Rac1GearInventory.backEnabled(null, true));
+        assertKey("waiting_action", Rac1GearInventory.backAction(null, true));
         assertFalse(Rac1GearInventory.backEnabled(state(Rac1ClankEquipment.EMPTY, true, false), true));
         assertFalse(Rac1GearInventory.backEnabled(state(UNWORN, false, false), true));
         assertFalse(Rac1GearInventory.backEnabled(state(UNWORN, true, true), true));
@@ -45,6 +49,7 @@ class Rac1GearPanelLayoutTest {
         assertTrue(Rac1GearInventory.backEnabled(state(UNWORN, true, false), true));
         var worn = state(WORN, false, false);
         assertTrue(Rac1GearInventory.backEnabled(worn, true)); // Back keeps working without a loose item.
+        assertKey("unequip", Rac1GearInventory.backAction(worn, true));
         var wornText = (TranslatableContents) Rac1GearInventory.backStatus(worn).getContents();
         assertEquals("screen.racmc.gear.worn", wornText.getKey()); // Not the Aerial reservation label.
     }
@@ -58,11 +63,41 @@ class Rac1GearPanelLayoutTest {
             assertTrue(state.wearingClank());
             assertTrue(Rac1GearInventory.backEnabled(state, true));
             assertFalse(Rac1GearInventory.backEnabled(state, false));
+            assertKey("dismiss", Rac1GearInventory.backAction(state, true));
             var text = (TranslatableContents) Rac1GearInventory.backStatus(state).getContents();
             var packName = (net.minecraft.network.chat.Component) text.getArgs()[0];
             assertEquals(module == Rac1ClankEquipment.Module.HELI ? "item.racmc.clank_heli_pack"
                     : "item.racmc.clank_thruster_pack", ((TranslatableContents) packName.getContents()).getKey());
         }
+    }
+
+    @Test
+    void firstGiftDependsOnCapabilityAndServerCursorBlocksActionsEvenWithAnEmptyLocalCursor() {
+        var gift = new Rac1GearState(1, 2, Rac1ClankEquipment.EMPTY, true, false, false, Module.NONE,
+                true, false, ReturnOutcome.NONE);
+        var occupied = new Rac1GearState(1, 3, Rac1ClankEquipment.EMPTY, true, false, false, Module.NONE,
+                true, true, ReturnOutcome.NONE);
+        assertKey("gift_ready", Rac1GearInventory.backStatus(gift));
+        assertTrue(Rac1GearInventory.backEnabled(gift, true));
+        assertTrue(Rac1GearInventory.actionCursorClear(gift, true));
+        assertFalse(Rac1GearInventory.actionCursorClear(gift, false));
+        assertFalse(Rac1GearInventory.actionCursorClear(occupied, true));
+        assertFalse(Rac1GearInventory.backEnabled(occupied, true));
+        assertKey("clear_cursor", Rac1GearInventory.backAction(occupied, false));
+    }
+
+    @Test
+    void physicalReturnStatusUsesServerDisposition() {
+        assertKey("return_pending", Rac1GearInventory.backStatus(state(UNWORN, false, true)));
+        assertKey("returning", Rac1GearInventory.backAction(state(UNWORN, false, true), true));
+        assertKey("returned", Rac1GearInventory.backStatus(new Rac1GearState(1, 2, UNWORN, true,
+                false, false, Module.NONE, true, false, ReturnOutcome.INVENTORY)));
+        assertKey("dropped", Rac1GearInventory.backStatus(new Rac1GearState(1, 2, UNWORN, false,
+                false, false, Module.NONE, false, false, ReturnOutcome.DROPPED)));
+    }
+
+    private static void assertKey(String key, Component component) {
+        assertEquals("screen.racmc.gear." + key, ((TranslatableContents) component.getContents()).getKey());
     }
 
     private static void assertSectionsDoNotOverlap(Rac1GearPanelLayout layout, int backLines) {

@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.gear;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.clank.Rac1ClankEquipment.Module;
 import com.github.giannigr.racmc.gear.Rac1BeltGadget;
 import com.github.giannigr.racmc.gear.Rac1BeltState.Availability;
 import com.github.giannigr.racmc.gear.Rac1GearState;
@@ -178,22 +179,39 @@ public final class Rac1GearInventory {
         if (state == null) return text("waiting");
         switch (state.fixture()) {
             case HELI -> {
-                return Component.translatableWithFallback("screen.racmc.gear.test_worn", "%s (temporary test pack)",
+                return Component.translatable("screen.racmc.gear.test_worn",
                         Component.translatable("item.racmc.clank_heli_pack"));
             }
             case THRUSTER -> {
-                return Component.translatableWithFallback("screen.racmc.gear.test_worn", "%s (temporary test pack)",
+                return Component.translatable("screen.racmc.gear.test_worn",
                         Component.translatable("item.racmc.clank_thruster_pack"));
             }
             case NONE -> {}
         }
-        if (!state.clankUnlocked()) return text("locked");
-        return text(state.back().worn() ? "worn" : state.returnPending() ? "return_pending"
-                : state.clankInInventory() ? "available" : state.rewardPending() ? "reward_pending" : "missing_clank");
+        if (!state.clankUnlocked()) return text(state.canEquipClank() ? "gift_ready" : "locked");
+        if (state.back().worn()) return text("worn");
+        if (state.returnPending()) return text("return_pending");
+        return text(switch (state.returnOutcome()) {
+            case INVENTORY -> "returned";
+            case DROPPED -> "dropped";
+            case NONE -> state.canEquipClank() ? "available" : state.rewardPending() ? "reward_pending" : "missing_clank";
+        });
+    }
+
+    static Component backAction(Rac1GearState state, boolean cursorClear) {
+        if (state == null) return text("waiting_action");
+        if (!cursorClear) return text("clear_cursor");
+        if (state.fixture() != Module.NONE) return text("dismiss");
+        if (state.back().worn()) return text("unequip");
+        return text(state.returnPending() ? "returning" : "equip");
     }
 
     static boolean backEnabled(Rac1GearState state, boolean eligiblePlayer) {
         return eligiblePlayer && state != null && state.allowsBackRequest(!state.wearingClank());
+    }
+
+    static boolean actionCursorClear(Rac1GearState state, boolean localCursorEmpty) {
+        return localCursorEmpty && (state == null || !state.menuCursorOccupied());
     }
 
     private static final class Panel {
@@ -217,7 +235,7 @@ public final class Rac1GearInventory {
                 .bounds(0, 0, TAB_WIDTH, 20).build();
         final Button inventoryTab = Button.builder(text("inventory"), button -> open = false)
                 .bounds(0, 0, TAB_WIDTH, 20).build();
-        final Button back = Button.builder(text("equip"), button -> {
+        final Button back = Button.builder(text("waiting_action"), button -> {
             if (state != null) Rac1GearClient.requestBack(state, !state.wearingClank());
         }).bounds(0, 0, 144, 20).build();
         final Button boltGrabber = Button.builder(beltText("waiting"), button ->
@@ -244,7 +262,8 @@ public final class Rac1GearInventory {
             gearTab.setPosition(screen.getGuiLeft() + 90, Math.max(0, screen.getGuiTop() - (creative ? 49 : 20)));
             gearTab.visible = !open && (creative ? ((CreativeModeInventoryScreen) screen).isInventoryOpen()
                     : !(screen.width < 379 && ((InventoryScreen) screen).getRecipeBookComponent().isVisible()));
-            gearTab.active = screen.getMenu().getCarried().isEmpty();
+            boolean localCursorEmpty = screen.getMenu().getCarried().isEmpty();
+            gearTab.active = localCursorEmpty;
             inventoryTab.visible = open;
             back.visible = open;
             boltGrabber.visible = open;
@@ -254,14 +273,16 @@ public final class Rac1GearInventory {
             status = backStatus(state);
             var minecraft = Minecraft.getInstance();
             var player = minecraft.player;
-            boolean eligible = player != null && player.isAlive() && !player.isSpectator();
+            boolean cursorClear = actionCursorClear(state, localCursorEmpty);
+            boolean eligible = cursorClear && player != null && player.isAlive() && !player.isSpectator();
             back.active = backEnabled(state, eligible);
-            back.setMessage(text(state != null && state.wearingClank() ? "unequip" : "equip"));
+            back.setMessage(backAction(state, cursorClear));
             var belt = Rac1BeltClient.selfState();
             boltAvailability = belt == null ? null : belt.boltGrabber().availability();
             boltGrabber.active = eligible && (boltAvailability == Availability.READY
                     || boltAvailability == Availability.EQUIPPED);
-            boltGrabber.setMessage(beltText(boltAvailability == null ? "waiting" : switch (boltAvailability) {
+            boltGrabber.setMessage(boltAvailability != null && !cursorClear ? text("clear_cursor")
+                    : beltText(boltAvailability == null ? "waiting" : switch (boltAvailability) {
                 case MISSING -> "missing";
                 case READY -> "equip";
                 case EQUIPPED -> "unequip";

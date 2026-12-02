@@ -80,16 +80,25 @@ final class Rac1GearLedger extends SavedData {
         return issuance != null && issuance.delivered() && issuance.stamp().equals(stamp);
     }
 
-    /** The native caller has validated the actual inventory slot. Stale copies cannot enter Back. */
-    EquipResult equip(UUID player, Stamp stamp, boolean giftUse) {
+    boolean canEquip(UUID player, Stamp stamp, boolean giftUse) {
+        return equipEligibility(player, stamp, giftUse) == EquipResult.EQUIPPED;
+    }
+
+    private EquipResult equipEligibility(UUID player, Stamp stamp, boolean giftUse) {
         if (!looseAuthentic(stamp)) return EquipResult.DENIED;
         var target = record(player);
         if (target.back().worn()) return EquipResult.ALREADY_WORN;
         if (target.escrow() != null) return EquipResult.DENIED; // Previous return is still pending.
+        return target.back().acquired() || (giftUse && issuance(stamp.token()).recipient() == null)
+                ? EquipResult.EQUIPPED : EquipResult.DENIED;
+    }
+
+    /** The caller reads the actual inventory slot. Stale copies cannot enter Back. */
+    EquipResult equip(UUID player, Stamp stamp, boolean giftUse) {
+        var eligibility = equipEligibility(player, stamp, giftUse);
+        if (eligibility != EquipResult.EQUIPPED) return eligibility;
+        var target = record(player);
         if (!target.back().acquired()) {
-            if (!giftUse) return EquipResult.DENIED;
-            var issuance = issuance(stamp.token());
-            if (issuance.recipient() != null) return EquipResult.DENIED;
             var issuer = issuers.get(stamp.token());
             var source = record(issuer);
             put(issuer, new Record(source.back(), new Reward(stamp, true, player), source.escrow()));
