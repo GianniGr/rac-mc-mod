@@ -10,7 +10,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.phys.Vec3;
 
-/** Creative placement tool, with no dispenser, Survival placement, recipe or drop path. */
+/** Creative spawn egg using the actor's explicit placement rules. */
 public final class ShiftyPlacementItem extends Item {
     public ShiftyPlacementItem(Properties properties) { super(properties); }
 

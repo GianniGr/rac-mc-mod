@@ -302,6 +302,10 @@ public final class Rac1ShopTransactionGameTests {
             channels.put(id,new net.neoforged.neoforge.network.registration.NetworkChannel(id,"clank-moveset-2"));
         var hydro=com.github.giannigr.racmc.clank.Rac1HydroNetwork.Snapshot.TYPE.id();
         channels.put(hydro,new net.neoforged.neoforge.network.registration.NetworkChannel(hydro,"clank-hydro-test-1"));
+        var gold=new com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.CountSnapshot(
+                0,net.minecraft.world.level.Level.OVERWORLD.location()).type().id();
+        channels.put(gold,new net.neoforged.neoforge.network.registration.NetworkChannel(gold,
+                com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.VERSION));
         for (var id:List.of(Rac1ShopNetwork.Command.TYPE.id(),Rac1ShopNetwork.Opened.TYPE.id(),Rac1ShopNetwork.Reply.TYPE.id()))
             channels.put(id,new net.neoforged.neoforge.network.registration.NetworkChannel(id,Rac1ShopNetwork.VERSION));
         for (var id:List.of(Rac1PdaNetwork.Command.TYPE.id(),Rac1PdaNetwork.Opened.TYPE.id(),Rac1PdaNetwork.Reply.TYPE.id()))

@@ -71,7 +71,7 @@ class RacMcCreativeWeaponRowsTest {
 
         var expected = new ArrayList<>(WEAPONS);
         expected.addAll(AMMO);
-        expected.addAll(List.of("pda", "gadgetron_vendor", "gold_bolt"));
+        expected.addAll(List.of("pda", "gadgetron_vendor", "shifty_salesman_placement", "gold_bolt"));
         expected.addAll(RacMcItems.BOLTS.keySet());
         expected.addAll(List.of("omniwrench", "clank_heli_pack", "clank_thruster_pack", "bolt_grabber",
                 "decorative_crashed_pod", "travel_ship_fixture"));

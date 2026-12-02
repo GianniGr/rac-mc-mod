@@ -8,9 +8,10 @@ the original first fill of **25** rounds.
 
 ## Acquisition and ammo
 
-Until Rilgar is available, use **Shifty Salesman (Creative Placement)** on
-the top of a solid block with clear, dry space above it. The seller remains
-in the world across sales and saves; a Creative attack removes him. In
+Until Rilgar is available, find **Shifty Salesman Spawn Egg** in the Creative
+Spawn Eggs or RaC tab and use it on the top of a solid block with clear, dry
+space above it. The seller remains in the world across sales and saves;
+a Creative attack removes him. In
 Survival, use the seller with your main hand and explicitly confirm his
 server quote. The complete sale costs **150,000 bolts** and delivers **one
 launcher and 25 additional rounds**, once per buyer in the world. The server
@@ -111,6 +112,38 @@ first-person marker is unreachable in base retail play; the mod keeps the
 ordinary Minecraft reticle. The optional `ryno_event_v1` channel is
 clientbound and carries accepted presentation edges only, with native
 tracking for ongoing missiles and late observers.
+
+## Dedicated Shifty sale fixture
+
+The opt-in GameTest fixture uses the registered placement item, native actor,
+server commerce payload dispatcher, vanilla inventory and normal world/player
+saves. It needs no RaC disc or media cache. The test connection declares its
+channels on an embedded transport; it does not negotiate a live client.
+
+Use separate fresh private paths `$writer` and `$reader`. Put
+`server-ip=127.0.0.1` and a distinct unused `server-port` in each
+`runtime/server.properties`. For an offline run, copy this project's generated
+`build/moddev/minecraft_assets.properties` to each private
+`build/moddev/minecraft_assets.properties` before launching:
+
+```powershell
+$fixture = 'src/test/fixtures'
+$scripts = @('--init-script', "$fixture/integration.init.gradle",
+             '--init-script', "$fixture/shop/shop.init.gradle",
+             '--init-script', "$fixture/shifty/shifty.init.gradle")
+.\gradlew.bat --offline --no-daemon --no-configuration-cache -x downloadAssets @scripts "-PintegrationDirectory=$writer" -PintegrationNamespace=p104shifty -PshiftyStage=write runGameTestServer
+# Require all five GameTests and P104 SHIFTY RESTART write PASS; wait for normal shutdown.
+Copy-Item -LiteralPath "$writer/runtime/world" -Destination "$reader/runtime/world" -Recurse
+.\gradlew.bat --offline --no-daemon --no-configuration-cache -x downloadAssets @scripts "-PintegrationDirectory=$reader" -PintegrationNamespace=p104shifty -PshiftyStage=read runGameTestServer
+# Require all five GameTests and P104 SHIFTY RESTART read PASS.
+```
+
+The reader checks the same saved actor UUID/orientation, balance, item stacks,
+and per-buyer claim; old tokens cannot be used after restart. The other cases
+cover both Creative tab entries, independent buyers, the shared actor looking
+toward the oldest active buyer and returning to neutral, complete delivery/cap
+failures, cancellation, stale or foreign commands, lost reach or line of sight,
+and expired quotes.
 
 ## Held fit and socket alignment
 

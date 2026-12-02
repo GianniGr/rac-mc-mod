@@ -47,9 +47,9 @@ sells ammo only for eligible weapons the player owns.
 Neither storefront offers the Suck Cannon, which uses captured creatures, or the Creative-only
 Morph-o-Ray. Purchases require explicit confirmation.
 
-The [Shifty Salesman](docs/ryno.md#acquisition-and-ammo) is a persistent NPC placed in Creative
-before Rilgar is available. In Survival, his confirmed offer costs 150,000 bolts for one R.Y.N.O.
-and 25 rounds, once per player.
+The [Shifty Salesman](docs/ryno.md#acquisition-and-ammo) is a persistent NPC placed with his
+Creative spawn egg before Rilgar is available. In Survival, his confirmed offer costs 150,000
+bolts for one R.Y.N.O. and 25 rounds, once per player.
 
 ## Vision
 
