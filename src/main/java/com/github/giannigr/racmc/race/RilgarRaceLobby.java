@@ -57,6 +57,10 @@ public final class RilgarRaceLobby {
         backend = service;
     }
 
+    public static boolean available(ServerPlayer player, Host host) {
+        return access(player, host) != null;
+    }
+
     public static Reply inspect(ServerPlayer player, Host host) {
         var service = access(player, host);
         return service == null ? unavailable() : service.inspect(player, host);
