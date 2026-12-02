@@ -12,9 +12,11 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -33,6 +35,7 @@ import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundChunkBatchReceivedPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.players.ServerOpListEntry;
@@ -242,7 +245,44 @@ public final class RilgarComposedGameTests {
                 entry.yaw(), 0, entity -> {})) == player, "could not stage the isolated full-lap rider");
         connection.acknowledge(player);
         player.setOnGround(true);
-        var drive = new Drive(RilgarRaceCourse.rankLegs());
+        var legs = RilgarRaceCourse.rankLegs();
+        var gridChunk = new ChunkPos(BlockPos.containing(course.start().feet()));
+        var heldChunks = stageNativeDrive(destination, legs, gridChunk);
+        test.startSequence().thenWaitUntil(() -> {
+            connection.acknowledge(player);
+            var chunk = destination.getChunkSource().getChunkNow(gridChunk.x, gridChunk.z);
+            test.assertTrue(chunk != null && chunk.getFullStatus().isOrAfter(FullChunkStatus.ENTITY_TICKING)
+                    && destination.areEntitiesLoaded(gridChunk.toLong())
+                    && destination.isPositionEntityTicking(BlockPos.containing(course.start().feet())),
+                    "waiting for the native grid to tick entities");
+        }).thenExecute(() -> startFullRide(test, player, connection, course, new Drive(legs), heldChunks));
+    }
+
+    private static Set<ChunkPos> stageNativeDrive(ServerLevel level, List<List<Vec3>> legs, ChunkPos grid) {
+        var needed = new LinkedHashSet<ChunkPos>();
+        for (int x = grid.x - 1; x <= grid.x + 1; x++) {
+            for (int z = grid.z - 1; z <= grid.z + 1; z++) needed.add(new ChunkPos(x, z));
+        }
+        for (var leg : legs) {
+            for (int i = 1; i < leg.size(); i++) {
+                var from = leg.get(i - 1);
+                var to = leg.get(i);
+                int steps = Math.max(1, (int) Math.ceil(from.distanceTo(to) / 4));
+                for (int step = 0; step <= steps; step++) {
+                    var point = from.lerp(to, step / (double) steps);
+                    needed.addAll(NovalisTerrainSupport.requiredChunks(
+                            new AABB(point.add(-3, 0, -3), point.add(3, 2, 3))));
+                }
+            }
+        }
+        needed.removeIf(chunk -> !level.setChunkForced(chunk.x, chunk.z, true));
+        return needed;
+    }
+
+    private static void startFullRide(GameTestHelper test, ServerPlayer player, Sink connection,
+                                      RilgarRaceInstallation course, Drive drive, Set<ChunkPos> heldChunks) {
+        var destination = player.serverLevel();
+        player.setOnGround(true);
         observedRace = new RaceServer(List.of(course), (rider, start, listener) ->
                 RilgarRaceInstallation.spawn(rider, start, (board, actor, sample) -> {
                     drive.resolved = sample;
@@ -268,6 +308,7 @@ public final class RilgarComposedGameTests {
                 player.remove(Entity.RemovalReason.DISCARDED);
                 observedRace.close();
                 observedRace = null;
+                heldChunks.forEach(chunk -> destination.setChunkForced(chunk.x, chunk.z, false));
                 test.succeed();
                 return;
             }
@@ -278,7 +319,7 @@ public final class RilgarComposedGameTests {
         });
     }
 
-    @GameTest(template = "empty", batch = "p127friends", timeoutTicks = 450)
+    @GameTest(template = "empty", batch = "p117friends", timeoutTicks = 450)
     public static void sharedFriendsNativeFallAndScopedObserver(GameTestHelper test) {
         var source = test.getLevel();
         var course = new RilgarRaceInstallation();
