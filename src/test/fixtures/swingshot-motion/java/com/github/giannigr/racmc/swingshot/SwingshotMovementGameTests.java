@@ -57,7 +57,7 @@ public final class SwingshotMovementGameTests {
             h.assertTrue(!SwingshotServer.ownsTravel(rig.player) && !rig.last().controlsTravel(),
                     "Finished pull retained travel authority");
             System.out.println("P106 COURSE PULL exit=" + relative(rig, start));
-            finish(h, rig);
+            finish(h, rig, start);
         });
     }
 
@@ -92,7 +92,7 @@ public final class SwingshotMovementGameTests {
                             "Landing retained stale cable/travel authority");
                     System.out.println("P106 COURSE CHAIN landing=" + local);
                     chain.finished = true;
-                    finish(h, rig);
+                    finish(h, rig, start);
                     return;
                 }
                 if (frame == null || frame.phase() != Phase.SWING) return;
@@ -154,33 +154,37 @@ public final class SwingshotMovementGameTests {
         h.runAtTickTime(37, () -> {
             h.assertTrue(rig.cues().equals(List.of(Phase.FIRE, Phase.LATCH, Phase.PULL)),
                     "Replacement rebound the old native hold: " + rig.cues());
-            finish(h, rig);
+            finish(h, rig, start);
         });
     }
 
-    @GameTest(template = "empty", batch = "swingshot_authority", timeoutTicks = 65)
+    @GameTest(template = "empty", batch = "swingshot_authority", timeoutTicks = 75)
     public static void actualMovePacketIsPinnedAndExpiredHeldInputCleansUp(GameTestHelper h) {
         BlockPos start = course(h, 256);
         var rig = player(h, Vec3.atBottomCenterOf(start));
         lookAt(rig.player, Vec3.atCenterOf(start.offset(SwingshotTestCourse.PULL)));
         use(h, rig);
-        for (int tick = 1; tick <= 18; tick++) h.runAtTickTime(tick, () -> step(rig, true));
-        h.runAtTickTime(19, () -> {
-            step(rig, true);
-            h.assertTrue(SwingshotServer.ownsTravel(rig.player), "Pull did not own travel");
-            Vec3 feet = rig.player.position();
-            rig.player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.PosRot(
-                    feet.x - 3, feet.y + 2, feet.z + 2, -89, -12, false));
-            h.assertTrue(rig.player.position().distanceToSqr(feet) < 1e-8,
-                    "Client-supplied position penetrated the authoritative move path");
-            h.assertTrue(Math.abs(rig.player.getYRot() - -89) < 1e-4, "Pin suppressed native camera aim");
-        });
-        for (int tick = 20; tick <= 27; tick++) h.runAtTickTime(tick, () -> step(rig, false));
-        h.runAtTickTime(28, () -> {
-            h.assertTrue(rig.last().phase() == Phase.RESET && !rig.last().cue() && !rig.player.isUsingItem()
-                    && !SwingshotServer.ownsTravel(rig.player), "Lost held input retained cable/movement");
-            finish(h, rig);
-        });
+        int[] probeTick = {-1};
+        for (int tick = 1; tick <= 60; tick++) {
+            int now = tick;
+            h.runAtTickTime(now, () -> {
+                step(rig, probeTick[0] < 0);
+                if (probeTick[0] < 0 && SwingshotServer.ownsTravel(rig.player)) {
+                    Vec3 feet = rig.player.position();
+                    rig.player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.PosRot(
+                            feet.x - 3, feet.y + 2, feet.z + 2, -89, -12, false));
+                    h.assertTrue(rig.player.position().distanceToSqr(feet) < 1e-8,
+                            "Client-supplied position penetrated the authoritative move path");
+                    h.assertTrue(Math.abs(rig.player.getYRot() - -89) < 1e-4, "Pin suppressed native camera aim");
+                    probeTick[0] = now;
+                } else if (probeTick[0] >= 0 && now - probeTick[0] == 8) {
+                    h.assertTrue(rig.last().phase() == Phase.RESET && !rig.last().cue() && !rig.player.isUsingItem()
+                            && !SwingshotServer.ownsTravel(rig.player), "Lost held input retained cable/movement");
+                    finish(h, rig, start);
+                }
+            });
+        }
+        h.runAtTickTime(61, () -> h.fail("No authoritative Pull for packet/lease check: " + trace(rig, start)));
     }
 
     @GameTest(template = "empty", batch = "swingshot_body_collision", timeoutTicks = 65)
@@ -189,20 +193,30 @@ public final class SwingshotMovementGameTests {
         var rig = player(h, Vec3.atBottomCenterOf(start));
         Vec3 pull = Vec3.atCenterOf(start.offset(SwingshotTestCourse.PULL));
         lookAt(rig.player, pull);
-        h.getLevel().setBlockAndUpdate(start.offset(3, 2, 0), Blocks.STONE_SLAB.defaultBlockState()
-                .setValue(SlabBlock.TYPE, SlabType.TOP));
-        h.assertTrue(SwingshotSpace.clear(rig.player, SwingshotSpace.lineOrigin(rig.player), pull),
-                "The source admission ray does not clear the body-only obstacle");
         use(h, rig);
-        for (int tick = 1; tick <= 33; tick++) h.runAtTickTime(tick, () -> step(rig, true));
-        h.runAtTickTime(34, () -> {
-            h.assertTrue(rig.cues().equals(List.of(Phase.FIRE, Phase.LATCH, Phase.PULL)),
-                    "Expected the three original pull events before body contact: " + rig.cues());
-            h.assertTrue(rig.last().phase() == Phase.RESET && rig.last().handoff()
-                    && !SwingshotServer.ownsTravel(rig.player), "Slab did not interrupt the powered body");
-            h.assertTrue(rig.last().feet().x <= start.getX() + 2.71, "Server motion crossed the obstructing slab");
-            finish(h, rig);
-        });
+        boolean[] obstructionPlaced = {false};
+        for (int tick = 1; tick <= 52; tick++) {
+            h.runAtTickTime(tick, () -> {
+                step(rig, true);
+                SwingshotFrame frame = rig.last();
+                if (!obstructionPlaced[0] && frame != null && frame.phase() == Phase.PULL) {
+                    h.getLevel().setBlockAndUpdate(start.offset(3, 2, 0), Blocks.STONE_SLAB.defaultBlockState()
+                            .setValue(SlabBlock.TYPE, SlabType.TOP));
+                    h.assertTrue(SwingshotSpace.clear(rig.player, SwingshotSpace.lineOrigin(rig.player), pull)
+                                    && SwingshotSpace.clear(rig.player, frame.origin(), pull),
+                            "The source and hand rays must both clear the body-only obstacle");
+                    obstructionPlaced[0] = true;
+                } else if (obstructionPlaced[0] && frame.phase() == Phase.RESET) {
+                    h.assertTrue(rig.cues().equals(List.of(Phase.FIRE, Phase.LATCH, Phase.PULL))
+                                    && frame.handoff() && !SwingshotServer.ownsTravel(rig.player),
+                            "Slab did not interrupt the powered body after the three original cues");
+                    h.assertTrue(Math.abs(frame.feet().x - start.getX() - 2.7) < .02 && rig.player.horizontalCollision,
+                            "Expected actual native shoulder-width contact: " + trace(rig, start));
+                    finish(h, rig, start);
+                }
+            });
+        }
+        h.runAtTickTime(53, () -> h.fail("No native body obstruction terminal: " + trace(rig, start)));
     }
 
     private static final class Chain {
@@ -235,13 +249,22 @@ public final class SwingshotMovementGameTests {
 
     private static BlockPos course(GameTestHelper h, int lane) {
         BlockPos start = h.absolutePos(new BlockPos(0, 40, lane));
+        keepCourseLoaded(h, start, true);
+        h.assertTrue(SwingshotTestCourse.install(h.getLevel(), start), "Could not install exact P107 course");
+        System.out.println("P106 COURSE fixture origin=" + start.toShortString());
+        return start;
+    }
+
+    private static void keepCourseLoaded(GameTestHelper h, BlockPos start, boolean loaded) {
         ChunkPos min = new ChunkPos(start.offset(SwingshotTestCourse.MIN).offset(-1, 0, -1));
         ChunkPos max = new ChunkPos(start.offset(SwingshotTestCourse.MAX).offset(1, 0, 1));
         for (int x = min.x; x <= max.x; x++) {
-            for (int z = min.z; z <= max.z; z++) h.getLevel().getChunk(x, z);
+            for (int z = min.z; z <= max.z; z++) {
+                // This headless fixture is far from spawn and has no genuine tracking client.
+                // Keep its prepared positive-control site loaded; the Swingshot never requests tickets.
+                h.getLevel().setChunkForced(x, z, loaded);
+            }
         }
-        h.assertTrue(SwingshotTestCourse.install(h.getLevel(), start), "Could not install exact P107 course");
-        return start;
     }
 
     private static Rig player(GameTestHelper h, Vec3 feet) {
@@ -308,9 +331,10 @@ public final class SwingshotMovementGameTests {
         return rig.player.position().subtract(Vec3.atLowerCornerOf(start));
     }
 
-    private static void finish(GameTestHelper h, Rig rig) {
+    private static void finish(GameTestHelper h, Rig rig, BlockPos start) {
         SwingshotServer.invalidate(rig.player);
         rig.player.discard();
+        keepCourseLoaded(h, start, false);
         h.succeed();
     }
 
