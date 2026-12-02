@@ -27,6 +27,7 @@ import com.github.giannigr.racmc.client.render.Rac1VendorRenderer;
 import com.github.giannigr.racmc.client.render.Rac1VendorItemRenderer;
 import com.github.giannigr.racmc.client.render.Rac1VendorDrawing;
 import com.github.giannigr.racmc.client.ryno.RynoRendering;
+import com.github.giannigr.racmc.client.shifty.ShiftySalesmanRenderer;
 import com.github.giannigr.racmc.client.taunter.TaunterClient;
 import com.github.giannigr.racmc.client.taunter.TaunterRendering;
 import com.github.giannigr.racmc.client.tesla.TeslaClawClient;
@@ -118,6 +119,9 @@ public final class RacMcClientRegistration {
         event.registerEntityRenderer(RacMcEntities.DRONE.get(), DroneFlightRenderer::new);
         event.registerEntityRenderer(RacMcEntities.VISIBOMB_MISSILE.get(), VisibombMissileRenderer::new);
         RynoRendering.registerRenderer(event, RacMcEntities.RYNO_MISSILE.get());
+        ShiftySalesmanRenderer.register(event, RacMcEntities.SHIFTY_SALESMAN.get(),
+                (actor, partial) -> new ShiftySalesmanRenderer.Look(actor.isConversing(),
+                        actor.visualLookYaw(partial), actor.visualLookPitch(partial)));
         MorphORayClient.registerEntityRenderer(event);
         event.registerEntityRenderer(RacMcEntities.BOLT.get(),
                 com.github.giannigr.racmc.client.render.Rac1BoltRenderer::new);
