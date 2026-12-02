@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.race;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.hoverboard.Rac1Hoverboard;
 import com.github.giannigr.racmc.hoverboard.RaceFixtureInput;
+import com.github.giannigr.racmc.loot.Rac1BoltLedger;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import com.mojang.authlib.GameProfile;
@@ -10,7 +11,10 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -21,9 +25,12 @@ import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.network.protocol.game.ClientboundChunkBatchFinishedPacket;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundChunkBatchReceivedPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
@@ -35,6 +42,7 @@ import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -96,12 +104,12 @@ public final class RilgarComposedGameTests {
                 "async transfer did not commit"))
                  .thenExecute(() -> {
                      connection.acknowledge(player);
-                     loadFooting(destination, course.start().feet());
+                     course.grid().forEach(pose -> loadFooting(destination, pose.feet()));
                      player.setOnGround(true);
                      test.assertTrue(command(player, "start") == 1 && player.getVehicle() instanceof Rac1Hoverboard,
                              "real command did not mount a real event board: " + connection.feedback);
                     test.assertTrue(connection.frame != null && connection.frame.phase() == RaceView.Phase.COUNTDOWN
-                            && connection.frame.field() == 5 && connection.frame.rivals().size() == 4,
+                             && connection.frame.field() == 5,
                             "owner did not receive staged native race and four rivals");
                     var board = (Rac1Hoverboard) player.getVehicle();
                     test.assertFalse(RaceFixtureInput.send(player, board.inputEpoch(), 1, true, false,
@@ -171,7 +179,8 @@ public final class RilgarComposedGameTests {
     public static void completeVerifiedGateOrderForPlayerAndAllRilgarRivals(GameTestHelper test) {
         var course = new RilgarRaceInstallation();
         var route = course.route();
-        var attempt = new RaceAttempt(course);
+        var attempt = new RaceAttempt(course, course.rivals());
+        var rider = new RaceAttempt.Rider(route);
         Vec3 position = course.start().feet();
         int tick = 0;
         var targets = new ArrayList<Vec3>();
@@ -189,25 +198,27 @@ public final class RilgarComposedGameTests {
                 Vec3 delta = to.subtract(position);
                 float yaw = (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
                 tick++;
-                var effect = attempt.tick(new RaceBoard.Sample(tick, 1, yaw, to,
+                attempt.advance(List.of(rider));
+                var effect = attempt.apply(rider, new RaceBoard.Sample(tick, 1, yaw, to,
                         List.of(new RaceMotion(position, to, 0, 1)), true, false));
                 test.assertFalse(effect.recover(), "verified route replay left native race bounds at " + to);
                 position = to;
-                if (attempt.player().finished()) break;
+                if (rider.progress().finished()) break;
             }
-            if (attempt.player().finished()) break;
+            if (rider.progress().finished()) break;
         }
-        test.assertTrue(attempt.player().completedLaps() == 3 && attempt.player().finished(),
-                "course gate order rejected complete path; laps " + attempt.player().completedLaps()
-                        + ", next gate " + attempt.player().nextGate() + ", warning " + attempt.player().notice());
+        test.assertTrue(rider.progress().completedLaps() == 3 && rider.progress().finished(),
+                "course gate order rejected complete path; laps " + rider.progress().completedLaps()
+                        + ", next gate " + rider.progress().nextGate() + ", warning " + rider.notice());
         for (int i = 0; i < 2500 && attempt.rivals().stream().anyMatch(rival -> !rival.progress().finished()); i++) {
-            attempt.tick(null);
+            attempt.advance(List.of(rider));
         }
         for (RaceRival rival : attempt.rivals()) {
             test.assertTrue(rival.progress().finished(), "Rival " + rival.number() + " failed the same course gates; next "
                     + rival.progress().nextGate() + ", laps " + rival.progress().completedLaps());
         }
-        test.assertTrue(attempt.place() >= 1 && attempt.place() <= 5, "invalid completed field order");
+        int place = attempt.place(rider.progress(), List.of(rider));
+        test.assertTrue(place >= 1 && place <= 5, "invalid completed field order");
         test.succeed();
     }
 
@@ -226,7 +237,7 @@ public final class RilgarComposedGameTests {
         connection.acknowledge(player);
         var entry = course.entry();
         loadFooting(destination, entry.feet());
-        loadFooting(destination, course.start().feet());
+        course.grid().forEach(pose -> loadFooting(destination, pose.feet()));
         test.assertTrue(player.changeDimension(new DimensionTransition(destination, entry.feet(), Vec3.ZERO,
                 entry.yaw(), 0, entity -> {})) == player, "could not stage the isolated full-lap rider");
         connection.acknowledge(player);
@@ -236,7 +247,7 @@ public final class RilgarComposedGameTests {
                 RilgarRaceInstallation.spawn(rider, start, (board, actor, sample) -> {
                     drive.resolved = sample;
                     listener.moved(board, actor, sample);
-                }), (rider, view) -> connection.frame = view);
+                 }), (rider, view) -> connection.frame = view, new RaceAudience(RaceNetwork::sendPublic));
         var admission = observedRace.start(player);
         test.assertTrue(admission == RaceServer.Start.STARTED, "full native race start not accepted: " + admission);
         test.onEachTick(() -> {
@@ -245,6 +256,11 @@ public final class RilgarComposedGameTests {
                 test.assertTrue(connection.frame.lap() == 3 && connection.frame.field() == 5
                         && connection.frame.milliseconds() > 0 && !player.isPassenger(),
                         "native finish did not contain three laps and the retail field");
+                var ledger = Rac1BoltLedger.get(destination);
+                int expected = Rac1BoltLedger.racePrize(connection.frame.place());
+                test.assertTrue(ledger.balance(player.getUUID()) == expected && connection.frame.bolts() == expected
+                        && ledger.revision(player.getUUID()) == (expected == 0 ? 0 : 1),
+                        "native finish awarded the wrong wallet value");
                 System.out.printf("P119 NATIVE FULL RIDE: place=%d/%d, ms=%d, controls=%d, rebases=%d%n",
                         connection.frame.place(), connection.frame.field(), connection.frame.milliseconds(),
                         drive.controls, drive.rebases);
@@ -260,6 +276,247 @@ public final class RilgarComposedGameTests {
             var board = (Rac1Hoverboard) player.getVehicle();
             if (board.isReleased()) drive.tick(test, player, board, connection.frame);
         });
+    }
+
+    @GameTest(template = "empty", batch = "p127friends", timeoutTicks = 450)
+    public static void sharedFriendsNativeFallAndScopedObserver(GameTestHelper test) {
+        var source = test.getLevel();
+        var course = new RilgarRaceInstallation();
+        var level = source.getServer().getLevel(course.level());
+        var first = NativeClient.login(source, "FriendsOwner");
+        var second = NativeClient.login(source, "FriendsRider");
+        var observer = NativeClient.login(source, "RaceObserver");
+        var host = new RilgarRaceLobby.Host() {
+            private final UUID id = UUID.randomUUID();
+
+            @Override public UUID id() { return id; }
+            @Override public boolean canInteract(ServerPlayer player) {
+                return player.serverLevel() == level && player.distanceToSqr(course.entry().feet()) < 36;
+            }
+            @Override public Optional<RilgarRaceLobby.ReturnSpot> returnSpot(ServerPlayer player) {
+                return Optional.of(new RilgarRaceLobby.ReturnSpot(course.entry().feet(), course.entry().yaw()));
+            }
+        };
+        course.grid().forEach(pose -> loadFooting(level, pose.feet()));
+        first.transfer(level, course.entry().feet(), course.entry().yaw());
+        second.transfer(level, course.exit().feet(), course.exit().yaw());
+        test.assertTrue(RilgarRaceLobby.available(first.player, host), "production backend not installed");
+        var opened = RilgarRaceLobby.open(first.player, host, RilgarRaceLobby.Mode.FRIENDS);
+        test.assertTrue(opened.status() == RilgarRaceLobby.Status.OPEN && opened.view().capacity() == 5
+                && opened.view().confirmed().equals(List.of(first.player.getUUID())), "Friends owner was not confirmed");
+        var id = opened.view().id();
+        test.assertTrue(RilgarRaceLobby.start(first.player, host, id).status() == RilgarRaceLobby.Status.NOT_ENOUGH_RIDERS,
+                "owner could start without invitee consent");
+        test.assertTrue(RilgarRaceLobby.inspect(second.player, host).view().confirmed().size() == 1
+                && command(second.player, "lobby join " + UUID.randomUUID()) == 0
+                && command(second.player, "lobby join " + id) == 1, "private consent failed or admitted a stale ID");
+        test.assertTrue(RilgarRaceLobby.start(second.player, host, id).status() == RilgarRaceLobby.Status.NOT_OWNER,
+                "invitee could start");
+        var result = RilgarRaceLobby.start(first.player, host, id);
+        test.assertTrue(result.status() == RilgarRaceLobby.Status.STARTED, "native Friends admission: " + result.status());
+        test.assertTrue(first.player.getVehicle() instanceof Rac1Hoverboard
+                && second.player.getVehicle() instanceof Rac1Hoverboard, "lobby did not allocate two native mounts");
+        var board = (Rac1Hoverboard) first.player.getVehicle();
+        var otherBoard = (Rac1Hoverboard) second.player.getVehicle();
+        test.assertTrue(board.position().equals(course.grid().get(0).feet())
+                && otherBoard.position().equals(course.grid().get(1).feet()), "distinct authored positions not used");
+        test.assertTrue(first.sink.frame.raceId().equals(id) && second.sink.frame.raceId().equals(id)
+                && first.sink.frame.countdown() == 3 && second.sink.frame.countdown() == 3
+                && first.sink.frame.field() == 5 && second.sink.frame.field() == 5, "Friends did not share the countdown");
+        var near = course.entry().feet().add(0, 3, 0);
+        var far = near.add(130, 0, 0);
+        var probe = new FriendsFall(test, course, first, second, board, otherBoard);
+        test.onEachTick(() -> {
+            first.sink.acknowledge(first.player);
+            second.sink.acknowledge(second.player);
+            observer.sink.acknowledge(observer.player);
+            tickRiderChunk(first.player);
+            tickRiderChunk(second.player);
+            probe.tick();
+        });
+        test.startSequence()
+                .thenExecute(() -> observer.transfer(level, near, 0))
+                .thenWaitUntil(() -> assertScene(test, observer, id, 3, 2))
+                .thenExecute(() -> observer.transfer(level, far, 0))
+                .thenWaitUntil(() -> test.assertTrue(observer.sink.scene.racers().isEmpty(),
+                        "same-dimension untrack did not clear the scene"))
+                .thenExecute(() -> observer.transfer(level, near, 0))
+                .thenWaitUntil(() -> assertScene(test, observer, id, 3, 2))
+                .thenExecute(() -> {
+                    observer.transfer(source, observer.origin, 0);
+                    probe.crossDimensionCount = observer.sink.scenes;
+                })
+                .thenWaitUntil(() -> test.assertTrue(probe.rebased && probe.continued(), "waiting for post-rebase native motion"))
+                .thenExecute(() -> {
+                    test.assertTrue(observer.sink.scenes == probe.crossDimensionCount && observer.sink.frame == null,
+                            "race pose or private HUD leaked to another dimension");
+                    first.player.kill();
+                })
+                .thenWaitUntil(() -> test.assertTrue(first.sink.frame.phase() == RaceView.Phase.CLOSED && board.isRemoved()
+                        && otherBoard.isReleased() && !otherBoard.isRemoved()
+                        && second.sink.frame.phase() == RaceView.Phase.RACING
+                        && second.sink.frame.milliseconds() > probe.rebaseClock + 100, "death stopped the other racer"))
+                .thenExecute(() -> {
+                    var wallet = Rac1BoltLedger.get(level);
+                    test.assertTrue(wallet.balance(first.player.getUUID()) == 0
+                            && wallet.balance(second.player.getUUID()) == 0, "fall or death issued a prize");
+                    test.assertTrue(command(second.player, "cancel") == 1, "remaining racer could not abandon");
+                    second.transfer(level, course.entry().feet(), course.entry().yaw());
+                    var solo = RilgarRaceLobby.open(second.player, host, RilgarRaceLobby.Mode.SOLO);
+                    test.assertTrue(solo.status() == RilgarRaceLobby.Status.STARTED
+                            && !second.sink.frame.raceId().equals(id) && second.sink.frame.countdown() == 3,
+                            "Solo retry inherited Friends state: " + solo.status());
+                    observer.transfer(level, near, 0);
+                })
+                .thenWaitUntil(() -> assertScene(test, observer, second.sink.frame.raceId(), 4, 1))
+                .thenExecute(() -> test.assertTrue(command(second.player, "cancel") == 1, "Solo cancel failed"))
+                .thenWaitUntil(() -> test.assertTrue(observer.sink.scene.racers().isEmpty(), "retirement left public rivals"))
+                .thenExecute(() -> {
+                    first.remove();
+                    second.remove();
+                    observer.remove();
+                })
+                .thenSucceed();
+    }
+
+    private static void assertScene(GameTestHelper test, NativeClient observer, UUID id, long ai, long humans) {
+        var scene = observer.sink.scene;
+        test.assertTrue(scene != null && scene.raceId().equals(id)
+                && scene.racers().stream().filter(RaceScene.Racer::rival).count() == ai
+                && scene.racers().size() == ai + humans && observer.sink.frame == null,
+                "observer has not received the complete public field without a private HUD: " + scene);
+    }
+
+    private record NativeClient(ServerPlayer player, Sink sink, Vec3 origin) {
+        static NativeClient login(ServerLevel level, String name) {
+            var profile = new GameProfile(UUID.randomUUID(), name);
+            var cookie = CommonListenerCookie.createInitial(profile, false);
+            var player = new ServerPlayer(level.getServer(), level, profile, cookie.clientInformation());
+            var sink = new Sink();
+            new EmbeddedChannel(sink);
+            NetworkRegistry.configureMockConnection(sink);
+            player.server.getPlayerList().placeNewPlayer(sink, player, cookie);
+            sink.acknowledge(player);
+            return new NativeClient(player, sink, player.position());
+        }
+
+        void transfer(ServerLevel level, Vec3 feet, float yaw) {
+            loadFooting(level, feet);
+            if (player.serverLevel() == level) player.connection.teleport(feet.x, feet.y, feet.z, yaw, 0);
+            else player.changeDimension(new DimensionTransition(level, feet, Vec3.ZERO, yaw, 0, entity -> {}));
+            player.setOnGround(true);
+            sink.acknowledge(player);
+        }
+
+        void remove() {
+            player.server.getPlayerList().remove(player);
+            player.remove(Entity.RemovalReason.DISCARDED);
+        }
+    }
+
+    private static final class FriendsFall {
+        final GameTestHelper test;
+        final RilgarRaceInstallation course;
+        final NativeClient owner;
+        final NativeClient other;
+        final Rac1Hoverboard board;
+        final Rac1Hoverboard otherBoard;
+        final Map<BlockPos, BlockState> obstructed = new LinkedHashMap<>();
+        long sequence;
+        long epoch;
+        int crossDimensionCount;
+        int rebaseClock;
+        int parked;
+        int checkpoint;
+        int lap;
+        boolean rebased;
+        Vec3 rebasedAt;
+
+        FriendsFall(GameTestHelper test, RilgarRaceInstallation course, NativeClient owner, NativeClient other,
+                    Rac1Hoverboard board, Rac1Hoverboard otherBoard) {
+            this.test = test;
+            this.course = course;
+            this.owner = owner;
+            this.other = other;
+            this.board = board;
+            this.otherBoard = otherBoard;
+        }
+
+        void tick() {
+            if (board.isRemoved() || continued()) return;
+            var frame = owner.sink.frame;
+            if (frame.phase() == RaceView.Phase.COUNTDOWN) return;
+            test.assertTrue(otherBoard.isReleased() && other.sink.frame.milliseconds() == frame.milliseconds(),
+                    "Friends did not share one active clock");
+            var level = owner.player.serverLevel();
+            var feet = board.position();
+            var lead = feet.add(Vec3.directionFromRotation(0, board.getYRot()).scale(2));
+            loadFooting(level, feet);
+            loadFooting(level, lead);
+            tickChunk(owner.player, new ChunkPos(BlockPos.containing(lead)));
+            if (epoch == 0) epoch = board.inputEpoch();
+            if (frame.phase() == RaceView.Phase.RECOVERING) {
+                test.assertTrue(!board.isReleased() && board.isMountedBy(owner.player) && otherBoard.isReleased(),
+                        "one parked board froze or canceled the shared race");
+                if (++parked == 1) {
+                    checkpoint = progress().nextGate();
+                    lap = progress().completedLaps();
+                    test.assertTrue(course.outOfBounds(feet), "fixture did not observe a dry out-of-bounds fall");
+                }
+                if (parked == 8) {
+                    obstructed.forEach((pos, state) -> level.setBlock(pos, state, 2));
+                    obstructed.clear();
+                }
+                return;
+            }
+            if (board.inputEpoch() != epoch) {
+                test.assertTrue(parked >= 8 && progress().nextGate() == checkpoint && progress().completedLaps() == lap,
+                        "rebase credited or erased a gate");
+                test.assertFalse(RaceFixtureInput.send(owner.player, epoch, sequence + 1,
+                        true, false, false, false, false, false), "pre-rebase input epoch accepted");
+                epoch = board.inputEpoch();
+                sequence = 0;
+                rebased = true;
+                rebasedAt = feet;
+                rebaseClock = frame.milliseconds();
+                System.out.printf("P127 NATIVE FRIENDS RECOVERY: parked=%d checkpoint=%d lap=%d epoch=%d ms=%d%n",
+                        parked, checkpoint, lap, epoch, rebaseClock);
+            }
+            if (frame.milliseconds() >= 750 && parked == 0 && obstructed.isEmpty()) {
+                for (var recovery : RilgarRaceCourse.recoverySpots()) {
+                    var point = recovery.position();
+                    var block = BlockPos.containing(point.add(0, 1, 0));
+                    if (point.distanceToSqr(feet) > 9 && level.hasChunkAt(block)) {
+                        obstructed.put(block, level.getBlockState(block));
+                        level.setBlock(block, Blocks.GLASS.defaultBlockState(), 2);
+                    }
+                }
+            }
+            test.assertTrue(RaceFixtureInput.send(owner.player, epoch, ++sequence, true, false,
+                    false, false, false, false), "native forward without Sneak denied");
+        }
+
+        boolean continued() {
+            return rebased && owner.sink.frame.milliseconds() >= rebaseClock + 300
+                    && board.position().distanceToSqr(rebasedAt) > .04;
+        }
+
+        private RaceProgress progress() {
+            try {
+                var server = RilgarRaceEvents.race(owner.player.server);
+                var field = RaceServer.class.getDeclaredField("running");
+                field.setAccessible(true);
+                var run = ((Map<?, ?>) field.get(server)).get(course.level());
+                var entrants = run.getClass().getDeclaredField("entrants");
+                entrants.setAccessible(true);
+                var entrant = ((List<?>) entrants.get(run)).getFirst();
+                var state = entrant.getClass().getDeclaredField("state");
+                state.setAccessible(true);
+                return ((RaceAttempt.Rider) state.get(entrant)).progress();
+            } catch (ReflectiveOperationException failure) {
+                throw new IllegalStateException(failure);
+            }
+        }
     }
 
     private static void tickRiderChunk(ServerPlayer player) {
@@ -395,15 +652,25 @@ public final class RilgarComposedGameTests {
 
     private static final class Sink extends Connection {
         private RaceView frame;
+        private RaceScene scene;
+        private int scenes;
         private String feedback = "";
         private String feedbackKey = "";
         private int teleportId;
+        private int chunkBatches;
 
         Sink() { super(PacketFlow.SERVERBOUND); }
 
         @Override public void send(Packet<?> packet, PacketSendListener listener, boolean flush) {
+            if (packet instanceof ClientboundLevelChunkWithLightPacket) return;
+            if (packet instanceof ClientboundChunkBatchFinishedPacket) chunkBatches++;
             if (packet instanceof ClientboundCustomPayloadPacket payload
                     && payload.payload() instanceof RaceNetwork.Frame update) frame = update.view();
+            if (packet instanceof ClientboundCustomPayloadPacket payload
+                    && payload.payload() instanceof RaceNetwork.Scene update) {
+                scene = update.view();
+                scenes++;
+            }
             if (packet instanceof ClientboundPlayerPositionPacket teleport) teleportId = teleport.getId();
             if (packet instanceof ClientboundSystemChatPacket chat) {
                 feedback = chat.content().getString();
@@ -415,10 +682,15 @@ public final class RilgarComposedGameTests {
         }
 
         private void acknowledge(ServerPlayer player) {
-            if (teleportId == 0) return;
-            int current = teleportId;
-            teleportId = 0;
-            player.connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(current));
+            if (teleportId != 0) {
+                int current = teleportId;
+                teleportId = 0;
+                player.connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(current));
+            }
+            while (chunkBatches > 0) {
+                chunkBatches--;
+                player.connection.handleChunkBatchReceived(new ServerboundChunkBatchReceivedPacket(64));
+            }
         }
     }
 }

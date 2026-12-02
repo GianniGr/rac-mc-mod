@@ -1,8 +1,11 @@
 package com.github.giannigr.racmc.race;
 
+import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
-/** Race-only state. It consumes resolved movement; mount and world lifecycle stay with RaceServer. */
+/** One timeline and rival field. Each rider independently consumes collision-resolved movement. */
 final class RaceAttempt {
     static final int COUNTDOWN_TICKS = 60;
     private static final int WRONG_WAY_RECOVERY_TICKS = 60;
@@ -10,65 +13,61 @@ final class RaceAttempt {
     private static final int CONTACT_COOLDOWN_TICKS = 10;
 
     private final RaceCourse course;
-    private final RaceProgress player;
     private final List<RaceRival> rivals;
+    private List<RaceMotion> rivalMotion = List.of();
     private long elapsed;
-    private long nextPickup;
-    private long nextContact;
-    private int wrongWayTicks;
 
-    RaceAttempt(RaceCourse course) {
+    RaceAttempt(RaceCourse course, List<RaceRival.Lane> lanes) {
         this.course = course;
-        player = new RaceProgress(course.route());
-        rivals = course.rivals().stream().map(lane -> new RaceRival(lane, course.route())).toList();
+        rivals = lanes.stream().map(lane -> new RaceRival(lane, course.route())).toList();
     }
 
     record Effect(boolean recover, boolean contact, int boostTicks) {}
 
-    Effect tick(RaceBoard.Sample sample) {
+    void advance(List<Rider> riders) {
         elapsed++;
-        if (sample == null) {
-            for (RaceRival rival : rivals) rival.tick(elapsed, ahead(rival), course.pickups());
-            return new Effect(false, false, 0);
-        }
-        boolean falling = sample.hazard() || course.outOfBounds(sample.feet());
-        boolean contact = false;
+        // All rivals see the same pre-tick reference. Solo retains the original pacing rule.
+        var leader = riders.stream().map(Rider::progress).min(RaceProgress::compare).orElseThrow();
+        var motions = new ArrayList<RaceMotion>();
         for (RaceRival rival : rivals) {
-            List<RaceMotion> motion = rival.tick(elapsed, ahead(rival), course.pickups());
-            if (!falling && elapsed >= nextContact && intersects(sample.motions(), motion)) contact = true;
+            motions.addAll(rival.tick(elapsed, RaceProgress.compare(rival.progress(), leader) < 0, course.pickups()));
         }
-        if (falling) return new Effect(true, false, 0);
+        rivalMotion = motions;
+    }
 
+    Effect apply(Rider rider, @Nullable RaceBoard.Sample sample) {
+        if (sample == null) return new Effect(false, false, 0);
+        if (sample.hazard() || course.outOfBounds(sample.feet())) return new Effect(true, false, 0);
+
+        var progress = rider.progress;
         for (RaceMotion motion : sample.motions()) {
-            player.sweep(motion.from(), motion.to(), elapsed - 1 + motion.startFraction(),
+            progress.sweep(motion.from(), motion.to(), elapsed - 1 + motion.startFraction(),
                     elapsed - 1 + motion.endFraction());
         }
-        if (player.finished()) return new Effect(false, false, 0);
-        boolean reversed = course.route().legs().get(player.nextGate()).facesBackward(sample.feet(), sample.yaw());
-        wrongWayTicks = sample.grounded() && reversed ? wrongWayTicks + 1 : 0;
-        if (wrongWayTicks > WRONG_WAY_RECOVERY_TICKS) return new Effect(true, false, 0);
-        if (contact) nextContact = elapsed + CONTACT_COOLDOWN_TICKS;
-        return new Effect(false, contact, pickup(sample.motions(), sample.grounded()));
+        if (progress.finished()) return new Effect(false, false, 0);
+        boolean reversed = course.route().legs().get(progress.nextGate()).facesBackward(sample.feet(), sample.yaw());
+        rider.wrongWayTicks = sample.grounded() && reversed ? rider.wrongWayTicks + 1 : 0;
+        if (rider.wrongWayTicks > WRONG_WAY_RECOVERY_TICKS) return new Effect(true, false, 0);
+
+        boolean contact = elapsed >= rider.nextContact && intersects(sample.motions(), rivalMotion);
+        if (contact) rider.nextContact = elapsed + CONTACT_COOLDOWN_TICKS;
+        return new Effect(false, contact, pickup(rider, sample.motions(), sample.grounded()));
     }
 
-    void recovered(RaceCourse.Pose pose) {
-        player.recovered(pose.feet());
-        wrongWayTicks = 0;
+    int place(RaceProgress progress, List<Rider> field) {
+        return 1 + (int) (field.stream().filter(other -> RaceProgress.compare(other.progress, progress) < 0).count()
+                + rivals.stream().filter(rival -> RaceProgress.compare(rival.progress(), progress) < 0).count());
     }
 
-    private int pickup(List<RaceMotion> motion, boolean grounded) {
-        if (elapsed < nextPickup) return 0;
+    private int pickup(Rider rider, List<RaceMotion> motion, boolean grounded) {
+        if (elapsed < rider.nextPickup) return 0;
         for (RacePickup pickup : course.pickups()) {
             if (pickup.playerTouches(motion, !grounded)) {
-                nextPickup = elapsed + pickup.cooldownTicks();
+                rider.nextPickup = elapsed + pickup.cooldownTicks();
                 return pickup.playerBoostTicks();
             }
         }
         return 0;
-    }
-
-    private boolean ahead(RaceRival rival) {
-        return RaceProgress.compare(rival.progress(), player) < 0;
     }
 
     private static boolean intersects(List<RaceMotion> player, List<RaceMotion> rival) {
@@ -80,15 +79,28 @@ final class RaceAttempt {
         return false;
     }
 
-    int place() {
-        return 1 + (int) rivals.stream().filter(this::ahead).count();
-    }
-
-    RaceProgress.Notice notice() {
-        return wrongWayTicks > WRONG_WAY_WARNING_TICKS ? RaceProgress.Notice.WRONG_WAY : player.notice();
-    }
-
-    RaceProgress player() { return player; }
     List<RaceRival> rivals() { return rivals; }
     long elapsed() { return elapsed; }
+
+    static final class Rider {
+        private final RaceProgress progress;
+        private long nextPickup;
+        private long nextContact;
+        private int wrongWayTicks;
+
+        Rider(RaceRoute route) {
+            progress = new RaceProgress(route);
+        }
+
+        void recovered(Vec3 feet) {
+            progress.recovered(feet);
+            wrongWayTicks = 0;
+        }
+
+        RaceProgress.Notice notice() {
+            return wrongWayTicks > WRONG_WAY_WARNING_TICKS ? RaceProgress.Notice.WRONG_WAY : progress.notice();
+        }
+
+        RaceProgress progress() { return progress; }
+    }
 }

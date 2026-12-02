@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.race;
 
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.novalis.NovalisRoomVisit;
 import java.util.IdentityHashMap;
@@ -8,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.UuidArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -29,6 +31,7 @@ public final class RilgarRaceEvents {
 
     @SubscribeEvent
     public static void register(RegisterCommandsEvent event) {
+        RilgarRaceLobby.install(server -> race(server).lobbies);
         event.getDispatcher().register(Commands.literal("racmc_rilgar")
                 .then(Commands.literal("enter").requires(source -> source.hasPermission(2))
                         .executes(ctx -> travel(ctx.getSource(), ctx.getSource().getPlayerOrException(), true)))
@@ -38,6 +41,10 @@ public final class RilgarRaceEvents {
                         returnFromShipVisit(ctx.getSource(), ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("start").executes(ctx -> start(ctx.getSource(), ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("retry").executes(ctx -> start(ctx.getSource(), ctx.getSource().getPlayerOrException())))
+                .then(Commands.literal("lobby")
+                        .then(lobbyAction("join"))
+                        .then(lobbyAction("start"))
+                        .then(lobbyAction("leave")))
                 .then(Commands.literal("cancel").executes(ctx -> {
                     if (state(ctx.getSource().getServer()).race.cancel(ctx.getSource().getPlayerOrException())) return 1;
                     ctx.getSource().sendFailure(Component.translatable("command.racmc.rilgar.cancel_blocked"));
@@ -85,9 +92,30 @@ public final class RilgarRaceEvents {
     private static State state(MinecraftServer server) {
         return SERVERS.computeIfAbsent(server, ignored -> {
             RaceCourse course = new RilgarRaceInstallation();
-            return new State(new RaceServer(List.of(course), RilgarRaceInstallation::spawn, RaceNetwork::send),
+            return new State(new RaceServer(List.of(course), RilgarRaceInstallation::spawn, RaceNetwork::send,
+                    new RaceAudience(RaceNetwork::sendPublic)),
                     new RaceTravel(course));
         });
+    }
+
+    static RaceServer race(MinecraftServer server) {
+        return state(server).race;
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> lobbyAction(String verb) {
+        return Commands.literal(verb).then(Commands.argument("id", UuidArgument.uuid()).executes(ctx -> {
+            var source = ctx.getSource();
+            var player = source.getPlayerOrException();
+            var reply = state(player.server).race.lobbies.action(player, UuidArgument.getUuid(ctx, "id"), verb);
+            return switch (reply.status()) {
+                case STARTED, JOINED, LEFT -> 1;
+                default -> {
+                    source.sendFailure(Component.translatable("command.racmc.rilgar.lobby."
+                            + reply.status().name().toLowerCase(Locale.ROOT)));
+                    yield 0;
+                }
+            };
+        }));
     }
 
     @SubscribeEvent

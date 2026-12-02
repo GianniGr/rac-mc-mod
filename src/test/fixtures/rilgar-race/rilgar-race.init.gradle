@@ -4,5 +4,10 @@ allprojects {
         if (project.findProperty('p119NativeRace') == 'true') {
             sourceSets.main.java.srcDir('src/test/fixtures/rilgar-race/composed')
         }
+        def walletStage = project.findProperty('p127WalletStage')
+        if (walletStage in ['write', 'read']) {
+            sourceSets.main.java.srcDir('src/test/fixtures/rilgar-race/wallet')
+            neoForge.runs.gameTestServer.systemProperty('racmc.raceWalletStage', walletStage)
+        }
     }
 }

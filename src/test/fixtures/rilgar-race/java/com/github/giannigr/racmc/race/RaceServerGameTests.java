@@ -1,10 +1,12 @@
 package com.github.giannigr.racmc.race;
 
+import com.github.giannigr.racmc.loot.Rac1BoltLedger;
 import com.mojang.authlib.GameProfile;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -33,7 +35,7 @@ public final class RaceServerGameTests {
         var fixture = new Fixture(test);
         fixture.check(fixture.race.start(fixture.owner) == RaceServer.Start.STARTED, "start");
         fixture.check(fixture.race.start(fixture.other) == RaceServer.Start.BUSY, "course admission is exclusive");
-        fixture.check(fixture.frame().countdown() == 3 && fixture.frame().rivals().size() == 4, "countdown grid");
+        fixture.check(fixture.frame().countdown() == 3 && fixture.frame().field() == 5, "countdown grid");
         fixture.tick(1, () -> {
             fixture.board.emit(fixture.course.points.get(2), false);
             fixture.check(!fixture.board.released, "countdown accepted board movement");
@@ -68,12 +70,20 @@ public final class RaceServerGameTests {
             fixture.check(fixture.frame().phase() == RaceView.Phase.RESULT, "no result after exactly three laps");
             fixture.check(fixture.frame().lap() == 3 && fixture.frame().field() == 5 && fixture.frame().place() == 1
                     && fixture.frame().milliseconds() > 0, "unexpected final result " + fixture.frame());
+            var result = fixture.frame();
+            var wallet = Rac1BoltLedger.get(fixture.level);
+            fixture.check(result.prize() == RaceView.Prize.PAID && result.bolts() == 2000
+                    && wallet.balance(fixture.owner.getUUID()) == 2000 && wallet.revision(fixture.owner.getUUID()) == 1,
+                    "first place result did not pay once");
+            fixture.check(Rac1BoltLedger.confirmRaceFinish(fixture.owner, result.raceId(), 1)
+                    == Rac1BoltLedger.RaceCredit.ALREADY_PAID, "duplicate result paid again");
             fixture.check(fixture.board.retired && !fixture.owner.isPassenger(), "final board not retired");
             fixture.check(fixture.boosts > 0, "boost pickup did not reach the native-board seam");
             fixture.check(fixture.contacts > 0, "rival contact did not reach the native-board seam");
             fixture.owner.setOnGround(true);
             fixture.check(fixture.race.start(fixture.owner) == RaceServer.Start.STARTED, "retry after result");
-            fixture.check(fixture.frame().lap() == 1 && fixture.frame().milliseconds() == 0, "retry inherited race state");
+            fixture.check(fixture.frame().lap() == 1 && fixture.frame().milliseconds() == 0
+                    && !fixture.frame().raceId().equals(result.raceId()), "retry inherited race state");
             fixture.race.departed(fixture.owner);
             fixture.check(fixture.board.retired && !fixture.race.active(fixture.owner), "disconnect left a mount or course lease");
             fixture.other.setOnGround(true);
@@ -118,6 +128,59 @@ public final class RaceServerGameTests {
         });
     }
 
+    @GameTest(template = "empty", timeoutTicks = 180)
+    public static void atomicStagingAndSameTickSharedFinish(GameTestHelper test) {
+        var fixture = new Fixture(test);
+        var id = UUID.randomUUID();
+        var host = new RilgarRaceLobby.Host() {
+            @Override public UUID id() { return id; }
+            @Override public boolean canInteract(ServerPlayer player) { return true; }
+            @Override public Optional<RilgarRaceLobby.ReturnSpot> returnSpot(ServerPlayer player) {
+                var pose = player == fixture.owner ? fixture.course.entry() : fixture.course.exit();
+                return Optional.of(new RilgarRaceLobby.ReturnSpot(pose.feet(), pose.yaw()));
+            }
+        };
+        var roster = List.of(fixture.owner, fixture.other);
+        fixture.rejectOtherMount = true;
+        fixture.check(fixture.race.admit(fixture.course, id, roster, host) == RaceServer.Start.MOUNT_DENIED
+                && fixture.board.retired && !fixture.owner.isPassenger() && !fixture.other.isPassenger()
+                && fixture.owner.position().equals(fixture.course.entry().feet())
+                && fixture.other.position().equals(fixture.course.exit().feet()) && fixture.ownerFrames.isEmpty(),
+                "second mount rejection did not roll back and preserve the original ready poses");
+        fixture.rejectOtherMount = false;
+        fixture.owner.setOnGround(true);
+        fixture.other.setOnGround(true);
+        fixture.check(fixture.race.admit(fixture.course, id, roster, host) == RaceServer.Start.STARTED,
+                "mount rejection left a stale reservation");
+        var route = fixture.course.points;
+        fixture.tick(61, () -> fixture.emitBoth(route.getFirst().add(0, 0, .3)));
+        int next = 62;
+        for (int lap = 0; lap < 3; lap++) {
+            for (int i = 1; i < route.size(); i++) {
+                var target = route.get(i);
+                fixture.tick(next++, () -> fixture.emitBoth(target));
+            }
+            fixture.tick(next++, () -> fixture.emitBoth(route.getFirst()));
+            fixture.tick(next++, () -> fixture.emitBoth(route.get(1).lerp(route.getFirst(), .5)));
+        }
+        fixture.tick(next, () -> {
+            var first = fixture.frame();
+            var second = fixture.otherFrames.getLast();
+            var wallet = Rac1BoltLedger.get(fixture.level);
+            fixture.check(first.phase() == RaceView.Phase.RESULT && second.phase() == RaceView.Phase.RESULT
+                    && first.raceId().equals(second.raceId()) && first.milliseconds() == second.milliseconds()
+                    && first.place() == 1 && second.place() == 1, "same fraction did not produce the old tied place");
+            fixture.check(wallet.balance(fixture.owner.getUUID()) == 2000
+                    && wallet.balance(fixture.other.getUUID()) == 2000
+                    && wallet.revision(fixture.owner.getUUID()) == 1 && wallet.revision(fixture.other.getUUID()) == 1,
+                    "same result ID did not credit both eligible human wallets independently");
+            fixture.check(fixture.owner.position().equals(fixture.course.entry().feet())
+                    && fixture.other.position().equals(fixture.course.exit().feet()),
+                    "host-origin finished riders missed checked return spots");
+            test.succeed();
+        });
+    }
+
     private static final class Fixture {
         final GameTestHelper test;
         final ServerLevel level;
@@ -125,10 +188,13 @@ public final class RaceServerGameTests {
         final ServerPlayer owner;
         final ServerPlayer other;
         final List<RaceView> ownerFrames = new ArrayList<>();
+        final List<RaceView> otherFrames = new ArrayList<>();
         final Map<Long, Runnable> actions = new HashMap<>();
         final RaceServer race;
         Board board;
+        Board otherBoard;
         boolean rejectMount;
+        boolean rejectOtherMount;
         int boosts;
         int contacts;
 
@@ -143,13 +209,18 @@ public final class RaceServerGameTests {
             owner = player("RacerP119", course.entry().feet());
             other = player("WaitingP119", course.exit().feet());
             race = new RaceServer(List.of(course), (rider, start, listener) -> {
-                if (rejectMount) return null;
-                board = new Board(rider, start, listener);
-                return board;
+                if (rejectMount || (rider == other && rejectOtherMount)) return null;
+                var mount = new Board(rider, start, listener);
+                if (rider == owner) board = mount;
+                else otherBoard = mount;
+                return mount;
             }, (target, frame) -> {
                 if (target == owner) ownerFrames.add(frame);
-                else check(target == other, "race frame leaked to another player");
-            });
+                else {
+                    check(target == other, "race frame leaked to another player");
+                    otherFrames.add(frame);
+                }
+            }, new RaceAudience((target, scene) -> {}));
             long firstTick = level.getGameTime();
             test.onEachTick(() -> {
                 var action = actions.remove(level.getGameTime() - firstTick);
@@ -163,6 +234,10 @@ public final class RaceServerGameTests {
         }
 
         RaceView frame() { return ownerFrames.getLast(); }
+        void emitBoth(Vec3 end) {
+            board.emit(end, true);
+            otherBoard.emit(end, true);
+        }
         void check(boolean value, String message) { test.assertTrue(value, message); }
 
         private ServerPlayer player(String name, Vec3 feet) {
@@ -205,6 +280,8 @@ public final class RaceServerGameTests {
             }
 
             @Override public Vec3 feet() { return feet; }
+            @Override public int entityId() { return mount.getId(); }
+            @Override public float yaw() { return mount.getYRot(); }
             @Override public int mountSession() { return 1; }
             @Override public boolean mountedBy(ServerPlayer owner) { return !retired && owner.getVehicle() == mount; }
             @Override public boolean release(ServerPlayer owner, boolean value) { released = value; return mountedBy(owner); }
@@ -245,6 +322,10 @@ public final class RaceServerGameTests {
         @Override public ResourceKey<Level> level() { return level; }
         @Override public Pose entry() { return new Pose(p(1.7, 2.7), 0); }
         @Override public Pose start() { return new Pose(p(2.5, 2.5), 0); }
+        @Override public List<Pose> grid() {
+            return List.of(start(), new Pose(p(3.5, 2.0), 0), new Pose(p(4.5, 2.0), 0),
+                    new Pose(p(5.5, 2.0), 0), new Pose(p(6.5, 2.0), 0));
+        }
         @Override public Pose exit() { return new Pose(p(3.3, 2.7), 0); }
         @Override public RaceRoute route() { return route; }
         @Override public List<Pose> recovery(int nextGate, Vec3 rider) { return List.of(new Pose(p(2.5, 4.5), 0)); }

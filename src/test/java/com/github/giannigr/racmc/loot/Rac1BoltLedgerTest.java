@@ -1,8 +1,11 @@
 package com.github.giannigr.racmc.loot;
 
 import java.util.UUID;
+import java.nio.file.Path;
 import net.minecraft.nbt.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import static com.github.giannigr.racmc.loot.Rac1BoltLedger.RaceCredit.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Rac1BoltLedgerTest {
@@ -33,5 +36,39 @@ class Rac1BoltLedgerTest {
         var reloaded = Rac1BoltLedger.load(ledger.save(new CompoundTag(), null), null);
         assertEquals(10, reloaded.pickup(pickup).x());
         assertEquals(9876543210L, reloaded.balance(player));
+    }
+
+    @Test void raceReceiptsReplayFromDiskAndOverflowKeepsAnUnpaidAward(@TempDir Path temp) throws Exception {
+        var ledger = new Rac1BoltLedger();
+        UUID race = UUID.randomUUID(), later = UUID.randomUUID();
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID(), third = UUID.randomUUID(), fourth = UUID.randomUUID();
+        assertTrue(ledger.credit(first, 17));
+        assertTrue(ledger.credit(third, Long.MAX_VALUE - 499));
+        assertEquals(PAID, ledger.confirmRaceFinish(race, first, 1));
+        assertEquals(PAID, ledger.confirmRaceFinish(race, second, 2));
+        assertEquals(PENDING, ledger.confirmRaceFinish(race, third, 3));
+        assertEquals(NONE, ledger.confirmRaceFinish(race, fourth, 4));
+        assertEquals(ALREADY_PAID, ledger.confirmRaceFinish(race, first, 1));
+        assertEquals(2017, ledger.balance(first));
+        assertEquals(1000, ledger.balance(second));
+        assertEquals(Long.MAX_VALUE - 499, ledger.balance(third));
+        assertEquals(1, ledger.revision(third));
+        assertEquals(0, ledger.revision(fourth));
+
+        var saved = temp.resolve("racmc_bolts.dat");
+        NbtIo.writeCompressed(ledger.save(new CompoundTag(), null), saved);
+        var reloaded = Rac1BoltLedger.load(NbtIo.readCompressed(saved, NbtAccounter.unlimitedHeap()), null);
+        assertEquals(ALREADY_PAID, reloaded.confirmRaceFinish(race, first, 2));
+        assertEquals(ALREADY_PAID, reloaded.confirmRaceFinish(race, second, 1));
+        assertEquals(PENDING, reloaded.confirmRaceFinish(race, third, 1));
+        assertEquals(2017, reloaded.balance(first));
+        assertEquals(2, reloaded.revision(first));
+        assertEquals(1000, reloaded.balance(second));
+        assertEquals(1, reloaded.revision(second));
+        assertEquals(Long.MAX_VALUE - 499, reloaded.balance(third));
+        assertEquals(1, reloaded.revision(third));
+        assertEquals(PAID, reloaded.confirmRaceFinish(later, first, 3));
+        assertEquals(2517, reloaded.balance(first));
+        assertEquals(3, reloaded.revision(first));
     }
 }

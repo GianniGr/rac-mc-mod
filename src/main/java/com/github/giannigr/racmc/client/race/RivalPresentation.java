@@ -11,7 +11,7 @@ import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
 import com.github.giannigr.racmc.disc.Rac1LevelAssets;
 import com.github.giannigr.racmc.hoverboard.Rac1Hoverboard;
-import com.github.giannigr.racmc.race.RaceView;
+import com.github.giannigr.racmc.race.RaceScene;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import java.util.Arrays;
@@ -97,8 +97,8 @@ final class RivalPresentation {
         normals = null;
     }
 
-    static void render(RenderLevelStageEvent event, ClientLevel world, RaceView previous, RaceView frame) {
-        if (frame.rivals().isEmpty()) return;
+    static void render(RenderLevelStageEvent event, ClientLevel world, RaceScene previous, RaceScene frame) {
+        if (frame.racers().stream().noneMatch(RaceScene.Racer::rival)) return;
         var camera = event.getCamera().getPosition();
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         var pose = new PoseStack();
@@ -112,14 +112,15 @@ final class RivalPresentation {
                             "rilgar_rival_" + i, actor.textures()[i]);
                 }
             }
-            float seconds = frame.milliseconds() / 1000f;
+            float seconds = frame.elapsedTicks() / 20f;
             Rac1AnimationEvaluator.pose(actor.mesh(),
                     Rac1AnimationEvaluator.evaluate(actor.skeleton(), ride, seconds, Rac1AssetExtractor.UNIT_SCALE),
                     positions, normals);
         }
-        for (RaceView.Rival rival : frame.rivals()) {
-            var prior = previous == null ? rival : previous.rivals().stream()
-                    .filter(sample -> sample.number() == rival.number()).findFirst().orElse(rival);
+        for (var rival : frame.racers()) {
+            if (!rival.rival()) continue;
+            var prior = previous == null ? rival : previous.racers().stream()
+                    .filter(sample -> sample.rival() && sample.slot() == rival.slot()).findFirst().orElse(rival);
             var feet = prior.feet().lerp(rival.feet(), partial);
             if (!world.hasChunkAt(BlockPos.containing(feet)) || !event.getFrustum().isVisible(
                     new AABB(feet.add(-1, 0, -1), feet.add(1, 2, 1)))) continue;
@@ -128,7 +129,7 @@ final class RivalPresentation {
             pose.pushPose();
             var relative = feet.subtract(camera);
             pose.translate(relative.x, relative.y, relative.z);
-            draw(pose, buffers, yaw, light, rival.number(), original, partial);
+            draw(pose, buffers, yaw, light, rival.slot() - 1, original, partial);
             pose.popPose();
         }
     }
