@@ -85,6 +85,10 @@ public final class RilgarCourseGameTests {
         assertDry(test, level, RilgarCity.LANDING);
         assertDry(test, level, RilgarCity.STATION_2_STAND);
         assertDry(test, level, RilgarCity.STATION_4_STAND);
+        for (var lip : BlockPos.betweenClosed(44, 82, 59, 47, 82, 60)) {
+            if (lip.getZ() == 59 && (lip.getX() == 44 || lip.getX() == 47)) continue;
+            test.assertTrue(level.getBlockState(lip).isAir(), "Solid block in the station 4 taxi recess: " + lip);
+        }
         assertDry(test, level, RilgarCity.HOST_STAND);
         assertDry(test, level, RilgarCity.HOST_RESULT_STAND);
         assertDry(test, level, new Vec3(13.625, 83, 72.125)); // upper station 3

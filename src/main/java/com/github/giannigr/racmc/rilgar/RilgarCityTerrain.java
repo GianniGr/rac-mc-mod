@@ -154,7 +154,12 @@ final class RilgarCityTerrain {
 
     private static void upperPlaza(Builder city) {
         // Distinct upper landings connected by pavement, leaving open air above the old course.
-        city.deck(42, 55, 50, 60, 83, QUAY);
+        city.deck(42, 55, 50, 58, 83, QUAY);
+        // The angled taxi nose and lower pods overhang this recess beside the dry stand at (44, 82, 59).
+        city.deck(42, 59, 44, 59, 83, QUAY);
+        city.deck(47, 59, 50, 59, 83, QUAY);
+        city.deck(42, 60, 43, 60, 83, QUAY);
+        city.deck(48, 60, 50, 60, 83, QUAY);
         city.deck(30, 51, 47, 56, 83, PAVEMENT);
         city.deck(34, 48, 41, 54, 83, PAVEMENT);
         city.deck(31, 43, 42, 50, 83, QUAY);
