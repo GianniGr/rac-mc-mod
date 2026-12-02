@@ -208,5 +208,8 @@
   "message.racmc.travel_ship.aim_side": "Aim across the cockpit side from a clear, supported spot.",
   "message.racmc.travel_ship.remove_occupied": "The travel ship cannot be removed while a pilot is aboard or boarding.",
   "message.racmc.travel_ship.place_mode": "Travel ship placement is Creative-only in the Overworld.",
-  "message.racmc.travel_ship.place_pad": "Use the placement item on a solid, dry block with clear space above it."
+  "message.racmc.travel_ship.place_pad": "Use the placement item on a solid, dry block with clear space above it.",
+  "entity.racmc.big_al": "Big Al",
+  "item.racmc.big_al_spawn_egg": "Big Al Spawn Egg",
+  "message.racmc.big_al.greeting": "Big Al: Hey there! Welcome to my RoboShack."
 }

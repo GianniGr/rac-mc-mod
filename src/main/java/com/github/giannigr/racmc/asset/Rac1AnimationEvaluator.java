@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.asset;
 
+import java.util.function.IntFunction;
+
 /**
  * The evaluator of the animation of the game.
  *
@@ -39,8 +41,18 @@ public final class Rac1AnimationEvaluator {
      * @return the matrices, sixteen floats per joint
      */
     public static float[] evaluate(Rac1Skeleton skeleton, Rac1Animation animation, float time,
-                                   float unitScale) {
-        float[] pose = evaluatePose(skeleton, animation, time);
+                                    float unitScale) {
+        return evaluate(skeleton, animation, time, unitScale, null);
+    }
+
+    /**
+     * Evaluates skinning with optional parent-space joint rotations. The function returns a
+     * column-major rotation matrix or null for each joint. A modifier rotates the animated basis
+     * about that joint's own pivot, before the parent chain and joint-only scale are applied.
+     */
+    public static float[] evaluate(Rac1Skeleton skeleton, Rac1Animation animation, float time,
+                                   float unitScale, IntFunction<float[]> jointRotations) {
+        float[] pose = evaluatePose(skeleton, animation, time, true, jointRotations);
         int joints = skeleton.jointCount();
         float[] inverseBind = skeleton.inverseBind();
         float[] matrices = new float[joints * MATRIX_SIZE];
@@ -70,7 +82,7 @@ public final class Rac1AnimationEvaluator {
      * @return the matrices, sixteen floats per joint
      */
     public static float[] evaluatePose(Rac1Skeleton skeleton, Rac1Animation animation, float time) {
-        return evaluatePose(skeleton, animation, time, true);
+        return evaluatePose(skeleton, animation, time, true, null);
     }
 
     /**
@@ -86,11 +98,11 @@ public final class Rac1AnimationEvaluator {
      * @return the matrices, sixteen floats per joint
      */
     public static float[] evaluateChain(Rac1Skeleton skeleton, Rac1Animation animation, float time) {
-        return evaluatePose(skeleton, animation, time, false);
+        return evaluatePose(skeleton, animation, time, false, null);
     }
 
     private static float[] evaluatePose(Rac1Skeleton skeleton, Rac1Animation animation, float time,
-                                        boolean postScale) {
+                                        boolean postScale, IntFunction<float[]> jointRotations) {
         int joints = skeleton.jointCount();
         float[] matrices = new float[joints * MATRIX_SIZE];
 
@@ -196,6 +208,11 @@ public final class Rac1AnimationEvaluator {
         int[] parents = skeleton.parents();
         for (int joint = 0; joint < joints; joint++) {
             float[] local = localMatrix(rotation, joint, translations, scales);
+            float[] adjustment = jointRotations == null ? null : jointRotations.apply(joint);
+            if (adjustment != null) {
+                local = multiply(adjustment, local);
+                System.arraycopy(translations, joint * 3, local, 12, 3);
+            }
             int parent = parents[joint];
             if (parent < 0) {
                 System.arraycopy(local, 0, matrices, joint * MATRIX_SIZE, MATRIX_SIZE);

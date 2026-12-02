@@ -88,6 +88,7 @@ public final class RacMcCreativeTabs {
                         for (Rac1CrateDefinition definition : Rac1Crates.definitions()) {
                             output.accept(RacMcBlocks.crate(definition).get().asItem());
                         }
+                        output.accept(RacMcItems.BIG_AL_SPAWN_EGG.get());
                     })
                     .build());
 
