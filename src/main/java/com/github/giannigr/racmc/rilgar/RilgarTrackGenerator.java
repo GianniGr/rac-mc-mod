@@ -34,7 +34,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.registries.RegisterEvent;
 
-/** Generates the course into each chunk as it is created by ordinary Minecraft worldgen. */
+/** Generates the existing course and independent city terrain in ordinary worldgen. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class RilgarTrackGenerator extends ChunkGenerator {
     private static final ResourceLocation ID =
@@ -63,6 +63,11 @@ public final class RilgarTrackGenerator extends ChunkGenerator {
     @Override
     public CompletableFuture<ChunkAccess> fillFromNoise(
             Blender blender, RandomState random, StructureManager structures, ChunkAccess chunk) {
+        var city = RilgarCityTerrain.cells(chunk.getPos());
+        city.forEach((pos, state) -> {
+            if (!chunk.isOutsideBuildHeight(pos)) chunk.setBlockState(pos, state, false);
+        });
+        RilgarCityUpgrade.generated(chunk);
         var state = RilgarTrackBlock.trackState();
         for (BlockPos pos : RilgarTrackLayout.GEOMETRY.pieces(chunk.getPos()).keySet()) {
             if (!chunk.isOutsideBuildHeight(pos)) {
@@ -77,8 +82,14 @@ public final class RilgarTrackGenerator extends ChunkGenerator {
         int bottom = height.getMinBuildHeight();
         var states = new BlockState[height.getHeight()];
         Arrays.fill(states, Blocks.AIR.defaultBlockState());
+        var chunk = new ChunkPos(x >> 4, z >> 4);
+        RilgarCityTerrain.cells(chunk).forEach((pos, cell) -> {
+            if (pos.getX() == x && pos.getZ() == z && !height.isOutsideBuildHeight(pos)) {
+                states[pos.getY() - bottom] = cell;
+            }
+        });
         var state = RilgarTrackBlock.trackState();
-        for (BlockPos pos : RilgarTrackLayout.GEOMETRY.pieces(new ChunkPos(x >> 4, z >> 4)).keySet()) {
+        for (BlockPos pos : RilgarTrackLayout.GEOMETRY.pieces(chunk).keySet()) {
             if (pos.getX() == x && pos.getZ() == z && !height.isOutsideBuildHeight(pos)) {
                 states[pos.getY() - bottom] = state;
             }

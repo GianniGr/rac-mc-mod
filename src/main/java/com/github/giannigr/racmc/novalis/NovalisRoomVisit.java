@@ -8,6 +8,8 @@ import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.NovalisVisitAnchor.Phase;
 import com.github.giannigr.racmc.novalis.terrain.ArrivalOccupancy;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.rilgar.RilgarCity;
+import com.github.giannigr.racmc.rilgar.RilgarCityUpgrade;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import com.github.giannigr.racmc.ship.Rac1TravelShip;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
@@ -151,7 +153,7 @@ public final class NovalisRoomVisit {
         }
         if (ShipTravelNetwork.RILGAR.equals(route)) {
             return reservePose(pilot, pilot.server.getLevel(RilgarRaceCourse.LEVEL),
-                    RilgarRaceCourse.entry().position(), offer);
+                    RilgarCity.LANDING, offer);
         }
         return ShipTravelNetwork.NOVALIS.equals(route) ? reserveExterior(pilot, Arrival.LANDING, offer) : null;
     }
@@ -166,10 +168,9 @@ public final class NovalisRoomVisit {
         }
         if (ShipTravelNetwork.RILGAR.equals(route)) {
             var level = pilot.server.getLevel(RilgarRaceCourse.LEVEL);
-            var entry = RilgarRaceCourse.entry();
-            AABB body = standingBody(pilot, entry.position());
+            AABB body = standingBody(pilot, RilgarCity.LANDING);
             if (!transferChunksReady(level, body)) return Result.ROOM_UNAVAILABLE;
-            return RilgarRaceCourse.isReady(level, entry) && safeExterior(pilot, level, body)
+            return safeExterior(pilot, level, body)
                     && ArrivalOccupancy.clear(level, pilot, body)
                     && level.getEntities(pilot, body, entity -> entity.isAlive() && entity.isPickable()).isEmpty()
                     ? Result.OK : Result.BLOCKED_LANDING;
@@ -203,8 +204,7 @@ public final class NovalisRoomVisit {
         try {
             var landing = switch (phase) {
                 case KERWAN -> new NovalisExteriorRoute.RoutePoint(KerwanLevel.ARRIVAL, KerwanLevel.ARRIVAL_YAW);
-                case RILGAR -> new NovalisExteriorRoute.RoutePoint(RilgarRaceCourse.entry().position(),
-                        RilgarRaceCourse.entry().yaw());
+                case RILGAR -> new NovalisExteriorRoute.RoutePoint(RilgarCity.LANDING, RilgarCity.LANDING_YAW);
                 default -> NovalisExteriorRoute.point(Arrival.LANDING);
             };
             return transfer(pilot, exterior, landing.feet(), landing.yaw(), 0, anchor(pilot),
@@ -331,7 +331,7 @@ public final class NovalisRoomVisit {
         return visit != null && visit.phase() == Phase.RILGAR;
     }
 
-    /** Grounded, on-foot use at the course exit; only the persisted ship berth is eligible. */
+    /** Grounded use at the city landing or original course exit, to the persisted ship berth. */
     public static Result requestRilgarReturn(ServerPlayer player) {
         if (!player.server.isSameThread()) return Result.WRONG_USE;
         var visit = anchor(player);
@@ -341,8 +341,11 @@ public final class NovalisRoomVisit {
         if (PENDING_PREPARATIONS.containsKey(player) || BUSY.contains(player)) return Result.BUSY;
         Result admission = checkRilgarExit(player);
         if (admission != Result.OK) return admission;
-        return queuePreparedReturn(player, visit, () -> checkRilgarExit(player), result ->
-                player.displayClientMessage(rilgarReturnMessage(result == Result.OK ? "returned"
+        Vec3 departure = player.position();
+        return queuePreparedReturn(player, visit,
+                () -> departure.distanceToSqr(player.position()) <= 1.0E-8
+                        ? checkRilgarExit(player) : Result.TRANSFER_DENIED,
+                result -> player.displayClientMessage(rilgarReturnMessage(result == Result.OK ? "returned"
                         : result.name().toLowerCase(Locale.ROOT)), false)) ? Result.OK : Result.BLOCKED_RETURN;
     }
 
@@ -353,7 +356,8 @@ public final class NovalisRoomVisit {
     private static Result checkRilgarExit(ServerPlayer player) {
         var source = player.serverLevel();
         return source.dimension().equals(RilgarRaceCourse.LEVEL) && canStand(player)
-                && player.distanceToSqr(RilgarRaceCourse.exit().position()) <= RILGAR_EXIT_REACH_SQR
+                && (RilgarCity.nearReturnMarker(player.position())
+                        || player.distanceToSqr(RilgarRaceCourse.exit().position()) <= RILGAR_EXIT_REACH_SQR)
                 && NovalisTerrainSupport.hasSafeSupport(source, player, standingBody(player, player.position()))
                 ? Result.OK : Result.STAND_ON_PAD;
     }
@@ -606,7 +610,7 @@ public final class NovalisRoomVisit {
     private static boolean readyForTransfer(ServerLevel level, ChunkPos pos) {
         var chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
         return chunk != null && chunk.getFullStatus().isOrAfter(FullChunkStatus.FULL)
-                && level.areEntitiesLoaded(pos.toLong());
+                && level.areEntitiesLoaded(pos.toLong()) && RilgarCityUpgrade.settled(level, chunk);
     }
 
     private static boolean prepareRoom(ServerLevel level) {
