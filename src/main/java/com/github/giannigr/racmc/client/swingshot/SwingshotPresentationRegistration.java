@@ -21,6 +21,8 @@ public final class SwingshotPresentationRegistration {
     @SubscribeEvent public static void item(RegisterClientExtensionsEvent event) {
         SwingshotPresentation.registerItem(event, RacMcItems.SWINGSHOT.get(),
                 player -> presentationFrame(SwingshotView.latest(player)));
+        SwingshotItemRendering.registerTargetItems(event, RacMcItems.SWINGSHOT_PULL_TARGET.get(),
+                RacMcItems.SWINGSHOT_SWING_TARGET.get());
     }
 
     @SubscribeEvent public static void targets(EntityRenderersEvent.RegisterRenderers event) {

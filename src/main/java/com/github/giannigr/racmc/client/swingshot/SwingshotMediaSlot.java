@@ -34,7 +34,12 @@ final class SwingshotMediaSlot {
 
     static SwingshotMedia get() {
         Key key = currentKey();
-        var media = CLIENT.request(key, () -> CompletableFuture.supplyAsync(() -> {
+        var media = CLIENT.request(key, () -> begin(key));
+        return Objects.equals(key, currentKey()) ? media : null;
+    }
+
+    private static CompletableFuture<SwingshotMedia> begin(Key key) {
+        return CompletableFuture.supplyAsync(() -> {
             try (var lease = RacMcClient.media().lease(key.path(), key.disc())) {
                 if (lease.generation() != key.generation()) throw new IOException("Stale Swingshot lease");
                 return SwingshotMedia.read(lease);
@@ -45,12 +50,14 @@ final class SwingshotMediaSlot {
             var worker = new Thread(task, "racmc-swingshot-media");
             worker.setDaemon(true);
             worker.start();
-        }));
-        return Objects.equals(key, currentKey()) ? media : null;
+        });
     }
 
     static void publishOnTick() {
-        CLIENT.publish(currentKey());
+        var key = currentKey();
+        CLIENT.publish(key);
+        // Warm verified art ahead of a first inventory/Creative item draw.
+        CLIENT.request(key, () -> begin(key));
     }
 
     private void select(Key key) {

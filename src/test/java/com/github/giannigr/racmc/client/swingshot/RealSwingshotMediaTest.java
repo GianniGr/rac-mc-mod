@@ -1,16 +1,24 @@
 package com.github.giannigr.racmc.client.swingshot;
 
 import com.github.giannigr.racmc.asset.Rac1AttachmentSampler;
+import com.github.giannigr.racmc.asset.SwingshotAttachmentReference;
 import com.github.giannigr.racmc.asset.SwingshotMedia;
+import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemDisplayContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.joml.Matrix4f;
@@ -50,6 +58,12 @@ class RealSwingshotMediaTest {
             try (var lease = media.lease(media.configuredPath().orElseThrow(), key)) {
                 var art = SwingshotMedia.read(lease);
                 assertTrue(art.unavailable().isEmpty(), () -> art.unavailable().toString());
+                var idle = SwingshotPose.item(art.item(), false, Float.POSITIVE_INFINITY);
+                var cuff = SwingshotAttachmentReference.verify(lease, art.item(), idle.points());
+                assertEquals(cuff.centerX(), SwingshotWrist.CUFF_X, .00003f);
+                assertEquals(cuff.centerY(), SwingshotWrist.CUFF_Y, .00003f);
+                assertEquals(cuff.halfWidth(), SwingshotWrist.CUFF_HALF_WIDTH, .00003f);
+                assertEquals(cuff.halfDepth(), SwingshotWrist.CUFF_HALF_DEPTH, .00003f);
                 assertEquals(208, art.item().classNumber());
                 assertEquals(209, art.hook().classNumber());
                 assertEquals(758, art.pullTarget().classNumber());
@@ -88,23 +102,105 @@ class RealSwingshotMediaTest {
         Vec3 camera = new Vec3(4, 5, 6);
         Vec3 forward = new Vec3(0, 0, -1);
         Vec3 serverOrigin = camera.add(.2, -.2, -.4);
-        for (boolean left : new boolean[] {false, true}) {
-            var pose = new PoseStack();
-            SwingshotItemRendering.firstPersonTransform(pose, left);
-            var cameraJoint = pose.last().pose().transformPosition(new Vector3f(launch.joint()));
-            Vec3 worldJoint = SwingshotCable.firstPersonJoint(projection, new Matrix4f(projection).invert(),
-                    cameraJoint, camera, forward, serverOrigin);
-            assertNotNull(worldJoint);
-            assertEquals(left, worldJoint.x < camera.x);
+        for (boolean slim : new boolean[] {false, true}) {
+            for (int seq : new int[] {0, 1, 3, 4}) {
+                var source = SwingshotPose.sample(item, seq, .08f, true);
+                var worn = SwingshotWrist.worn(source, slim);
+                assertNotSame(source.points(), worn.points());
+                for (float channel : worn.normals()) assertTrue(Float.isFinite(channel));
+                for (boolean left : new boolean[] {false, true}) {
+                    var first = SwingshotWrist.inFirstPerson(left, slim);
+                    Vector3f original = source.joint();
+                    var cableJoint = first.transformPosition(SwingshotWrist.fitPoint(original.x, original.y, original.z,
+                            slim, new Vector3f()));
+                    assertEquals(first.transformPosition(new Vector3f(worn.joint())), cableJoint);
+                    Vec3 worldJoint = SwingshotCable.firstPersonJoint(projection, new Matrix4f(projection).invert(),
+                            cableJoint, camera, forward, serverOrigin);
+                    assertNotNull(worldJoint);
+                    assertEquals(left, worldJoint.x < camera.x);
+                }
+            }
         }
-        var observerPalm = new Matrix4f().translation(.3f, -.4f, -8)
-                .rotate(SwingshotItemRendering.forward(new Vec3(0, 0, -1)));
-        var observerJoint = observerPalm.transformPosition(new Vector3f(launch.joint()));
+        var observerPalm = new Matrix4f().translation(.3f, -.4f, -8).rotateX(-1.1f)
+                .mul(SwingshotWrist.inArm(false, false));
+        var observerJoint = observerPalm.transformPosition(SwingshotWrist.worn(launch, false).joint());
         Vec3 origin = camera.add(observerJoint.x, observerJoint.y, observerJoint.z);
         Vec3 hook = origin.add(0, .6, -8);
         var strip = SwingshotCable.strip(origin, hook, camera, .1, true, area -> true);
         assertFalse(strip.isEmpty());
         assertEquals(origin, strip.getFirst().low().lerp(strip.getFirst().high(), .5));
         assertEquals(hook, strip.getLast().low().lerp(strip.getLast().high(), .5));
+        verifyItemPreviews(art);
+    }
+
+    private static void verifyItemPreviews(SwingshotMedia art) {
+        Object[] originals = {art.item(), art.pullTarget(), art.swingTarget()};
+        int[] triangles = {964, 264, 528};
+        for (var role : SwingshotItemRendering.Role.values()) {
+            var preview = SwingshotItemPreview.read(art, role);
+            assertSame(originals[role.ordinal()], preview.body().asset());
+            assertEquals(triangles[role.ordinal()], preview.body().mesh().triangleCount());
+            assertTrue(preview.body().textures().length > 0);
+            var pose = new PoseStack();
+            pose.translate(8, 8, 150);
+            pose.scale(16, -16, 16);
+            pose.translate(-.5, -.5, -.5);
+            var before = new Matrix4f(pose.last().pose());
+            var draw = new GuiVertices();
+            Set<RenderType> expectedTypes = new HashSet<>();
+            preview.draw(ItemDisplayContext.GUI, pose, draw::buffer, 0, piece -> {
+                var ids = new ResourceLocation[piece.textures().length];
+                for (int i = 0; i < ids.length; i++) {
+                    ids[i] = ResourceLocation.fromNamespaceAndPath("racmc", "gui_test/"
+                            + (piece == preview.hook() ? "hook" : role.inventory.id().getPath()) + "/" + i);
+                }
+                for (var run : Rac1MeshRenderer.materialRuns(piece.mesh().indices(), piece.mesh().materials(), ids.length)) {
+                    assertTrue(run.slot() >= 0, "Original mesh has an unresolved material");
+                    expectedTypes.add(RenderType.entityCutoutNoCull(ids[run.slot()]));
+                }
+                return ids;
+            });
+            assertEquals(before, pose.last().pose());
+            assertEquals(expectedTypes, draw.types);
+            int hookTriangles = 0;
+            if (role == SwingshotItemRendering.Role.GADGET) {
+                assertSame(art.hook(), preview.hook().asset());
+                assertEquals(470, preview.hook().mesh().triangleCount());
+                assertEquals(6, Arrays.stream(preview.hook().mesh().materials()).filter(slot -> slot == 1).count());
+                assertEquals(0xffffffff, preview.hook().textures()[1].pixel(0, 0));
+                hookTriangles = 470;
+            } else {
+                assertNull(preview.hook());
+            }
+            assertEquals(4 * (triangles[role.ordinal()] + hookTriangles), draw.vertices);
+            assertEquals(draw.vertices, draw.litVertices);
+        }
+    }
+
+    private static final class GuiVertices implements VertexConsumer {
+        final Set<RenderType> types = new HashSet<>();
+        int vertices;
+        int litVertices;
+
+        VertexConsumer buffer(RenderType type) {
+            types.add(type);
+            return this;
+        }
+
+        @Override public VertexConsumer addVertex(float x, float y, float z) {
+            assertTrue(new Vector3f(x - 8, y - 8, z - 150).length() <= 6.42f, "Mesh exceeds the GUI slot fit");
+            vertices++;
+            return this;
+        }
+
+        @Override public VertexConsumer setColor(int r, int g, int b, int a) { return this; }
+        @Override public VertexConsumer setUv(float u, float v) { return this; }
+        @Override public VertexConsumer setUv1(int u, int v) { return this; }
+        @Override public VertexConsumer setUv2(int u, int v) {
+            assertEquals(Rac1MeshRenderer.FULL_LIGHT, u | (v << 16));
+            litVertices++;
+            return this;
+        }
+        @Override public VertexConsumer setNormal(float x, float y, float z) { return this; }
     }
 }

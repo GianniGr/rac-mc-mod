@@ -32,9 +32,9 @@ import net.neoforged.neoforge.client.model.BakedModelWrapper;
 import net.neoforged.neoforge.client.model.data.ModelData;
 
 final class SwingshotTargetRendering<T extends BlockEntity> implements BlockEntityRenderer<T> {
-    private static final Rac1ItemTextureLease<ResourceLocation> PULL =
+    static final Rac1ItemTextureLease<ResourceLocation> PULL =
             Rac1ImportedItemDrawing.textures("swingshot_pull_target");
-    private static final Rac1ItemTextureLease<ResourceLocation> SWING =
+    static final Rac1ItemTextureLease<ResourceLocation> SWING =
             Rac1ImportedItemDrawing.textures("swingshot_swing_target");
     private static final Map<BlockEntity, Facing> FACINGS = new WeakHashMap<>();
 
