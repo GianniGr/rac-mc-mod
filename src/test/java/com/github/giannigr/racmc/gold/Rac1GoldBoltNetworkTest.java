@@ -77,6 +77,36 @@ class Rac1GoldBoltNetworkTest {
     }
 
     @Test
+    void observerWireCarriesOnlyPublicSceneInputsAndExactEndKey() throws Exception {
+        var root = Path.of(System.getProperty("racmc.projectDir"));
+        var network = Files.readString(root.resolve(
+                "src/main/java/com/github/giannigr/racmc/gold/Rac1GoldBoltObserverNetwork.java"));
+        assertEquals(2, network.split("\\.playToClient\\(", -1).length - 1);
+        assertFalse(network.contains(".playToServer("));
+        assertFalse(network.contains(".playBidirectional("));
+        assertTrue(network.contains(".optional()"));
+        assertFalse(Rac1GoldBoltObserverNetwork.ObserverPacket.class.isAssignableFrom(PickupFeedback.class));
+        assertFalse(Rac1GoldBoltObserverNetwork.ObserverPacket.class.isAssignableFrom(CountSnapshot.class));
+        assertFalse(Rac1GoldBoltObserverNetwork.ObserverPacket.class.isAssignableFrom(StageEnded.class));
+
+        var key = new Rac1GoldBoltObserverNetwork.Key(OVERWORLD, 35, UUID.randomUUID(), UUID.randomUUID(), 100);
+        var site = new BlockPos.MutableBlockPos(1, 64, -2);
+        var feet = new Vec3(1.5, 64, -2.6);
+        var start = new Rac1GoldBoltObserverNetwork.Start(key, site, feet, 27, 154);
+        site.set(0, 0, 0);
+        assertEquals(new BlockPos(1, 64, -2), start.site());
+        assertEquals(start, roundtrip(Rac1GoldBoltObserverNetwork.Start.CODEC, start));
+        var end = new Rac1GoldBoltObserverNetwork.End(key);
+        assertEquals(end, roundtrip(Rac1GoldBoltObserverNetwork.End.CODEC, end));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Rac1GoldBoltObserverNetwork.Start(key, site, feet, 27, 99));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Rac1GoldBoltObserverNetwork.Start(key, site, feet, 27, key.endTick()));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Rac1GoldBoltObserverNetwork.Start(key, site, feet, Float.NaN, 154));
+    }
+
+    @Test
     void countCannotReplayOrLeakAcrossWorldPlayerAndReconnectContext() {
         var recipient = new GoldBoltClientSync.Recipient();
         var firstPlayer = new Object();

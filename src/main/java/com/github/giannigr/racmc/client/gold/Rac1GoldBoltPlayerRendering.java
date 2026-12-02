@@ -22,7 +22,7 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
-/** Per-draw native model state. This never changes the entity's pose, look or position. */
+/** Per-draw native model state. Vanilla still interpolates the actor's position. */
 public final class Rac1GoldBoltPlayerRendering {
     private static Scope active;
     private static PlayerModel<AbstractClientPlayer> firstClassic;
@@ -37,7 +37,7 @@ public final class Rac1GoldBoltPlayerRendering {
             nativeRender.call(entity, yaw, partial, poses, buffers, light);
             return;
         }
-        var stage = playerModel == null ? null : Rac1GoldBoltClient.moment(entity, partial);
+        var stage = playerModel == null ? null : Rac1GoldBoltClient.worldMoment(entity, partial);
         renderScoped(entity, playerModel, stage == null ? null : stage.pose(),
                 stage == null ? 0 : stage.scene().bodyYaw(), stage == null ? 0 : stage.weight(),
                 () -> nativeRender.call(entity, yaw, partial, poses, buffers, light));
@@ -103,7 +103,7 @@ public final class Rac1GoldBoltPlayerRendering {
     }
 
     public static boolean takesPose(LivingEntity entity, float partial) {
-        var moment = Rac1GoldBoltClient.moment(entity, partial);
+        var moment = Rac1GoldBoltClient.worldMoment(entity, partial);
         return moment != null && moment.weight() > 0;
     }
 
