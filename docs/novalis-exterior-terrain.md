@@ -1,78 +1,103 @@
 # Novalis native exterior terrain
 
-The exterior uses a bounded, independently authored Minecraft terrain layout. The dedicated server
-generates the blocks without a disc, cache, renderer, or extracted collision data. The separate
-`racmc:novalis_gold_room` keeps its existing footprint and states.
+The exterior runs on bounded, independently authored Minecraft shapes. No original triangles,
+collision grids, sampled heightmaps, extracted assets, or disc access are needed by the server.
+The R36 and R41 both-disc surveys provide landmarks, approximate surface and opening heights,
+and dimensions around features such as the lift stops. Terraces, banks, walls and ceilings are
+authored independently from that evidence.
 
-## Travel and generation contract
+## Travel and generation
 
-Use the `racmc:novalis_terrain` chunk generator with `"biome": "minecraft:the_void"`. The
-exterior dimension's build range is Y16–143 inclusive. Travel owns the dimension definition,
-source-to-Minecraft transform, tickets, occupied-space checks, use handling, and saved visits.
-The generator installs blocks only at vanilla's noise stage, one chunk at a time; it does not
-force-load the map, use a per-world install marker, or reopen a saved full chunk to repair it.
-Player blocks and player removals persist across a normal save and restart. Expansion of the
-layout must account for already generated borders.
+`racmc:novalis` uses `racmc:novalis_terrain`, biome `minecraft:the_void`, and build range Y16–143.
+The exterior transform remains `0.75 × (dx, dz, -dy)` from source
+`(162.530319,136.393478,60)` to Minecraft `(0.5,65,0.5)`. The Gold Weapons room has its own fixed
+layout and transform. [Travel and saved visit behavior](novalis-test-route.md) belongs to the
+existing server route.
 
 | Landmark | Supported feet | Native pick or support |
 |---|---|---|
-| Ship arrival at the original hero landing | `(0.5, 65, 0.5)` | Dry paved floor. The higher ship berth is a separate terrace. |
-| Novalis half of the linked Gold Room pad, placement 961 | `(-2.167755, 65.1875, -1.689861)` | `racmc:novalis_exterior_pad`, six fitted cells at Y65, X = -3/-2 and Z = -3/-2/-1. `NovalisExteriorPadBlock.matches` checks the cell and exact section state. |
-| Separate Overworld return action | `(2, 65, 2)` | Four `minecraft:chiseled_stone_bricks` at Y64, X = 1/2 and Z = 1/2. |
+| Ship arrival | `(0.5, 65, 0.5)` | Dry terrace. The separate ship berth behind it is higher. |
+| Gold Weapons pad, placement 961 | `(-2.167755, 65.1875, -1.689861)` | Six unchanged `racmc:novalis_exterior_pad` sections at Y65, X = -3/-2 and Z = -3/-2/-1. |
+| Overworld departure | `(2, 65, 2)` | Four unchanged `minecraft:chiseled_stone_bricks` at Y64, X = 1/2 and Z = 1/2. |
 
-`NovalisTerrainSupport.requiredChunks(AABB)` includes Minecraft's one-block collision search
-halo and returns an empty list for invalid or oversized boxes. At default standing dimensions,
-the landing requires four ready chunks and the other two centers require one each.
-`hasSafeSupport(ServerLevel, Entity, AABB)` reads already available full chunks on the server
-thread. It checks world/build limits, nonintersecting native clearance, dry/nonhazardous body
-and contact cells, and support near the center underfoot. It performs no ticketing, generation,
-repair, occupancy check, or transfer. A saved edit can deny a later visit to an obstructed or
-unsupported endpoint.
+`NovalisTerrainSupport.requiredChunks(AABB)` includes Minecraft's one-block collision search halo
+(four chunks for the arrival, one each for the other two centers). `hasSafeSupport` reads only
+already available full chunks on the server thread. It checks native clearance and dry, safe
+support below the center of the candidate. Existing ticketing, placement and interaction checks
+continue to use the actual native states. The terrain block's collision, pick and camera rays use
+the same shape. The pad and departure marker have separate visual handling.
 
-The iron-faced pad support and visual/picking/collision shapes are the same six pieces. Its
-3/16-block rise matches the survey; its stepped perimeter is inset relative to the measured
-0.9146-block physical radius. The art skirt can extend beyond the physical cap and does not
-support movement or use. Vanilla blocks remain visible at the landing and Overworld marker;
-the original pad art may cover the native pad model once ready. Live camera behavior and
-terrain/prop depth agreement with the client artwork still need integrated verification.
+## Playable terrain
 
-## Traversal scope
+The terrain follows separate floor, wall, ceiling, ledge and water layers. Quarter-block rises
+round authored slopes for the native player step height; a single column can have nothing
+between a submerged bed and a higher platform or rock ceiling. Sound, renderer visibility and
+other scenic geometry do not create server supports.
 
-The hand-laid paths use half-block steps and independent layers for caves, roofs, decks and
-water. The R36 both-disc transects and placement survey identify the landmarks; they do not prove
-clearance or continuously reachable floor across the source map. The original hero used a
-[capsule, one-sided collision, separate prop collision and water surface filtering][collision].
-Minecraft uses native blocks and fluids, so oblique or low edges, falls, stair grades, water
-surface height and current behavior can differ.
-
-| Region | Native support | Missing or unproved |
+| Region | Native traversal | Limits |
 |---|---|---|
-| Landing hub | Shared floor, distinct exterior pad and Overworld marker, half-block steps up to the ship berth. | Retail props, exact sill and edge fits, occupied arrivals and actual visit behavior are integration checks. |
-| Waterworks | Dry bank around east shallows, lower passage with a separate overhang, stair/switchback ascent and upper galleries toward the Worker side. Local upper reservoir remains below elevated spans. | Original dynamic lifts/cranks, wall-jump path, complete upper chamber fit and continuous rapids descent. The stairs are an alternate; the original straight lower gap is open. |
-| Mushroom Cave | Dry entrance behind the berth, deep pool and submerged spans, short roofs alternating with surface air, distinct far-side dry chamber. | Original crank gates, breakable rock, alternate treasure branches and live surface-to-bank traversal. The swim and dry chamber samples are distinct. |
-| Tobruk Crater | Dry bypass beside the retail lift's fall, native bridge deck above river, lower checkpoint approach and ridge route. | Rotating/hinged bridge mechanics, exact Chairman destination and route beyond the rock stop. |
-| Crater river | Wet corridor below dry bridge, separate rising bank approach to the upper side. | Hydro-Pack gate/current behavior and live climb from water to bank. |
-| Western underpass | Lower dry stepped ledge below a separate upper shelf. | West water continuation and alternate exit identity. |
+| Landing hub and western overhang | Wider irregular pavement, raised berth, separate dry bypass and shallow-runout bed east of the pad; western ledge descends independently beneath the upper shelf. | The west reach ends near the measured wet cut. Its alternate exit is unconfirmed. |
+| Waterworks foot and upper chambers | Lower rising gallery, overhead arch, lift boarding shelves and clear flight columns; separate intermediate gallery, two-layer upper reservoir and Worker hall. Short authored ledge steps near the high Gold Bolt route represent a wall-jump adaptation. | Requires moving platforms to connect the vertical stages. The unmeasured continuous rapids descent, retail current and crank progression are outside the static terrain. |
+| Mushroom Cave | Dry entrance beyond the berth, a deep near pool, sill by the first door, a roofed swimming connection with spots to resurface, and a distinct far dry cavern with a ledge toward the second door. | Crank gates and breakable rock are unimplemented. Other deep branches and original item placement are unverified. |
+| Tobruk Crater | High and low banks for the class-726 lift, a separate cliff ledge bypass, lower basin, a wet crossing below the hinged-bridge gap, mission-side dry terrace, and rising ridge. | The bypass and ridge have short hops. The hinged-bridge mechanism and the route beyond the surveyed ridge are outside this fit. |
+| Crater river and Hydro-Pack cavern | Two swimmable reaches at the lower elevation, separated from higher rock at the tunnel, with recovery banks and a dry upper cavern ledge. | Retail currents and Hydro-Pack gating are unimplemented; the dry cavern opening and swim-bank transitions need a live pass. |
 
-These are supported paths through the exterior; distant imported scenery and routes outside the
-authored footprint can have no native floor. The rock stops mark two unproved continuations.
-There is no full exterior traverse or visual fit certification. Gold purchases and mission
-actors are outside this terrain implementation.
+Decorative scenery and distant vistas outside these footprints can have no playable floor. The
+original game uses a [capsule and one-sided collision][collision]; the mod uses native shapes and
+fluids. Diagonal side contacts, water surface heights and motion differ between the games.
 
-## Verification
+Covered terrain uses a native collision state with no rendered quads while original exterior
+art is ready. During loading or if art becomes unavailable, stone fallback quads show the
+generated support, including the arrival path to the pad and departure tiles. Authored short
+links that have no original art remain visible. Native fluids and interactions are independent
+of these visual states.
 
-Run the focused tests on Java 21:
+## Moving-platform interfaces
+
+The static terrain leaves the class-726 path and the seven Waterworks piston caps clear.
+Accommodating a cap includes room for a standing player and leaves lower rock and water
+separate. Banks below are generated native standing poses, in world coordinates; they need
+not share a cell with the corresponding deck. Crossing short dock gaps uses a hop where the
+deck does not abut a bank.
+
+| Placement | Approaching bank | Other bank |
+|---|---|---|
+| Crater lift #1 | `(-0.125, 65, -4.5)` | North `(9.5, 50.25, -14.5)` or south `(9.5, 50.25, -18.5)` |
+| Lower pistons #715 and #714 | `(36.5, 70.25, 9.5)` | Shared-height ledge at `(38.5–39.5, 73.25, 12.5)`, then `(42.5, 76.5, 14.5)` |
+| Piston #727 | `(68.5, 81.25, -5.5)` | `(72.5, 83.5, -5.5)` |
+| Piston #728 | `(85.5, 84.25, -8.5)` | `(88.5, 86.25, -8.5)` |
+| Pistons #729 and #730 | `(91.5, 84.25, -33.5)` | Shared shelf `(93.5, 87.75, -31.5)`, then `(94.5, 90.75, -28.5)` |
+| Piston #731 | `(94.5, 84.5, -18.5)` | `(94.5, 86.25, -15.5)` |
+
+## Existing saves
+
+Generation occurs in the noise stage. Existing full chunks, their blocks and prior edits remain as
+saved, and the next newly generated chunk uses the fitted layout. This preserves existing visit
+records, the pad, and Overworld return; a world with both layouts can have sharp seams or an old
+stair inside a newly used lift corridor. A saved block edit can still deny an unsafe endpoint.
+
+For an upgrade of already generated terrain, first move visitors and their equipment to the
+Overworld and make a stopped-world copy. Inventory the generated chunks and edits within the
+target region of `dimensions/racmc/novalis`, including both sides of any route seam, the
+collision halo around its docks, and player blocks or entities to retain. On the copy, replace
+only the reviewed, unmodified exterior chunks needed to cover that connected route, and verify
+arrival, pad/return, both edges of the route, and restart before adopting the copy. A mixed
+chunk set is valid to keep with the limits above. There is no automatic converter, blanket
+regeneration, or change to player data, the Overworld, or `racmc:novalis_gold_room`.
+
+## Headless checks
+
+Run on Java 21:
 
 ```powershell
-.\gradlew.bat --offline --max-workers=2 test --tests 'com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupportTest' --tests 'com.github.giannigr.racmc.novalis.NovalisRoomTest'
+.\gradlew.bat --offline --max-workers=2 test --tests '*NovalisTerrainSupportTest' --tests '*NovalisRoomTest' --tests '*NovalisVisitAnchorTest'
 ```
 
-The opt-in native fixture is a no-listener GameTestServer with a private flat-preset test
-dimension using the production generator. Use a fresh private `$root` outside every worktree;
-create the `native/write` and `native/read` directories with loopback-only `server.properties`
-(`server-ip=127.0.0.1`, `server-port=0`, `enable-query=false`, `enable-rcon=false`).
-Wait for the writer to report its required test passing and all dimensions saved before
-copying its world. The destination must be absent.
+The opt-in fixture uses a private flat-preset test dimension with the production terrain codec.
+Use a fresh private `$root` outside every worktree and create both stage directories with
+loopback-only `server.properties` (`server-ip=127.0.0.1`, `server-port=0`, `enable-query=false`,
+`enable-rcon=false`). Copy the writer world only after the required test succeeds and all
+dimensions are saved; the reader's world directory must be absent.
 
 ```powershell
 $init = 'src/test/fixtures/novalis-terrain.init.gradle'
@@ -81,14 +106,17 @@ Copy-Item -LiteralPath "$root/native/write/world" -Destination "$root/native/rea
 .\gradlew.bat --offline --no-configuration-cache --max-workers=2 --init-script $init "-PnovalisTerrainTestDirectory=$root" -PnovalisTerrainTestStage=read runGameTestServer
 ```
 
-The writer checks no-load denial, standing/crouching seam traversal, exact local travel
-supports, cap collision/outline/visual rays, berth steps, native up/down movement, a fall
-onto the wet bed, sampled walking and swimming paths, and denial after an edit. The reader
-checks the unaffected pad and return marker and confirms a removed floor and placed glass
-survive the restart. The fixture uses movement vectors and native collision on test players;
-it does not simulate client input, a retail playthrough, or P102's interaction sequence.
-The writer passed across 48 explicitly requested chunks, with 1,810 walk samples over
-447.07 horizontal blocks and 515 swim-pose samples over 128.09 horizontal blocks.
-The 13 focused JUnit tests include 11 legacy Gold Room regression tests.
+For a version-crossing check, run the writer with the pre-fit generator and fixture, and run
+the fitted reader with `-PnovalisTerrainExpectLegacy=true`. This checks that the original
+hub state, a removed floor and a placed glass block survive while a new Hydro-Pack chunk uses
+the fitted layout.
+
+The fitted writer passed across 62 requested terrain chunks: 3,354 two-way walking samples,
+eight short hops, 961 swimming samples, a Mushroom Cave swim-to-bank seam, 16 lift-bank
+standing poses, and clearance for the crater lift and seven Waterworks caps. Floor, wall,
+ceiling and gap rays use all three native pick modes. The [travel
+fixture](novalis-test-route.md#verification) exercises visits separately. GameTests move
+native bodies and trace native shapes; original player input, rendered depth/fit and visual
+readiness transitions require an integrated client playtest.
 
 [collision]: https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/docs/plan/collision_queries.md#L30-L110

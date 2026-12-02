@@ -2,7 +2,6 @@ package com.github.giannigr.racmc.novalis.terrain;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.mojang.serialization.MapCodec;
-import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
@@ -19,8 +18,6 @@ import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.FixedBiomeSource;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
@@ -70,16 +67,15 @@ public final class NovalisTerrainGenerator extends ChunkGenerator {
         if (top <= bottom) {
             return CompletableFuture.completedFuture(chunk);
         }
-        var column = new BlockState[top - bottom];
+        var column = new NovalisTerrainLayout.Column(bottom, top);
         var pos = new BlockPos.MutableBlockPos();
         // ProtoChunk maintains its worldgen heightmaps as each non-air state is placed.
         for (int x = chunkPos.getMinBlockX(); x <= chunkPos.getMaxBlockX(); x++) {
             for (int z = chunkPos.getMinBlockZ(); z <= chunkPos.getMaxBlockZ(); z++) {
-                Arrays.fill(column, Blocks.AIR.defaultBlockState());
-                NovalisTerrainLayout.fillColumn(x, z, bottom, column);
-                for (int i = 0; i < column.length; i++) {
-                    if (!column[i].isAir()) {
-                        chunk.setBlockState(pos.set(x, bottom + i, z), column[i], false);
+                NovalisTerrainLayout.fillColumn(x, z, column);
+                for (int i = 0; i < column.states.length; i++) {
+                    if (!column.states[i].isAir()) {
+                        chunk.setBlockState(pos.set(x, bottom + i, z), column.states[i], false);
                     }
                 }
             }
@@ -94,11 +90,10 @@ public final class NovalisTerrainGenerator extends ChunkGenerator {
         if (top <= bottom) {
             return height.getMinBuildHeight();
         }
-        var column = new BlockState[top - bottom];
-        Arrays.fill(column, Blocks.AIR.defaultBlockState());
-        NovalisTerrainLayout.fillColumn(x, z, bottom, column);
-        for (int i = column.length - 1; i >= 0; i--) {
-            if (type.isOpaque().test(column[i])) {
+        var column = new NovalisTerrainLayout.Column(bottom, top);
+        NovalisTerrainLayout.fillColumn(x, z, column);
+        for (int i = column.states.length - 1; i >= 0; i--) {
+            if (type.isOpaque().test(column.states[i])) {
                 return bottom + i + 1;
             }
         }
@@ -108,10 +103,9 @@ public final class NovalisTerrainGenerator extends ChunkGenerator {
     @Override
     public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor height, RandomState random) {
         int bottom = height.getMinBuildHeight();
-        var column = new BlockState[height.getHeight()];
-        Arrays.fill(column, Blocks.AIR.defaultBlockState());
-        NovalisTerrainLayout.fillColumn(x, z, bottom, column);
-        return new NoiseColumn(bottom, column);
+        var column = new NovalisTerrainLayout.Column(bottom, height.getMaxBuildHeight());
+        NovalisTerrainLayout.fillColumn(x, z, column);
+        return new NoiseColumn(bottom, column.states);
     }
 
     @Override
