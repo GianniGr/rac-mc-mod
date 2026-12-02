@@ -170,7 +170,7 @@ public final class NovalisTerrainGameTests {
         walkBothWays(test, level, player, chunks, failures, "Waterworks reservoir west banks",
                 new Vec3(72.5, 83.5, -5.5), new Vec3(76, 84.25, -9), new Vec3(81, 84.25, -12.5),
                 new Vec3(85.5, 84.25, -8.5));
-        walkBothWays(test, level, player, chunks, failures, "Waterworks reservoir east banks",
+        walkBothWays(test, level, player, chunks, failures, true, "Waterworks reservoir east banks",
                 new Vec3(88.5, 86.25, -8.5), new Vec3(94, 86, -12), new Vec3(97.5, 85.5, -12),
                 new Vec3(100, 84.25, -16),
                 new Vec3(102, 84.25, -25), new Vec3(96, 84.25, -34), new Vec3(91.5, 84.25, -33.5));
