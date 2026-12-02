@@ -1,12 +1,15 @@
 package com.github.giannigr.racmc.novalis.terrain;
 
 import com.mojang.authlib.GameProfile;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.chat.Component;
@@ -22,6 +25,9 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -36,6 +42,8 @@ public final class NovalisTerrainGameTests {
     private static final Vec3 RETURN = new Vec3(2, 65, 2);
     private static final BlockPos REMOVED_FLOOR = BlockPos.containing(LANDING).below();
     private static final BlockPos PLAYER_BLOCK = BlockPos.containing(LANDING).east(2);
+    private static final BlockPos HUB_FLOOR = new BlockPos(-1, 64, 0);
+    private static final BlockPos NEW_HYDRO_LEDGE = new BlockPos(-95, 54, 15);
     private static final double EPSILON = 1.0E-6;
 
     private NovalisTerrainGameTests() {}
@@ -91,11 +99,25 @@ public final class NovalisTerrainGameTests {
             test.assertTrue(level.getBlockState(PLAYER_BLOCK).is(Blocks.GLASS), "Player block was overwritten");
             test.assertFalse(NovalisTerrainSupport.hasSafeSupport(level, steve, landingBody),
                     "Readiness accepted the edited landing");
+            boolean legacy = Boolean.getBoolean("racmc.novalisTerrainExpectLegacy");
+            var oldFloor = level.getBlockState(HUB_FLOOR);
+            test.assertTrue(legacy ? oldFloor.is(Blocks.SMOOTH_SANDSTONE)
+                            : oldFloor.getBlock() instanceof NovalisTerrainBlock,
+                    "Restart changed a generated hub cell's terrain profile");
+            test.assertTrue(level.getBlockState(NEW_HYDRO_LEDGE).getBlock() instanceof NovalisTerrainBlock,
+                    "An unexplored Hydro-Pack chunk did not use the fitted terrain");
             test.succeed();
             return;
         }
 
         test.assertTrue(NovalisTerrainSupport.hasSafeSupport(level, steve, landingBody), "Landing is obstructed");
+        test.assertTrue(NovalisTerrainBlock.hasRetailSurface(level.getBlockState(HUB_FLOOR)),
+                "The surveyed hub should have a native support and a missing-art fallback");
+        var fullFloor = level.getBlockState(HUB_FLOOR);
+        var nativeFloor = (NovalisTerrainBlock) fullFloor.getBlock();
+        test.assertFalse(nativeFloor.canPlaceLiquid(steve, level, HUB_FLOOR, fullFloor, Fluids.WATER)
+                        || nativeFloor.placeLiquid(level, HUB_FLOOR, fullFloor, Fluids.WATER.defaultFluidState()),
+                "A full terrain cell should contain water without becoming waterlogged");
         for (Player body : new Player[]{steve, alex}) {
             place(body, LANDING);
             Vec3 step = PAD.subtract(LANDING).multiply(0.125, 0, 0.125);
@@ -137,78 +159,276 @@ public final class NovalisTerrainGameTests {
 
     private static void routes(GameTestHelper test, ServerLevel level, Player player) {
         Set<ChunkPos> chunks = new HashSet<>();
-        walk(test, level, player, chunks, "Waterworks lower floor", LANDING, new Vec3(5.5, 65, 2.5),
+        var failures = new ArrayList<String>();
+        walkBothWays(test, level, player, chunks, failures, "Waterworks lower floor", LANDING, new Vec3(5.5, 65, 1.5),
                 new Vec3(7.5, 65, 1.5), new Vec3(13.5, 65, 1.5), new Vec3(14.5, 65, 3.5),
-                new Vec3(20, 65.5, 6), new Vec3(25, 66.5, 7.5), new Vec3(35, 69.5, 10.5), new Vec3(44.5, 70, 8.5));
-        walk(test, level, player, chunks, "Waterworks upper galleries", new Vec3(35, 69.5, 10.5),
-                new Vec3(34, 72.5, 19.5), new Vec3(44, 76, 20.5), new Vec3(46, 77, 12.5),
-                new Vec3(62, 81, 9.5), new Vec3(70, 82, -4.5), new Vec3(77, 84, -12.5),
-                new Vec3(86, 85, -9.5), new Vec3(89, 87.5, -17.5), new Vec3(94, 91, -31.5),
-                new Vec3(81, 91.5, -26.5), new Vec3(72, 91.5, -32.5), new Vec3(67, 91.5, -38.5));
-        walk(test, level, player, chunks, "Tobruk bypass and bridge", new Vec3(5, 65, -2.5),
-                new Vec3(7, 65, -6.5), new Vec3(19, 61.5, -7.5), new Vec3(20, 58, -19.5),
-                new Vec3(18, 54.5, -29.5), new Vec3(13, 52.5, -22.5), new Vec3(6, 50, -16.5),
-                new Vec3(7, 50, -22.5), new Vec3(9, 50.5, -27.5), new Vec3(9, 50.5, -31.5),
-                new Vec3(6, 50, -36.5), new Vec3(2, 50, -45.5), new Vec3(-2, 50, -53.5));
-        walk(test, level, player, chunks, "Crater ridge approach", new Vec3(-2, 50, -53.5),
+                new Vec3(20, 65.5, 6), new Vec3(26, 66.75, 7.5), new Vec3(33, 68.5, 7.5),
+                new Vec3(35, 69.75, 8.5), new Vec3(36.5, 70.25, 9.5));
+        walkBothWays(test, level, player, chunks, failures, "Waterworks middle gallery", new Vec3(45.5, 76.5, 12.5),
+                new Vec3(49, 77.5, 12), new Vec3(54, 79, 12), new Vec3(57, 80, 10), new Vec3(62, 81.25, 9),
+                new Vec3(68.5, 81.25, 6.5), new Vec3(68, 81.25, 0), new Vec3(68.5, 81.25, -5.5));
+        walkBothWays(test, level, player, chunks, failures, "Waterworks reservoir west banks",
+                new Vec3(72.5, 83.5, -5.5), new Vec3(76, 84.25, -9), new Vec3(81, 84.25, -12.5),
+                new Vec3(85.5, 84.25, -8.5));
+        walkBothWays(test, level, player, chunks, failures, true, "Waterworks reservoir east banks",
+                new Vec3(88.5, 86.25, -8.5), new Vec3(94, 86, -12), new Vec3(97.5, 85.5, -12),
+                new Vec3(100, 84.25, -16),
+                new Vec3(102, 84.25, -25), new Vec3(96, 84.25, -34), new Vec3(91.5, 84.25, -33.5));
+        walkBothWays(test, level, player, chunks, failures, "Worker hall", new Vec3(94.5, 90.75, -28.5),
+                new Vec3(88, 91.25, -26), new Vec3(81, 91.5, -26.5), new Vec3(73, 91.5, -32.5),
+                new Vec3(67, 91.75, -38));
+        walkBothWays(test, level, player, chunks, failures, true, "Waterworks high bonus ledge",
+                new Vec3(44.5, 76.5, 14.5), new Vec3(48, 77.25, 16), new Vec3(50, 79, 20),
+                new Vec3(54, 81.25, 18), new Vec3(56, 83.5, 22), new Vec3(60, 85.5, 25));
+        walkBothWays(test, level, player, chunks, failures, "Crater landing and upper lip", LANDING,
+                new Vec3(0.5, 65, -4.5));
+        walkBothWays(test, level, player, chunks, failures, "Crater lower lip and north shore",
+                new Vec3(9.5, 50.25, -14.5), new Vec3(7.5, 49.75, -19.5), new Vec3(7.5, 49.25, -22.5));
+        walkBothWays(test, level, player, chunks, failures, true, "Crater cliff ledge bypass",
+                new Vec3(7, 65, -2.5), new Vec3(13, 65, -2.5), new Vec3(19, 63.5, -6.5),
+                new Vec3(24, 61.5, -13), new Vec3(26, 59, -22), new Vec3(22, 57, -28),
+                new Vec3(15, 55.25, -28), new Vec3(13, 54, -24), new Vec3(14, 53, -20),
+                new Vec3(15, 51.75, -16), new Vec3(12, 50.25, -14.5));
+        walkBothWays(test, level, player, chunks, failures, "Crater mission terrace", new Vec3(5, 50, -39),
+                new Vec3(12, 50, -45), new Vec3(21, 50, -52), new Vec3(28, 50, -52));
+        walkBothWays(test, level, player, chunks, failures, true, "Crater ridge approach", new Vec3(1, 50, -53.5),
                 new Vec3(4, 50, -66.5), new Vec3(18, 50, -82.5), new Vec3(32, 52, -115.5),
-                new Vec3(32, 55, -123.5), new Vec3(39, 57, -130.5), new Vec3(34, 60.5, -138.5));
-        walk(test, level, player, chunks, "Mushroom Cave dry entry", new Vec3(4, 66, 9),
-                new Vec3(2, 66, 15), new Vec3(2, 66, 21));
-        walk(test, level, player, chunks, "Mushroom Cave far chamber", new Vec3(-41, 66, 32.5),
-                new Vec3(-45, 65, 30.5), new Vec3(-44.5, 63.5, 25.5),
-                new Vec3(-39, 63, 23.5), new Vec3(-35, 63, 26.5));
-        walk(test, level, player, chunks, "Crater river recovery bank", new Vec3(-68.25, 49.5, -75.5),
-                new Vec3(-71.5, 51, -81.5), new Vec3(-78, 54, -84), new Vec3(-87, 54, -84.5));
-        walk(test, level, player, chunks, "Western underpass", new Vec3(-3, 65, 1.5),
-                new Vec3(-7, 64, 2.5), new Vec3(-11, 62.5, 4.5), new Vec3(-15, 62.5, 6.5));
+                new Vec3(32, 55, -123.5), new Vec3(40, 57, -130), new Vec3(40, 58.5, -135), new Vec3(34, 60.5, -138.5));
+        walkBothWays(test, level, player, chunks, failures, "Mushroom Cave entry", new Vec3(3.5, 66, 10.5),
+                new Vec3(2, 65.75, 15), new Vec3(2, 65.75, 18.5));
+        walkBothWays(test, level, player, chunks, failures, "Mushroom Cave far chamber", new Vec3(-43.5, 62.75, 30.5),
+                new Vec3(-44.5, 62.75, 25.5), new Vec3(-49, 62.75, 25.5), new Vec3(-53.5, 63, 27.5));
+        walkBothWays(test, level, player, chunks, failures, true, "Tobruk recovery bank",
+                new Vec3(-70.5, 50.25, -81.5), new Vec3(-73, 51, -81), new Vec3(-78, 53, -84),
+                new Vec3(-87, 54.25, -85));
+        walkBothWays(test, level, player, chunks, failures, true, "Hydro-Pack bank and cavern",
+                new Vec3(-83.5, 51, -4.5), new Vec3(-88, 53.25, -7), new Vec3(-88, 54, 2),
+                new Vec3(-92, 54.75, 9), new Vec3(-94, 55, 15));
+        walkBothWays(test, level, player, chunks, failures, "Western underpass", new Vec3(-4, 65, 2),
+                new Vec3(-8, 64.25, 3.75), new Vec3(-13, 62.75, 5), new Vec3(-16, 62.75, 7));
+        verify(failures, () -> enterMushroomPool(test, level, player, chunks));
         player.setPose(Pose.SWIMMING);
         player.refreshDimensions();
-        swim(test, level, player, chunks, "Mushroom Cave submerged pipe", new Vec3(2, 64, 26.5),
-                new Vec3(2, 64, 31.5), new Vec3(-7, 64, 37.5), new Vec3(-24, 64, 35.5),
-                new Vec3(-36, 64, 33.1));
-        swim(test, level, player, chunks, "Crater river", new Vec3(4, 47.5, -31.5),
-                new Vec3(-18, 47.5, -39.5), new Vec3(-46, 47.5, -66.5), new Vec3(-65, 47.5, -74.5));
+        verify(failures, () -> swim(test, level, player, chunks, "Upper Waterworks reservoir",
+                new Vec3(86, 80.5, -17), new Vec3(90, 80.5, -23), new Vec3(89.5, 80.5, -27)));
+        verify(failures, () -> swim(test, level, player, chunks, "Mushroom Cave submerged pipe", new Vec3(0, 64, 27),
+                new Vec3(4, 64, 35), new Vec3(-7, 64, 40), new Vec3(-16, 62.75, 39),
+                new Vec3(-27, 62.5, 37), new Vec3(-39, 62.5, 33)));
+        verify(failures, () -> swim(test, level, player, chunks, "Crater river to Hydro-Pack bank", new Vec3(8, 47.5, -28),
+                new Vec3(0, 47.5, -26), new Vec3(-23, 47.5, -17), new Vec3(-46, 47.5, -7),
+                new Vec3(-72, 47.5, 0), new Vec3(-74, 47.5, -0.75)));
+        verify(failures, () -> swim(test, level, player, chunks, "Crater river southern fork", new Vec3(1, 47.5, -31.5),
+                new Vec3(-17, 47.5, -40), new Vec3(-40, 47.5, -54), new Vec3(-54, 47.5, -56),
+                new Vec3(-60, 47.5, -58.5), new Vec3(-62, 47.5, -66), new Vec3(-60, 47.5, -74),
+                new Vec3(-62.25, 47.5, -75.5)));
+        verify(failures, () -> mushroomBank(test, level, player, chunks));
+        verify(failures, () -> docks(test, level, player, chunks));
+        verify(failures, () -> clearanceAndRays(test, level, player, chunks));
         test.getLevel().getServer().sendSystemMessage(Component.literal(
                 "Novalis native route fixture evaluated " + chunks.size() + " loaded terrain chunks"));
+        failures.forEach(failure -> level.getServer().sendSystemMessage(Component.literal(failure)));
+        test.assertTrue(failures.isEmpty(), failures.size() + " terrain probes failed");
+    }
+
+    private static void enterMushroomPool(GameTestHelper test, ServerLevel level, Player player, Set<ChunkPos> chunks) {
+        var ledge = new Vec3(2, 65.75, 18.5);
+        load(test, level, player, chunks, ledge);
+        place(player, ledge);
+        for (int i = 1; i <= 12; i++) {
+            var probe = ledge.add(0, -0.02 * i, 0.25 * i);
+            load(test, level, player, chunks, probe);
+            player.move(MoverType.SELF, probe.subtract(player.position()));
+            test.assertTrue(sameColumn(player.position(), probe),
+                    "Mushroom Cave dry entry does not open onto its pool at " + probe);
+        }
+        player.setPose(Pose.SWIMMING);
+        player.refreshDimensions();
+        player.move(MoverType.SELF, new Vec3(0, -1.5, 0.25));
+        test.assertTrue(player.getY() < 65 && level.getFluidState(player.blockPosition()).is(FluidTags.WATER),
+                "Mushroom Cave approach could not descend into the near pool");
+    }
+
+    private static void mushroomBank(GameTestHelper test, ServerLevel level, Player player, Set<ChunkPos> chunks) {
+        var wet = new Vec3(-39, 62.5, 33);
+        var bank = new Vec3(-44.5, 63.25, 30.5);
+        load(test, level, player, chunks, wet);
+        player.setPos(wet);
+        for (int i = 1; i <= 24; i++) {
+            Vec3 horizontal = wet.lerp(bank, i / 24.0);
+            double y = wet.y + (bank.y - wet.y) * Math.min(1, i / 10.0);
+            Vec3 probe = new Vec3(horizontal.x, y, horizontal.z);
+            load(test, level, player, chunks, probe);
+            player.move(MoverType.SELF, probe.subtract(player.position()));
+            test.assertTrue(player.position().distanceToSqr(probe) < EPSILON,
+                    "Mushroom Cave swim-to-bank seam blocked at " + probe + ": " + player.position());
+        }
+        player.setPose(Pose.STANDING);
+        player.refreshDimensions();
+        player.move(MoverType.SELF, new Vec3(0, -0.75, 0));
+        test.assertTrue(NovalisTerrainSupport.hasSafeSupport(level, player, player.getBoundingBox()),
+                "Mushroom Cave swim-to-bank seam did not reach dry standing support");
+    }
+
+    private static void docks(GameTestHelper test, ServerLevel level, Player player, Set<ChunkPos> chunks) {
+        player.setPose(Pose.STANDING);
+        player.refreshDimensions();
+        for (Vec3 dock : new Vec3[]{
+                new Vec3(-0.125, 65, -4.5), new Vec3(9.5, 50.25, -14.5), new Vec3(9.5, 50.25, -18.5),
+                new Vec3(36.5, 70.25, 9.5), new Vec3(38.5, 73.25, 12.5),
+                new Vec3(39.5, 73.25, 12.5), new Vec3(42.5, 76.5, 14.5),
+                new Vec3(68.5, 81.25, -5.5), new Vec3(72.5, 83.5, -5.5),
+                new Vec3(85.5, 84.25, -8.5), new Vec3(88.5, 86.25, -8.5),
+                new Vec3(91.5, 84.25, -33.5), new Vec3(93.5, 87.75, -31.5),
+                new Vec3(94.5, 90.75, -28.5), new Vec3(94.5, 84.5, -18.5), new Vec3(94.5, 86.25, -15.5)}) {
+            load(test, level, player, chunks, dock);
+            test.assertTrue(NovalisTerrainSupport.hasSafeSupport(level, player, player.getDimensions(Pose.STANDING)
+                    .makeBoundingBox(dock)), "Lift bank lacks clearance or support at " + dock);
+        }
+    }
+
+    private static void clearanceAndRays(GameTestHelper test, ServerLevel level, Player player, Set<ChunkPos> chunks) {
+        var upper = new Vec3(-0.125, 65, -6.75);
+        var crown = new Vec3(0.125, 65.125, -9);
+        var firstQuarter = new Vec3(0.875, 63.25, -11.25);
+        var middle = new Vec3(2.75, 58.75, -13.875);
+        var thirdQuarter = new Vec3(5.625, 54.5, -15.75);
+        var lower = new Vec3(9.5, 50.75, -16.875);
+        deckClearance(test, level, player, chunks, upper, crown);
+        deckClearance(test, level, player, chunks, crown, firstQuarter);
+        deckClearance(test, level, player, chunks, firstQuarter, middle);
+        deckClearance(test, level, player, chunks, middle, thirdQuarter);
+        deckClearance(test, level, player, chunks, thirdQuarter, lower);
+        for (AABB shaft : new AABB[]{
+                new AABB(35.25, 70, 10.5, 37.875, 75.05, 13.125),
+                new AABB(40.4375, 73, 10.9375, 43.0625, 78.425, 13.5625),
+                new AABB(69.8125, 81.625, -5.625, 71.1875, 85.175, -4.25),
+                new AABB(86.125, 84.625, -9.375, 87.5, 88.175, -8),
+                new AABB(91, 84.625, -32.25, 92.375, 89.675, -30.875),
+                new AABB(93.4375, 87.625, -30.5, 94.8125, 92.675, -29.125),
+                new AABB(93.6875, 84.625, -17.5, 95.0625, 88.175, -16.125)}) {
+            load(test, level, player, chunks, shaft.getCenter());
+            test.assertTrue(level.noBlockCollision(player, shaft), "A Waterworks lift column is obstructed: " + shaft);
+        }
+        for (ClipContext.Block mode : new ClipContext.Block[]{ClipContext.Block.COLLIDER,
+                ClipContext.Block.OUTLINE, ClipContext.Block.VISUAL}) {
+            ray(test, level, player, mode, new Vec3(-12.5, 64, 5.5), new Vec3(-12.5, 70, 5.5), 67.5);
+            ray(test, level, player, mode, new Vec3(9.5, 66, 3.5), new Vec3(9.5, 64, 3.5), 64.5);
+            ray(test, level, player, mode, new Vec3(-60.5, 49, -58.5), new Vec3(-60.5, 56, -58.5), 54);
+            var wall = level.clip(new ClipContext(new Vec3(-4.5, 64.5, 37.5), new Vec3(-9.5, 64.5, 37.5),
+                    mode, ClipContext.Fluid.NONE, player));
+            test.assertTrue(wall.getType() == HitResult.Type.BLOCK && wall.getLocation().x >= -5.001,
+                    "The cave's straight shortcut did not hit the wall");
+            var gap = level.clip(new ClipContext(new Vec3(9.5, 54, -28.5), new Vec3(9.5, 49, -28.5),
+                    mode, ClipContext.Fluid.NONE, player));
+            test.assertTrue(gap.getType() == HitResult.Type.MISS, "The hinged bridge gap has a hidden flat floor");
+            var workGap = level.clip(new ClipContext(new Vec3(49.5, 73, 6), new Vec3(49.5, 65, 6),
+                    mode, ClipContext.Fluid.NONE, player));
+            test.assertTrue(workGap.getType() == HitResult.Type.MISS, "The Waterworks lower gap has a blanket floor");
+        }
+        var voidCell = new BlockPos(73, 64, -239);
+        test.assertTrue(level.getBlockState(voidCell).isAir() && level.getBlockState(voidCell.below()).isAir(),
+                "Backdrop acquired a blanket support");
+    }
+
+    private static void deckClearance(GameTestHelper test, ServerLevel level, Player player, Set<ChunkPos> chunks,
+                                      Vec3 start, Vec3 end) {
+        for (int i = 0; i <= 16; i++) {
+            Vec3 deck = start.lerp(end, i / 16.0);
+            load(test, level, player, chunks, deck);
+            var volume = new AABB(deck.x - 1.375, deck.y - .375, deck.z - 1.375,
+                    deck.x + 1.375, deck.y + 1.8, deck.z + 1.375);
+            test.assertTrue(level.noBlockCollision(player, volume), "Crater lift blocked near " + deck);
+        }
+    }
+
+    private static void ray(GameTestHelper test, ServerLevel level, Player player, ClipContext.Block mode,
+                            Vec3 from, Vec3 to, double y) {
+        var hit = level.clip(new ClipContext(from, to, mode, ClipContext.Fluid.NONE, player));
+        test.assertTrue(hit.getType() == HitResult.Type.BLOCK && close(hit.getLocation().y, y),
+                mode + " ray expected Y" + y + " at " + from + ", hit " + hit.getLocation());
+    }
+
+    private static void walkBothWays(GameTestHelper test, ServerLevel level, Player player, Set<ChunkPos> loaded,
+                                     List<String> failures, String route, Vec3... points) {
+        walkBothWays(test, level, player, loaded, failures, false, route, points);
+    }
+
+    private static void walkBothWays(GameTestHelper test, ServerLevel level, Player player, Set<ChunkPos> loaded,
+                                     List<String> failures, boolean hop, String route, Vec3... points) {
+        verify(failures, () -> walk(test, level, player, loaded, hop, route, points));
+        var reverse = new Vec3[points.length];
+        for (int i = 0; i < points.length; i++) {
+            reverse[i] = points[points.length - 1 - i];
+        }
+        verify(failures, () -> walk(test, level, player, loaded, hop, route + " (return)", reverse));
+    }
+
+    private static void verify(List<String> failures, Runnable check) {
+        try {
+            check.run();
+        } catch (GameTestAssertException failure) {
+            failures.add(failure.getMessage());
+        }
     }
 
     private static void walk(GameTestHelper test, ServerLevel level, Player player, Set<ChunkPos> loaded,
-                             String route, Vec3... points) {
+                             boolean hop, String route, Vec3... points) {
         load(test, level, player, loaded, points[0]);
-        place(player, points[0]);
+        var start = points[0];
+        var floor = level.clip(new ClipContext(start.add(0, .7, 0), start.add(0, -.7, 0),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        test.assertTrue(floor.getType() == HitResult.Type.BLOCK, route + " start lacks support: " + start);
+        place(player, floor.getLocation());
+        int samples = 0;
+        int hops = 0;
         for (int i = 1; i < points.length; i++) {
             Vec3 from = points[i - 1];
             Vec3 to = points[i];
             int steps = (int) Math.ceil(to.subtract(from).horizontalDistance() * 4);
+            samples += steps;
             for (int j = 1; j <= steps; j++) {
                 Vec3 probe = from.lerp(to, (double) j / steps);
                 load(test, level, player, loaded, probe);
-                player.move(MoverType.SELF, new Vec3(probe.x - player.getX(), -0.5, probe.z - player.getZ()));
-                test.assertTrue(Math.abs(probe.x - player.getX()) < EPSILON
-                                && Math.abs(probe.z - player.getZ()) < EPSILON && Math.abs(probe.y - player.getY()) < 0.85,
+                player.move(MoverType.SELF, new Vec3(probe.x - player.getX(), -0.08, probe.z - player.getZ()));
+                if (hop && !sameColumn(player.position(), probe)) {
+                    player.move(MoverType.SELF, new Vec3(0, 0.42, 0));
+                    player.move(MoverType.SELF, new Vec3(probe.x - player.getX(), 0.33, probe.z - player.getZ()));
+                    hops++;
+                }
+                player.move(MoverType.SELF, new Vec3(0, -1.125, 0));
+                test.assertTrue(sameColumn(player.position(), probe)
+                                && Math.abs(probe.y - player.getY()) < 0.95 && player.onGround(),
                         route + " blocked or unsupported at " + probe + ": " + player.position());
             }
         }
+        level.getServer().sendSystemMessage(Component.literal(route + ": " + samples + " walk samples, " + hops + " hops"));
+    }
+
+    private static boolean sameColumn(Vec3 a, Vec3 b) {
+        return Math.abs(a.x - b.x) < EPSILON && Math.abs(a.z - b.z) < EPSILON;
     }
 
     private static void swim(GameTestHelper test, ServerLevel level, Player player, Set<ChunkPos> loaded,
                              String route, Vec3... points) {
         load(test, level, player, loaded, points[0]);
         player.setPos(points[0]);
+        int samples = 0;
         for (int i = 1; i < points.length; i++) {
             Vec3 from = points[i - 1];
             Vec3 to = points[i];
             int steps = (int) Math.ceil(to.subtract(from).horizontalDistance() * 4);
+            samples += steps;
             for (int j = 1; j <= steps; j++) {
                 Vec3 probe = from.lerp(to, (double) j / steps);
                 load(test, level, player, loaded, probe);
                 player.move(MoverType.SELF, probe.subtract(player.position()));
                 test.assertTrue(player.position().distanceToSqr(probe) < EPSILON
                                 && level.getFluidState(BlockPos.containing(probe)).is(FluidTags.WATER),
-                        route + " lacks a swimmable opening at " + probe);
+                        route + " lacks a swimmable opening at " + probe + ": " + player.position()
+                                + ", state " + level.getBlockState(BlockPos.containing(probe)));
             }
         }
+        level.getServer().sendSystemMessage(Component.literal(route + ": " + samples + " swim samples"));
     }
 
     private static void load(GameTestHelper test, ServerLevel level, Player player, Set<ChunkPos> loaded, Vec3 feet) {
