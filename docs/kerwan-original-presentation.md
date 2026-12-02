@@ -19,8 +19,10 @@ and draw-distance data, within the client's camera frustum and render distance.
 
 The skyline comes from the same world-space city meshes as the streets, including TIE
 placements `615` (class `854`), `443` (`847`) and `865` (`866`). It uses their native
-visibility bits; there is no separate skyline mesh. Kerwan has no admitted water
-overlay strips in this slice.
+visibility bits; there is no separate skyline mesh. Nearer skyline examples `834` and
+`830` (both class `861`) are in the landing's native camera mask and within the
+8-chunk viewport; `830` is also in the plaza's camera mask. Kerwan has no admitted
+water overlay strips in this slice.
 
 Original scenery can extend beyond the authored native route. Drawing a surface does
 not make it walkable. Dedicated servers do not read player discs or run this renderer.

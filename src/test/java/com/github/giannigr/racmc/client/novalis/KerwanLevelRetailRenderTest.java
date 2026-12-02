@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.novalis;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,6 +25,12 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** In-place verified Level 03 preparation. No window, GL context or retail export. */
 class KerwanLevelRetailRenderTest {
+    private static final int TERRAIN_FRAGMENTS = 1_006;
+    private static final int CITY_TIES = 5_105;
+    private static final int CITY_SHRUBS = 985;
+    private static final Matrix4f PROJECTION = new Matrix4f()
+            .perspective((float) Math.toRadians(70), 16f / 9, 0.05f, 512);
+
     @TempDir Path temp;
 
     @Test
@@ -52,9 +59,11 @@ class KerwanLevelRetailRenderTest {
             var selected = media.configuredPath().orElseThrow();
             long generation = media.generation();
             var scene = Rac1LevelDisplay.prepare(profile, media, selected, generation);
-            assertEquals(1_006 + 5_105 + 985, scene.parts().size(), "All supported static draw bounds");
+            assertEquals(TERRAIN_FRAGMENTS + CITY_TIES + CITY_SHRUBS, scene.parts().size(),
+                    "All supported static draw bounds");
             assertEquals(10_638, scene.visibility().maskCount());
             verifyLandingViews(scene);
+            verifySkyline(scene);
             assertTrue(scene.pages().stream().allMatch(page -> page.bytes() <= NovalisLevelScene.PAGE_BYTES));
             assertNull(scene.originalPadBounds());
             assertTrue(scene.movingAnchors().isEmpty());
@@ -74,20 +83,43 @@ class KerwanLevelRetailRenderTest {
         var source = scene.worldToSource().transformPosition(new Vector3d(landing.x, landing.y, landing.z));
         assertEquals(0, new Vec3(source.x, source.y, source.z).distanceTo(KerwanLevel.SOURCE_ORIGIN), 1e-8);
 
-        var projection = new Matrix4f().perspective((float) Math.toRadians(70), 16f / 9, 0.05f, 512);
         var eye = landing.add(0, 1.62, 0);
         boolean terrain = false;
         boolean props = false;
         for (int step = 0; step < 8; step++) {
             double yaw = step * Math.PI / 4;
-            var camera = new Matrix4f().lookAlong(new Vector3f((float) Math.cos(yaw), -0.15f, (float) Math.sin(yaw)),
-                    new Vector3f(0, 1, 0));
-            var view = NovalisLevelView.from(eye, 8, scene.worldToSource(), scene.visibility(), camera, projection);
+            var view = view(scene, eye, new Vec3(Math.cos(yaw), -0.15, Math.sin(yaw)));
             terrain |= hasOpaqueGeometry(scene, view, Rac1LevelArt.TextureTable.TERRAIN);
             props |= hasOpaqueGeometry(scene, view, Rac1LevelArt.TextureTable.TIE);
         }
         assertTrue(terrain, "The landing draws original city terrain through the runtime frustum");
         assertTrue(props, "The landing draws original city props through the runtime frustum");
+    }
+
+    private static void verifySkyline(NovalisLevelScene scene) {
+        var landingEye = KerwanLevel.WORLD_ORIGIN.add(0, 1.62, 0);
+        assertTower(scene, landingEye, 3_034, 834, 95.79);
+        assertTower(scene, landingEye, 3_034, 830, 111.85);
+        var plazaEye = KerwanLevel.sourceToWorld(264, 141, 52.16);
+        assertTower(scene, plazaEye, 2_105, 830, 111.85);
+    }
+
+    private static void assertTower(NovalisLevelScene scene, Vec3 eye, int mask, int tiePlacement, double sourceTop) {
+        // The packer orders terrain first, then the supported TIEs by native ordinal.
+        var tower = scene.parts().get(TERRAIN_FRAGMENTS + tiePlacement);
+        double expectedHeight = KerwanLevel.sourceToWorld(0, 0, sourceTop).y;
+        assertEquals(expectedHeight, tower.bounds().maxY, 0.02, "Surveyed original tower " + tiePlacement);
+        var forward = tower.bounds().getCenter().subtract(eye).normalize();
+        var toward = view(scene, eye, forward);
+        assertEquals(mask, toward.mask());
+        assertTrue(scene.visibility().visible(mask, tower.visibilityBit()));
+        assertTrue(toward.sees(tower), "Skyline tower is drawn within the native 8-chunk viewport");
+        assertFalse(view(scene, eye, forward.scale(-1)).sees(tower), "Looking away culls the same tower");
+    }
+
+    private static NovalisLevelView view(NovalisLevelScene scene, Vec3 eye, Vec3 forward) {
+        var camera = new Matrix4f().lookAlong(forward.toVector3f(), new Vector3f(0, 1, 0));
+        return NovalisLevelView.from(eye, 8, scene.worldToSource(), scene.visibility(), camera, PROJECTION);
     }
 
     private static boolean hasOpaqueGeometry(NovalisLevelScene scene, NovalisLevelView view,
