@@ -42,7 +42,10 @@ public final class Rac1LevelDisplay {
         if (dimension.equals(NovalisLevelDisplay.PRESENTATION.dimension())) {
             return NovalisLevelDisplay.PRESENTATION;
         }
-        return dimension.equals(KerwanLevelPresentation.PROFILE.dimension()) ? KerwanLevelPresentation.PROFILE : null;
+        if (dimension.equals(KerwanLevelPresentation.PROFILE.dimension())) {
+            return KerwanLevelPresentation.PROFILE;
+        }
+        return dimension.equals(RilgarLevelPresentation.PROFILE.dimension()) ? RilgarLevelPresentation.PROFILE : null;
     }
 
     /** Client-thread presentation status for the exact arrival level and accepted disc generation. */
@@ -193,7 +196,7 @@ public final class Rac1LevelDisplay {
                         || art.generation() != generation) {
                     throw new IOException("Level scene identity does not match the request.");
                 }
-                var scene = NovalisLevelScene.prepare(art, presentation.sourceToWorld(),
+                var scene = NovalisLevelScene.prepare(presentation.hooks().selectArt(art), presentation.sourceToWorld(),
                         presentation.blocksPerUnit(), presentation.hooks());
                 lease.checkValid();
                 return scene;

@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
 import java.util.Map;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -17,6 +18,7 @@ import org.joml.Matrix4dc;
 record Rac1LevelPresentation(Rac1ArtLevel artLevel, ResourceKey<Level> dimension, Matrix4dc sourceToWorld,
                              double blocksPerUnit, BoundingBox nativeArtBounds, Hooks hooks) {
     interface Hooks {
+        default Rac1LevelArt selectArt(Rac1LevelArt art) { return art; }
         default boolean includes(Instance instance) { return true; }
         default boolean isArrivalPad(Instance instance) { return false; }
         default int movingPlacement(Instance instance) { return -1; }

@@ -4,7 +4,7 @@ import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import java.util.Set;
 
-/** Measured invariants for the two retail level archives and their presentation subset. */
+/** Measured invariants for supported retail level archives and their presentation subsets. */
 record Rac1LevelProfile(Rac1ArtLevel level, Archive ntsc, Archive pal, int terrain, int ties, int shrubs,
                         int shrubClasses, int mobys, int mappedMobys, int lightSets, int visibilityMasks,
                         Set<Integer> staticMobys) {
@@ -18,11 +18,17 @@ record Rac1LevelProfile(Rac1ArtLevel level, Archive ntsc, Archive pal, int terra
             new Archive(8349, 312, 26, 40_544, 723_968, 12_718_436, 22_492_032, 2_395_648),
             new Archive(8310, 312, 26, 40_832, 726_784, 12_631_167, 22_368_064, 2_396_160),
             1006, 5105, 985, 30, 1029, 422, 1, 10_638, Set.of(817, 1827)); // statue and lightposts
+    // Boost pads and rings are course scenery. The race owns their effects and encounter state.
+    private static final Rac1LevelProfile RILGAR_RACE_COURSE = new Rac1LevelProfile(Rac1ArtLevel.RILGAR_RACE_COURSE,
+            new Archive(9033, 282, 14, 42_192, 716_800, 13_826_007, 24_005_248, 1_810_176),
+            new Archive(9019, 282, 14, 41_936, 711_424, 13_797_532, 23_971_712, 1_810_688),
+            847, 1855, 1216, 23, 1431, 677, 6, 3731, Set.of(1139, 1140));
 
     static Rac1LevelProfile of(Rac1ArtLevel level) {
         return switch (level) {
             case NOVALIS -> NOVALIS;
             case KERWAN -> KERWAN;
+            case RILGAR_RACE_COURSE -> RILGAR_RACE_COURSE;
         };
     }
 

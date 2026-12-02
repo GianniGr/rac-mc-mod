@@ -32,7 +32,7 @@ final class Rac1LevelWater {
     private static WaterProfile profile(Rac1ArtLevel level) {
         return switch (level) {
             case NOVALIS -> NOVALIS;
-            case KERWAN -> null;
+            case KERWAN, RILGAR_RACE_COURSE -> null;
         };
     }
 
@@ -40,6 +40,7 @@ final class Rac1LevelWater {
         return switch (level) {
             case NOVALIS -> NOVALIS.coverage();
             case KERWAN -> Map.of(994, WaterCoverage.UNSUPPORTED_LIQUID_GRID);
+            case RILGAR_RACE_COURSE -> Map.of();
         };
     }
 
