@@ -126,7 +126,7 @@ public final class MorphORayContactGameTests {
         var target = spawn(h, EntityType.HUSK, origin.add(1.45, 0, 5), Motion.STILL);
         var crowd = spawn(h, EntityType.HUSK, origin.add(-1.5, 0, 3), Motion.STILL);
         owner.setItemInHand(InteractionHand.MAIN_HAND, ray());
-        int needed = MorphORayConversion.contactTicks(target);
+        int needed = MorphORayConversion.contactTicks(target, false);
         int first = 100 / needed, second = 200 / needed;
         h.assertTrue(needed == 27, "Expected ordinary full-health husk");
         for (int tick = 0; tick <= 7; tick++) {
@@ -247,7 +247,7 @@ public final class MorphORayContactGameTests {
         owner.getInventory().setItem(1, stack);
         owner.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.SHIELD));
         float initialHealth = source.getHealth();
-        int needed = MorphORayConversion.contactTicks(source);
+        int needed = MorphORayConversion.contactTicks(source, false);
         int draw = 12;
         Vec3[] acquiredAt = {null};
         List<String> events = new ArrayList<>();

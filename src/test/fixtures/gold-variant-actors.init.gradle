@@ -1,0 +1,7 @@
+// Use with integration.init.gradle and -PintegrationNamespace=racmc_gold_actors.
+// Composed fixture: requires the authoritative Gold ledger and shared admission binding.
+allprojects {
+    afterEvaluate {
+        sourceSets.main.java.srcDir(new File(projectDir, 'src/test/fixtures/gold-variant-actors/java'))
+    }
+}

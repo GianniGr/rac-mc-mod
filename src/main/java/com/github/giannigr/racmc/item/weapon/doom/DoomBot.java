@@ -25,6 +25,8 @@ import net.minecraft.world.phys.Vec3;
 public final class DoomBot extends PathfinderMob {
     private static final EntityDataAccessor<Byte> SEQUENCE =
             SynchedEntityData.defineId(DoomBot.class, EntityDataSerializers.BYTE);
+    private static final EntityDataAccessor<Boolean> GOLD =
+            SynchedEntityData.defineId(DoomBot.class, EntityDataSerializers.BOOLEAN);
     private static final int CONTACT_GRACE = 3;
     private static final int STUCK_LIMIT = 134; // nine failed +500 probes over the retail 4000 patience threshold
     private static final double PROXIMITY = .28;
@@ -35,6 +37,7 @@ public final class DoomBot extends PathfinderMob {
     private boolean landed;
     private boolean spent;
     private boolean detonateOnHit;
+    private boolean prepared;
 
     public DoomBot(EntityType<? extends DoomBot> type, Level level) { super(type, level); }
 
@@ -46,9 +49,26 @@ public final class DoomBot extends PathfinderMob {
     @Override protected void defineSynchedData(SynchedEntityData.Builder data) {
         super.defineSynchedData(data);
         data.define(SEQUENCE, (byte) 3);
+        data.define(GOLD, false);
     }
 
     public int sequence() { return entityData.get(SEQUENCE); }
+    public boolean isGold() { return entityData.get(GOLD); }
+    public float animationSpeed() {
+        int sequence = sequence();
+        return isGold() && (sequence == 0 || sequence == 6 || sequence == 7) ? .75f : 1;
+    }
+
+    void prepare(boolean gold) {
+        if (prepared) throw new IllegalStateException("Doom agent was already prepared");
+        prepared = true;
+        entityData.set(GOLD, gold);
+        if (gold) {
+            getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(.52);
+            getAttribute(Attributes.STEP_HEIGHT).setBaseValue(1.5);
+            getAttribute(Attributes.JUMP_STRENGTH).setBaseValue(.63);
+        }
+    }
 
     void committed() {
         started = level().getGameTime();
@@ -70,6 +90,7 @@ public final class DoomBot extends PathfinderMob {
             discard();
             return;
         }
+        if (isGold()) grow(level);
         super.tick();
         long age = level.getGameTime() - started;
         if (isRemoved()) return;
@@ -86,6 +107,16 @@ public final class DoomBot extends PathfinderMob {
                     : getNavigation().isInProgress() ? 6 : 0));
         }
         if (age >= CONTACT_GRACE && age % DoomRules.SEARCH_INTERVAL == 0) drive(level, owner);
+    }
+
+    private void grow(ServerLevel level) {
+        var scale = getAttribute(Attributes.SCALE);
+        double before = scale.getBaseValue();
+        if (before >= 2) return;
+        // Equivalent to the source lerp across three 60 Hz updates. Grow only into clear native space.
+        float next = (float) (before > 1.99 ? 2 : before + (2 - before) * (1 - .95 * .95 * .95));
+        var bounds = getType().getDimensions().scale(next).makeBoundingBox(position());
+        if (DoomRules.loaded(level, bounds) && level.noCollision(this, bounds)) scale.setBaseValue(next);
     }
 
     private void drive(ServerLevel level, ServerPlayer owner) {
@@ -157,8 +188,9 @@ public final class DoomBot extends PathfinderMob {
     private boolean contact(ServerLevel level, ServerPlayer owner) {
         var center = getBoundingBox().getCenter();
         var previous = center.add(xo - getX(), yo - getY(), zo - getZ());
-        double margin = getBbWidth() / 2 + PROXIMITY;
-        var sweep = getBoundingBox().expandTowards(previous.subtract(center)).inflate(PROXIMITY);
+        double reach = isGold() ? 2 * PROXIMITY : PROXIMITY;
+        double margin = getBbWidth() / 2 + reach;
+        var sweep = getBoundingBox().expandTowards(previous.subtract(center)).inflate(reach);
         if (!DoomRules.loaded(level, sweep)) return false;
         for (var target : level.getEntities(this, sweep, entity -> entity instanceof LivingEntity living
                 && DoomRules.huntable(owner, living)
@@ -191,8 +223,8 @@ public final class DoomBot extends PathfinderMob {
     private void detonate(ServerLevel level, ServerPlayer owner) {
         if (spent || DoomDeployments.owner(level, this) != owner) return;
         spent = true; // Seal before damage and protection hooks can reenter.
-        var origin = position().add(0, .38, 0);
-        var area = new AABB(origin, origin).inflate(DoomRules.BLAST_RADIUS);
+        var origin = position().add(0, isGold() ? .76 : .38, 0);
+        var area = new AABB(origin, origin).inflate(blastRadius());
         if (DoomRules.loaded(level, area)) {
             var targets = level.getEntities(this, area, e -> e instanceof LivingEntity || e instanceof FallingBlockEntity);
             var carriers = new IdentityHashMap<FallingBlockEntity, RangedCrateHits.Contact>();
@@ -228,19 +260,22 @@ public final class DoomBot extends PathfinderMob {
                         () -> current(level, owner) && position().equals(at) && inBlast(level, origin, crate.pos()));
             }
         }
-        if (current(level, owner)) DoomCue.send(owner, DoomCue.Kind.BLAST, origin);
+        if (current(level, owner)) DoomCue.send(owner, DoomCue.Kind.BLAST, origin, isGold());
         discard();
     }
 
     private record GroundContact(BlockPos pos, RangedCrateHits.Contact contact) {}
 
+    double blastRadius() { return isGold() ? 1.5 : DoomRules.BLAST_RADIUS; }
+
     private boolean inBlast(ServerLevel level, Vec3 origin, Entity target) {
-        return !target.isRemoved() && target.level() == level && DoomRules.withinBlast(origin, target.getBoundingBox())
+        return !target.isRemoved() && target.level() == level
+                && DoomRules.withinBlast(origin, target.getBoundingBox(), blastRadius())
                 && DoomRules.visible(level, this, origin, DoomRules.nearest(target.getBoundingBox(), origin), null);
     }
 
     private boolean inBlast(ServerLevel level, Vec3 origin, BlockPos pos) {
-        return DoomRules.withinBlast(origin, new AABB(pos))
+        return DoomRules.withinBlast(origin, new AABB(pos), blastRadius())
                 && DoomRules.visible(level, this, origin, Vec3.atCenterOf(pos), pos);
     }
 

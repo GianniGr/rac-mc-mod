@@ -18,9 +18,13 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 public final class SuckCannonNetwork {
     public enum Kind { WINDUP, SUCTION, STOP, SWALLOW, SHOT, IMPACT, DRAW }
 
-    public record Frame(int entityId, UUID owner, ResourceLocation dimension, Kind kind, Vec3 start, Vec3 end)
+    public record Frame(int entityId, UUID owner, ResourceLocation dimension, Kind kind, Vec3 start, Vec3 end, boolean gold)
             implements CustomPacketPayload {
         private static final Type<Frame> TYPE = new Type<>(id("suck_cannon_frame"));
+
+        public Frame(int entityId, UUID owner, ResourceLocation dimension, Kind kind, Vec3 start, Vec3 end) {
+            this(entityId, owner, dimension, kind, start, end, false);
+        }
 
         public Frame {
             if (!SuckCannonAim.finite(start) || !SuckCannonAim.finite(end) || start.distanceToSqr(end) > 17 * 17 + .01) {
@@ -37,16 +41,17 @@ public final class SuckCannonNetwork {
                 buffer.writeEnum(frame.kind());
                 writePoint(buffer, frame.start());
                 writePoint(buffer, frame.end());
+                buffer.writeBoolean(frame.gold());
             },
             buffer -> new Frame(buffer.readVarInt(), buffer.readUUID(), buffer.readResourceLocation(),
-                    buffer.readEnum(Kind.class), readPoint(buffer), readPoint(buffer)));
+                    buffer.readEnum(Kind.class), readPoint(buffer), readPoint(buffer), buffer.readBoolean()));
 
     private static BiConsumer<Level, Frame> client;
 
     private SuckCannonNetwork() {}
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        event.registrar("1").optional().playToClient(Frame.TYPE, CODEC, (frame, context) -> {
+        event.registrar("2").optional().playToClient(Frame.TYPE, CODEC, (frame, context) -> {
             if (client != null) client.accept(context.player().level(), frame);
         });
     }
@@ -58,13 +63,17 @@ public final class SuckCannonNetwork {
     }
 
     static void send(ServerPlayer owner, Kind kind, Vec3 point) {
-        send(owner, kind, point, point);
+        send(owner, kind, point, point, false);
     }
 
-    static void send(ServerPlayer owner, Kind kind, Vec3 start, Vec3 end) {
-        var frame = new Frame(owner.getId(), owner.getUUID(), owner.level().dimension().location(), kind, start, end);
+    static void send(ServerPlayer owner, Kind kind, Vec3 start, Vec3 end, boolean gold) {
+        var frame = new Frame(owner.getId(), owner.getUUID(), owner.level().dimension().location(), kind, start, end, gold);
         try {
             if (kind == Kind.DRAW) PacketDistributor.sendToPlayer(owner, frame);
+            else if (kind == Kind.IMPACT && gold) {
+                PacketDistributor.sendToPlayersNear(owner.serverLevel(), owner, start.x, start.y, start.z, 48, frame);
+                PacketDistributor.sendToPlayer(owner, frame);
+            }
             else PacketDistributor.sendToPlayersTrackingEntityAndSelf(owner, frame);
         } catch (RuntimeException unavailable) {
             RacMcMod.LOGGER.debug("Optional Suck Cannon presentation unavailable ({})",

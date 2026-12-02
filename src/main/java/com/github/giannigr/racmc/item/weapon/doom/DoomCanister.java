@@ -30,6 +30,8 @@ public final class DoomCanister extends Entity {
             SynchedEntityData.defineId(DoomCanister.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Byte> RELEASED =
             SynchedEntityData.defineId(DoomCanister.class, EntityDataSerializers.BYTE);
+    private static final EntityDataAccessor<Boolean> GOLD =
+            SynchedEntityData.defineId(DoomCanister.class, EntityDataSerializers.BOOLEAN);
 
     private static final double REST_SPEED = .03;
     private static final int CAP_RETRY = 5; // 15 original counts
@@ -52,12 +54,14 @@ public final class DoomCanister extends Entity {
         data.define(PHASE_TICK, 0);
         data.define(CASTER, 0);
         data.define(RELEASED, (byte) 0);
+        data.define(GOLD, false);
     }
 
     public Phase phase() { return Phase.values()[entityData.get(PHASE)]; }
     public int phaseAge() { return (int) level().getGameTime() - entityData.get(PHASE_TICK); }
     public int casterId() { return entityData.get(CASTER); }
     public int releasedAgents() { return entityData.get(RELEASED); }
+    public boolean isGold() { return entityData.get(GOLD); }
 
     private void phase(Phase next, long now) {
         entityData.set(PHASE_TICK, (int) now);
@@ -67,7 +71,8 @@ public final class DoomCanister extends Entity {
     @Override public boolean isPushedByFluid() { return false; }
 
     boolean release(ServerPlayer owner, Vec3 root, Vec3 palm, Vec3 velocity,
-                    Supplier<? extends EntityType<DoomBot>> bots) {
+                    Supplier<? extends EntityType<DoomBot>> bots, boolean gold) {
+        if (this.bots != null) throw new IllegalStateException("Doom canister was already released");
         var level = owner.serverLevel();
         setPos(root);
         var sweep = palm.subtract(root);
@@ -79,6 +84,7 @@ public final class DoomCanister extends Entity {
         setDeltaMovement(velocity);
         setYRot(owner.getYRot());
         this.bots = bots;
+        entityData.set(GOLD, gold);
         return true;
     }
 
@@ -131,7 +137,7 @@ public final class DoomCanister extends Entity {
         if (!level.getFluidState(blockPosition()).isEmpty()
                 || fluid.getType() != HitResult.Type.MISS && !level.getFluidState(fluid.getBlockPos()).isEmpty()) {
             fade(now);
-            DoomCue.send(owner, DoomCue.Kind.POP, position());
+            DoomCue.send(owner, DoomCue.Kind.POP, position(), isGold());
             return;
         }
         if (velocity.distanceToSqr(advance) < 1e-8) {
@@ -160,6 +166,7 @@ public final class DoomCanister extends Entity {
 
     private void releaseBot(ServerLevel level, ServerPlayer owner, long now) {
         var agent = new DoomBot(bots.get(), level);
+        agent.prepare(isGold());
         double angle = agents * Math.PI / 2;
         var direction = new Vec3(Math.cos(angle), 0, Math.sin(angle));
         var proposed = position().add(direction.scale(.05)).add(0, .04, 0);

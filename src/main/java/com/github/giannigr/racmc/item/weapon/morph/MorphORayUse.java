@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.item.weapon.morph;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -37,6 +39,7 @@ final class MorphORayUse {
         final ServerLevel level;
         final ItemStack stack;
         final int slot;
+        final boolean gold;
         long lastSample = Long.MIN_VALUE;
         long retryAfter;
         boolean visible;
@@ -50,6 +53,7 @@ final class MorphORayUse {
             this.level = owner.serverLevel();
             this.stack = stack;
             this.slot = owner.getInventory().selected;
+            gold = Rac1GoldWeaponVariants.isGoldForUse(owner, Rac1GoldWeapon.MORPH_O_RAY, stack);
         }
 
         boolean current(ServerPlayer owner) {
@@ -63,7 +67,7 @@ final class MorphORayUse {
             if (target == candidate) return;
             target = candidate;
             ticks = 0;
-            needed = candidate == null ? 0 : MorphORayConversion.contactTicks(candidate);
+            needed = candidate == null ? 0 : MorphORayConversion.contactTicks(candidate, gold);
         }
 
         boolean touchCrate(RangedCrateHits.Contact candidate) {
@@ -142,7 +146,7 @@ final class MorphORayUse {
             pull.ticks++;
             charge = 100 * pull.ticks / pull.needed;
             if (pull.ticks >= pull.needed) {
-                boolean converted = MorphORayConversion.replace(owner, target, () -> {
+                boolean converted = MorphORayConversion.replace(owner, target, pull.gold, () -> {
                     if (!pull.current(owner)) return false;
                     var recheck = MorphORayAim.resolve(owner, target);
                     return recheck != null && recheck.target() == target;
@@ -150,7 +154,7 @@ final class MorphORayUse {
                 if (!pull.current(owner)) return;
                 if (converted) {
                     // Bound the cue position to the same contact segment; the chicken itself is native-tracked.
-                    MorphORayAction.send(owner, pull.serial, CONVERTED, contact.start(), contact.end(), 0);
+                    MorphORayAction.send(owner, pull.serial, CONVERTED, contact.start(), contact.end(), 0, pull.gold);
                 } else {
                     pull.retryAfter = now + 10;
                     charge = 0;
@@ -165,7 +169,7 @@ final class MorphORayUse {
             }
         }
         pull.visible = true;
-        MorphORayAction.send(owner, pull.serial, BEAM, contact.start(), contact.end(), charge);
+        MorphORayAction.send(owner, pull.serial, BEAM, contact.start(), contact.end(), charge, pull.gold);
     }
 
     private static boolean eligible(ServerPlayer owner) {
@@ -177,7 +181,7 @@ final class MorphORayUse {
         if (!pull.visible) return;
         pull.visible = false;
         if (owner.level() == pull.level && !owner.hasDisconnected()) {
-            MorphORayAction.send(owner, pull.serial, STOP, Vec3.ZERO, Vec3.ZERO, 0);
+            MorphORayAction.send(owner, pull.serial, STOP, Vec3.ZERO, Vec3.ZERO, 0, pull.gold);
         }
     }
 

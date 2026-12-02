@@ -7,11 +7,13 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.OwnableEntity;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /** The living-target portion of the Gold decoy, creature shot and chicken bursts. */
 public final class Rac1ActorBurst {
@@ -19,13 +21,18 @@ public final class Rac1ActorBurst {
 
     public static void hurt(ServerLevel level, Entity actor, ServerPlayer owner, Vec3 origin, double radius,
                             float damage, BooleanSupplier current) {
+        hurt(level, actor, owner, origin, radius, damage, null, current);
+    }
+
+    public static void hurt(ServerLevel level, Entity actor, ServerPlayer owner, Vec3 origin, double radius,
+                            float damage, @Nullable LivingEntity direct, BooleanSupplier current) {
         var area = new AABB(origin, origin).inflate(radius);
         var min = BlockPos.containing(area.minX, area.minY, area.minZ);
         var max = BlockPos.containing(area.maxX, area.maxY, area.maxZ);
         if (level.isOutsideBuildHeight(min) || level.isOutsideBuildHeight(max) || !level.hasChunksAt(min, max)
                 || !level.getWorldBorder().isWithinBounds(min) || !level.getWorldBorder().isWithinBounds(max)) return;
         var targets = level.getEntitiesOfClass(LivingEntity.class, area,
-                target -> target != actor && mayHit(level, owner, target)
+                target -> target != actor && target != direct && mayHit(level, owner, target)
                         && visible(level, actor, origin, target, radius));
         var source = level.damageSources().explosion(actor, owner);
         for (var target : targets) {
@@ -55,6 +62,14 @@ public final class Rac1ActorBurst {
                 Math.clamp(origin.z, box.minZ, box.maxZ));
         if (origin.distanceToSqr(nearest) > radius * radius) return false;
         var hit = level.clip(new ClipContext(origin, nearest, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, actor));
-        return hit.getType() == HitResult.Type.MISS;
+        if (hit.getType() != HitResult.Type.MISS) return false;
+        for (var crate : level.getEntitiesOfClass(FallingBlockEntity.class, new AABB(origin, nearest).inflate(.01),
+                falling -> !falling.isRemoved() && RangedCrateHits.eligible(falling.getBlockState()))) {
+            var bounds = crate.getBoundingBox();
+            if (bounds.contains(origin) || bounds.contains(nearest) || bounds.clip(origin, nearest).isPresent()) {
+                return false;
+            }
+        }
+        return true;
     }
 }

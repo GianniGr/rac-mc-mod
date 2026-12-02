@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.decoy;
 
+import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.item.weapon.Rac1ActorBurst;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import com.github.giannigr.racmc.item.weapon.bomb.BombGlovePose;
@@ -8,11 +9,11 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
@@ -23,8 +24,8 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.Pose;
-import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
@@ -119,7 +120,7 @@ public final class Rac1Decoy extends PathfinderMob {
         if (gold) {
             entityData.set(GOLD, true);
             getAttribute(Attributes.MAX_HEALTH).addTransientModifier(new AttributeModifier(
-                    net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("racmc", "gold_decoy_health"),
+                    ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "gold_decoy_health"),
                     1, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
             setHealth(getMaxHealth());
         }
@@ -284,7 +285,7 @@ public final class Rac1Decoy extends PathfinderMob {
                 redirected.remove(id);
                 continue;
             }
-            if (eligibleTarget(world, player, mob, radius)) continue;
+            if (DecoyRules.canLure(world, player, this, mob)) continue;
             mob.setTarget(null);
             if (mob.getTarget() != this) redirected.remove(id);
         }
@@ -295,7 +296,7 @@ public final class Rac1Decoy extends PathfinderMob {
             boolean ownerTarget = previous == null || previous == player;
             boolean nearer = previous instanceof Rac1Decoy other && other != this && owner.equals(other.owner)
                     && (distanceToSqr(mob) < other.distanceToSqr(mob) || !other.isAlive());
-            if (!(ownerTarget || nearer) || !eligibleTarget(world, player, mob, radius)) continue;
+            if (!(ownerTarget || nearer) || !DecoyRules.canLure(world, player, this, mob)) continue;
             // Dispatches NeoForge's target event; a veto or substituted target stays authoritative.
             mob.setTarget(this);
             if (mob.getTarget() == this) {
@@ -303,14 +304,6 @@ public final class Rac1Decoy extends PathfinderMob {
                 else redirected.add(mob.getUUID());
             }
         }
-    }
-
-    private boolean eligibleTarget(ServerLevel world, ServerPlayer player, Mob mob, double radius) {
-        return mob.isAlive() && !mob.isNoAi() && !mob.isAlliedTo(this) && !mob.isAlliedTo(player)
-                && mob.canAttackType(getType()) && mob.canAttack(this)
-                && mob.isWithinRestriction(blockPosition()) && distanceToSqr(mob) < radius * radius
-                && withinLoadedWorld(world, new AABB(mob.getEyePosition(), getEyePosition()))
-                && mob.getSensing().hasLineOfSight(this);
     }
 
     @Override public boolean hurt(DamageSource source, float amount) {
@@ -371,11 +364,7 @@ public final class Rac1Decoy extends PathfinderMob {
     }
 
     boolean withinLoadedWorld(ServerLevel world, AABB bounds) {
-        var min = BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ);
-        var max = BlockPos.containing(bounds.maxX, bounds.maxY, bounds.maxZ);
-        return !world.isOutsideBuildHeight(min) && !world.isOutsideBuildHeight(max)
-                && world.getWorldBorder().isWithinBounds(min) && world.getWorldBorder().isWithinBounds(max)
-                && world.hasChunksAt(min, max);
+        return DecoyRules.loaded(world, bounds);
     }
 
     private boolean touchesFluid(ServerLevel world, Vec3 from, Vec3 to) {
