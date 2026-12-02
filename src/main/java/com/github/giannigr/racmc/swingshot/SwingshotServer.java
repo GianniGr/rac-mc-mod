@@ -403,10 +403,15 @@ public final class SwingshotServer {
 
     private static boolean eligible(ServerPlayer player) {
         return player.connection instanceof Rac1ClankConnectionAccess access && !access.racmc$clankAwaitingTeleport()
-                && player.connection.isAcceptingMessages() && player.getCamera() == player
-                && player.inventoryMenu == player.containerMenu && player.hurtTime == 0
+                && player.connection.isAcceptingMessages() && freeContext(player)
                 && Float.isFinite(player.getYRot()) && Float.isFinite(player.getXRot())
-                && SwingshotSpace.swept(player, Vec3.ZERO) && Rac1ClankNativeCollision.compatible(player)
+                && SwingshotSpace.swept(player, Vec3.ZERO) && Rac1ClankNativeCollision.compatible(player);
+    }
+
+    private static boolean freeContext(ServerPlayer player) {
+        return player.isAlive() && !player.isRemoved() && !player.isSpectator() && !player.isPassenger()
+                && !player.getAbilities().flying && !player.isFallFlying() && !player.isSleeping()
+                && player.getCamera() == player && player.inventoryMenu == player.containerMenu && player.hurtTime == 0
                 && !Rac1GoldBoltStage.blocks(player) && !Rac1ClankRuntime.ownsTravel(player) && !WrenchActions.busy(player);
     }
 
@@ -443,8 +448,14 @@ public final class SwingshotServer {
     public static boolean ownsTravel(ServerPlayer player) {
         State state = STATES.get(player);
         return state != null && sameOwner(player, state) && state.use != null && state.use.heldBy(player)
-                && (state.controlledTick == state.level.getGameTime()
-                    || state.use.action != null && state.use.action.expectedPosition != null);
+                && state.use.action != null && state.use.action.expectedPosition != null && freeContext(player);
+    }
+
+    public static boolean replacesTravel(ServerPlayer player) {
+        State state = STATES.get(player);
+        // A terminal step can already have moved the native body before Player.travel this tick.
+        return state != null && sameOwner(player, state)
+                && (state.controlledTick == state.level.getGameTime() || ownsTravel(player));
     }
 
     public static ServerboundMovePlayerPacket authoritativePacket(ServerPlayer player, ServerboundMovePlayerPacket packet) {

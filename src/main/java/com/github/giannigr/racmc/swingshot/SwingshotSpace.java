@@ -15,6 +15,8 @@ import net.minecraft.world.phys.shapes.Shapes;
 
 /** Every native ray or swept-body check is fenced to an already-loaded envelope. */
 final class SwingshotSpace {
+    private static final double MAX_RAY_SQUARED = 32 * 32;
+
     private SwingshotSpace() {}
 
     static Vec3 lineOrigin(ServerPlayer player) {
@@ -30,7 +32,8 @@ final class SwingshotSpace {
     }
 
     static boolean clear(ServerPlayer player, Vec3 from, Vec3 to) {
-        if (!SwingshotFrame.validPoint(from) || !SwingshotFrame.validPoint(to)) return false;
+        if (!SwingshotFrame.validPoint(from) || !SwingshotFrame.validPoint(to)
+                || from.distanceToSqr(to) > MAX_RAY_SQUARED) return false;
         var level = player.serverLevel();
         return loaded(level, new AABB(from, to))
                 && level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player))

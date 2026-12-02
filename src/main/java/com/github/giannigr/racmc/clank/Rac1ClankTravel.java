@@ -15,6 +15,6 @@ public final class Rac1ClankTravel {
         return player.level().isClientSide() ? SwingshotNetwork.ownsClientTravel(player) || prediction.test(player)
                 : player instanceof net.minecraft.server.level.ServerPlayer server
                 && (Rac1GoldBoltStage.blocks(server) || Rac1ClankRuntime.ownsTravel(server)
-                    || SwingshotServer.ownsTravel(server));
+                    || SwingshotServer.replacesTravel(server));
     }
 }
