@@ -8,6 +8,7 @@ import com.github.giannigr.racmc.client.effect.EffectGpuCatalog;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
+import com.github.giannigr.racmc.client.sound.Rac1BurstPitch;
 import com.github.giannigr.racmc.client.sound.Rac1PcmStream;
 import com.github.giannigr.racmc.effect.EffectMaterial;
 import com.github.giannigr.racmc.item.weapon.decoy.DecoyGloveItem;
@@ -86,8 +87,7 @@ public final class DecoyPresentation {
             play(mc, tick, at, clip.pcm(), clip.rate(), clip.gain(), 1);
         } else if (kind == DecoySignal.Kind.BURST) {
             var burst = media.burst();
-            double bend = (RANDOM.nextDouble() * 2 - 1) * burst.pitchBendPercent() / 100;
-            play(mc, tick, at, burst.pcm(), 48_000, 1, (float) Math.pow(2, bend / 6));
+            play(mc, tick, at, burst.pcm(), 48_000, 1, Rac1BurstPitch.sample(burst.pitchBendPercent(), RANDOM));
         }
     }
 

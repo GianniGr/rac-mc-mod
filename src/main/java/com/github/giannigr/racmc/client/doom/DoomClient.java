@@ -185,13 +185,12 @@ public final class DoomClient {
     private static void present(Minecraft client, DoomCue cue, long now) {
         if (cue.kind() == DoomCue.Kind.POP || cue.kind() == DoomCue.Kind.BLAST)
             DoomVisuals.burst(media, cue, now, client.gameRenderer.getMainCamera().getPosition());
+        var gold = cue.kind() == DoomCue.Kind.BLAST && cue.gold()
+                ? Rac1GoldWeaponMedia.sound(Rac1GoldWeapon.GLOVE_OF_DOOM) : null;
         var clip = switch (cue.kind()) {
             case DRY -> media.dry();
             case RELEASE -> media.release();
-            case BLAST -> {
-                var gold = cue.gold() ? Rac1GoldWeaponMedia.sound(Rac1GoldWeapon.GLOVE_OF_DOOM) : null;
-                yield gold == null ? media.blast() : gold;
-            }
+            case BLAST -> gold == null ? media.blast() : gold.clip();
             default -> null;
         };
         if (clip == null) return;
@@ -200,7 +199,7 @@ public final class DoomClient {
             client.getSoundManager().stop(oldest.sound);
             oldest.sound.close();
         }
-        var voice = new DoomSound(clip, cue.position());
+        var voice = new DoomSound(clip, cue.position(), gold == null ? 0 : gold.pitchBendPercent());
         client.getSoundManager().play(voice);
         VOICES.addLast(new Voice(voice, now));
     }

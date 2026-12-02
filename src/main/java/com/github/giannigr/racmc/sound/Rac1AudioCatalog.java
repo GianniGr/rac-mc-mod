@@ -40,6 +40,15 @@ public record Rac1AudioCatalog(Map<Rac1AudioEvent, Clip> clips, Clip dryBomb) {
             return Math.clamp(near / 1024f * (cue[0] & 255) / 127f * (grain[9] & 255) / 127f, 0f, 1f);
         }
     }
+
+    /** A local one-shot and its playback metadata; regular clip and sidecar formats stay the same. */
+    public record OneShot(Clip clip, int pitchBendPercent) {
+        public OneShot {
+            if (pitchBendPercent < 0 || pitchBendPercent > 100)
+                throw new IllegalArgumentException("Invalid one-shot pitch bend");
+        }
+    }
+
     /** Import only the explicitly supported reference profile; caller owns a verified image. */
     public static Rac1AudioCatalog extract(Rac1DiscImage image) throws Exception {
         var tables = Rac1DiscTables.read(image);

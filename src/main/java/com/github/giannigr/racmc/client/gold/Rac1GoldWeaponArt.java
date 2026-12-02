@@ -25,7 +25,7 @@ import java.util.Map;
 /** Client-only, in-memory supplement to the normal imported weapon assets. */
 record Rac1GoldWeaponArt(Rac1Texture environment, Map<Rac1GoldWeapon, Metal> overlays,
                          Map<Rac1GoldWeapon, Rac1Texture> icons, Rac1AnimatedAsset decoy,
-                         Map<Rac1GoldWeapon, Rac1AudioCatalog.Clip> sounds) {
+                         Map<Rac1GoldWeapon, Rac1AudioCatalog.OneShot> sounds) {
     static final int GOLD_ICON_FRAME = 4;
     static final int GOLD_DECOY_CLASS = 1900;
 
@@ -73,7 +73,7 @@ record Rac1GoldWeaponArt(Rac1Texture environment, Map<Rac1GoldWeapon, Metal> ove
         var decoy = Rac1AssetExtractor.readAnimatedAsset(level, GOLD_DECOY_CLASS);
         if (decoy.skeleton().jointCount() != 62 || decoy.animations().length < 3)
             throw new AssetFormatException("Unexpected original Gold Decoy rig");
-        var sounds = new EnumMap<Rac1GoldWeapon, Rac1AudioCatalog.Clip>(Rac1GoldWeapon.class);
+        var sounds = new EnumMap<Rac1GoldWeapon, Rac1AudioCatalog.OneShot>(Rac1GoldWeapon.class);
         try {
             var data = Rac1LevelData.read(image, Rac1LevelHeader.read(image, tables.levelSector(1)));
             byte[] audio = data.soundBank(image);
@@ -89,7 +89,7 @@ record Rac1GoldWeaponArt(Rac1Texture environment, Map<Rac1GoldWeapon, Metal> ove
         return new Rac1GoldWeaponArt(environment, overlays, icons, decoy, sounds);
     }
 
-    private static void sound(Map<Rac1GoldWeapon, Rac1AudioCatalog.Clip> sounds, Rac1LevelAssets level,
+    private static void sound(Map<Rac1GoldWeapon, Rac1AudioCatalog.OneShot> sounds, Rac1LevelAssets level,
                               Rac1SoundBank bank, byte[] audio, Rac1GoldWeapon weapon, int classId, int slot,
                               int expectedCue) {
         try {
@@ -103,9 +103,12 @@ record Rac1GoldWeaponArt(Rac1Texture environment, Map<Rac1GoldWeapon, Metal> ove
             }
             var tone = bank.tone(definition.cue());
             var wave = tone.decoded();
-            if (!wave.repeat()) sounds.put(weapon, new Rac1AudioCatalog.Clip(wave.pcm(), tone.sampleRate(),
-                    definition.metadata(), tone.rawCue(), tone.rawGrain(), bank.digest(), tone.adpcmHash(),
-                    tone.cue(), wave.loopStart(), wave.loopEnd(), false));
+            if (!wave.repeat()) {
+                var clip = new Rac1AudioCatalog.Clip(wave.pcm(), tone.sampleRate(), definition.metadata(),
+                        tone.rawCue(), tone.rawGrain(), bank.digest(), tone.adpcmHash(),
+                        tone.cue(), wave.loopStart(), wave.loopEnd(), false);
+                sounds.put(weapon, new Rac1AudioCatalog.OneShot(clip, 0));
+            }
         } catch (Exception unavailable) {
             // Existing per-weapon audio paths can still use their ordinary cue.
         }

@@ -54,15 +54,17 @@ public final class Rac1LayeredBurst {
     }
 
     /** Use the shared one-shot player; the mix has already applied near, cue and tone gains. */
-    public static Rac1AudioCatalog.Clip oneShot(byte[] source, Rac1SoundMap.Definition definition) throws IOException {
-        byte[] pcm = read(source, definition).pcm();
+    public static Rac1AudioCatalog.OneShot oneShot(byte[] source, Rac1SoundMap.Definition definition) throws IOException {
+        var wave = read(source, definition);
+        byte[] pcm = wave.pcm();
         var definitionGain = SoundBytes.view(definition.metadata());
         definitionGain.putInt(12, 1024);
         byte[] cueGain = new byte[12], grainGain = new byte[40];
         cueGain[0] = 127;
         grainGain[9] = 127;
-        return new Rac1AudioCatalog.Clip(pcm, RATE, definitionGain.array(), cueGain, grainGain,
+        var clip = new Rac1AudioCatalog.Clip(pcm, RATE, definitionGain.array(), cueGain, grainGain,
                 SoundBytes.hash(source), SoundBytes.hash(pcm), definition.cue(), -1, pcm.length / 2, false);
+        return new Rac1AudioCatalog.OneShot(clip, wave.pitchBendPercent());
     }
 
     private static byte[] mix(Rac1AudioCatalog.Clip[] tones, int[] delays) throws IOException {

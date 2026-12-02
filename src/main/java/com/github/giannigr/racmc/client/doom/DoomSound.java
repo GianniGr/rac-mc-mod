@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.doom;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.client.sound.Rac1BurstPitch;
 import com.github.giannigr.racmc.client.sound.Rac1PcmStream;
 import com.github.giannigr.racmc.sound.Rac1AudioCatalog;
 import java.util.concurrent.CompletableFuture;
@@ -22,13 +23,13 @@ final class DoomSound extends AbstractSoundInstance implements TickableSoundInst
     private final Rac1PcmStream pcm;
     private boolean stopped;
 
-    DoomSound(Rac1AudioCatalog.Clip clip, Vec3 point) {
+    DoomSound(Rac1AudioCatalog.Clip clip, Vec3 point, int pitchBendPercent) {
         super(ID, SoundSource.PLAYERS, RandomSource.create());
         x = point.x;
         y = point.y;
         z = point.z;
         volume = clip.gain();
-        pitch = 1;
+        pitch = Rac1BurstPitch.sample(pitchBendPercent, random);
         pcm = new Rac1PcmStream(clip.pcm(), clip.rate(), -1, clip.loopEnd());
     }
 

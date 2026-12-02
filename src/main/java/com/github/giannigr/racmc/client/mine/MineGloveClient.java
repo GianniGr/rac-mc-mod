@@ -94,7 +94,8 @@ public final class MineGloveClient {
                 if (action.kind() != MineGloveAction.Kind.WATER_ENTRY && action.kind() != MineGloveAction.Kind.RETIRE) {
                     var gold = action.gold() && action.kind() == MineGloveAction.Kind.BLAST
                             ? Rac1GoldWeaponMedia.sound(Rac1GoldWeapon.MINE_GLOVE) : null;
-                    play(gold == null ? media.detonate() : gold, action.point());
+                    if (gold == null) play(media.detonate(), action.point());
+                    else play(gold.clip(), action.point(), gold.pitchBendPercent());
                 }
             }
         }
@@ -162,8 +163,12 @@ public final class MineGloveClient {
     }
 
     private static void play(Rac1AudioCatalog.Clip clip, Vec3 point) {
+        play(clip, point, 0);
+    }
+
+    private static void play(Rac1AudioCatalog.Clip clip, Vec3 point, int pitchBendPercent) {
         if (ONESHOTS.size() >= SOUND_LIMIT) return;
-        var voice = new MineGloveSound(clip, point);
+        var voice = new MineGloveSound(clip, point, pitchBendPercent);
         ONESHOTS.put(voice, tick);
         Minecraft.getInstance().getSoundManager().play(voice);
     }

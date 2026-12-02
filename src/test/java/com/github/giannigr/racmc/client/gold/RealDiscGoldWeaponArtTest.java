@@ -29,11 +29,16 @@ class RealDiscGoldWeaponArtTest {
             assertEquals(9, art.overlays().size());
             assertEquals(10, art.icons().size());
             assertEquals(5, art.sounds().size());
-            assertEquals(104, art.sounds().get(Rac1GoldWeapon.BLASTER).cueId());
-            assertEquals(90, art.sounds().get(Rac1GoldWeapon.BOMB_GLOVE).cueId());
-            assertEquals(88, art.sounds().get(Rac1GoldWeapon.MINE_GLOVE).cueId());
-            assertEquals(88, art.sounds().get(Rac1GoldWeapon.GLOVE_OF_DOOM).cueId());
-            assertEquals(154, art.sounds().get(Rac1GoldWeapon.MORPH_O_RAY).cueId());
+            assertCue(art, Rac1GoldWeapon.BLASTER, 104, 0,
+                    "1e3c36eec3a6ebb2002e123bb3ceea6748f63490afdba78d4185ba7bb75025b4");
+            assertCue(art, Rac1GoldWeapon.BOMB_GLOVE, 90, 100,
+                    "58bb577e221a1fdd295870d8c171c7ed03f20e6331074ae4bc1bdc41a1b9a385");
+            assertCue(art, Rac1GoldWeapon.MINE_GLOVE, 88, 100,
+                    "c6266599acbf90c5b85176a95b9540db1dbc69b33733702c63039070a68780f2");
+            assertCue(art, Rac1GoldWeapon.GLOVE_OF_DOOM, 88, 100,
+                    "c6266599acbf90c5b85176a95b9540db1dbc69b33733702c63039070a68780f2");
+            assertCue(art, Rac1GoldWeapon.MORPH_O_RAY, 154, 0,
+                    "2d1f7a778c880914a8326c78742e77228f3a149e391b34bdb95fa66207102a2e");
             assertEquals(128, art.environment().width());
             assertEquals(128, art.environment().height());
 
@@ -94,6 +99,16 @@ class RealDiscGoldWeaponArtTest {
                 assertTrue(Rac1ImportedItemPose.sample(art.decoy(), sequence, 0).positions().length > 0);
             }
         }
+    }
+
+    private static void assertCue(Rac1GoldWeaponArt art, Rac1GoldWeapon weapon, int cue, int bend, String pcmHash)
+            throws Exception {
+        var sound = art.sounds().get(weapon);
+        assertNotNull(sound, weapon.id());
+        assertEquals(cue, sound.clip().cueId(), weapon.id());
+        assertEquals(bend, sound.pitchBendPercent(), weapon.id());
+        var pcm = sound.clip().pcm();
+        assertEquals(pcmHash, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(pcm)), weapon.id());
     }
 
     private static int packetCount(Rac1GoldWeapon family) {

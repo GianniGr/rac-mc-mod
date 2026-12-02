@@ -30,13 +30,17 @@ final class Rac1PcmSound extends AbstractSoundInstance implements TickableSoundI
 
     Rac1PcmSound(ResourceLocation id, long seed, double x, double y, double z, Rac1AudioCatalog.Clip clip,
             boolean sustained, int range, SoundSource category, boolean allowOverride) {
+        this(id, seed, x, y, z, clip, sustained, range, category, allowOverride, 0);
+    }
+
+    Rac1PcmSound(ResourceLocation id, long seed, double x, double y, double z, Rac1AudioCatalog.Clip clip,
+            boolean sustained, int range, SoundSource category, boolean allowOverride, int pitchBendPercent) {
         super(id, category, RandomSource.create(seed));
         this.range = range;
         this.allowOverride = allowOverride;
         position(x, y, z);
         volume = clip.gain();
-        // Original bend conversion is unverified; preserve it, don't invent a random multiplier.
-        pitch = 1;
+        pitch = Rac1BurstPitch.sample(pitchBendPercent, random);
         looping = sustained;
         stream = sustained ? new Rac1PcmStream(clip.pcm(), clip.rate(), clip.loopStart(), clip.loopEnd())
                 : new Rac1PcmStream(clip.pcm(), clip.rate());
