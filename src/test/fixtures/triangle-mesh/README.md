@@ -69,15 +69,15 @@ geometry, allocation/GC behavior, or a server tick budget.
 ## Common API handoff
 
 `com.github.giannigr.racmc.collision.TriangleMesh` is immutable. Construct it from
-independently authored static `List<TriangleMesh.Triangle>` in Minecraft block
+static `List<TriangleMesh.Triangle>` in Minecraft block
 coordinates after any translation/rotation/scale. The input index is the
 triangle ID. Faces are two-sided; finite, nondegenerate input is required.
 
 Movement and ray callers share `LevelTriangleMeshes.get(Level)`. It returns an
 `Optional<TriangleMesh>` for the exact loaded level instance; callers should keep
 their ordinary behavior when empty and query again for each operation. The common
-authored geometry provider must call `register(Level, TriangleMesh)` once per
-logical side during level setup. Level unload clears the binding. No production
+mesh lifecycle owner must call `register(Level, TriangleMesh)` once per logical
+side during level setup. Level unload clears the binding. No production
 level, including Novalis, currently registers geometry.
 
 | API | Contract |
@@ -144,11 +144,14 @@ The GameTest exercises native LOS and real arrow, snowball, small fireball,
 Blaster, and Bomb ticks, including a piercing arrow, a nearer entity, a real
 block impact, a fluid hit, ordinary picking/editing, and a remote unloaded chunk.
 
+## Opt-in collision import
+
+The [common-side disc importer](../../../../docs/novalis-baked-collision.md)
+supplies Novalis exterior geometry and an identity to compare on both sides.
+The synthetic fixtures do not use Novalis geometry.
+
 ## Remaining production hooks
 
-- **P140 — independently authored coverage:** supply and validate transforms,
-  floors/walls/overhead topology, authored walkable side, actual route and
-  server/client geometry parity. No fixture triangles describe Novalis.
 - **P141 — world lifecycle:** compose with water and moving lifts, existing
   `PlatformMovePlayerMixin` carry/footing, and saved-player arrival/recovery
   through the real world lifecycle. Static mesh sweeps cannot stand in for
