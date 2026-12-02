@@ -1,0 +1,89 @@
+package com.github.giannigr.racmc.asset.novalis;
+
+import com.github.giannigr.racmc.asset.Rac1Texture;
+import com.github.giannigr.racmc.iso.Rac1DiscRevision;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * In-memory Level 01 presentation only. All positions, bounds and distances use original Z-up
+ * source units. Terrain is level-space; scenery meshes are class-local and shared by instances.
+ * The client owns the world transform, render resources and generation check at publication.
+ */
+public record NovalisLevelArt(long generation, Rac1DiscRevision revision, Bounds bounds,
+                              List<Fragment> terrain, Map<ClassKey, Mesh> scenery, List<Instance> instances,
+                              Map<TextureKey, List<Rac1Texture>> textures, NovalisLevelVisibility visibility,
+                              NovalisRoomFog fog, List<Water> waters) {
+    public NovalisLevelArt {
+        terrain = List.copyOf(terrain);
+        scenery = Map.copyOf(scenery);
+        instances = List.copyOf(instances);
+        textures = Map.copyOf(textures);
+        waters = List.copyOf(waters);
+    }
+
+    public enum TextureTable { TERRAIN, TIE, SHRUB, MOBY, CHROME }
+
+    public enum SceneryKind { TIE, SHRUB, MOBY }
+
+    public enum Alpha { OPAQUE, CUTOUT, BLEND }
+
+    public record TextureKey(TextureTable table, int id) {}
+
+    public record ClassKey(SceneryKind kind, int id) {}
+
+    /** Texture is null for untextured draws. Mip bias is signed in native 1/16 units. */
+    public record Material(TextureKey texture, boolean clampS, boolean clampT, int mipBias,
+                           Alpha alpha, boolean chrome) {}
+
+    /**
+     * UVs are normalized, without clamping or modulo. RGB uses GS byte modulation (128 neutral),
+     * while alpha uses 0–255. For a nonnegative light slot, take the color from the instance palette.
+     */
+    public record Vertex(double x, double y, double z, float u, float v, int argb,
+                         float nx, float ny, float nz, int lightSlot) {}
+
+    /** Indices refer to the owning mesh. Source strips have no implicit host backface culling. */
+    public record Face(int a, int b, int c, Material material) {}
+
+    public record Bounds(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+        Bounds union(Bounds other) {
+            return new Bounds(Math.min(minX, other.minX), Math.min(minY, other.minY), Math.min(minZ, other.minZ),
+                    Math.max(maxX, other.maxX), Math.max(maxY, other.maxY), Math.max(maxZ, other.maxZ));
+        }
+    }
+
+    public record Mesh(List<Vertex> vertices, List<Face> faces, Bounds bounds) {
+        public Mesh {
+            vertices = List.copyOf(vertices);
+            faces = List.copyOf(faces);
+        }
+    }
+
+    /** Native tfrag table ordinal; visibility bit is independent of the ordinal. */
+    public record Fragment(int id, int visibilityBit, Mesh mesh) {}
+
+    /** Affine map from source class-local units to source level units; rows as named. */
+    public record Transform(double xx, double xy, double xz, double x,
+                            double yx, double yy, double yz, double y,
+                            double zx, double zy, double zz, double z) {
+        public double worldX(double a, double b, double c) { return xx * a + xy * b + xz * c + x; }
+        public double worldY(double a, double b, double c) { return yx * a + yy * b + yz * c + y; }
+        public double worldZ(double a, double b, double c) { return zx * a + zy * b + zz * c + z; }
+    }
+
+    /**
+     * Native ordinal within the placement table named by key.kind(); bounds are in level space.
+     * Light palette is empty when colors are stored directly on mesh vertices.
+     */
+    public record Instance(int id, ClassKey key, int visibilityBit, float drawDistance, Transform transform,
+                           Bounds bounds, List<Integer> lightArgb) {
+        public Instance {
+            lightArgb = List.copyOf(lightArgb);
+        }
+    }
+
+    /** Native water placement; surface and bounds are source-space presentation, not collision. */
+    public record Water(int id, int visibilityBit, Bounds bounds, double surfaceZ, int argb,
+                        float textureSpeedS, float textureSpeedT) {}
+}
