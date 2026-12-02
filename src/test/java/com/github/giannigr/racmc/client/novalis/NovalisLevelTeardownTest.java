@@ -7,6 +7,8 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import java.lang.reflect.Field;
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -144,8 +146,9 @@ class NovalisLevelTeardownTest {
 
     private static CountingPages installUnuploadedRender() throws ReflectiveOperationException {
         var scene = new NovalisLevelScene(new Matrix4d(), Vec3.ZERO, 1, null, null,
-                List.of(), List.of(), List.of(), List.of(), 3, PAD);
+                List.of(), List.of(), List.of(), List.of(), 3, PAD, Map.of());
         var render = new NovalisLevelRender(scene);
+        NovalisPlatformClient.publishOriginal(render, Set.of(1));
         var resources = new CountingPages();
         field(NovalisLevelRender.class, "pendingPages").set(render, resources);
         field(NovalisLevelDisplay.class, "render").set(null, render);
@@ -155,6 +158,7 @@ class NovalisLevelTeardownTest {
     private static void assertCleared(CountingPages resources) throws ReflectiveOperationException {
         assertNull(field(NovalisLevelPadAppearance.class, "covered").get(null));
         assertNull(field(NovalisLevelDisplay.class, "render").get(null));
+        assertNull(field(NovalisPlatformClient.class, "originalOwner").get(null));
         assertEquals(1, resources.releases);
     }
 
