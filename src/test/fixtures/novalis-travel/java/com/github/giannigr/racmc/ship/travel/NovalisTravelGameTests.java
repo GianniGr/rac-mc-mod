@@ -1,6 +1,13 @@
 package com.github.giannigr.racmc.ship.travel;
 
+import com.github.giannigr.racmc.gold.GoldCaseFixtureFunds;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltProgress;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
+import com.github.giannigr.racmc.loot.Rac1BoltLedger;
+import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork;
+import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork.Decision;
+import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork.Offer;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
@@ -25,6 +32,8 @@ import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Status;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.util.ReferenceCountUtil;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -33,8 +42,10 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -69,6 +80,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
@@ -76,6 +88,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityMountEvent;
 import net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
@@ -100,13 +113,22 @@ public final class NovalisTravelGameTests {
     private static final Vec3 LOWER_DECK = PlatformRoute.CRATER.stops().getLast();
     private static final Vec3 EXTERIOR_PAD = NovalisLevel.sourceToWorld(158.973312, 139.313293, 60).add(0, .1875, 0);
     private static final Vec3 GOLD_PAD = NovalisGoldRoom.PAD_POSITION.add(0, .125, 0);
+    // Both-region R48 survey: case placements 298 through 307, in native room coordinates.
+    private static final List<Rac1GoldWeapon> GOLD_CASE_ORDER = List.of(
+            Rac1GoldWeapon.SUCK_CANNON, Rac1GoldWeapon.DECOY_GLOVE, Rac1GoldWeapon.GLOVE_OF_DOOM,
+            Rac1GoldWeapon.MORPH_O_RAY, Rac1GoldWeapon.BLASTER, Rac1GoldWeapon.MINE_GLOVE,
+            Rac1GoldWeapon.PYROCITOR, Rac1GoldWeapon.DEVASTATOR, Rac1GoldWeapon.BOMB_GLOVE, Rac1GoldWeapon.TESLA_CLAW);
+    private static final List<Vec3> GOLD_CASE_CENTERS = List.of(new Vec3(12.4375, 65.75, 5.375),
+            new Vec3(12, 65.75, 2.6875), new Vec3(10.375, 65.75, .5), new Vec3(7.8125, 65.75, -.0625),
+            new Vec3(5.0625, 65.75, .03125), new Vec3(2.8125, 65.75, .75), new Vec3(1.34375, 65.75, 3.0625),
+            new Vec3(1.125, 65.75, 5.78125), new Vec3(2.1875, 65.75, 8.3125), new Vec3(4.28125, 65.75, 10.03125));
     private static final Vec3 DEPARTURE_FLOOR = new Vec3(2, 65, 2);
     private static final TicketType<ChunkPos> FIXTURE_TICKET =
             TicketType.create("racmc_novalis_travel_fixture", Comparator.comparingLong(ChunkPos::toLong), 360);
 
     private NovalisTravelGameTests() {}
 
-    @GameTest(template = "empty", timeoutTicks = 340)
+    @GameTest(template = "empty", timeoutTicks = 560)
     public static void routeLifecycle(GameTestHelper h) {
         String stage = System.getProperty("racmc.novalisTravelStage", "check");
         if (stage.startsWith("kerwan") || stage.startsWith("rilgar")) {
@@ -123,6 +145,7 @@ public final class NovalisTravelGameTests {
             ServerPlayer saved = login(overworld, SAVED);
             assertLinkedRoom(h, saved);
             Vec3 berth = berth(saved);
+            assertRestartedGoldOffer(h, saved);
             use(h, saved, GOLD_PAD);
             h.assertTrue(saved.serverLevel().dimension().equals(NovalisLevel.LEVEL), "Restart lost pad partner");
             depart(h, saved);
@@ -157,6 +180,7 @@ public final class NovalisTravelGameTests {
                     Status result = latest(pilot);
                     h.assertTrue(result != null && result.stage() == Stage.ARRIVED, "Restart writer did not arrive");
                     checkPad(h, pilot);
+                    writePendingGoldOffer(h, pilot);
                     logout(pilot); // Writes native Dimension and ForgeData to playerdata.
                     logout(other);
                     h.succeed();
@@ -189,6 +213,7 @@ public final class NovalisTravelGameTests {
 
                 Vec3 berth = berth(visitor);
                 checkPad(h, visitor);
+                var expiryBuyer = verifyGoldCases(h, overworld, visitor, first.offset(19, 0, 0));
                 GameProfile profile = visitor.getGameProfile();
                 logout(visitor);
                 visitor = login(overworld, profile);
@@ -211,9 +236,16 @@ public final class NovalisTravelGameTests {
                 ServerPlayer respawned = denied.server.getPlayerList().respawn(denied, false, Entity.RemovalReason.KILLED);
                 h.assertTrue(respawned.serverLevel() == overworld && !respawned.getPersistentData().contains(ANCHOR),
                         "Death carried a ship expedition into the respawn");
-                logout(respawned);
-                legacyAndDeath(h, overworld, first.offset(19, 0, 0));
-                h.succeed();
+                 logout(respawned);
+                 legacyAndDeath(h, overworld, first.offset(19, 0, 0));
+                var pending = openGoldCase(h, expiryBuyer, Rac1GoldWeapon.BLASTER, 2.1, 0);
+                h.runAfterDelay(201, () -> {
+                    expectGoldResult(h, expiryBuyer, pending, NovalisGoldCaseNetwork.Status.STALE);
+                    use(h, expiryBuyer, GOLD_PAD);
+                    assertOverworld(h, expiryBuyer, Vec3.atBottomCenterOf(first.offset(19, 0, 0)));
+                    logout(expiryBuyer);
+                    h.succeed();
+                });
             });
         });
     }
@@ -886,6 +918,193 @@ public final class NovalisTravelGameTests {
         h.assertTrue(visitor.serverLevel() == exterior, "Old room use applied in the exterior dimension");
     }
 
+    private static ServerPlayer verifyGoldCases(GameTestHelper h, ServerLevel overworld, ServerPlayer pilot,
+                                               BlockPos stand) {
+        var savedRoute = context(pilot).copy();
+        var witness = login(overworld, fresh("NovalisGoldPeer"));
+        useAt(witness, GOLD_CASE_CENTERS.getFirst(), InteractionHand.MAIN_HAND);
+        h.assertTrue(sink(witness).goldOffer == null, "A room case opened outside the room dimension");
+        overworld.getChunk(stand);
+        overworld.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+        place(witness, Vec3.atBottomCenterOf(stand), 0);
+        witness.server.getPlayerList().getOps().add(new ServerOpListEntry(witness.getGameProfile(), 2, false));
+        h.assertTrue(NovalisRoomVisit.tryEnter(witness) == NovalisRoomVisit.Result.OK, "Could not open legacy visit");
+        place(witness, new Vec3(8, 65, 6), 0);
+
+        for (var weapon : GOLD_CASE_ORDER) {
+            var offer = openGoldCase(h, pilot, weapon, 1.8, .25);
+            h.assertTrue(offer.normalPrice() == weapon.normalBoltPrice() && offer.goldPrice() == 4
+                            && !offer.owned() && !offer.hasBase() && offer.blockingStatus() == NovalisGoldCaseNetwork.Status.MISSING_BASE
+                            && sink(witness).goldOffer == null,
+                    "Wrong private initial quote for " + weapon + ": " + offer);
+        }
+
+        var weapon = Rac1GoldWeapon.BLASTER;
+        fundGoldCase(pilot, weapon);
+        fundGoldCase(witness, weapon);
+        var hit = aimGoldCase(pilot, weapon, 2.2, -.65);
+        pilot.gameMode.useItemOn(pilot, pilot.serverLevel(), pilot.getOffhandItem(), InteractionHand.OFF_HAND, hit);
+        h.assertTrue(sink(pilot).goldOffer == null, "Offhand use opened a case");
+        var distant = aimGoldCase(pilot, weapon, pilot.blockInteractionRange() + 1.6, 0);
+        h.assertTrue(distant.getType() == HitResult.Type.MISS, "Fixture did not aim outside native reach");
+        pilot.gameMode.useItemOn(pilot, pilot.serverLevel(), pilot.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+        h.assertTrue(sink(pilot).goldOffer == null, "Forged distant hit opened a case");
+
+        var a = openGoldCase(h, pilot, weapon, 2.2, -.65);
+        var b = openGoldCase(h, witness, weapon, 2.2, .65);
+        h.assertTrue(!a.quoteId().equals(b.quoteId()) && sink(pilot).goldOffer == null && sink(witness).goldOffer == null,
+                "The same physical case did not issue independent private quotes");
+        expectGoldResult(h, witness, a, NovalisGoldCaseNetwork.Status.STALE);
+        goldDecision(witness, b, false);
+        expectGoldResult(h, witness, b, NovalisGoldCaseNetwork.Status.STALE);
+        goldDecision(pilot, new Decision(a.quoteId(), Rac1GoldWeapon.TESLA_CLAW, true));
+        h.assertTrue(sink(pilot).goldResult.status() == NovalisGoldCaseNetwork.Status.STALE,
+                "A different case accepted the live quote");
+
+        var level = pilot.serverLevel();
+        var obstruction = new BlockPos(6, 66, 3);
+        var previous = level.getBlockState(obstruction);
+        level.setBlockAndUpdate(obstruction, Blocks.STONE.defaultBlockState());
+        expectGoldResult(h, pilot, a, NovalisGoldCaseNetwork.Status.BLOCKED);
+        level.setBlockAndUpdate(obstruction, previous);
+
+        var lostAim = openGoldCase(h, pilot, weapon, 2.2, -.65);
+        aimGoldCase(pilot, Rac1GoldWeapon.MORPH_O_RAY, 1.8, 0);
+        expectGoldResult(h, pilot, lostAim, NovalisGoldCaseNetwork.Status.BLOCKED);
+
+        var vetoed = openGoldCase(h, pilot, weapon, 2.2, -.65);
+        Consumer<PlayerInteractEvent.RightClickBlock> veto = event -> {
+            if (event.getEntity() == pilot) event.setCanceled(true);
+        };
+        NeoForge.EVENT_BUS.addListener(veto);
+        try {
+            expectGoldResult(h, pilot, vetoed, NovalisGoldCaseNetwork.Status.BLOCKED);
+            var aimed = aimGoldCase(pilot, weapon, 2.2, -.65);
+            pilot.gameMode.useItemOn(pilot, level, pilot.getMainHandItem(), InteractionHand.MAIN_HAND, aimed);
+            h.assertTrue(sink(pilot).goldOffer == null, "Native use opened a case after a permission veto");
+        } finally {
+            NeoForge.EVENT_BUS.unregister(veto);
+        }
+        assertGoldState(h, pilot, weapon, false, weapon.normalBoltPrice(), 4);
+        var noLongerCarried = openGoldCase(h, pilot, weapon, 2.2, -.65);
+        var base = pilot.getInventory().removeItemNoUpdate(9 + weapon.index());
+        expectGoldResult(h, pilot, noLongerCarried, NovalisGoldCaseNetwork.Status.MISSING_BASE);
+        pilot.getInventory().setItem(9 + weapon.index(), base);
+        var successful = openGoldCase(h, pilot, weapon, 2.2, -.65);
+        expectGoldResult(h, pilot, successful, NovalisGoldCaseNetwork.Status.PURCHASED);
+        h.assertTrue(sink(witness).goldResult == null, "A private purchase was sent to the other player");
+        expectGoldResult(h, pilot, successful, NovalisGoldCaseNetwork.Status.STALE);
+        assertGoldState(h, pilot, weapon, true, 0, 0);
+        assertGoldState(h, witness, weapon, false, weapon.normalBoltPrice(), 4);
+        h.assertTrue(openGoldCase(h, pilot, weapon, 2.2, -.65).owned()
+                        && !openGoldCase(h, witness, weapon, 2.2, .65).owned() && savedRoute.equals(context(pilot)),
+                "Purchased status leaked to another player or modified the travel record");
+        place(pilot, new Vec3(6.7, 65, 4.65), 0);
+        place(witness, new Vec3(7.5, 65, 3.8), 0);
+        System.out.println("NOVALIS TEN NATIVE GOLD CASES PASS (ISO-FREE)");
+        return witness;
+    }
+
+    private static void writePendingGoldOffer(GameTestHelper h, ServerPlayer player) {
+        var weapon = Rac1GoldWeapon.BLASTER;
+        var next = Rac1GoldWeapon.SUCK_CANNON;
+        fundGoldCase(player, weapon);
+        fundGoldCase(player, next);
+        var purchase = openGoldCase(h, player, weapon, 2.1, 0.3);
+        expectGoldResult(h, player, purchase, NovalisGoldCaseNetwork.Status.PURCHASED);
+        var pending = openGoldCase(h, player, next, 2.1, .2);
+        h.assertTrue(pending.blockingStatus() == null, "Restart writer must leave an eligible quote open");
+        try {
+            Files.writeString(player.server.getWorldPath(LevelResource.ROOT).resolve("p134-pending-quote.txt"),
+                    pending.quoteId().toString());
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not save fixture quote ID", failure);
+        }
+        place(player, new Vec3(6.7, 65, 4.65), 0);
+    }
+
+    private static void assertRestartedGoldOffer(GameTestHelper h, ServerPlayer player) {
+        var pendingWeapon = Rac1GoldWeapon.SUCK_CANNON;
+        UUID quoteId;
+        try {
+            quoteId = UUID.fromString(Files.readString(
+                    player.server.getWorldPath(LevelResource.ROOT).resolve("p134-pending-quote.txt")));
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not read fixture quote ID", failure);
+        }
+        aimGoldCase(player, pendingWeapon, 2.1, .2);
+        goldDecision(player, new Decision(quoteId, pendingWeapon, true));
+        h.assertTrue(sink(player).goldResult != null
+                        && sink(player).goldResult.status() == NovalisGoldCaseNetwork.Status.STALE,
+                "Restart restored a stale case confirmation");
+        assertGoldState(h, player, Rac1GoldWeapon.BLASTER, true, pendingWeapon.normalBoltPrice(), 4);
+        h.assertTrue(!openGoldCase(h, player, pendingWeapon, 2.1, .2).owned(), "Restart purchased the pending weapon");
+    }
+
+    private static void fundGoldCase(ServerPlayer player, Rac1GoldWeapon weapon) {
+        var item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(weapon.baseItemId()));
+        player.getInventory().setItem(9 + weapon.index(), new ItemStack(item));
+        player.server.getCommands().performPrefixedCommand(player.createCommandSourceStack().withPermission(2),
+                "bolts " + weapon.normalBoltPrice());
+        GoldCaseFixtureFunds.collect(player, 4);
+    }
+
+    private static void assertGoldState(GameTestHelper h, ServerPlayer player, Rac1GoldWeapon weapon,
+                                        boolean owned, long normal, int gold) {
+        var level = player.serverLevel();
+        var ledger = Rac1BoltLedger.get(level);
+        var id = player.getUUID();
+        var item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(weapon.baseItemId()));
+        h.assertTrue(ledger.ownsGoldWeapon(id, weapon) == owned && ledger.balance(id) == normal
+                        && ledger.availableGoldBolts(id, Rac1GoldBoltProgress.collected(level, id)) == gold
+                        && player.getInventory().countItem(item) == 1,
+                "Gold result changed the wrong entitlement, balances, or base stack of " + player.getScoreboardName());
+    }
+
+    private static Offer openGoldCase(GameTestHelper h, ServerPlayer player, Rac1GoldWeapon weapon,
+                                      double distance, double offset) {
+        var hit = aimGoldCase(player, weapon, distance, offset);
+        h.assertTrue(hit.getType() == HitResult.Type.BLOCK, "No native case outline for " + weapon);
+        player.gameMode.useItemOn(player, player.serverLevel(), player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+        var packet = sink(player).goldOffer;
+        sink(player).goldOffer = null;
+        h.assertTrue(packet != null && packet.weapon() == weapon && packet.pos().equals(hit.getBlockPos()),
+                "Expected case " + weapon + " at " + hit + ", got " + packet);
+        return packet;
+    }
+
+    private static BlockHitResult aimGoldCase(ServerPlayer player, Rac1GoldWeapon weapon, double distance, double offset) {
+        Vec3 center = GOLD_CASE_CENTERS.get(GOLD_CASE_ORDER.indexOf(weapon));
+        Vec3 inward = new Vec3(6.78 - center.x, 0, 4.875 - center.z).normalize();
+        Vec3 feet = center.add(inward.scale(distance)).add(new Vec3(-inward.z, 0, inward.x).scale(offset)).add(0, -.75, 0);
+        place(player, feet, 0);
+        player.lookAt(EntityAnchorArgument.Anchor.EYES, center);
+        Vec3 eye = player.getEyePosition();
+        return player.serverLevel().clip(new ClipContext(eye, eye.add(player.getLookAngle().scale(player.blockInteractionRange())),
+                ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+    }
+
+    private static void expectGoldResult(GameTestHelper h, ServerPlayer player, Offer offer,
+                                         NovalisGoldCaseNetwork.Status status) {
+        goldDecision(player, offer, true);
+        var result = sink(player).goldResult;
+        sink(player).goldResult = null;
+        h.assertTrue(result != null && result.quoteId().equals(offer.quoteId()) && result.status() == status,
+                "Expected " + status + " for " + offer.weapon() + ", got " + result);
+    }
+
+    private static void goldDecision(ServerPlayer player, Offer offer, boolean confirm) {
+        goldDecision(player, new Decision(offer.quoteId(), offer.weapon(), confirm));
+    }
+
+    private static void goldDecision(ServerPlayer player, Decision decision) {
+        NetworkRegistry.handleModdedPayload(player.connection, new ServerboundCustomPayloadPacket(decision));
+    }
+
+    private static PacketSink sink(ServerPlayer player) {
+        return (PacketSink) connection(player);
+    }
+
     private static void legacyAndDeath(GameTestHelper h, ServerLevel overworld, BlockPos stand) {
         overworld.getChunk(stand);
         overworld.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
@@ -900,6 +1119,7 @@ public final class NovalisTravelGameTests {
         h.assertTrue(entry == NovalisRoomVisit.Result.OK
                         && context(legacy).getInt("version") == 1,
                 "Legacy operator route did not save its original format: " + entry);
+        openGoldCase(h, legacy, Rac1GoldWeapon.BOMB_GLOVE, 2, 0);
         use(h, legacy, GOLD_PAD);
         assertOverworld(h, legacy, feet);
         place(legacy, feet, 0);
@@ -909,6 +1129,7 @@ public final class NovalisTravelGameTests {
         logout(legacy);
         legacy = login(overworld, profile);
         h.assertTrue(legacy.serverLevel().dimension().equals(NovalisGoldRoom.LEVEL), "Beta save did not rejoin in room");
+        openGoldCase(h, legacy, Rac1GoldWeapon.TESLA_CLAW, 2, 0);
         use(h, legacy, GOLD_PAD);
         assertOverworld(h, legacy, feet);
         place(legacy, feet, 0);
@@ -1097,6 +1318,8 @@ public final class NovalisTravelGameTests {
 
     private static final class PacketSink extends Connection {
         private Status latest;
+        private Offer goldOffer;
+        private NovalisGoldCaseNetwork.Result goldResult;
         private String feedback = "";
         private String feedbackKey = "";
         private int teleportId;
@@ -1117,6 +1340,10 @@ public final class NovalisTravelGameTests {
             if (packet instanceof ClientboundCustomPayloadPacket payload && payload.payload() instanceof Carry step) {
                 carry = step;
                 carried++;
+            }
+            if (packet instanceof ClientboundCustomPayloadPacket payload) {
+                if (payload.payload() instanceof Offer offer) goldOffer = offer;
+                if (payload.payload() instanceof NovalisGoldCaseNetwork.Result result) goldResult = result;
             }
             if (packet instanceof ClientboundPlayerPositionPacket position) teleportId = position.getId();
             if (packet instanceof ClientboundSystemChatPacket chat) {

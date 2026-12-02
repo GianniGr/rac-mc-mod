@@ -8,8 +8,11 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -82,7 +85,27 @@ public final class NovalisCollisionBlock extends Block {
 
     @Override
     protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-        return NovalisRoomLayout.PIECES.get(state.getValue(PIECE)).pad();
+        var pad = NovalisRoomLayout.PIECES.get(state.getValue(PIECE)).pad();
+        return level instanceof Level world && world.dimension().equals(NovalisGoldRoom.LEVEL)
+                ? NovalisGoldCaseGeometry.outline(pos, state, pad) : pad;
+    }
+
+    @Override
+    protected ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player,
+                                               InteractionHand hand, BlockHitResult hit) {
+        if (!NovalisGoldRoom.LEVEL.equals(level.dimension()) || hand != InteractionHand.MAIN_HAND
+                || !NovalisGoldCaseGeometry.hasCase(pos, state)) {
+            return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
+        }
+        if (player instanceof ServerPlayer buyer) {
+            NovalisGoldCaseSale.open(buyer, hit);
+        } else if (level.isClientSide) {
+            var target = NovalisGoldCaseGeometry.firstHit(level, player);
+            if (target != null && target.hit().getBlockPos().equals(pos)) {
+                NovalisGoldCaseNetwork.used(player, target);
+            }
+        }
+        return ItemInteractionResult.CONSUME;
     }
 
     @Override
@@ -90,7 +113,7 @@ public final class NovalisCollisionBlock extends Block {
                                                BlockHitResult hit) {
         Integer piece = NovalisRoomLayout.CELLS.get(pos);
         if (!level.dimension().equals(NovalisGoldRoom.LEVEL) || piece == null || state != stateFor(piece)
-                || getShape(state, level, pos, CollisionContext.empty()).isEmpty()) {
+                || NovalisRoomLayout.PIECES.get(piece).pad().isEmpty()) {
             return InteractionResult.PASS;
         }
         if (player instanceof ServerPlayer serverPlayer) {

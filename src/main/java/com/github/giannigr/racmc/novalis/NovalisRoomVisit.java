@@ -144,6 +144,14 @@ public final class NovalisRoomVisit {
                 && NovalisRoomInstallation.ready(block, chunk -> loaded(level, chunk), level::getBlockState);
     }
 
+    /** A case may be used on either the legacy direct route or the current linked visit. */
+    static @Nullable NovalisVisitAnchor goldRoomVisit(ServerPlayer player) {
+        var visit = anchor(player);
+        return visit != null && NovalisGoldRoom.LEVEL.equals(player.level().dimension())
+                && (visit.phase() == Phase.LEGACY_ROOM || visit.phase() == Phase.LINKED_ROOM)
+                && !BUSY.contains(player) && !PENDING_PREPARATIONS.containsKey(player) ? visit : null;
+    }
+
     public static @Nullable ArrivalLease reserveShipArrival(ServerPlayer pilot, ResourceLocation route, UUID offer) {
         if (!pilot.server.isSameThread()) return null;
         if (ShipTravelNetwork.KERWAN.equals(route)) {

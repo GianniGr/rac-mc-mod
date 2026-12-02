@@ -23,12 +23,12 @@ final class NovalisRoomProfile {
     private static final Normal[] SHELL_NORMALS = normals(16, Math.PI / 16);
     private static final Normal[] CASE_NORMALS = normals(16, 0);
 
-    // Positions are authored on a 1/32-block grid. Each case shares a generic tiered profile.
+    // L01 placements 298–307: signed retail offer keys 9 through 0, on the authored 1/32-block grid.
     static final List<Case> CASES = List.of(
-            new Case(12.4375, 5.375), new Case(12.0, 2.6875), new Case(10.375, 0.5),
-            new Case(7.8125, -0.0625), new Case(5.0625, 0.03125), new Case(2.8125, 0.75),
-            new Case(1.34375, 3.0625), new Case(1.125, 5.78125), new Case(2.1875, 8.3125),
-            new Case(4.28125, 10.03125));
+            new Case(9, 12.4375, 5.375), new Case(8, 12.0, 2.6875), new Case(7, 10.375, 0.5),
+            new Case(6, 7.8125, -0.0625), new Case(5, 5.0625, 0.03125), new Case(4, 2.8125, 0.75),
+            new Case(3, 1.34375, 3.0625), new Case(2, 1.125, 5.78125), new Case(1, 2.1875, 8.3125),
+            new Case(0, 4.28125, 10.03125));
     private static final double[] CASE_LEVELS = {0.53125, 0.8, 1.0, 1.125, 1.25, 1.40625, 1.4375};
     private static final double[] CASE_WIDTHS = {1.0, 0.851, 0.792, 0.709, 0.557, 0.157, 0};
 
@@ -42,13 +42,15 @@ final class NovalisRoomProfile {
         }
         int floor = shell.lowerTop;
         for (Case display : CASES) {
-            double dx = x - display.x;
-            double dz = z - display.z;
-            if (Math.abs(dx) < 1.05 && Math.abs(dz) < 1.05) {
-                floor = Math.max(floor, caseHeight(envelope(dx, dz, CASE_NORMALS)));
-            }
+            floor = Math.max(floor, caseHeight(display, x, z));
         }
         return new Column(floor, shell.upperBottom);
+    }
+
+    static int caseHeight(Case display, double x, double z) {
+        double dx = x - display.x;
+        double dz = z - display.z;
+        return Math.abs(dx) < 1.05 && Math.abs(dz) < 1.05 ? caseHeight(envelope(dx, dz, CASE_NORMALS)) : FLOOR;
     }
 
     static Column shellColumn(double x, double z) {
@@ -101,7 +103,7 @@ final class NovalisRoomProfile {
         return result;
     }
 
-    record Case(double x, double z) {}
+    record Case(int offerIndex, double x, double z) {}
 
     record Column(int lowerTop, int upperBottom) {
         // Clamp both faces to the owning block; outside the cavity the volumes meet.
