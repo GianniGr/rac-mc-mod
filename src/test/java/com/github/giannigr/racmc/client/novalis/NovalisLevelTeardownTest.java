@@ -1,0 +1,219 @@
+package com.github.giannigr.racmc.client.novalis;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.mojang.blaze3d.systems.RenderSystem;
+import java.lang.reflect.Field;
+import java.util.ArrayDeque;
+import java.util.List;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.ViewArea;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.PreparableReloadListener;
+import net.minecraft.server.packs.resources.ReloadableResourceManager;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
+import org.joml.Matrix4d;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import sun.misc.Unsafe;
+
+/** Reconstructs disconnected and still-attached client objects without creating a window or GL resources. */
+class NovalisLevelTeardownTest {
+    private static final AABB PAD = new AABB(-3, 65, -3, -1, 66, 0);
+    private Minecraft client;
+    private ClientLevel level;
+    private RecordingRenderer renderer;
+    private Thread oldRenderThread;
+
+    @BeforeEach
+    void attachClient() throws Exception {
+        assertNull(field(Minecraft.class, "instance").get(null));
+        assertNull(field(NovalisLevelPadAppearance.class, "covered").get(null));
+        client = allocate(Minecraft.class);
+        level = allocate(ClientLevel.class);
+        field(Level.class, "dimension").set(level, NovalisLevel.LEVEL);
+        renderer = allocate(RecordingRenderer.class);
+        installView(renderer, level);
+        client.level = level;
+        field(Minecraft.class, "levelRenderer").set(client, renderer);
+        field(Minecraft.class, "instance").set(null, client);
+        Field renderThread = field(RenderSystem.class, "renderThread");
+        oldRenderThread = (Thread) renderThread.get(null);
+        renderThread.set(null, Thread.currentThread());
+    }
+
+    @AfterEach
+    void detachClient() throws Exception {
+        try {
+            if (client != null) {
+                client.level = null;
+                NovalisLevelDisplay.logout(null);
+            }
+        } finally {
+            field(Minecraft.class, "instance").set(null, null);
+            field(RenderSystem.class, "renderThread").set(null, oldRenderThread);
+        }
+    }
+
+    @Test
+    void unloadTickRetiresCoverageAfterVanillaDetachedViewWithoutLogout() throws Exception {
+        NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        var resources = installUnuploadedRender();
+        field(LevelRenderer.class, "viewArea").set(renderer, null);
+        client.level = null;
+        NovalisLevelDisplay.onTick(new ClientTickEvent.Post());
+        NovalisLevelDisplay.onTick(new ClientTickEvent.Post());
+        assertEquals(1, renderer.dirtyCalls);
+        assertCleared(resources);
+    }
+
+    @Test
+    void reloadAndMediaRevokeRestoreTheSameLiveView() throws Exception {
+        NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        assertEquals(1, renderer.dirtyCalls);
+        assertEquals(List.of(-3, 65, -3, -1, 66, 0), renderer.lastBounds);
+        var resources = installUnuploadedRender();
+        try (var manager = new CapturingResources()) {
+            NovalisLevelDisplay.Resources.reload(new RegisterClientReloadListenersEvent(manager));
+            ((ResourceManagerReloadListener) manager.listener).onResourceManagerReload(manager);
+        }
+        assertEquals(2, renderer.dirtyCalls);
+        assertCleared(resources);
+
+        NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        NovalisLevelDisplay.onTick(new ClientTickEvent.Post()); // No verified media in the fixture.
+        assertEquals(4, renderer.dirtyCalls);
+        assertNull(field(NovalisLevelPadAppearance.class, "covered").get(null));
+    }
+
+    @Test
+    void detachedAndReplacementViewsAreNeverDirtiedByOldCoverage() throws Exception {
+        NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        field(LevelRenderer.class, "viewArea").set(renderer, null);
+        NovalisLevelDisplay.logout(null); // The ClientLevel can still be set while its renderer is detached.
+        assertEquals(1, renderer.dirtyCalls);
+
+        installView(renderer, level);
+        NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        installView(renderer, level); // A rebuild can replace the grid on the same renderer and level.
+        NovalisLevelDisplay.logout(null);
+        assertEquals(2, renderer.dirtyCalls);
+
+        NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        var replacement = allocate(RecordingRenderer.class);
+        installView(replacement, level);
+        field(Minecraft.class, "levelRenderer").set(client, replacement);
+        NovalisLevelDisplay.logout(null);
+        assertEquals(3, renderer.dirtyCalls);
+        assertEquals(0, replacement.dirtyCalls);
+
+        field(Minecraft.class, "levelRenderer").set(client, renderer);
+        NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        client.level = allocate(ClientLevel.class);
+        NovalisLevelDisplay.logout(null);
+        assertEquals(4, renderer.dirtyCalls);
+
+        client.level = level;
+        NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        field(Minecraft.class, "levelRenderer").set(client, null);
+        NovalisLevelDisplay.logout(null);
+        assertEquals(5, renderer.dirtyCalls);
+        assertNull(field(NovalisLevelPadAppearance.class, "covered").get(null));
+    }
+
+    @Test
+    void dirtyFailurePropagatesButStillReleasesTheRenderExactlyOnce() throws Exception {
+        NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        var resources = installUnuploadedRender();
+        renderer.failure = new IllegalStateException("fixture dirtying failure");
+        assertSame(renderer.failure, assertThrows(IllegalStateException.class, () -> NovalisLevelDisplay.logout(null)));
+        NovalisLevelDisplay.logout(null);
+        assertEquals(2, renderer.dirtyCalls);
+        assertCleared(resources);
+    }
+
+    private static CountingPages installUnuploadedRender() throws ReflectiveOperationException {
+        var scene = new NovalisLevelScene(new Matrix4d(), Vec3.ZERO, 1, null, null,
+                List.of(), List.of(), List.of(), List.of(), 3, PAD);
+        var render = new NovalisLevelRender(scene);
+        var resources = new CountingPages();
+        field(NovalisLevelRender.class, "pendingPages").set(render, resources);
+        field(NovalisLevelDisplay.class, "render").set(null, render);
+        return resources;
+    }
+
+    private static void assertCleared(CountingPages resources) throws ReflectiveOperationException {
+        assertNull(field(NovalisLevelPadAppearance.class, "covered").get(null));
+        assertNull(field(NovalisLevelDisplay.class, "render").get(null));
+        assertEquals(1, resources.releases);
+    }
+
+    private static void installView(LevelRenderer renderer, ClientLevel level) throws ReflectiveOperationException {
+        var area = allocate(ViewArea.class);
+        field(ViewArea.class, "level").set(area, level);
+        field(LevelRenderer.class, "viewArea").set(renderer, area);
+    }
+
+    private static <T> T allocate(Class<T> type) throws ReflectiveOperationException {
+        Unsafe allocator = (Unsafe) field(Unsafe.class, "theUnsafe").get(null);
+        return type.cast(allocator.allocateInstance(type));
+    }
+
+    private static Field field(Class<?> owner, String name) throws ReflectiveOperationException {
+        Field field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    // The Forge JUnit launcher runs in a server environment and skips client-only mixins.
+    private static final class RecordingRenderer extends LevelRenderer implements NovalisLevelViewAccess {
+        int dirtyCalls;
+        List<Integer> lastBounds;
+        RuntimeException failure;
+
+        private RecordingRenderer() { super(null, null, null, null); }
+
+        @Override public ViewArea racmc$novalisViewArea() {
+            try {
+                return (ViewArea) field(LevelRenderer.class, "viewArea").get(this);
+            } catch (ReflectiveOperationException missing) {
+                throw new AssertionError(missing);
+            }
+        }
+
+        @Override public void setBlocksDirty(int x0, int y0, int z0, int x1, int y1, int z1) {
+            dirtyCalls++;
+            lastBounds = List.of(x0, y0, z0, x1, y1, z1);
+            if (failure != null) throw failure;
+        }
+    }
+
+    private static final class CapturingResources extends ReloadableResourceManager {
+        PreparableReloadListener listener;
+
+        CapturingResources() { super(PackType.CLIENT_RESOURCES); }
+
+        @Override public void registerReloadListener(PreparableReloadListener listener) {
+            this.listener = listener;
+        }
+    }
+
+    private static final class CountingPages extends ArrayDeque<NovalisLevelScene.Page> {
+        int releases;
+
+        @Override public void clear() {
+            releases++;
+            super.clear();
+        }
+    }
+}

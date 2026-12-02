@@ -102,7 +102,7 @@ public final class NovalisLevelDisplay {
                 } else if (render.ready()) {
                     if (render.draw(event, shader, !opaque) && current(level, media, generation)) {
                         LOAD.opaqueDrawn(level, generation);
-                        NovalisLevelPadAppearance.cover(render.originalPadBounds());
+                        NovalisLevelPadAppearance.cover(level, event.getLevelRenderer(), render.originalPadBounds());
                     }
                 }
             }
@@ -200,10 +200,9 @@ public final class NovalisLevelDisplay {
     }
 
     private static void releaseRender() {
-        NovalisLevelPadAppearance.cover(null);
-        if (render != null) {
-            render.close();
+        try (var retired = render) {
             render = null;
+            NovalisLevelPadAppearance.clearCoverage();
         }
     }
 }
