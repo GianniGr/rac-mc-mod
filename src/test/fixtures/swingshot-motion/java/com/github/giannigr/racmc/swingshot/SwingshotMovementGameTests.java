@@ -23,6 +23,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
@@ -39,7 +40,7 @@ public final class SwingshotMovementGameTests {
 
     @GameTest(template = "empty", batch = "swingshot_raised_lip", timeoutTicks = 80)
     public static void survivalPullClearsTheCourseLip(GameTestHelper h) {
-        BlockPos start = course(h);
+        BlockPos start = course(h, -128);
         Vec3 feet = Vec3.atBottomCenterOf(start);
         var rig = player(h, feet);
         lookAt(rig.player, Vec3.atCenterOf(start.offset(SwingshotTestCourse.PULL)));
@@ -61,7 +62,7 @@ public final class SwingshotMovementGameTests {
 
     @GameTest(template = "empty", batch = "swingshot_chain", timeoutTicks = 115)
     public static void courseSwingReleaseReattachesAndPreservesMomentum(GameTestHelper h) {
-        BlockPos start = course(h);
+        BlockPos start = course(h, 0);
         var rig = player(h, Vec3.atLowerCornerOf(start).add(15.1, 2, .5));
         var first = Vec3.atCenterOf(start.offset(SwingshotTestCourse.SWING_A));
         var second = Vec3.atCenterOf(start.offset(SwingshotTestCourse.SWING_B));
@@ -75,7 +76,8 @@ public final class SwingshotMovementGameTests {
                 step(rig, true);
                 var frame = rig.last();
                 if (frame == null || frame.phase() != Phase.SWING) return;
-                if (chain.stage == 0 && rig.player.getX() >= first.x + 1.5 && rig.player.getDeltaMovement().y > 0) {
+                if (chain.stage == 0 && rig.player.getX() >= first.x + 5.15
+                        && rig.player.getY() >= start.getY() + 3.4 && rig.player.getDeltaMovement().y > 0) {
                     chain.firstSerial = frame.serial();
                     chain.firstExit = relative(rig, start);
                     release(h, rig);
@@ -85,8 +87,8 @@ public final class SwingshotMovementGameTests {
                 } else if (chain.stage == 1 && frame.serial() > chain.firstSerial) {
                     h.assertTrue(frame.anchor().equals(chain.second), "Forward re-attach selected the wrong target");
                     chain.stage = 2;
-                } else if (chain.stage == 2 && rig.player.getX() >= chain.second.x + 1
-                        && rig.player.getDeltaMovement().y > 0) {
+                } else if (chain.stage == 2 && rig.player.getX() >= chain.second.x + 2.25
+                        && rig.player.getY() >= start.getY() + 2 && rig.player.getDeltaMovement().y > 0) {
                     var exit = relative(rig, start);
                     release(h, rig);
                     h.assertTrue(rig.cues().equals(List.of(Phase.FIRE, Phase.LATCH, Phase.FIRE, Phase.LATCH)),
@@ -117,7 +119,7 @@ public final class SwingshotMovementGameTests {
 
     @GameTest(template = "empty", batch = "swingshot_termination", timeoutTicks = 75)
     public static void blockedCourseLaneAndReplacedAnchorCannotPull(GameTestHelper h) {
-        BlockPos start = course(h);
+        BlockPos start = course(h, 128);
         var rig = player(h, Vec3.atBottomCenterOf(start));
         lookAt(rig.player, Vec3.atCenterOf(start.offset(SwingshotTestCourse.BLOCKED)));
         use(h, rig);
@@ -150,7 +152,7 @@ public final class SwingshotMovementGameTests {
 
     @GameTest(template = "empty", batch = "swingshot_authority", timeoutTicks = 65)
     public static void actualMovePacketIsPinnedAndExpiredHeldInputCleansUp(GameTestHelper h) {
-        BlockPos start = course(h);
+        BlockPos start = course(h, 256);
         var rig = player(h, Vec3.atBottomCenterOf(start));
         lookAt(rig.player, Vec3.atCenterOf(start.offset(SwingshotTestCourse.PULL)));
         use(h, rig);
@@ -200,17 +202,19 @@ public final class SwingshotMovementGameTests {
         var player = rig.player;
         Vec3 before = player.position();
         Vec3 velocity = player.getDeltaMovement();
-        Vec3 next = before.add(velocity);
+        var box = player.getBoundingBox();
+        Vec3 clientResolved = Entity.collideBoundingBox(player, velocity, box, player.level(),
+                player.level().getEntityCollisions(player, box.expandTowards(velocity)));
+        boolean landed = velocity.y < 0 && clientResolved.y > velocity.y + 1e-5;
+        Vec3 next = before.add(clientResolved);
         player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.PosRot(next.x, next.y, next.z,
-                player.getYRot(), player.getXRot(), false));
+                player.getYRot(), player.getXRot(), landed));
         Vec3 actual = player.position().subtract(before);
-        boolean landed = velocity.y < 0 && actual.y > velocity.y + 1e-5;
-        player.setOnGround(landed);
         player.setDeltaMovement(actual.x * .91, landed ? 0 : (actual.y - .08) * .98, actual.z * .91);
     }
 
-    private static BlockPos course(GameTestHelper h) {
-        BlockPos start = h.absolutePos(new BlockPos(0, 40, 0));
+    private static BlockPos course(GameTestHelper h, int lane) {
+        BlockPos start = h.absolutePos(new BlockPos(0, 40, lane));
         ChunkPos min = new ChunkPos(start.offset(SwingshotTestCourse.MIN).offset(-1, 0, -1));
         ChunkPos max = new ChunkPos(start.offset(SwingshotTestCourse.MAX).offset(1, 0, 1));
         for (int x = min.x; x <= max.x; x++) {

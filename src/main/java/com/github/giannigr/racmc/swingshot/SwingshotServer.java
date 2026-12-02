@@ -12,7 +12,6 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
-import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -81,8 +80,7 @@ public final class SwingshotServer {
         long lastHeld;
         long nextAim;
         int directions;
-        boolean blockedUntilRelease;
-        BlockPos previousTarget;
+        boolean fired;
         Action action;
 
         Use(InteractionHand hand, ItemStack stack, int slot, long now) {
@@ -203,7 +201,7 @@ public final class SwingshotServer {
             return;
         }
         if (use.action == null) {
-            if (!use.blockedUntilRelease && now >= state.readyTick && now >= use.nextAim) fire(player, state, use, now);
+            if (!use.fired && now >= state.readyTick && now >= use.nextAim) fire(player, state, use, now);
             stepRetraction(player, state);
             return;
         }
@@ -211,11 +209,11 @@ public final class SwingshotServer {
         Action action = use.action;
         if (action.expectedPosition != null && (player.position().distanceToSqr(action.expectedPosition) > 1e-8
                 || player.getDeltaMovement().distanceToSqr(action.expectedVelocity) > 1e-6)) {
-            abandon(player, state, use, false);
+            end(player, state, use, false, false);
             return;
         }
         if (!tetherClear(player, action)) {
-            abandon(player, state, use, true);
+            end(player, state, use, true, false);
             return;
         }
         switch (action.phase) {
@@ -229,7 +227,7 @@ public final class SwingshotServer {
                 }
                 if (kind == SwingshotTarget.Kind.PULL && player.position().distanceTo(action.target.anchor())
                         <= SwingshotMotion.PULL_MIN_LATCH_DISTANCE) {
-                    abandon(player, state, use, false);
+                    end(player, state, use, false, false);
                     return;
                 }
                 action.motion = new SwingshotMotion(kind, player.position(), action.target.anchor(),
@@ -248,14 +246,14 @@ public final class SwingshotServer {
         Vec3 origin = SwingshotSpace.handOrigin(player, use.hand);
         var candidate = SwingshotAim.select(player.position(), player.getEyePosition(), player.getYRot(),
                 player.getXRot(), state.swingFall,
-                SwingshotTargets.loadedIn(state.level, player.position(), SwingshotTargets.MAX_QUERY_RADIUS).stream()
-                        .filter(target -> !target.identity().pos().equals(use.previousTarget)).toList(),
+                SwingshotTargets.loadedIn(state.level, player.position(), SwingshotTargets.MAX_QUERY_RADIUS),
                 target -> SwingshotSpace.clear(player, SwingshotSpace.lineOrigin(player), target.anchor())
                         && SwingshotSpace.clear(player, origin, target.anchor()));
         if (candidate == null) return;
         double hookSpeed = SwingshotMotion.hookSpeed(candidate.kind(), origin.distanceTo(candidate.anchor()),
                 candidate.kind() == SwingshotTarget.Kind.PULL && !player.onGround() && SwingshotSpace.airborneAbove(player, 2),
                 now - state.readySince(use.hand));
+        use.fired = true;
         use.action = new Action(candidate, now, origin, hookSpeed);
         state.retracting = null; // A new FIRE supersedes a passive old cable in the same frame stream.
         if (candidate.kind() == SwingshotTarget.Kind.SWING) state.readyTick = now + SwingshotMotion.SWING_LOCKOUT;
@@ -270,7 +268,7 @@ public final class SwingshotServer {
         Vec3 next = reaches ? action.target.anchor() : action.hook.add(remaining.normalize().scale(stride));
         if (!SwingshotSpace.clear(player, action.hook, next)
                 || !SwingshotSpace.clear(player, SwingshotSpace.handOrigin(player, use.hand), next)) {
-            abandon(player, state, use, false);
+            end(player, state, use, false, false);
             return;
         }
         action.hook = next;
@@ -299,13 +297,13 @@ public final class SwingshotServer {
         Action action = use.action;
         Vec3 hand = SwingshotSpace.handOrigin(player, use.hand);
         if (!SwingshotSpace.clear(player, hand, action.target.anchor())) {
-            abandon(player, state, use, true);
+            end(player, state, use, true, false);
             return;
         }
         for (int step = 0; step < SwingshotMotion.STEPS_PER_TICK; step++) {
             Vec3 requested = action.motion.next(player.position(), player.getYRot(), use.directions);
             if (!SwingshotMotion.bounded(requested) || !SwingshotSpace.swept(player, requested)) {
-                abandon(player, state, use, true);
+                end(player, state, use, true, false);
                 return;
             }
             Vec3 before = player.position();
@@ -315,7 +313,7 @@ public final class SwingshotServer {
             player.doCheckFallDamage(actual.x, actual.y, actual.z, player.onGround());
             if (!sameOwner(player, state) || state.use != use || use.action != action) return;
             if (!eligible(player)) {
-                abandon(player, state, use, false);
+                end(player, state, use, false, false);
                 return;
             }
             boolean blocked = actual.distanceToSqr(requested) > 1e-8;
@@ -327,7 +325,7 @@ public final class SwingshotServer {
             player.connection.resetPosition();
             state.controlledTick = state.level.getGameTime();
             if (blocked || !tetherClear(player, action)) {
-                abandon(player, state, use, true);
+                end(player, state, use, true, false);
                 return;
             }
             if (action.motion.arrived(player.position())) {
@@ -349,16 +347,10 @@ public final class SwingshotServer {
                 ? Math.copySign(Math.min(Math.abs(requested), Math.abs(actual)), requested) : 0;
     }
 
-    private static void abandon(ServerPlayer player, State state, Use use, boolean handoff) {
-        use.blockedUntilRelease = true;
-        end(player, state, use, handoff, false);
-    }
-
     private static void end(ServerPlayer player, State state, Use use, boolean handoff, boolean retract) {
         Action action = use.action;
         if (action == null) return;
         use.action = null;
-        use.previousTarget = action.target.identity().pos();
         if (!sameOwner(player, state)) return;
         handoff &= action.expectedVelocity != null;
         if (handoff) {
@@ -380,7 +372,8 @@ public final class SwingshotServer {
         Action action = retraction.action;
         Vec3 origin = SwingshotSpace.handOrigin(player, use.hand);
         Vec3 remaining = origin.subtract(action.hook);
-        if (!use.sameStack(player) || !eligible(player) || !sameTarget(player, action.target)
+        if (state.level.getGameTime() - action.phaseTick >= SwingshotMotion.MAX_RETRACT_TICKS
+                || !use.sameStack(player) || !eligible(player) || !sameTarget(player, action.target)
                 || !SwingshotSpace.clear(player, origin, action.hook)
                 || remaining.lengthSqr() <= SwingshotMotion.RETRACT_PER_TICK * SwingshotMotion.RETRACT_PER_TICK) {
             clearRetraction(player, state);

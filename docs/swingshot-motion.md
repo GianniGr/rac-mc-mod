@@ -2,7 +2,8 @@
 
 Take the **Swingshot** (`racmc:swingshot`) from the RaC Creative tab. It uses no
 ammo and can be used in Survival. Aim at a native Versa-Target and hold your
-configured **Use Item** button. A Pull target reels you in and brakes as you
+configured **Use Item** button. One hold fires at most one hook; release before
+the next shot. A Pull target reels you in and brakes as you
 approach; a Swing target lets you move on its rope. Hold movement keys to pump the
 swing, release Use during the forward rise to carry that motion, then aim and
 hold again to chain. See the [standalone test course](swingshot-test-course.md).

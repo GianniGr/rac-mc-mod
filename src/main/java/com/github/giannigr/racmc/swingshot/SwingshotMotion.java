@@ -14,6 +14,7 @@ final class SwingshotMotion {
     static final long SWING_MIN_RELEASE = gameTicks(11);
     static final double PULL_MIN_LATCH_DISTANCE = 3.5;
     static final double RETRACT_PER_TICK = 80.0 / 20;
+    static final int MAX_RETRACT_TICKS = 8;
 
     private static final double PULL_SPEED = 27 * DT;
     private static final double PULL_ACCELERATION = 80 * DT_SQUARED;
