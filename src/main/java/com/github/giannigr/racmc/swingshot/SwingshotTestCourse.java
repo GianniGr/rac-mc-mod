@@ -10,6 +10,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -58,7 +59,8 @@ public final class SwingshotTestCourse {
         var border = level.getWorldBorder();
         if (!level.isInWorldBounds(min) || !level.isInWorldBounds(max)
                 || !border.isWithinBounds(min) || !border.isWithinBounds(max)
-                || !level.hasChunksAt(min, max)
+                || !ChunkPos.rangeClosed(new ChunkPos(min), new ChunkPos(max))
+                        .allMatch(chunk -> level.getChunkSource().getChunkNow(chunk.x, chunk.z) != null)
                 || !level.getEntities((Entity) null,
                         new AABB(Vec3.atLowerCornerOf(min), Vec3.atLowerCornerOf(max.offset(1, 1, 1)))).isEmpty()) {
             return false;
