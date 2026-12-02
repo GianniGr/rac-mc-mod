@@ -82,6 +82,9 @@ config="racmc.original-music.mixins.json"
 [[mixins]]
 config="racmc.swingshot-presentation.mixins.json"
 
+[[mixins]]
+config="racmc.rilgar-taxi.mixins.json"
+
 # A list of mods - how many allowed here is determined by the individual mod loader.
 [[mods]] #mandatory
 
