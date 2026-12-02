@@ -43,6 +43,7 @@ public final class NovalisTerrainAppearance {
             coveredLevel = null;
             return;
         }
+        // Readiness switches the fallback; it cannot establish that a specific volume fits the art.
         boolean ready = NovalisLevelDisplay.status(level, RacMcClient.media().generation())
                 == NovalisLevelDisplay.Status.READY;
         boolean wasReady = coveredLevel == level;
