@@ -1,4 +1,16 @@
-# Standalone Rilgar hoverboard race
+# Rilgar hoverboard race
+
+Park a travel ship in the Overworld and press **M** to open the Galactic Map.
+Select **Rilgar** (original destination 5) and choose **Blast Off**. The ship
+stays at its Overworld parking spot; the flight lands on foot at the race
+course entry. Rilgar uses the verified neutral flight presentation followed by
+the course's own original art when it is ready.
+
+To fly home, walk to the exit near the starting grid and use
+`/racmc_rilgar return` on dry ground. The arrival message gives the exit
+coordinates. The return goes to the exact saved Overworld ship berth, including
+after a restart. If the berth is blocked, clear it and try again. No operator
+permission is needed to race or to return from a ship visit.
 
 | Command | Who can use it | Effect |
 |---|---|---|
@@ -7,6 +19,7 @@
 | `/racmc_rilgar retry` | Player back at the course start | Starts a new attempt with a fresh board, countdown and result. |
 | `/racmc_rilgar cancel` | Active racer | Ends the attempt and dismounts at a checked loaded place. |
 | `/racmc_rilgar leave` | Operator, on foot on safe course ground | Returns to the saved Overworld stance. An obstructed or occupied return can be retried after it clears. |
+| `/racmc_rilgar return` | Ship visitor, on foot at the course exit | Prepares the saved ship berth and returns there if it is clear. |
 
 Travel checks the current player and destination again before committing. Stand still while
 it prepares. The only race tickets are temporary requests for the exact destination's

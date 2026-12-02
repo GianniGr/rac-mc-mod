@@ -6,8 +6,8 @@ allprojects {
     }
     def stage = project.findProperty('novalisTravelStage') ?: 'check'
     if (!(stage in ['check', 'write', 'read', 'platformCheck', 'platformWrite', 'platformRead',
-                    'kerwanCheck', 'kerwanWrite', 'kerwanRead'])) {
-        throw new GradleException('Use check/write/read, platformCheck/Write/Read or kerwanCheck/Write/Read')
+                    'kerwanCheck', 'kerwanWrite', 'kerwanRead', 'rilgarCheck', 'rilgarRead'])) {
+        throw new GradleException('Use check/write/read, platformCheck/Write/Read, kerwanCheck/Write/Read or rilgarCheck/Read')
     }
     def directory = file(requested)
     layout.buildDirectory.set(new File(directory, 'build'))
@@ -15,7 +15,7 @@ allprojects {
         def resources = new File(directory, 'resources')
         def fixture = new File(resources, 'data/racmc_novalis_travel/structure/empty.nbt')
         def preset = new File(resources, 'data/minecraft/worldgen/world_preset/flat.json')
-        def dimensions = ['novalis', 'novalis_gold_room', 'kerwan'].collectEntries { name ->
+        def dimensions = ['novalis', 'novalis_gold_room', 'kerwan', 'rilgar_race_course'].collectEntries { name ->
             [("racmc:$name".toString()): project.file("src/main/resources/data/racmc/dimension/${name}.json")]
         }
         sourceSets.main.java.srcDir('src/test/fixtures/novalis-travel/java')
@@ -57,6 +57,8 @@ allprojects {
         neoForge.runs.gameTestServer.gameDirectory = new File(directory, 'runtime')
         neoForge.runs.gameTestServer.systemProperty('neoforge.enabledGameTestNamespaces', 'racmc_novalis_travel')
         neoForge.runs.gameTestServer.systemProperty('racmc.novalisTravelStage', stage)
-        neoForge.runs.gameTestServer.systemProperty('racmc.shipLegacyProfile', 'true')
+        if (!stage.startsWith('rilgar')) {
+            neoForge.runs.gameTestServer.systemProperty('racmc.shipLegacyProfile', 'true')
+        }
     }
 }

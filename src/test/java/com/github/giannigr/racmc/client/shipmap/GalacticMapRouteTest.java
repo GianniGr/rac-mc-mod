@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.shipmap;
 
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Probe;
@@ -82,6 +83,25 @@ class GalacticMapRouteTest {
         assertEquals(ShipTravelNetwork.KERWAN, route.blastOff(7, 801).route());
         assertTrue(route.receive(status(kerwan, kerwanOffer, Stage.ACCEPTED, Failure.NONE, 802), 8));
         assertNull(route.abandon(), "The accepted flight screen takes ownership of this trip");
+    }
+
+    @Test
+    void originalRilgarIdUsesItsOwnOfferAndCancelsOnSelectionChange() {
+        assertEquals(5, Rac1ArtLevel.RILGAR_RACE_COURSE.number());
+        assertEquals(ShipTravelNetwork.RILGAR, GalacticMapRoute.destination(5));
+        assertNull(GalacticMapRoute.destination(6), "Original display order puts slot 6 ahead of 5");
+        route.view(GalacticMapRoute.destination(5));
+        var rilgar = route.probe(5, 800);
+        assertEquals(new ShipTravelNetwork.Presentation(seat, rilgar.route(), rilgar.requestId(),
+                ShipTravelNetwork.NO_OFFER, false), route.abandon());
+        assertFalse(route.receive(new Status(seat, ShipTravelNetwork.KERWAN, rilgar.requestId(),
+                offer, Stage.AVAILABLE, Failure.NONE, 800), 6));
+        assertTrue(route.receive(status(rilgar, offer, Stage.AVAILABLE, Failure.NONE, 800), 6));
+        assertEquals(offer, route.abandon().offerId());
+        assertEquals(new ShipTravelNetwork.BlastOff(seat, ShipTravelNetwork.RILGAR, rilgar.requestId(), offer),
+                route.blastOff(7, 801));
+        route.view(GalacticMapRoute.destination(3));
+        assertFalse(route.receive(status(rilgar, offer, Stage.ACCEPTED, Failure.NONE, 801), 7));
     }
 
     private Status status(Probe probe, UUID offerId, Stage stage, Failure failure, long tick) {

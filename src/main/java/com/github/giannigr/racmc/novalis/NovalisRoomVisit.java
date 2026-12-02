@@ -6,7 +6,9 @@ import com.github.giannigr.racmc.novalis.NovalisExteriorRoute.Arrival;
 import com.github.giannigr.racmc.novalis.NovalisExteriorRoute.UsePoint;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.NovalisVisitAnchor.Phase;
+import com.github.giannigr.racmc.novalis.terrain.ArrivalOccupancy;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import com.github.giannigr.racmc.ship.Rac1TravelShip;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
 import java.util.ArrayList;
@@ -14,6 +16,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -57,13 +60,14 @@ public final class NovalisRoomVisit {
     private static final TicketType<UUID> ARRIVAL_TICKET =
             TicketType.create("racmc_novalis_arrival", Comparator.<UUID>naturalOrder());
     private static final int FULL_CHUNK = 0;
-    private static final int KERWAN_PREPARE_TICKS = 100;
+    private static final int BERTH_PREPARE_TICKS = 100;
+    private static final double RILGAR_EXIT_REACH_SQR = 4;
     private static final double SUPPORT_DEPTH = 1.0 / 32;
     // Chunk acquisition can service server tasks. Reserve before loading and hold through the native callbacks.
     private static final Set<ServerPlayer> BUSY = Collections.newSetFromMap(new IdentityHashMap<>());
     private static final Set<ServerLevel> PREPARING = Collections.newSetFromMap(new IdentityHashMap<>());
     private static final Map<ServerPlayer, Transfer> TRANSFERS = new IdentityHashMap<>();
-    private static final Map<ServerPlayer, KerwanPreparation> KERWAN_PREPARATIONS = new IdentityHashMap<>();
+    private static final Map<ServerPlayer, PendingPreparation> PENDING_PREPARATIONS = new IdentityHashMap<>();
 
     private static final class Transfer {
         final ServerLevel source;
@@ -125,7 +129,7 @@ public final class NovalisRoomVisit {
 
     private record PadUse(ServerLevel source, BlockPos pos, @Nullable UsePoint exteriorUse, BlockState state) {}
 
-    private record KerwanPreparation(ServerLevel source, ArrivalLease lease, long deadline, Consumer<Boolean> complete) {}
+    private record PendingPreparation(ServerLevel source, ArrivalLease lease, long deadline, Consumer<Boolean> complete) {}
 
     private NovalisRoomVisit() {}
 
@@ -145,6 +149,10 @@ public final class NovalisRoomVisit {
         if (ShipTravelNetwork.KERWAN.equals(route)) {
             return reservePose(pilot, pilot.server.getLevel(KerwanLevel.LEVEL), KerwanLevel.ARRIVAL, offer);
         }
+        if (ShipTravelNetwork.RILGAR.equals(route)) {
+            return reservePose(pilot, pilot.server.getLevel(RilgarRaceCourse.LEVEL),
+                    RilgarRaceCourse.entry().position(), offer);
+        }
         return ShipTravelNetwork.NOVALIS.equals(route) ? reserveExterior(pilot, Arrival.LANDING, offer) : null;
     }
 
@@ -153,8 +161,18 @@ public final class NovalisRoomVisit {
         if (ShipTravelNetwork.KERWAN.equals(route)) {
             var level = pilot.server.getLevel(KerwanLevel.LEVEL);
             AABB body = standingBody(pilot, KerwanLevel.ARRIVAL);
-            if (!kerwanChunksReady(level, body)) return Result.ROOM_UNAVAILABLE;
+            if (!transferChunksReady(level, body)) return Result.ROOM_UNAVAILABLE;
             return safeExterior(pilot, level, body) ? Result.OK : Result.BLOCKED_LANDING;
+        }
+        if (ShipTravelNetwork.RILGAR.equals(route)) {
+            var level = pilot.server.getLevel(RilgarRaceCourse.LEVEL);
+            var entry = RilgarRaceCourse.entry();
+            AABB body = standingBody(pilot, entry.position());
+            if (!transferChunksReady(level, body)) return Result.ROOM_UNAVAILABLE;
+            return RilgarRaceCourse.isReady(level, entry) && safeExterior(pilot, level, body)
+                    && ArrivalOccupancy.clear(level, pilot, body)
+                    && level.getEntities(pilot, body, entity -> entity.isAlive() && entity.isPickable()).isEmpty()
+                    ? Result.OK : Result.BLOCKED_LANDING;
         }
         return ShipTravelNetwork.NOVALIS.equals(route) ? checkExterior(pilot, Arrival.LANDING) : Result.ENTRY_DENIED;
     }
@@ -163,8 +181,10 @@ public final class NovalisRoomVisit {
         var berth = new NovalisReturnAnchor(feet, 0, 0, true);
         if (!berth.isValid()) return false;
         var target = pilot.server.overworld();
-        return ShipTravelNetwork.KERWAN.equals(route) ? safeKerwanReturn(pilot, target, berth)
-                : safeReturn(pilot, target, berth);
+        if (ShipTravelNetwork.usesAsyncArrival(route)) {
+            return safePreparedBerth(pilot, target, berth, ShipTravelNetwork.RILGAR.equals(route));
+        }
+        return safeReturn(pilot, target, berth);
     }
 
     /** Called once by the server's ready attempt with a final, loaded-only source recheck. */
@@ -175,14 +195,18 @@ public final class NovalisRoomVisit {
                 || !berth.isValid() || pilot.serverLevel() != pilot.server.overworld()) {
             return Result.ENTRY_DENIED;
         }
-        Phase phase = ShipTravelNetwork.KERWAN.equals(route) ? Phase.KERWAN : Phase.EXTERIOR;
+        Phase phase = ShipTravelNetwork.RILGAR.equals(route) ? Phase.RILGAR
+                : ShipTravelNetwork.KERWAN.equals(route) ? Phase.KERWAN : Phase.EXTERIOR;
         ServerLevel exterior = pilot.server.getLevel(phase.level);
         if (exterior == null) return Result.ROOM_UNAVAILABLE;
-        if (KERWAN_PREPARATIONS.containsKey(pilot) || !BUSY.add(pilot)) return Result.BUSY;
+        if (PENDING_PREPARATIONS.containsKey(pilot) || !BUSY.add(pilot)) return Result.BUSY;
         try {
-            var landing = phase == Phase.KERWAN
-                    ? new NovalisExteriorRoute.RoutePoint(KerwanLevel.ARRIVAL, KerwanLevel.ARRIVAL_YAW)
-                    : NovalisExteriorRoute.point(Arrival.LANDING);
+            var landing = switch (phase) {
+                case KERWAN -> new NovalisExteriorRoute.RoutePoint(KerwanLevel.ARRIVAL, KerwanLevel.ARRIVAL_YAW);
+                case RILGAR -> new NovalisExteriorRoute.RoutePoint(RilgarRaceCourse.entry().position(),
+                        RilgarRaceCourse.entry().yaw());
+                default -> NovalisExteriorRoute.point(Arrival.LANDING);
+            };
             return transfer(pilot, exterior, landing.feet(), landing.yaw(), 0, anchor(pilot),
                     new NovalisVisitAnchor(berth, phase), ship, () -> {
                         Result source = checkSource.get();
@@ -242,7 +266,7 @@ public final class NovalisRoomVisit {
         ServerLevel source = player.serverLevel();
         if (!player.server.isSameThread() || source != player.server.overworld()
                 || !player.hasPermissions(2) || !canStand(player)) return Result.ENTRY_DENIED;
-        if (KERWAN_PREPARATIONS.containsKey(player) || !BUSY.add(player)) return Result.BUSY;
+        if (PENDING_PREPARATIONS.containsKey(player) || !BUSY.add(player)) return Result.BUSY;
         ServerLevel target = player.server.getLevel(NovalisGoldRoom.LEVEL);
         try {
             // Derive the pose after preparation, which can run queued tasks.
@@ -274,7 +298,7 @@ public final class NovalisRoomVisit {
 
     private static Result usePad(ServerPlayer player, PadUse use) {
         if (!player.server.isSameThread()) return Result.WRONG_USE;
-        if (KERWAN_PREPARATIONS.containsKey(player) || !BUSY.add(player)) return Result.BUSY;
+        if (PENDING_PREPARATIONS.containsKey(player) || !BUSY.add(player)) return Result.BUSY;
         try {
             Result admission = checkPadUse(player, use);
             if (admission != Result.OK) return admission;
@@ -282,7 +306,7 @@ public final class NovalisRoomVisit {
             if (visit == null || !use.source.dimension().equals(visit.phase().level)) return Result.NO_ANCHOR;
             Supplier<Result> verify = () -> checkPadUse(player, use);
             if (visit.phase() == Phase.KERWAN) {
-                return queueKerwanReturn(player, visit, verify, result -> {
+                return queuePreparedReturn(player, visit, verify, result -> {
                     if (result != Result.OK) player.displayClientMessage(Component.literal(result.message(false)), true);
                 }) ? Result.OK : Result.BLOCKED_RETURN;
             }
@@ -300,6 +324,38 @@ public final class NovalisRoomVisit {
         } finally {
             BUSY.remove(player);
         }
+    }
+
+    public static boolean isRilgarShipVisitor(ServerPlayer player) {
+        var visit = anchor(player);
+        return visit != null && visit.phase() == Phase.RILGAR;
+    }
+
+    /** Grounded, on-foot use at the course exit; only the persisted ship berth is eligible. */
+    public static Result requestRilgarReturn(ServerPlayer player) {
+        if (!player.server.isSameThread()) return Result.WRONG_USE;
+        var visit = anchor(player);
+        if (visit == null || visit.phase() != Phase.RILGAR || !player.level().dimension().equals(Phase.RILGAR.level)) {
+            return Result.NO_ANCHOR;
+        }
+        if (PENDING_PREPARATIONS.containsKey(player) || BUSY.contains(player)) return Result.BUSY;
+        Result admission = checkRilgarExit(player);
+        if (admission != Result.OK) return admission;
+        return queuePreparedReturn(player, visit, () -> checkRilgarExit(player), result ->
+                player.displayClientMessage(rilgarReturnMessage(result == Result.OK ? "returned"
+                        : result.name().toLowerCase(Locale.ROOT)), false)) ? Result.OK : Result.BLOCKED_RETURN;
+    }
+
+    public static Component rilgarReturnMessage(String outcome) {
+        return Component.translatable("command.racmc.rilgar.ship." + outcome);
+    }
+
+    private static Result checkRilgarExit(ServerPlayer player) {
+        var source = player.serverLevel();
+        return source.dimension().equals(RilgarRaceCourse.LEVEL) && canStand(player)
+                && player.distanceToSqr(RilgarRaceCourse.exit().position()) <= RILGAR_EXIT_REACH_SQR
+                && NovalisTerrainSupport.hasSafeSupport(source, player, standingBody(player, player.position()))
+                ? Result.OK : Result.STAND_ON_PAD;
     }
 
     private static Result returnToExterior(ServerPlayer player, NovalisVisitAnchor visit, Supplier<Result> verify) {
@@ -330,16 +386,16 @@ public final class NovalisRoomVisit {
         }
     }
 
-    private static boolean queueKerwanReturn(ServerPlayer player, NovalisVisitAnchor visit, Supplier<Result> verify,
-                                              Consumer<Result> complete) {
+    private static boolean queuePreparedReturn(ServerPlayer player, NovalisVisitAnchor visit, Supplier<Result> verify,
+                                               Consumer<Result> complete) {
         var target = player.server.overworld();
         var berth = visit.overworld();
-        return queueKerwanPreparation(player, target, berth.feet(), ready -> {
+        return queuePreparation(player, target, berth.feet(), ready -> {
             Result result = Result.BLOCKED_RETURN;
             if (ready && BUSY.add(player)) {
                 try {
                     result = transfer(player, target, berth.feet(), berth.yaw(), berth.pitch(), visit, null, null,
-                            () -> checkBoth(verify, () -> safeKerwanReturn(player, target, berth)
+                            () -> checkBoth(verify, () -> safePreparedBerth(player, target, berth, visit.phase() == Phase.RILGAR)
                                     ? Result.OK : Result.BLOCKED_RETURN));
                 } finally {
                     BUSY.remove(player);
@@ -349,30 +405,30 @@ public final class NovalisRoomVisit {
         });
     }
 
-    private static boolean queueKerwanPreparation(ServerPlayer player, ServerLevel target, Vec3 feet,
-                                                  Consumer<Boolean> complete) {
-        if (KERWAN_PREPARATIONS.containsKey(player)) return false;
+    private static boolean queuePreparation(ServerPlayer player, ServerLevel target, Vec3 feet,
+                                            Consumer<Boolean> complete) {
+        if (PENDING_PREPARATIONS.containsKey(player)) return false;
         var lease = reservePose(player, target, feet, UUID.randomUUID());
         if (lease == null) return false;
-        KERWAN_PREPARATIONS.put(player, new KerwanPreparation(player.serverLevel(), lease,
-                player.server.overworld().getGameTime() + KERWAN_PREPARE_TICKS, complete));
+        PENDING_PREPARATIONS.put(player, new PendingPreparation(player.serverLevel(), lease,
+                player.server.overworld().getGameTime() + BERTH_PREPARE_TICKS, complete));
         return true;
     }
 
     static void tick(MinecraftServer server) {
-        for (var player : List.copyOf(KERWAN_PREPARATIONS.keySet())) {
+        for (var player : List.copyOf(PENDING_PREPARATIONS.keySet())) {
             if (player.server != server) continue;
-            var pending = KERWAN_PREPARATIONS.get(player);
+            var pending = PENDING_PREPARATIONS.get(player);
             if (pending == null) continue;
             if (player.isRemoved() || !player.isAlive() || player.serverLevel() != pending.source
                     || player.connection == null || !player.connection.isAcceptingMessages()
                     || server.getPlayerList().getPlayer(player.getUUID()) != player) {
-                cancelKerwanPreparation(player);
+                cancelPreparation(player);
                 continue;
             }
             boolean ready = pending.lease.ready();
             if (ready || server.overworld().getGameTime() >= pending.deadline) {
-                KERWAN_PREPARATIONS.remove(player);
+                PENDING_PREPARATIONS.remove(player);
                 try (var lease = pending.lease) {
                     pending.complete.accept(ready);
                 }
@@ -381,13 +437,13 @@ public final class NovalisRoomVisit {
     }
 
     static void stopping(MinecraftServer server) {
-        for (var player : List.copyOf(KERWAN_PREPARATIONS.keySet())) {
-            if (player.server == server) cancelKerwanPreparation(player);
+        for (var player : List.copyOf(PENDING_PREPARATIONS.keySet())) {
+            if (player.server == server) cancelPreparation(player);
         }
     }
 
-    private static void cancelKerwanPreparation(ServerPlayer player) {
-        var pending = KERWAN_PREPARATIONS.remove(player);
+    private static void cancelPreparation(ServerPlayer player) {
+        var pending = PENDING_PREPARATIONS.remove(player);
         if (pending != null) pending.lease.close();
     }
 
@@ -403,17 +459,26 @@ public final class NovalisRoomVisit {
             entity.setDeltaMovement(Vec3.ZERO);
             entity.resetFallDistance();
         });
-        var trip = new Transfer(player.serverLevel(), transition, before, after, ship, verify);
+        boolean rilgar = (before != null && before.phase() == Phase.RILGAR)
+                || (after != null && after.phase() == Phase.RILGAR);
+        AABB body = standingBody(player, feet);
+        Supplier<Result> finalCheck = rilgar
+                ? () -> body.equals(standingBody(player, feet)) ? verify.get() : Result.TRANSFER_DENIED
+                : verify;
+        var trip = new Transfer(player.serverLevel(), transition, before, after, ship, finalCheck);
         if (!validSource(player, trip)) return Result.TRANSFER_DENIED;
         Result preflight = verify.get();
         if (preflight != Result.OK) return preflight;
-        TRANSFERS.put(player, trip);
-        try {
-            return player.changeDimension(transition) == player && trip.committed && moved(player, trip)
-                    ? Result.OK : trip.failure;
-        } finally {
-            TRANSFERS.remove(player);
-            if (trip.committed && !moved(player, trip)) setVisit(player, after, before);
+        try (var reservation = rilgar ? ArrivalOccupancy.reserve(target, player, body) : null) {
+            if (rilgar && reservation == null) return after == null ? Result.BLOCKED_RETURN : Result.BLOCKED_LANDING;
+            TRANSFERS.put(player, trip);
+            try {
+                return player.changeDimension(transition) == player && trip.committed && moved(player, trip)
+                        ? Result.OK : trip.failure;
+            } finally {
+                TRANSFERS.remove(player);
+                if (trip.committed && !moved(player, trip)) setVisit(player, after, before);
+            }
         }
     }
 
@@ -512,7 +577,7 @@ public final class NovalisRoomVisit {
         if (!level.getWorldBorder().isWithinBounds(body) || body.minY <= level.getMinBuildHeight()
                 || body.maxY >= level.getMaxBuildHeight()) return null;
         List<ChunkPos> chunks = NovalisTerrainSupport.requiredChunks(body);
-        return chunks.isEmpty() ? null : new ArrivalLease(level, chunks, token);
+        return chunks.isEmpty() || chunks.size() > 4 ? null : new ArrivalLease(level, chunks, token);
     }
 
     private static boolean safeExterior(ServerPlayer player, ServerLevel level, AABB body) {
@@ -524,15 +589,18 @@ public final class NovalisRoomVisit {
                 && (!berth.shipBerth() || Rac1TravelShip.clearRouteBerth(target, player, berth.feet()));
     }
 
-    private static boolean safeKerwanReturn(ServerPlayer player, ServerLevel target, NovalisReturnAnchor berth) {
+    private static boolean safePreparedBerth(ServerPlayer player, ServerLevel target, NovalisReturnAnchor berth,
+                                             boolean checkLivePlayers) {
         AABB body = standingBody(player, berth.feet());
-        return kerwanChunksReady(target, body) && safeExterior(player, target, body)
+        return transferChunksReady(target, body) && safeExterior(player, target, body)
+                && (!checkLivePlayers || ArrivalOccupancy.clear(target, player, body))
                 && Rac1TravelShip.clearRouteBerth(target, player, berth.feet());
     }
 
-    private static boolean kerwanChunksReady(@Nullable ServerLevel level, AABB body) {
+    private static boolean transferChunksReady(@Nullable ServerLevel level, AABB body) {
         var chunks = NovalisTerrainSupport.requiredChunks(body);
-        return level != null && !chunks.isEmpty() && chunks.stream().allMatch(pos -> readyForTransfer(level, pos));
+        return level != null && !chunks.isEmpty() && chunks.size() <= 4
+                && chunks.stream().allMatch(pos -> readyForTransfer(level, pos));
     }
 
     private static boolean readyForTransfer(ServerLevel level, ChunkPos pos) {
@@ -616,20 +684,22 @@ public final class NovalisRoomVisit {
     }
 
     static void changedLevel(ServerPlayer player, ResourceKey<Level> from) {
-        if (isVisitLevel(from) && !TRANSFERS.containsKey(player)) clearVisit(player);
+        if ((isVisitLevel(from) || (RilgarRaceCourse.LEVEL.equals(from) && isRilgarShipVisitor(player)))
+                && !TRANSFERS.containsKey(player)) clearVisit(player);
     }
 
     static void login(ServerPlayer player) {
         var visit = anchor(player);
         ResourceKey<Level> current = player.serverLevel().dimension();
-        if (!isVisitLevel(current)
+        boolean rilgarVisitor = visit != null && visit.phase() == Phase.RILGAR && current.equals(Phase.RILGAR.level);
+        if (!rilgarVisitor && !isVisitLevel(current)
                 && (visit == null || !current.equals(Level.OVERWORLD) || player.server.getLevel(visit.phase().level) != null)) {
             clearVisit(player);
             return;
         }
         // Missing dimensions make vanilla log the visitor in at their old coordinates in the Overworld.
-        if (visit != null && visit.phase() == Phase.KERWAN) {
-            resumeKerwan(player, visit);
+        if (visit != null && visit.phase().preparesBerthOnDemand()) {
+            resumePreparedVisit(player, visit);
             return;
         }
         if (visit != null && BUSY.add(player)) {
@@ -641,28 +711,32 @@ public final class NovalisRoomVisit {
                 BUSY.remove(player);
             }
         }
-        disconnectRecovery(player, !current.equals(KerwanLevel.LEVEL));
+        disconnectRecovery(player, current.equals(KerwanLevel.LEVEL) ? "Kerwan" : "Novalis");
     }
 
-    private static void resumeKerwan(ServerPlayer player, NovalisVisitAnchor visit) {
-        if (KERWAN_PREPARATIONS.containsKey(player)) return;
+    private static void resumePreparedVisit(ServerPlayer player, NovalisVisitAnchor visit) {
+        if (PENDING_PREPARATIONS.containsKey(player)) return;
         var source = player.serverLevel();
         var feet = player.position();
-        if (source.dimension().equals(KerwanLevel.LEVEL) && queueKerwanPreparation(player, source, feet, ready -> {
-            if (!ready || !canResumeOnFoot(player) || !player.position().equals(feet)
-                    || !safeExterior(player, source, standingBody(player, feet))) recoverKerwan(player, visit);
+        if (source.dimension().equals(visit.phase().level) && queuePreparation(player, source, feet, ready -> {
+            AABB body = standingBody(player, feet);
+            if (!ready || !canResumeOnFoot(player) || !player.position().equals(feet) || !safeExterior(player, source, body)
+                    || (visit.phase() == Phase.RILGAR && !ArrivalOccupancy.clear(source, player, body))) {
+                recoverPreparedVisit(player, visit);
+            }
         })) return;
-        recoverKerwan(player, visit);
+        recoverPreparedVisit(player, visit);
     }
 
-    private static void recoverKerwan(ServerPlayer player, NovalisVisitAnchor visit) {
-        if (!queueKerwanReturn(player, visit, () -> Result.OK, result -> {
-            if (result != Result.OK) disconnectRecovery(player, false);
-        })) disconnectRecovery(player, false);
+    private static void recoverPreparedVisit(ServerPlayer player, NovalisVisitAnchor visit) {
+        String destination = visit.phase() == Phase.RILGAR ? "Rilgar" : "Kerwan";
+        if (!queuePreparedReturn(player, visit, () -> Result.OK, result -> {
+            if (result != Result.OK) disconnectRecovery(player, destination);
+        })) disconnectRecovery(player, destination);
     }
 
-    private static void disconnectRecovery(ServerPlayer player, boolean novalis) {
-        player.connection.disconnect(Component.literal("Your " + (novalis ? "Novalis" : "Kerwan")
+    private static void disconnectRecovery(ServerPlayer player, String destination) {
+        player.connection.disconnect(Component.literal("Your " + destination
                 + " visit could not be safely restored. The saved Overworld return may be blocked or unavailable."));
     }
 
@@ -695,7 +769,7 @@ public final class NovalisRoomVisit {
     }
 
     static void logout(ServerPlayer player) {
-        cancelKerwanPreparation(player);
+        cancelPreparation(player);
         var visit = anchor(player);
         var berth = retainedOrigin(visit);
         if (berth != null) originTicket(player, berth, false);
@@ -723,8 +797,7 @@ public final class NovalisRoomVisit {
     }
 
     private static @Nullable NovalisReturnAnchor retainedOrigin(@Nullable NovalisVisitAnchor visit) {
-        // The Kerwan departure prepares the exact saved halo on demand.
-        return visit == null || visit.phase() == Phase.KERWAN ? null : visit.overworld();
+        return visit == null || visit.phase().preparesBerthOnDemand() ? null : visit.overworld();
     }
 
     private static void originTicket(ServerPlayer player, NovalisReturnAnchor anchor, boolean add) {
