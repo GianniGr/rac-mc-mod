@@ -5,8 +5,9 @@ allprojects {
         throw new GradleException('Supply -PnovalisTravelDirectory=<absolute isolated directory>')
     }
     def stage = project.findProperty('novalisTravelStage') ?: 'check'
-    if (!(stage in ['check', 'write', 'read', 'platformCheck', 'platformWrite', 'platformRead'])) {
-        throw new GradleException('Use check, write, read, platformCheck, platformWrite or platformRead')
+    if (!(stage in ['check', 'write', 'read', 'platformCheck', 'platformWrite', 'platformRead',
+                    'kerwanCheck', 'kerwanWrite', 'kerwanRead'])) {
+        throw new GradleException('Use check/write/read, platformCheck/Write/Read or kerwanCheck/Write/Read')
     }
     def directory = file(requested)
     layout.buildDirectory.set(new File(directory, 'build'))
@@ -14,7 +15,7 @@ allprojects {
         def resources = new File(directory, 'resources')
         def fixture = new File(resources, 'data/racmc_novalis_travel/structure/empty.nbt')
         def preset = new File(resources, 'data/minecraft/worldgen/world_preset/flat.json')
-        def dimensions = ['novalis', 'novalis_gold_room'].collectEntries { name ->
+        def dimensions = ['novalis', 'novalis_gold_room', 'kerwan'].collectEntries { name ->
             [("racmc:$name".toString()): project.file("src/main/resources/data/racmc/dimension/${name}.json")]
         }
         sourceSets.main.java.srcDir('src/test/fixtures/novalis-travel/java')

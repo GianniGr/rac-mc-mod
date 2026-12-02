@@ -24,12 +24,13 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.network.PacketDistributor;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 final class GalacticMapScreen extends Screen {
     private static final String TEXT = "screen.racmc.galactic_map.";
-    private static final int NOVALIS = 1;
     private static final int[] ACTION_KEYS = {
             GLFW.GLFW_KEY_UP, GLFW.GLFW_KEY_DOWN, GLFW.GLFW_KEY_ESCAPE,
             GLFW.GLFW_KEY_SPACE, GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER
@@ -46,7 +47,7 @@ final class GalacticMapScreen extends Screen {
     private int selected;
     private long clientTick;
     private Button back;
-    private Button selectNovalis;
+    private Button select;
     private Button blastOff;
     private Future<?> pendingLease;
     private boolean displayed;
@@ -108,7 +109,7 @@ final class GalacticMapScreen extends Screen {
 
     void invalidate() {
         invalidated = true;
-        abortRequest(route.pendingOffer());
+        abortRoute();
         route.forget();
         returnToBrowse();
         if (pendingLease != null) {
@@ -130,8 +131,7 @@ final class GalacticMapScreen extends Screen {
                 .bounds((width - buttonWidth) / 2, Math.max(0, height - Button.DEFAULT_HEIGHT - 2),
                         buttonWidth, Button.DEFAULT_HEIGHT));
         addRenderableWidget(back);
-        selectNovalis = addRenderableWidget(new SilentButton(Button.builder(
-                Component.translatable(TEXT + "select_novalis"), button -> selectDestination())));
+        select = addRenderableWidget(new SilentButton(Button.builder(Component.empty(), button -> selectDestination())));
         blastOff = addRenderableWidget(new SilentButton(Button.builder(
                 Component.translatable(TEXT + "blast_off"), button -> requestBlastOff())));
         updateButtons();
@@ -160,7 +160,7 @@ final class GalacticMapScreen extends Screen {
     public void onClose() {
         if (page != Page.BROWSE) {
             if (page == Page.REQUESTED) {
-                abortRequest(route.pendingOffer());
+                abortRoute();
                 route.forget();
             }
             returnToBrowse();
@@ -188,7 +188,9 @@ final class GalacticMapScreen extends Screen {
         if (page == Page.BROWSE && displayed && updatePresentation() == State.READY && !destinations.isEmpty()) {
             int next = GalacticMapInput.step(selected, direction, destinations.size());
             if (next != selected) {
+                abort(route.abandon());
                 selected = next;
+                route.view(viewedRoute());
                 presentation.onSelectionChange(destinations.get(selected).id());
                 updateButtons();
             }
@@ -217,7 +219,7 @@ final class GalacticMapScreen extends Screen {
         int canvasHeight = Math.max(0, height - GalacticMapPresentation.FOOTER_HEIGHT);
         if (page != Page.BROWSE && state == State.READY) {
             graphics.fill(0, 0, width, height, 0xF00D1828);
-            drawLine(graphics, Component.translatable(TEXT + "confirm_novalis", destinations.get(selected).displayName()),
+            drawLine(graphics, destinationText("confirm_destination"),
                     Math.max(0, canvasHeight / 2 - font.lineHeight - 2), 0xFFFFFF);
             drawLine(graphics, confirmationStatus(), canvasHeight / 2 + 2, 0xCBD9EC);
             return;
@@ -234,11 +236,11 @@ final class GalacticMapScreen extends Screen {
         }
 
         graphics.fill(0, canvasHeight, width, height, 0xE00D1828);
-        boolean novalisSelected = viewingNovalis();
-        var reference = Component.translatable(TEXT + (novalisSelected ? "browse"
+        boolean routeSelected = viewedRoute() != null;
+        var reference = Component.translatable(TEXT + (routeSelected ? "browse"
                 : state == State.READY && displayed && destinations.size() > 1 ? "reference_browse" : "reference_only"));
         drawLine(graphics, reference, canvasHeight + 1, 0xCBD9EC);
-        drawLine(graphics, routeStatus(novalisSelected), canvasHeight + 1 + font.lineHeight, 0xFFFFFF);
+        drawLine(graphics, routeStatus(routeSelected), canvasHeight + 1 + font.lineHeight, 0xFFFFFF);
     }
 
     private void drawLine(GuiGraphics graphics, Component text, int y, int color) {
@@ -255,7 +257,7 @@ final class GalacticMapScreen extends Screen {
     @Override
     public Component getNarrationMessage() {
         var text = getTitle().copy().append(". ").append(page == Page.BROWSE
-                ? routeStatus(viewingNovalis()) : confirmationStatus());
+                ? routeStatus(viewedRoute() != null) : confirmationStatus());
         if (displayed && !destinations.isEmpty()) text.append(" ").append(destinations.get(selected).displayName());
         return text;
     }
@@ -276,8 +278,8 @@ final class GalacticMapScreen extends Screen {
         return state;
     }
 
-    private boolean viewingNovalis() {
-        return displayed && !destinations.isEmpty() && destinations.get(selected).id() == NOVALIS;
+    private @Nullable ResourceLocation viewedRoute() {
+        return displayed && !destinations.isEmpty() ? GalacticMapRoute.destination(destinations.get(selected).id()) : null;
     }
 
     private boolean supportsRoute() {
@@ -286,8 +288,8 @@ final class GalacticMapScreen extends Screen {
                 && listener.hasChannel(Presentation.TYPE) && listener.hasChannel(Status.TYPE);
     }
 
-    private boolean canSelectNovalis() {
-        return viewingNovalis() && presentation != null && presentation.blastOffClip() != null
+    private boolean canSelectDestination() {
+        return viewedRoute() != null && presentation != null && presentation.blastOffClip() != null
                 && supportsRoute() && route.available(pilot.level().getGameTime())
                 // A replicated loss of ground support can invalidate the display before the offer expires.
                 && pilot.ship().groundSerial() != 0;
@@ -295,19 +297,22 @@ final class GalacticMapScreen extends Screen {
 
     private void updateTravel(State state) {
         if (page == Page.REQUESTED && (state != State.READY || route.responseTimedOut(clientTick))) {
-            abortRequest(route.pendingOffer());
+            abortRoute();
             route.forget();
             returnToBrowse();
         }
-        if (page == Page.CONFIRM && !canSelectNovalis()) returnToBrowse();
-        if (page == Page.BROWSE && viewingNovalis() && supportsRoute()) {
+        var viewed = viewedRoute();
+        if (viewed == null) abort(route.abandon());
+        route.view(viewed);
+        if (page == Page.CONFIRM && !canSelectDestination()) returnToBrowse();
+        if (page == Page.BROWSE && supportsRoute()) {
             var probe = route.probe(clientTick, pilot.level().getGameTime());
             if (probe != null) PacketDistributor.sendToServer(probe);
         }
     }
 
     private void selectDestination() {
-        if (page != Page.BROWSE || !valid() || !canSelectNovalis()) return;
+        if (page != Page.BROWSE || !valid() || !canSelectDestination()) return;
         preparation = ShipTravelPreparation.start(minecraft);
         page = Page.CONFIRM;
         updateButtons();
@@ -315,7 +320,7 @@ final class GalacticMapScreen extends Screen {
     }
 
     private void requestBlastOff() {
-        if (page != Page.CONFIRM || !valid() || !canSelectNovalis()
+        if (page != Page.CONFIRM || !valid() || !canSelectDestination()
                 || preparation == null || preparation.state() != ShipTravelPreparation.State.READY) return;
         var request = route.blastOff(clientTick, pilot.level().getGameTime());
         if (request == null) return;
@@ -332,18 +337,23 @@ final class GalacticMapScreen extends Screen {
             var clip = presentation == null ? null : presentation.blastOffClip();
             if (preparation != null && ShipTravelScreen.openAccepted(minecraft, status, preparation, clip,
                     () -> pilot.matches(GalacticMapPilot.current(minecraft)))) return;
-            abortRequest(status);
+            abort(new Presentation(status.seat(), status.route(), status.requestId(), status.offerId(), false));
             minecraft.player.displayClientMessage(Component.translatable("screen.racmc.ship_travel.unavailable"), true);
         }
         returnToBrowse();
     }
 
-    private void abortRequest(Status offer) {
-        if (offer != null && minecraft.getConnection() == pilot.connection()
+    private void abortRoute() {
+        var offer = route.pendingOffer();
+        abort(offer == null ? route.abandon()
+                : new Presentation(offer.seat(), offer.route(), offer.requestId(), offer.offerId(), false));
+    }
+
+    private void abort(@Nullable Presentation cancellation) {
+        if (cancellation != null && minecraft.getConnection() == pilot.connection()
                 && pilot.connection().getConnection().isConnected()
                 && pilot.connection().hasChannel(Presentation.TYPE)) {
-            PacketDistributor.sendToServer(new Presentation(offer.seat(), offer.route(), offer.requestId(),
-                    offer.offerId(), false));
+            PacketDistributor.sendToServer(cancellation);
         }
     }
 
@@ -356,56 +366,63 @@ final class GalacticMapScreen extends Screen {
         }
         if (leavingConfirmation && !invalidated) {
             updateButtons();
-            setInitialFocus(selectNovalis.visible ? selectNovalis : back);
+            setInitialFocus(select.visible ? select : back);
         }
     }
 
-    private Component routeStatus(boolean novalisSelected) {
-        if (!novalisSelected) {
+    private Component routeStatus(boolean routeSelected) {
+        if (!routeSelected) {
             return Component.translatable(TEXT + (displayed && supportsRoute()
                     ? "reference_destination" : "travel_unavailable"));
         }
         if (!supportsRoute()) return Component.translatable(TEXT + "unsupported_server");
         if (route.available(pilot.level().getGameTime())) {
-            if (pilot.ship().groundSerial() == 0) return Component.translatable(TEXT + "park_for_novalis");
+            if (pilot.ship().groundSerial() == 0) return destinationText("park_for_destination");
             boolean clipReady = presentation != null && presentation.blastOffClip() != null;
-            return Component.translatable(TEXT + (clipReady ? "novalis_available" : "travel_media_unavailable"));
+            return clipReady ? destinationText("destination_available")
+                    : Component.translatable(TEXT + "travel_media_unavailable");
         }
-        return Component.translatable(TEXT + switch (route.failure()) {
-            case NONE -> "checking_novalis";
-            case NOT_PARKED -> "park_for_novalis";
-            case UNSAFE_BERTH -> "unsafe_departure";
-            case ROOM_UNAVAILABLE, ARRIVAL_BLOCKED -> "arrival_unavailable";
-            default -> "novalis_unavailable";
-        });
+        return switch (route.failure()) {
+            case NONE -> destinationText("checking_destination");
+            case NOT_PARKED -> destinationText("park_for_destination");
+            case UNSAFE_BERTH -> Component.translatable(TEXT + "unsafe_departure");
+            case ROOM_UNAVAILABLE, ARRIVAL_BLOCKED -> destinationText("arrival_unavailable");
+            default -> destinationText("destination_unavailable");
+        };
+    }
+
+    private Component destinationText(String key) {
+        return Component.translatable(TEXT + key, destinations.get(selected).displayName());
     }
 
     private Component confirmationStatus() {
         if (page == Page.REQUESTED) return Component.translatable(TEXT + "awaiting_blast_off");
         var state = preparation == null ? ShipTravelPreparation.State.UNAVAILABLE : preparation.state();
-        return Component.translatable(TEXT + switch (state) {
-            case LOADING -> "preparing_flight";
-            case READY -> "confirm_prompt";
-            case UNAVAILABLE -> "travel_media_unavailable";
-        });
+        return switch (state) {
+            case LOADING -> Component.translatable(TEXT + "preparing_flight");
+            case READY -> viewedRoute() == null ? Component.translatable(TEXT + "travel_media_unavailable")
+                    : destinationText("confirm_prompt");
+            case UNAVAILABLE -> Component.translatable(TEXT + "travel_media_unavailable");
+        };
     }
 
     private void updateButtons() {
-        selectNovalis.visible = page == Page.BROWSE && canSelectNovalis();
+        select.visible = page == Page.BROWSE && canSelectDestination();
+        if (select.visible) select.setMessage(destinationText("select_destination"));
         blastOff.visible = page == Page.CONFIRM;
         blastOff.active = blastOff.visible && preparation != null
                 && preparation.state() == ShipTravelPreparation.State.READY;
         back.setMessage(Component.translatable(TEXT + (page == Page.BROWSE ? "back" : "back_to_map")));
-        boolean twoButtons = selectNovalis.visible || blastOff.visible;
+        boolean twoButtons = select.visible || blastOff.visible;
         int buttonWidth = Math.min(Button.SMALL_WIDTH, twoButtons ? Math.max(1, (width - 4) / 2) : width);
         int y = Math.max(0, height - Button.DEFAULT_HEIGHT - 2);
         int left = width / 2 - buttonWidth - 2;
         int right = width / 2 + 2;
         back.setRectangle(buttonWidth, Button.DEFAULT_HEIGHT,
-                twoButtons ? (selectNovalis.visible ? right : left) : (width - buttonWidth) / 2, y);
-        selectNovalis.setRectangle(buttonWidth, Button.DEFAULT_HEIGHT, left, y);
+                twoButtons ? (select.visible ? right : left) : (width - buttonWidth) / 2, y);
+        select.setRectangle(buttonWidth, Button.DEFAULT_HEIGHT, left, y);
         blastOff.setRectangle(buttonWidth, Button.DEFAULT_HEIGHT, right, y);
-        if ((getFocused() == selectNovalis && !selectNovalis.visible)
+        if ((getFocused() == select && !select.visible)
                 || (getFocused() == blastOff && !blastOff.visible)) {
             setInitialFocus(back);
         }

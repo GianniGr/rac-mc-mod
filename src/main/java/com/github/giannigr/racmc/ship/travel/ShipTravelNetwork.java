@@ -19,6 +19,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
 public final class ShipTravelNetwork {
     public static final ResourceLocation NOVALIS = id("novalis");
+    public static final ResourceLocation KERWAN = id("kerwan");
     public static final UUID NO_OFFER = new UUID(0, 0);
     public static final int OFFER_TICKS = 200;
     public static final int MIN_TRAVEL_TICKS = 200;
@@ -103,6 +104,10 @@ public final class ShipTravelNetwork {
     private static volatile BiConsumer<Status, Connection> clientSink;
 
     private ShipTravelNetwork() {}
+
+    public static boolean supportsRoute(ResourceLocation route) {
+        return NOVALIS.equals(route) || KERWAN.equals(route);
+    }
 
     /** Receives status on the client main thread with its actual packet connection. */
     public static void setClientSink(BiConsumer<Status, Connection> sink) {

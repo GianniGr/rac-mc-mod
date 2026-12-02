@@ -20,9 +20,12 @@ final class ShipTravelOffer {
 
     Phase phase() { return phase; }
 
+    boolean matchesRequest(ShipTravelNetwork.Seat seat, ResourceLocation route, UUID requestId) {
+        return request.seat().equals(seat) && request.route().equals(route) && request.requestId().equals(requestId);
+    }
+
     boolean matches(ShipTravelNetwork.Seat seat, ResourceLocation route, UUID requestId, UUID offerId) {
-        return request.seat().equals(seat) && request.route().equals(route)
-                && request.requestId().equals(requestId) && id.equals(offerId);
+        return matchesRequest(seat, route, requestId) && id.equals(offerId);
     }
 
     void publish(long tick) {

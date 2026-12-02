@@ -3,7 +3,7 @@
 Park the Travel Ship on a supported Overworld berth, open the Galactic Map, select Novalis and
 confirm **Blast Off**. The server validates the parked pilot, ship, berth and destination; the
 cinematic leads to the Novalis landing area (`racmc:novalis`). The ship stays at its Overworld berth.
-Other planets can still be browsed on the map.
+The same map offers [Kerwan travel](kerwan-route.md); other planets can still be browsed.
 
 | Where | Explicit use | Destination |
 |---|---|---|

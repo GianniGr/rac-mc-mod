@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.ship.travel;
 
+import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.NovalisRoomVisit;
@@ -8,6 +9,7 @@ import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryNetwork.Carry;
 import com.github.giannigr.racmc.novalis.platform.PlatformMovement;
 import com.github.giannigr.racmc.novalis.platform.PlatformRoute;
+import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainBlock;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import com.github.giannigr.racmc.ship.Rac1Ships;
 import com.github.giannigr.racmc.ship.Rac1TravelShip;
@@ -22,8 +24,12 @@ import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.util.ReferenceCountUtil;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -41,8 +47,10 @@ import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.DistanceManager;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.Ticket;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.players.ServerOpListEntry;
@@ -50,6 +58,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
@@ -58,6 +67,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityMountEvent;
@@ -75,6 +85,8 @@ public final class NovalisTravelGameTests {
             UUID.fromString("266b264b-a3c1-4efb-8b35-b84b3a5ab70c"), "NovalisVisitor");
     private static final GameProfile RIDER = new GameProfile(
             UUID.fromString("672c7e38-5023-4f4b-8e10-dc81262010a0"), "NovalisRider");
+    private static final GameProfile KERWAN_VISITOR = new GameProfile(
+            UUID.fromString("16043c82-d13b-4bb5-bef7-db0249a33af6"), "KerwanVisitor");
     private static final String RIDE_TAG = "racmc:novalis_platform_ride";
     private static final Vec3 UPPER_DECK = PlatformRoute.CRATER.stops().getFirst();
     private static final Vec3 LOWER_DECK = PlatformRoute.CRATER.stops().getLast();
@@ -89,6 +101,10 @@ public final class NovalisTravelGameTests {
     @GameTest(template = "empty", timeoutTicks = 340)
     public static void routeLifecycle(GameTestHelper h) {
         String stage = System.getProperty("racmc.novalisTravelStage", "check");
+        if (stage.startsWith("kerwan")) {
+            h.succeed();
+            return;
+        }
         ServerLevel overworld = h.getLevel();
         h.assertTrue(overworld.getServer().getLevel(NovalisLevel.LEVEL) != null, "Missing Novalis dimension");
         if (stage.startsWith("platform")) {
@@ -120,7 +136,11 @@ public final class NovalisTravelGameTests {
         ServerPlayer other = login(overworld, fresh("NovalisOther"));
         Rac1TravelShip ship = board(h, pilot, first);
         Rac1TravelShip secondShip = board(h, other, second);
-        h.runAfterDelay(40, () -> {
+        h.startSequence().thenWaitUntil(() -> {
+            boolean ready = ship.routePose(pilot) != null && secondShip.routePose(other) != null;
+            if (!ready) allowBackgroundChunkTime();
+            h.assertTrue(ready, "Both Novalis pilots must be parked before the route test");
+        }).thenExecute(() -> {
             rejectCanceledDismount(h, pilot, ship);
             denyBrowseRoute(h, pilot, ship);
             Status firstOffer = start(h, pilot, ship);
@@ -188,6 +208,258 @@ public final class NovalisTravelGameTests {
                 h.succeed();
             });
         });
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 700)
+    public static void kerwanLifecycle(GameTestHelper h) {
+        var stage = System.getProperty("racmc.novalisTravelStage", "check");
+        if (!stage.startsWith("kerwan")) {
+            h.succeed();
+            return;
+        }
+        ServerLevel overworld = h.getLevel();
+        ServerLevel city = overworld.getServer().getLevel(KerwanLevel.LEVEL);
+        h.assertTrue(city != null, "Missing production Kerwan dimension");
+        ServerPlayer pilot = login(overworld, KERWAN_VISITOR);
+        var arrivalChunks = travelHalo(pilot, KerwanLevel.ARRIVAL);
+        if (stage.equals("kerwanRead")) {
+            h.assertTrue(pilot.serverLevel() == city && "kerwan_landing".equals(context(pilot).getString("route")),
+                    "Native save did not restore the Kerwan visit");
+            h.startSequence().thenWaitUntil(() -> awaitTicketsClosed(h, city))
+                    .thenExecute(() -> tryKerwanReturn(h, pilot, true));
+            return;
+        }
+
+        BlockPos port = stage.equals("kerwanWrite") ? new BlockPos(514, 65, 514) : new BlockPos(34, 65, 34);
+        ChunkPos portChunk = new ChunkPos(port);
+        overworld.getChunkSource().addRegionTicket(FIXTURE_TICKET, portChunk, 2, portChunk);
+        AABB fixtureDeck = new AABB(port).inflate(7, 1, 7);
+        h.startSequence().thenWaitUntil(() -> {
+            boolean ready = NovalisTerrainSupport.requiredChunks(fixtureDeck).stream()
+                    .allMatch(chunk -> overworld.getChunkSource().getChunkNow(chunk.x, chunk.z) != null);
+            if (!ready) allowBackgroundChunkTime();
+            h.assertTrue(ready, "The fixture's remote ship berth is still loading");
+        }).thenExecute(() -> sailToKerwan(h, pilot, city, port, stage, arrivalChunks));
+    }
+
+    private static void sailToKerwan(GameTestHelper h, ServerPlayer pilot, ServerLevel city, BlockPos port,
+                                     String stage, Set<ChunkPos> arrivalChunks) {
+        var overworld = h.getLevel();
+        Rac1TravelShip ship = board(h, pilot, port);
+        h.startSequence().thenWaitUntil(() -> {
+            if (ship.routePose(pilot) == null) allowBackgroundChunkTime();
+            h.assertTrue(ship.routePose(pilot) != null, "Kerwan pilot did not finish boarding a parked ship");
+        }).thenExecute(() -> {
+            h.assertTrue(arrivalChunks.stream().anyMatch(pos -> city.getChunkSource().getChunkNow(pos.x, pos.z) == null),
+                    "The first offer must run with a cold native arrival");
+            Probe abandoned = probeKerwan(pilot, ship);
+            assertTickets(h, city, arrivalChunks);
+            h.assertTrue(latest(pilot) == null, "Cold probe prepared synchronously");
+            ShipTravelServer.handle(pilot, connection(pilot),
+                    new Presentation(abandoned.seat(), abandoned.route(), abandoned.requestId(),
+                            ShipTravelNetwork.NO_OFFER, false));
+            assertTickets(h, city, Set.of());
+
+            var offered = new Status[1];
+            h.startSequence().thenExecuteAfter(1, () -> {
+                        probeKerwan(pilot, ship);
+                        assertTickets(h, city, arrivalChunks);
+                    })
+                    .thenWaitUntil(() -> {
+                        if (offered[0] == null) offered[0] = latest(pilot);
+                        if (offered[0] == null) allowBackgroundChunkTime();
+                        h.assertTrue(offered[0] != null && offered[0].stage() == Stage.AVAILABLE,
+                                "Kerwan did not offer the prepared arrival: " + offered[0]);
+                    }).thenExecute(() -> {
+                        h.assertTrue(arrivalChunks.stream().allMatch(pos -> city.areEntitiesLoaded(pos.toLong())),
+                                "Offer did not await entity readiness");
+                        replay(pilot, offered[0]);
+                        Status accepted = latest(pilot);
+                        h.assertTrue(accepted != null && accepted.stage() == Stage.ACCEPTED,
+                                "Kerwan Blast Off denied: " + accepted);
+                        ShipTravelServer.handle(pilot, connection(pilot),
+                                new Presentation(accepted.seat(), accepted.route(), accepted.requestId(),
+                                        accepted.offerId(), true));
+                    }).thenExecuteAfter(ShipTravelNetwork.MIN_TRAVEL_TICKS + 3, () -> {
+                        Status arrived = latest(pilot);
+                        h.assertTrue(arrived != null && arrived.stage() == Stage.ARRIVED && pilot.serverLevel() == city
+                                        && pilot.position().equals(KerwanLevel.ARRIVAL) && !pilot.isPassenger()
+                                        && ship.level() == overworld && !ship.isVehicle(),
+                                "Did not arrive at the exact supported Kerwan pose: " + arrived + " / " + pilot.position());
+                        assertTickets(h, city, Set.of());
+                        h.assertTrue("kerwan_landing".equals(context(pilot).getString("route")),
+                                "Incorrect saved Kerwan route or a missing berth");
+                        if (stage.equals("kerwanWrite")) {
+                            overworld.setBlockAndUpdate(BlockPos.containing(berth(pilot)), Blocks.GLASS.defaultBlockState());
+                            logout(pilot);
+                            h.succeed();
+                            return;
+                        }
+                        checkKerwanTerrain(h, pilot);
+                    });
+        });
+    }
+
+    private static void checkKerwanTerrain(GameTestHelper h, ServerPlayer pilot) {
+        var city = pilot.serverLevel();
+        Set<ChunkPos> chunks = new HashSet<>();
+        for (int x = -2; x <= 1; x++) {
+            for (int z = -3; z <= 0; z++) {
+                var chunk = new ChunkPos(x, z);
+                chunks.add(chunk);
+                city.getChunkSource().addRegionTicket(FIXTURE_TICKET, chunk, 0, chunk);
+            }
+        }
+        h.startSequence().thenWaitUntil(() -> {
+            boolean ready = chunks.stream().allMatch(pos -> city.getChunkSource().getChunkNow(pos.x, pos.z) != null);
+            if (!ready) allowBackgroundChunkTime();
+            h.assertTrue(ready, "Kerwan traversal fixture chunks are still loading");
+        }).thenExecute(() -> {
+            List<Vec3> route = List.of(KerwanLevel.ARRIVAL, new Vec3(.5, 65, -17.5),
+                    new Vec3(.5, 64.25, -20.5), new Vec3(.5, 62.75, -23.5), new Vec3(.5, 61.5, -28.5),
+                    new Vec3(-1.5, 61.5, -32.5), new Vec3(.5, 61.5, -28.5), new Vec3(-9.5, 61, -28.5),
+                    new Vec3(-15.5, 60.25, -29.5), new Vec3(-18.5, 60.25, -30.5),
+                    new Vec3(-20.5, 60.5, -30.5), new Vec3(-23.5, 60.75, -30.5), new Vec3(-28.5, 60.25, -30.5));
+            walkKerwan(h, pilot, route);
+            walkKerwan(h, pilot, route.reversed());
+            walkKerwan(h, pilot, List.of(KerwanLevel.ARRIVAL, KerwanLevel.DEPARTURE));
+            for (var mode : new ClipContext.Block[]{ClipContext.Block.COLLIDER, ClipContext.Block.OUTLINE,
+                    ClipContext.Block.VISUAL}) {
+                var gate = city.clip(new ClipContext(new Vec3(.5, 66, -4.5), new Vec3(4.5, 66, -4.5),
+                        mode, ClipContext.Fluid.NONE, pilot));
+                var arch = city.clip(new ClipContext(new Vec3(.5, 66, -4.5), new Vec3(.5, 72, -4.5),
+                        mode, ClipContext.Fluid.NONE, pilot));
+                var gap = city.clip(new ClipContext(new Vec3(.5, 67, 13), new Vec3(.5, 57, 13),
+                        mode, ClipContext.Fluid.NONE, pilot));
+                var cutoff = city.clip(new ClipContext(new Vec3(-28.5, 61.75, -30.5), new Vec3(-31, 61.75, -30.5),
+                        mode, ClipContext.Fluid.NONE, pilot));
+                h.assertTrue(gate.getType() == HitResult.Type.BLOCK && gate.getLocation().x == 3,
+                        "Covered gate jamb missing from " + mode);
+                h.assertTrue(arch.getType() == HitResult.Type.BLOCK && arch.getLocation().y == 70.75,
+                        "Covered passage ceiling missing from " + mode);
+                h.assertTrue(gap.getType() == HitResult.Type.MISS, "The original taxi gap has a fabricated floor");
+                h.assertTrue(cutoff.getType() == HitResult.Type.BLOCK
+                                && !NovalisTerrainBlock.hasRetailSurface(city.getBlockState(cutoff.getBlockPos())),
+                        "The authored cutoff must remain visible with original art");
+                h.assertTrue(NovalisTerrainBlock.hasRetailSurface(city.getBlockState(gate.getBlockPos())),
+                        "The art-backed gate must use the shared fallback state");
+            }
+            chunks.forEach(pos -> city.getChunkSource().removeRegionTicket(FIXTURE_TICKET, pos, 0, pos));
+            var overworld = h.getLevel();
+            use(h, pilot, KerwanLevel.DEPARTURE);
+            assertTickets(h, overworld, travelHalo(pilot, berth(pilot)));
+            logout(pilot);
+            assertTickets(h, overworld, Set.of());
+            ServerPlayer rejoined = login(overworld, KERWAN_VISITOR);
+            h.startSequence().thenWaitUntil(() -> awaitTicketsClosed(h, city)).thenExecute(() -> {
+                h.assertTrue(rejoined.serverLevel() == city, "Disconnect during return lost the Kerwan visit");
+                tryKerwanReturn(h, rejoined, false);
+            });
+        });
+    }
+
+    private static void walkKerwan(GameTestHelper h, ServerPlayer pilot, List<Vec3> path) {
+        place(pilot, path.getFirst(), 0);
+        for (int i = 1; i < path.size(); i++) {
+            var start = path.get(i - 1);
+            var end = path.get(i);
+            int steps = (int) Math.ceil(end.subtract(start).horizontalDistance() * 4);
+            for (int step = 1; step <= steps; step++) {
+                var expected = start.lerp(end, (double) step / steps);
+                pilot.move(MoverType.SELF, new Vec3(expected.x - pilot.getX(), -.08, expected.z - pilot.getZ()));
+                pilot.move(MoverType.SELF, new Vec3(0, -1.125, 0));
+                h.assertTrue(pilot.position().subtract(expected).horizontalDistanceSqr() < 1E-10
+                                && Math.abs(pilot.getY() - expected.y) < .75 && pilot.onGround(),
+                        "Dry walk stalled or lacked footing at " + expected + ": " + pilot.position());
+            }
+        }
+    }
+
+    private static void allowBackgroundChunkTime() {
+        // GameTest advances ticks faster than dedicated play. Give generation and disk I/O normal tick time.
+        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(25));
+    }
+
+    private static void awaitTicketsClosed(GameTestHelper h, ServerLevel level) {
+        try {
+            assertTickets(h, level, Set.of());
+        } catch (net.minecraft.gametest.framework.GameTestAssertException pending) {
+            allowBackgroundChunkTime();
+            throw pending;
+        }
+    }
+
+    private static Probe probeKerwan(ServerPlayer pilot, Rac1TravelShip ship) {
+        var probe = new Probe(seat(ship), ShipTravelNetwork.KERWAN, UUID.randomUUID());
+        ShipTravelServer.handle(pilot, connection(pilot), probe);
+        return probe;
+    }
+
+    private static void tryKerwanReturn(GameTestHelper h, ServerPlayer pilot, boolean alreadyBlocked) {
+        var orig = h.getLevel();
+        var city = pilot.serverLevel();
+        var saved = context(pilot).copy();
+        var berth = berth(pilot);
+        var halo = travelHalo(pilot, berth);
+        BlockPos block = BlockPos.containing(berth);
+        if (alreadyBlocked) {
+            h.assertTrue(halo.stream().anyMatch(pos -> orig.getChunkSource().getChunkNow(pos.x, pos.z) == null),
+                    "Restart must exercise a cold exact return halo");
+        } else {
+            orig.setBlockAndUpdate(block, Blocks.GLASS.defaultBlockState());
+        }
+        use(h, pilot, KerwanLevel.DEPARTURE);
+        assertTickets(h, orig, halo);
+        h.startSequence().thenWaitUntil(() -> awaitTicketsClosed(h, orig))
+                .thenExecute(() -> {
+                    h.assertTrue(pilot.serverLevel() == city && saved.equals(context(pilot)),
+                            "Blocked return moved the pilot or changed the saved berth");
+                    h.assertTrue(((PacketSink) connection(pilot)).feedback.contains("obstructed")
+                                    && orig.getBlockState(block).is(Blocks.GLASS),
+                            "Missing exact saved berth obstruction");
+                    orig.setBlockAndUpdate(block, Blocks.AIR.defaultBlockState());
+                    use(h, pilot, KerwanLevel.DEPARTURE);
+                    assertTickets(h, orig, halo);
+                }).thenWaitUntil(() -> {
+                    if (pilot.serverLevel() != orig) allowBackgroundChunkTime();
+                    h.assertTrue(pilot.serverLevel() == orig, "Kerwan return did not reach the exact Overworld berth");
+                }).thenExecute(() -> {
+                    h.assertTrue(pilot.position().equals(berth)
+                                    && pilot.getYRot() == saved.getCompound("overworld").getFloat("yaw")
+                                    && pilot.getXRot() == saved.getCompound("overworld").getFloat("pitch")
+                                    && !pilot.getPersistentData().contains(ANCHOR),
+                            "Return did not use and consume the exact saved position and view");
+                    assertTickets(h, orig, Set.of());
+                    logout(pilot);
+                }).thenSucceed();
+    }
+
+    private static Set<ChunkPos> travelHalo(ServerPlayer player, Vec3 feet) {
+        return Set.copyOf(NovalisTerrainSupport.requiredChunks(
+                player.getDimensions(Pose.STANDING).makeBoundingBox(feet)));
+    }
+
+    private static void assertTickets(GameTestHelper h, ServerLevel level, Set<ChunkPos> expected) {
+        Set<ChunkPos> actual = new HashSet<>();
+        try {
+            // Fixture-only inspection of native tickets. No production inspection seam or forced chunks.
+            var field = DistanceManager.class.getDeclaredField("tickets");
+            field.setAccessible(true);
+            var rows = (java.util.Map<?, ?>) field.get(level.getChunkSource().chunkMap.getDistanceManager());
+            rows.forEach((key, tickets) -> {
+                for (Object value : (Iterable<?>) tickets) {
+                    if (value instanceof Ticket<?> ticket && ticket.getType().toString().equals("racmc_novalis_arrival")) {
+                        actual.add(new ChunkPos((Long) key));
+                    }
+                }
+            });
+        } catch (ReflectiveOperationException error) {
+            throw new IllegalStateException("Could not inspect native travel tickets", error);
+        }
+        // The GameTest structure itself force-loads its unrelated Overworld chunk.
+        h.assertTrue(actual.equals(expected)
+                        && expected.stream().noneMatch(pos -> level.getForcedChunks().contains(pos.toLong())),
+                "Travel lease coverage differs: expected " + expected + ", got " + actual);
     }
 
     private static void platformLifecycle(GameTestHelper h, ServerLevel overworld, String stage) {
@@ -464,7 +736,7 @@ public final class NovalisTravelGameTests {
                         && pilot.server.getPlayerList().getPlayer(pilot.getUUID()) == pilot,
                 "Fixture connection is not the current negotiated player");
         ShipTravelServer.handle(pilot, connection(pilot),
-                new Probe(seat(ship), ResourceLocation.fromNamespaceAndPath("racmc", "kerwan"), UUID.randomUUID()));
+                new Probe(seat(ship), ResourceLocation.fromNamespaceAndPath("racmc", "aridia"), UUID.randomUUID()));
         Status denied = latest(pilot);
         h.assertTrue(denied != null && denied.failure() == Failure.UNSUPPORTED_ROUTE && pilot.isPassenger(),
                 "Browse-only destination was not denied on the current seat: " + denied);
@@ -491,12 +763,12 @@ public final class NovalisTravelGameTests {
 
     private static NovalisRoomVisit.Result directArrival(GameTestHelper h, ServerPlayer pilot, Rac1TravelShip ship) {
         var pose = ship.routePose(pilot);
-        var berth = ship.findRouteBerth(pilot, feet -> NovalisRoomVisit.checkShipBerth(pilot, feet));
-        try (var lease = NovalisRoomVisit.reserveShipArrival(pilot, UUID.randomUUID())) {
+        var berth = ship.findRouteBerth(pilot, feet -> NovalisRoomVisit.checkShipBerth(pilot, ShipTravelNetwork.NOVALIS, feet));
+        try (var lease = NovalisRoomVisit.reserveShipArrival(pilot, ShipTravelNetwork.NOVALIS, UUID.randomUUID())) {
             h.assertTrue(pose != null && berth != null && lease != null && lease.prepare(),
                     "No ready native arrival: access=" + ship.accessPhase() + ", mounted=" + (pilot.getVehicle() == ship)
                             + ", pose=" + pose + ", berth=" + berth);
-            return NovalisRoomVisit.enterFromShip(pilot, ship, berth, pose.yaw(),
+            return NovalisRoomVisit.enterFromShip(pilot, ShipTravelNetwork.NOVALIS, ship, berth, pose.yaw(),
                     () -> pose.equals(ship.routePose(pilot)) && ship.isRouteBerth(pilot, berth)
                             ? NovalisRoomVisit.Result.OK : NovalisRoomVisit.Result.ENTRY_DENIED);
         }

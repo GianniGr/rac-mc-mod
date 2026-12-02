@@ -1,0 +1,7 @@
+{
+  "type": "racmc:kerwan",
+  "generator": {
+    "type": "racmc:kerwan_terrain",
+    "biome": "minecraft:the_void"
+  }
+}

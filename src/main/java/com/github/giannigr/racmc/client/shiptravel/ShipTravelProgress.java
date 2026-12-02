@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Presentation;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Stage;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Status;
+import net.minecraft.resources.ResourceLocation;
 
 /** Tracks the accepted trip from the first shot through the authoritative handoff. */
 final class ShipTravelProgress {
@@ -18,6 +19,7 @@ final class ShipTravelProgress {
 
     boolean finalBlack() { return finalBlack; }
     boolean arrived() { return terminal == Stage.ARRIVED; }
+    ResourceLocation route() { return accepted.route(); }
 
     Presentation complete() {
         if (finalBlack || terminal != null) return null;

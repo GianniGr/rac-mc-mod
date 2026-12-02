@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.novalis;
 
+import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
@@ -10,20 +11,26 @@ record NovalisVisitAnchor(NovalisReturnAnchor overworld, Phase phase) {
     private static final int VERSION = 3;
     private static final String LANDING_ROUTE = "novalis_landing";
     private static final String GOLD_LINK = "novalis_gold_link";
+    private static final String KERWAN_LANDING = "kerwan_landing";
 
     enum Phase {
-        LEGACY_ROOM(NovalisGoldRoom.LEVEL), EXTERIOR(NovalisLevel.LEVEL), LINKED_ROOM(NovalisGoldRoom.LEVEL);
+        LEGACY_ROOM(NovalisGoldRoom.LEVEL, ""),
+        EXTERIOR(NovalisLevel.LEVEL, LANDING_ROUTE),
+        LINKED_ROOM(NovalisGoldRoom.LEVEL, GOLD_LINK),
+        KERWAN(KerwanLevel.LEVEL, KERWAN_LANDING);
 
         final ResourceKey<Level> level;
+        final String route;
 
-        Phase(ResourceKey<Level> level) {
+        Phase(ResourceKey<Level> level, String route) {
             this.level = level;
+            this.route = route;
         }
     }
 
     NovalisVisitAnchor {
         if (!overworld.isValid() || (phase != Phase.LEGACY_ROOM && !overworld.shipBerth())) {
-            throw new IllegalArgumentException("Invalid Novalis visit anchor");
+            throw new IllegalArgumentException("Invalid planetary visit anchor");
         }
     }
 
@@ -32,7 +39,7 @@ record NovalisVisitAnchor(NovalisReturnAnchor overworld, Phase phase) {
         CompoundTag tag = new CompoundTag();
         tag.putInt("version", VERSION);
         tag.put("overworld", overworld.save());
-        tag.putString("route", phase == Phase.EXTERIOR ? LANDING_ROUTE : GOLD_LINK);
+        tag.putString("route", phase.route);
         return tag;
     }
 
@@ -49,6 +56,7 @@ record NovalisVisitAnchor(NovalisReturnAnchor overworld, Phase phase) {
         return switch (tag.getString("route")) {
             case LANDING_ROUTE -> new NovalisVisitAnchor(berth, Phase.EXTERIOR);
             case GOLD_LINK -> new NovalisVisitAnchor(berth, Phase.LINKED_ROOM);
+            case KERWAN_LANDING -> new NovalisVisitAnchor(berth, Phase.KERWAN);
             default -> null;
         };
     }

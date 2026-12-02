@@ -39,7 +39,7 @@ final class ShipTravelScene implements AutoCloseable {
     private int posedVariant = -1;
     private int posedKey = -1;
 
-    ShipTravelScene(ShipTravelMedia media, int shipClass) throws IOException {
+    ShipTravelScene(ShipTravelMedia media, int shipClass, boolean showNovalis) throws IOException {
         this.media = media;
         this.shipClass = shipClass;
         projectionAspect = ShipTravelCamera.projectionAspect(media.ticksPerSecond());
@@ -59,8 +59,8 @@ final class ShipTravelScene implements AutoCloseable {
             trail = graphics.upload(media.trailTexture(), false);
             canopy = media.canopyGeometry(shipClass);
             canopyTexture = canopy.isPresent() ? graphics.upload(media.canopyTexture(), false) : 0;
-            planet = graphics.upload(media.novalis().planet(), false);
-            caption = graphics.upload(media.novalis().caption(), false);
+            planet = showNovalis ? graphics.upload(media.novalis().planet(), false) : 0;
+            caption = showNovalis ? graphics.upload(media.novalis().caption(), false) : 0;
         } catch (RuntimeException | Error failure) {
             graphics.close();
             throw failure;
@@ -89,12 +89,12 @@ final class ShipTravelScene implements AutoCloseable {
         graphics.frame(() -> {
             drawSky(camera.project(projectionAspect, true), scenery.skyTransforms());
             Matrix4f view = camera.project(projectionAspect, false);
-            scenery.planetQuad().ifPresent(quad -> drawPlanet(view, quad));
+            if (planet != 0) scenery.planetQuad().ifPresent(quad -> drawPlanet(view, quad));
             drawHull(view, actor);
             effects.trail(graphics, view, trail, shipClass == 533, Math.round(scenery.trailAlpha() * 128));
             canopy.ifPresent(geometry -> effects.canopy(graphics, view, canopyTexture,
                     matrix(actor.canopy()), camera.eye(), geometry));
-            if (scenery.captionAlpha() > 0) drawCaption(scenery.captionAlpha());
+            if (caption != 0 && scenery.captionAlpha() > 0) drawCaption(scenery.captionAlpha());
             if (frame.black() > 0) {
                 rectangle(-1, 1, 1, -1, alpha(frame.black()));
                 graphics.draw(new Matrix4f(), 0, ShipTravelGraphics.Pass.OVER);

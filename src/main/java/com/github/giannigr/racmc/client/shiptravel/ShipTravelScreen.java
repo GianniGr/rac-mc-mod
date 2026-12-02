@@ -5,7 +5,7 @@ import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay;
 import com.github.giannigr.racmc.client.shipmap.media.GalacticMapSound;
-import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Presentation;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Stage;
@@ -31,6 +31,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
@@ -87,7 +88,8 @@ public final class ShipTravelScreen extends Screen {
                              ShipTravelPreview.Mode mode, int shipClass, Status accepted,
                              BooleanSupplier ownsPilot) {
         super(accepted == null ? Component.literal("Novalis flight preview")
-                : Component.translatable(TRAVEL + "to_novalis"));
+                : Component.translatable(TRAVEL + (ShipTravelNetwork.KERWAN.equals(accepted.route())
+                        ? "to_kerwan" : "to_novalis")));
         this.client = client;
         this.level = client.level;
         this.connection = client.getConnection();
@@ -103,7 +105,8 @@ public final class ShipTravelScreen extends Screen {
 
     public static boolean openAccepted(Minecraft client, Status accepted, ShipTravelPreparation preparation,
                                        Rac1AudioCatalog.Clip confirmation, BooleanSupplier ownsPilot) {
-        if (accepted.stage() != Stage.ACCEPTED || accepted.failure() != Failure.NONE || confirmation == null
+        if (accepted.stage() != Stage.ACCEPTED || !ShipTravelNetwork.supportsRoute(accepted.route())
+                || accepted.failure() != Failure.NONE || confirmation == null
                 || !RacMcClient.allowsWorldEntry() || !ownsPilot.getAsBoolean()) return false;
         var prepared = preparation.take();
         if (prepared == null) return false;
@@ -191,13 +194,13 @@ public final class ShipTravelScreen extends Screen {
     private boolean observeTarget() {
         if (!connected()) return false;
         var levelOnWire = connection.getLevel();
-        if (levelOnWire == null || !isArrivalDimension(levelOnWire.dimension())) return false;
+        if (levelOnWire == null || !isArrivalDimension(trip.route(), levelOnWire.dimension())) return false;
         if (target == null) target = levelOnWire;
         return target == levelOnWire;
     }
 
-    static boolean isArrivalDimension(ResourceKey<Level> dimension) {
-        return NovalisLevel.LEVEL.equals(dimension);
+    static boolean isArrivalDimension(ResourceLocation route, ResourceKey<Level> dimension) {
+        return ShipTravelNetwork.supportsRoute(route) && route.equals(dimension.location());
     }
 
     private boolean inTarget() {
@@ -306,7 +309,8 @@ public final class ShipTravelScreen extends Screen {
         int[] lengths = new int[5];
         for (int i = 0; i < lengths.length; i++) lengths[i] = result.variant(i).endTickExclusive();
         var timeline = new ShipTravelClock(result.ticksPerSecond(), lengths, order);
-        var prepared = new ShipTravelScene(result, shipClass);
+        var prepared = new ShipTravelScene(result, shipClass,
+                trip == null || ShipTravelNetwork.NOVALIS.equals(trip.route()));
         if (!ownsPresentation()) {
             prepared.close();
             onClose();
@@ -340,6 +344,10 @@ public final class ShipTravelScreen extends Screen {
     }
 
     private NovalisLevelDisplay.Status arrivalStatus() {
+        if (ShipTravelNetwork.KERWAN.equals(trip.route())) {
+            // Kerwan has native fallback art as soon as the exact destination section compiles.
+            return NovalisLevelDisplay.Status.READY;
+        }
         return NovalisLevelDisplay.status(target, selection.generation());
     }
 
@@ -414,7 +422,8 @@ public final class ShipTravelScreen extends Screen {
 
     private void notifyFlight(String message) {
         if (connected() && client.player != null) {
-            client.player.displayClientMessage(Component.translatable(TRAVEL + message), true);
+            String key = trip != null && ShipTravelNetwork.KERWAN.equals(trip.route()) ? "kerwan_" + message : message;
+            client.player.displayClientMessage(Component.translatable(TRAVEL + key), true);
         }
     }
 

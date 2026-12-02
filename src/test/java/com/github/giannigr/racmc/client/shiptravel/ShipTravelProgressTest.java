@@ -80,9 +80,12 @@ class ShipTravelProgressTest {
 
     @Test
     void revealTargetsOnlyTheExteriorAndWaitsForTerrainAndAnOpaqueFrame() {
-        assertTrue(ShipTravelScreen.isArrivalDimension(NovalisLevel.LEVEL));
-        assertFalse(ShipTravelScreen.isArrivalDimension(NovalisGoldRoom.LEVEL));
-        assertFalse(ShipTravelScreen.isArrivalDimension(Level.OVERWORLD));
+        assertTrue(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, NovalisLevel.LEVEL));
+        assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, NovalisGoldRoom.LEVEL));
+        assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, Level.OVERWORLD));
+        assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.KERWAN, NovalisLevel.LEVEL));
+        assertTrue(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.KERWAN,
+                com.github.giannigr.racmc.kerwan.KerwanLevel.LEVEL));
         var ready = NovalisLevelDisplay.Status.READY;
         assertFalse(ShipTravelScreen.canReveal(false, true, true, ready));
         assertFalse(ShipTravelScreen.canReveal(true, false, true, ready));

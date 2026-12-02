@@ -18,22 +18,24 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.network.Connection;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
-import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
-/** Server-thread state for the one supported parked departure. Offers and cinematic progress are never saved. */
+/** Server-thread state for parked departures. Offers and cinematic progress are never saved. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class ShipTravelServer {
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static final int ARRIVAL_PREPARE_TICKS = 90;
     private static final Map<MinecraftServer, ShipTravelServer> SERVERS = new IdentityHashMap<>();
 
     private static final class Session {
@@ -47,7 +49,10 @@ public final class ShipTravelServer {
     }
 
     private record Trip(ShipTravelOffer offer, Rac1TravelShip ship, Rac1TravelShip.RoutePose pose, Vec3 berth,
-                        @Nullable NovalisRoomVisit.ArrivalLease arrival) {}
+                        @Nullable NovalisRoomVisit.ArrivalLease arrival, long prepareUntil) {
+        ResourceLocation route() { return offer.request.route(); }
+        boolean kerwan() { return ShipTravelNetwork.KERWAN.equals(route()); }
+    }
 
     private final Map<ServerPlayer, Session> sessions = new IdentityHashMap<>();
     private final MinecraftServer server;
@@ -69,7 +74,7 @@ public final class ShipTravelServer {
     }
 
     private void probe(ServerPlayer pilot, Connection connection, Probe packet) {
-        if (!ShipTravelNetwork.NOVALIS.equals(packet.route())) {
+        if (!ShipTravelNetwork.supportsRoute(packet.route())) {
             reject(pilot, connection, packet, Failure.UNSUPPORTED_ROUTE);
             return;
         }
@@ -102,15 +107,20 @@ public final class ShipTravelServer {
             reject(pilot, connection, packet, Failure.NOT_PARKED);
             return;
         }
-        Vec3 berth = ship.findRouteBerth(pilot, candidate -> NovalisRoomVisit.checkShipBerth(pilot, candidate));
+        Vec3 berth = ship.findRouteBerth(pilot, candidate -> NovalisRoomVisit.checkShipBerth(pilot, packet.route(), candidate));
         if (berth == null) {
             reject(pilot, connection, packet, Failure.UNSAFE_BERTH);
             return;
         }
         var offer = new ShipTravelOffer(packet);
-        var trip = new Trip(offer, ship, pose, berth, NovalisRoomVisit.reserveShipArrival(pilot, offer.id));
+        var trip = new Trip(offer, ship, pose, berth, NovalisRoomVisit.reserveShipArrival(pilot, packet.route(), offer.id),
+                now + ARRIVAL_PREPARE_TICKS);
         session.lastOffer = trip.offer.id;
         session.trip = trip;
+        if (trip.kerwan()) {
+            pollArrival(pilot, session, trip, now);
+            return;
+        }
         boolean prepared;
         try {
             // Chunk preparation may pump server tasks; the PREPARING offer reserves this generation.
@@ -120,16 +130,35 @@ public final class ShipTravelServer {
             prepared = false;
         }
         if (!isCurrent(pilot, session, trip)) return;
+        publishArrival(pilot, session, trip, prepared);
+    }
+
+    private void pollArrival(ServerPlayer pilot, Session session, Trip trip, long now) {
+        Failure failure = sourceFailure(pilot, session, trip);
+        if (failure != Failure.NONE) {
+            denyPreparation(pilot, session, trip, failure);
+        } else if (trip.arrival == null || now >= trip.prepareUntil) {
+            denyPreparation(pilot, session, trip, Failure.ROOM_UNAVAILABLE);
+        } else if (trip.arrival.ready()) {
+            publishArrival(pilot, session, trip, true);
+        }
+    }
+
+    private void publishArrival(ServerPlayer pilot, Session session, Trip trip, boolean prepared) {
         Failure failure = sourceFailure(pilot, session, trip);
         if (failure == Failure.NONE) failure = prepared ? checkEnds(pilot, trip) : Failure.ROOM_UNAVAILABLE;
         if (failure != Failure.NONE) {
-            drop(session);
-            reject(pilot, connection, packet, failure);
+            denyPreparation(pilot, session, trip, failure);
             return;
         }
         long availableAt = now();
         trip.offer.publish(availableAt);
         status(pilot, session, trip, Stage.AVAILABLE, Failure.NONE, availableAt);
+    }
+
+    private void denyPreparation(ServerPlayer pilot, Session session, Trip trip, Failure failure) {
+        drop(session);
+        reject(pilot, session.connection, trip.offer.request, failure);
     }
 
     private void blastOff(ServerPlayer pilot, Connection connection, BlastOff packet) {
@@ -140,7 +169,7 @@ public final class ShipTravelServer {
         if (session == null || session.connection != connection || trip == null
                 || !trip.offer.matches(packet.seat(), packet.route(), packet.requestId(), packet.offerId())) {
             send(pilot, connection, new Status(packet.seat(), packet.route(), packet.requestId(), packet.offerId(),
-                    Stage.DENIED, ShipTravelNetwork.NOVALIS.equals(packet.route())
+                    Stage.DENIED, ShipTravelNetwork.supportsRoute(packet.route())
                             ? Failure.STALE : Failure.UNSUPPORTED_ROUTE, now()));
             return;
         }
@@ -159,6 +188,13 @@ public final class ShipTravelServer {
         Session session = sessions.get(pilot);
         if (session == null || session.connection != connection || session.trip == null) return;
         Trip trip = session.trip;
+        if (!packet.complete() && trip.kerwan() && ShipTravelNetwork.NO_OFFER.equals(packet.offerId())
+                && (trip.offer.phase() == Phase.PREPARING || trip.offer.phase() == Phase.OFFERED)
+                && trip.offer.matchesRequest(packet.seat(), packet.route(), packet.requestId())) {
+            // The client may abandon a probe before the AVAILABLE reply reaches it.
+            drop(session);
+            return;
+        }
         if (!trip.offer.matches(packet.seat(), packet.route(), packet.requestId(), packet.offerId())) return;
         if (packet.complete()) {
             trip.offer.completePresentation();
@@ -179,8 +215,12 @@ public final class ShipTravelServer {
                 continue;
             }
             Trip trip = session.trip;
-            if (trip == null || trip.offer.phase() == Phase.PREPARING || trip.offer.phase() == Phase.COMMITTING) continue;
+            if (trip == null || trip.offer.phase() == Phase.COMMITTING) continue;
             long now = now();
+            if (trip.offer.phase() == Phase.PREPARING) {
+                if (trip.kerwan()) pollArrival(pilot, session, trip, now);
+                continue;
+            }
             Tick tick = trip.offer.onTick(now);
             Failure failure = tick == Tick.EXPIRE ? Failure.EXPIRED : sourceFailure(pilot, session, trip);
             if (failure != Failure.NONE) {
@@ -199,7 +239,7 @@ public final class ShipTravelServer {
             finish(pilot, session, trip, Stage.CANCELLED, failure);
             return;
         }
-        var result = NovalisRoomVisit.enterFromShip(pilot, trip.ship, trip.berth, trip.pose.yaw(),
+        var result = NovalisRoomVisit.enterFromShip(pilot, trip.route(), trip.ship, trip.berth, trip.pose.yaw(),
                 () -> finalSource(pilot, session, trip));
         if (!isCurrent(pilot, session, trip)) return;
         if (result == NovalisRoomVisit.Result.OK) {
@@ -235,12 +275,12 @@ public final class ShipTravelServer {
     }
 
     private static boolean safeBerth(ServerPlayer pilot, Trip trip) {
-        return trip.ship.isRouteBerth(pilot, trip.berth) && NovalisRoomVisit.checkShipBerth(pilot, trip.berth);
+        return trip.ship.isRouteBerth(pilot, trip.berth) && NovalisRoomVisit.checkShipBerth(pilot, trip.route(), trip.berth);
     }
 
     private static Failure checkEnds(ServerPlayer pilot, Trip trip) {
         if (!safeBerth(pilot, trip)) return Failure.UNSAFE_BERTH;
-        return failureFor(NovalisRoomVisit.checkShipArrival(pilot));
+        return failureFor(NovalisRoomVisit.checkShipArrival(pilot, trip.route()));
     }
 
     private static Failure failureFor(NovalisRoomVisit.Result result) {
@@ -321,7 +361,8 @@ public final class ShipTravelServer {
     }
 
     @SubscribeEvent
-    public static synchronized void stopped(ServerStoppedEvent event) {
-        SERVERS.remove(event.getServer());
+    public static synchronized void stopping(ServerStoppingEvent event) {
+        var service = SERVERS.remove(event.getServer());
+        if (service != null) service.sessions.values().forEach(service::drop);
     }
 }

@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -17,6 +18,8 @@ import net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class NovalisRoomEvents {
@@ -51,18 +54,33 @@ public final class NovalisRoomEvents {
         if (event.getHand() != InteractionHand.MAIN_HAND || event.getUseBlock() == TriState.FALSE
                 || !(event.getEntity() instanceof ServerPlayer player)) return;
         var source = player.serverLevel();
-        if (!source.dimension().equals(NovalisLevel.LEVEL)) return;
+        boolean kerwan = source.dimension().equals(KerwanLevel.LEVEL);
+        if (!kerwan && !source.dimension().equals(NovalisLevel.LEVEL)) return;
         var pos = event.getPos();
         var chunk = new ChunkPos(pos);
         var loaded = source.getChunkSource().getChunkNow(chunk.x, chunk.z);
         if (loaded == null || !source.isInWorldBounds(pos)) return;
         var state = loaded.getBlockState(pos);
-        var use = NovalisExteriorRoute.usePoint(pos, state);
+        var use = kerwan
+                ? (KerwanLevel.isDeparture(pos, state) ? NovalisExteriorRoute.UsePoint.OVERWORLD_DEPARTURE : null)
+                : NovalisExteriorRoute.usePoint(pos, state);
         if (use == null) return;
         event.setCanceled(true);
         event.setCancellationResult(InteractionResult.CONSUME);
         var result = NovalisRoomVisit.useExteriorPad(player, pos, state, use);
-        if (result != NovalisRoomVisit.Result.OK) player.displayClientMessage(Component.literal(result.message), true);
+        if (result != NovalisRoomVisit.Result.OK) {
+            player.displayClientMessage(Component.literal(result.message(!kerwan)), true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void tick(ServerTickEvent.Post event) {
+        NovalisRoomVisit.tick(event.getServer());
+    }
+
+    @SubscribeEvent
+    public static void stopping(ServerStoppingEvent event) {
+        NovalisRoomVisit.stopping(event.getServer());
     }
 
     @SubscribeEvent

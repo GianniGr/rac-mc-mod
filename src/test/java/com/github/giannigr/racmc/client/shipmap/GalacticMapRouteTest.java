@@ -19,6 +19,7 @@ class GalacticMapRouteTest {
 
     @Test
     void onlyMatchingAvailabilityEnablesOneExplicitBlastOff() {
+        route.view(ShipTravelNetwork.NOVALIS);
         var probe = route.probe(5, 800);
         assertNull(route.blastOff(5, 800));
         assertFalse(route.receive(new Status(new Seat(seat.shipId(), seat.shipUuid(), 8), probe.route(),
@@ -41,6 +42,7 @@ class GalacticMapRouteTest {
 
     @Test
     void parkedDenialExpiryAndAbandonmentRequireFreshCorrelatedOffers() {
+        route.view(ShipTravelNetwork.NOVALIS);
         var beforeParking = route.probe(0, 900);
         assertTrue(route.receive(status(beforeParking, ShipTravelNetwork.NO_OFFER,
                 Stage.DENIED, Failure.NOT_PARKED, 900), 1));
@@ -58,6 +60,28 @@ class GalacticMapRouteTest {
         assertNotNull(route.blastOff(244, 1142));
         route.forget();
         assertFalse(route.receive(status(refreshed, newOffer, Stage.ACCEPTED, Failure.NONE, 1143), 245));
+    }
+
+    @Test
+    void switchingDestinationDiscardsTheOldOfferAndCancelsKerwanPreparation() {
+        assertNull(GalacticMapRoute.destination(2));
+        route.view(GalacticMapRoute.destination(1));
+        var novalis = route.probe(5, 800);
+        assertTrue(route.receive(status(novalis, offer, Stage.AVAILABLE, Failure.NONE, 800), 6));
+
+        route.view(GalacticMapRoute.destination(3));
+        assertFalse(route.available(801));
+        var kerwan = route.probe(6, 801);
+        assertEquals(ShipTravelNetwork.KERWAN, kerwan.route());
+        assertEquals(kerwan.requestId(), route.abandon().requestId());
+        assertEquals(ShipTravelNetwork.NO_OFFER, route.abandon().offerId());
+        assertFalse(route.receive(status(novalis, offer, Stage.AVAILABLE, Failure.NONE, 801), 7));
+        var kerwanOffer = UUID.randomUUID();
+        assertTrue(route.receive(status(kerwan, kerwanOffer, Stage.AVAILABLE, Failure.NONE, 801), 7));
+        assertEquals(kerwanOffer, route.abandon().offerId());
+        assertEquals(ShipTravelNetwork.KERWAN, route.blastOff(7, 801).route());
+        assertTrue(route.receive(status(kerwan, kerwanOffer, Stage.ACCEPTED, Failure.NONE, 802), 8));
+        assertNull(route.abandon(), "The accepted flight screen takes ownership of this trip");
     }
 
     private Status status(Probe probe, UUID offerId, Stage stage, Failure failure, long tick) {

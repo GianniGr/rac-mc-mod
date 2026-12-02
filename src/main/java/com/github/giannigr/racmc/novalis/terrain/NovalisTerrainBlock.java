@@ -62,6 +62,11 @@ public final class NovalisTerrainBlock extends Block implements SimpleWaterlogge
                 .setValue(WATERLOGGED, wet && (low != 0 || high != 4));
     }
 
+    /** Shared native dry floor, wall or ceiling piece. The local scene may cover art-backed surfaces. */
+    public static BlockState dryPiece(int low, int high, boolean covered) {
+        return registered().piece(low, high, !covered, false);
+    }
+
     /** Authored links without corresponding retail geometry retain their own visible surface. */
     public static boolean hasRetailSurface(BlockState state) {
         return state.getBlock() instanceof NovalisTerrainBlock && !state.getValue(TRANSITION);
