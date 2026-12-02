@@ -91,7 +91,8 @@ final class WrenchGroundViewmodel {
         float y = projection.m11();
         float inner = Math.clamp(.175F * x, .09F, .35F) / x;
         float outer = .80F / x;
-        float bottom = -.81F / y;
+        // Reserve room below the wrench and grip for the native hand bob applied after this fit.
+        float bottom = -.74F / y;
         float top = -.155F / y;
         float leftInset = 0, rightInset = 0, bottomInset = 0, topInset = 0;
         var vertex = new Vector3f();
