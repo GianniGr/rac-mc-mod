@@ -14,7 +14,6 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.level.GameType;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -36,7 +35,7 @@ public final class Rac1ShiftyClient implements ShiftySaleNetwork.ClientSink {
             return game.player == player && game.level == level && game.getConnection() == connection
                     && connection.getConnection().isConnected()
                     && player.isAlive() && !player.isRemoved() && player.containerMenu == player.inventoryMenu
-                    && game.gameMode != null && game.gameMode.getPlayerMode() == GameType.SURVIVAL
+                    && game.gameMode != null && ShiftySalesman.permitsSale(game.gameMode.getPlayerMode())
                     && !actor.isRemoved() && level.getEntity(actor.getId()) == actor;
         }
 

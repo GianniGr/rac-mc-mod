@@ -21,7 +21,6 @@ import com.github.giannigr.racmc.loot.Rac1BoltMotion.V;
 public final class Rac1BoltLedger extends SavedData {
     private final Map<UUID, Long> balances = new HashMap<>();
     private final Map<UUID, Long> revisions = new HashMap<>();
-    private final Set<UUID> shiftyPurchases = new HashSet<>();
     private final Map<UUID, Pickup> pickups = new LinkedHashMap<>();
     private final Set<UUID> rewarded = new HashSet<>();
 
@@ -35,7 +34,6 @@ public final class Rac1BoltLedger extends SavedData {
 
     public long balance(UUID player) { return balances.getOrDefault(player, 0L); }
     public long revision(UUID player) { return revisions.getOrDefault(player, 0L); }
-    public boolean hasShiftyPurchase(UUID player) { return shiftyPurchases.contains(player); }
     public Pickup pickup(UUID id) { return pickups.get(id); }
 
     /** Main server thread only. Administrative credits use the same saved account as pickups. */
@@ -84,18 +82,9 @@ public final class Rac1BoltLedger extends SavedData {
 
     /** Vendors use this account, never inventory cosmetic items. */
     public boolean tryDebit(ServerPlayer player, long amount) {
-        return debit(player, amount, false);
-    }
-
-    /** The permanent buyer claim and the debit share the same saved bolt account. */
-    public boolean tryDebitShiftyPurchase(ServerPlayer player, long amount) {
-        return amount > 0 && debit(player, amount, true);
-    }
-
-    private boolean debit(ServerPlayer player, long amount, boolean shiftyPurchase) {
         UUID id = player.getUUID();
         long balance = balance(id);
-        if (amount < 0 || balance < amount || shiftyPurchase && !shiftyPurchases.add(id)) return false;
+        if (amount < 0 || balance < amount) return false;
         balances.put(id, balance - amount);
         revisions.merge(id, 1L, Long::sum);
         setDirty();
@@ -150,7 +139,6 @@ public final class Rac1BoltLedger extends SavedData {
             CompoundTag account = new CompoundTag();
             account.putUUID("id", id); account.putLong("balance", value);
             account.putLong("revision", revision(id));
-            if (hasShiftyPurchase(id)) account.putBoolean("shiftyPurchase", true);
             accounts.add(account);
         });
         tag.put("accounts", accounts);
@@ -177,7 +165,7 @@ public final class Rac1BoltLedger extends SavedData {
             UUID id = account.getUUID("id");
             ledger.balances.put(id, Math.max(0, account.getLong("balance")));
             ledger.revisions.put(id, account.getLong("revision"));
-            if (account.getBoolean("shiftyPurchase")) ledger.shiftyPurchases.add(id);
+            // Legacy accounts may also contain shiftyPurchase. Sale eligibility now uses carried stock.
         }
         for (Tag entry : tag.getList("pickups", Tag.TAG_COMPOUND)) {
             CompoundTag value = (CompoundTag) entry;

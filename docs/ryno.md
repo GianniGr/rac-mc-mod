@@ -11,13 +11,13 @@ the original first fill of **25** rounds.
 Until Rilgar is available, find **Shifty Salesman Spawn Egg** in the Creative
 Spawn Eggs or RaC tab and use it on the top of a solid block with clear, dry
 space above it. The seller remains in the world across sales and saves;
-a Creative attack removes him. In
-Survival, use the seller with your main hand and explicitly confirm his
-server quote. The complete sale costs **150,000 bolts** and delivers **one
-launcher and 25 additional rounds**, once per buyer in the world. The server
-rejects an existing launcher in main inventory or offhand, a previous purchase
-even if the launcher is gone, or inadequate room for both items. If the full
-25 rounds would exceed the 50-round cap, the sale is unavailable.
+a Creative attack removes him. In Survival or Creative, use the seller with
+your main hand and explicitly confirm his server quote. The complete sale costs
+**150,000 bolts** and delivers **one launcher and 25 additional rounds** in
+either mode. A launcher in your main inventory, hotbar or offhand blocks the
+offer. Past purchases do not block another sale once you stop carrying a
+launcher, including in worlds saved before this change. If either item won't
+fit or the 25 rounds would exceed the 50-round cap, the sale is unavailable.
 
 Quotes reserve nothing. They expire after up to 200 server game ticks or when
 the conversation ends, and can be canceled before confirmation. The server
@@ -132,18 +132,19 @@ $scripts = @('--init-script', "$fixture/integration.init.gradle",
              '--init-script', "$fixture/shop/shop.init.gradle",
              '--init-script', "$fixture/shifty/shifty.init.gradle")
 .\gradlew.bat --offline --no-daemon --no-configuration-cache -x downloadAssets @scripts "-PintegrationDirectory=$writer" -PintegrationNamespace=p104shifty -PshiftyStage=write runGameTestServer
-# Require all five GameTests and P104 SHIFTY RESTART write PASS; wait for normal shutdown.
+# Require all six GameTests, P104 SHIFTY RESTART write PASS, and P104 SHIFTY LEGACY MARKER WRITTEN after normal shutdown.
 Copy-Item -LiteralPath "$writer/runtime/world" -Destination "$reader/runtime/world" -Recurse
 .\gradlew.bat --offline --no-daemon --no-configuration-cache -x downloadAssets @scripts "-PintegrationDirectory=$reader" -PintegrationNamespace=p104shifty -PshiftyStage=read runGameTestServer
-# Require all five GameTests and P104 SHIFTY RESTART read PASS.
+# Require all six GameTests and P104 SHIFTY RESTART read PASS.
 ```
 
-The reader checks the same saved actor UUID/orientation, balance, item stacks,
-and per-buyer claim; old tokens cannot be used after restart. The other cases
-cover both Creative tab entries, independent buyers, the shared actor looking
-toward the oldest active buyer and returning to neutral, complete delivery/cap
-failures, cancellation, stale or foreign commands, lost reach or line of sight,
-and expired quotes.
+The writer saves a buyer who has set aside the launcher, then adds a legacy
+`shiftyPurchase` flag to that synthetic world after shutdown. The reader checks
+the saved seller and buyer's balance, ammo and account revision, rejects the
+old token, and verifies a fresh purchase. Other cases cover both Creative tabs,
+native Creative use and debit, live launcher ownership, replay and rebuy,
+independent buyers, shared pose, full-bundle capacity and cap, cancellation,
+lost reach or line of sight, and expiry.
 
 ## Held fit and socket alignment
 

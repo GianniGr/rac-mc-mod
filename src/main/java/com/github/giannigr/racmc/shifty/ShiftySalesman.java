@@ -13,6 +13,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 
 /** Persistent, stationary world actor. A sale changes the buyer's account, never the actor. */
@@ -83,8 +84,12 @@ public final class ShiftySalesman extends Entity {
         entityData.set(LOOK_PITCH, pitch);
     }
 
+    public static boolean permitsSale(GameType mode) {
+        return mode == GameType.SURVIVAL || mode == GameType.CREATIVE;
+    }
+
     @Override public InteractionResult interact(Player player, InteractionHand hand) {
-        if (hand != InteractionHand.MAIN_HAND || player.isSpectator() || player.isCreative()) {
+        if (hand != InteractionHand.MAIN_HAND || player.isSpectator()) {
             return InteractionResult.PASS;
         }
         if (level().isClientSide) return InteractionResult.SUCCESS;

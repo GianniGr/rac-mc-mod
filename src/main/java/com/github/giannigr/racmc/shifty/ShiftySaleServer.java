@@ -15,14 +15,13 @@ import java.util.UUID;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.GameType;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
-/** Private, server-thread conversation lifetime; the ledger owns the durable buyer claim. */
+/** Private, server-thread conversation and single-use quote lifetime. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class ShiftySaleServer {
     public static final int SESSION_TICKS = 1200;
@@ -126,7 +125,7 @@ public final class ShiftySaleServer {
         return buyer.serverLevel() == level && buyer.isAlive() && !buyer.isRemoved() && !buyer.hasDisconnected()
                 && buyer.connection != null && buyer.connection.isAcceptingMessages()
                 && level.getServer().getPlayerList().getPlayer(buyer.getUUID()) == buyer
-                && buyer.gameMode.getGameModeForPlayer() == GameType.SURVIVAL && buyer.containerMenu == buyer.inventoryMenu
+                && ShiftySalesman.permitsSale(buyer.gameMode.getGameModeForPlayer()) && buyer.containerMenu == buyer.inventoryMenu
                 && actor.level() == level && !actor.isRemoved() && level.hasChunkAt(actor.blockPosition())
                 && level.getEntity(actor.getUUID()) == actor && level.getEntity(actor.getId()) == actor
                 && buyer.canInteractWithEntity(actor, 0) && buyer.hasLineOfSight(actor);

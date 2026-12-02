@@ -34,7 +34,7 @@ public final class Rac1ShiftySale {
                 expectedRevision, new Rac1ShopAtomicCommit.Debit() {
                     public long balance() { return ledger.balance(buyer); }
                     public long revision() { return ledger.revision(buyer); }
-                    public boolean tryDebit(long amount) { return ledger.tryDebitShiftyPurchase(player, amount); }
+                    public boolean tryDebit(long amount) { return ledger.tryDebit(player, amount); }
                 });
         if (result.failure() != null) {
             LOGGER.warn("Shifty Salesman debit notification failed (committed={})", result.committed(), result.failure());
@@ -52,7 +52,6 @@ public final class Rac1ShiftySale {
 
     private static Staged stage(ServerPlayer player, Rac1BoltLedger ledger) {
         var buyer = player.getUUID();
-        if (ledger.hasShiftyPurchase(buyer)) return new Staged(Status.ALREADY_PURCHASED, null);
         var staged = Rac1ShopDelivery.stageShiftySale(player.getInventory());
         if (staged.failure() != null) return new Staged(switch (staged.failure()) {
             case STALE_OFFER -> Status.ALREADY_OWNED;

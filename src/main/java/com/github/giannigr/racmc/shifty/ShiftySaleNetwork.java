@@ -26,6 +26,7 @@ public final class ShiftySaleNetwork {
     private static final Logger LOGGER = LoggerFactory.getLogger(ShiftySaleNetwork.class);
 
     public enum Action { QUOTE, CONFIRM, CANCEL_QUOTE, CLOSE }
+    // Keep ALREADY_PURCHASED at its legacy wire ordinal. New sales use only carried ownership.
     public enum Status {
         QUOTED, PURCHASED, CANCELLED, CLOSED, INVALID_SESSION, STALE_REQUEST, STALE_QUOTE,
         ALREADY_OWNED, ALREADY_PURCHASED, STOCK_CAP, FULL, INSUFFICIENT, STALE_BALANCE, COMMIT_REJECTED

@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.shop;
 import static com.github.giannigr.racmc.shifty.ShiftySaleNetwork.Action.*;
 import static com.github.giannigr.racmc.shifty.ShiftySaleNetwork.Status.*;
 
+import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.item.RacMcCreativeTabs;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import com.github.giannigr.racmc.item.RacMcItems;
@@ -18,7 +19,9 @@ import com.github.giannigr.racmc.shifty.ShiftySalesman;
 import com.mojang.authlib.GameProfile;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,10 +32,17 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.ConnectionProtocol;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
+import net.minecraft.network.protocol.game.ServerboundInteractPacket;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -49,6 +59,9 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.network.registration.ChannelAttributes;
@@ -59,6 +72,7 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
 /** Real registries, saves and dispatched payloads on a dedicated GameTestServer without any ISO. */
 @GameTestHolder("p104shifty")
 @PrefixGameTestTemplate(false)
+@EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class ShiftySaleGameTests {
     private static final long PRICE = 150_000;
     private static final GameProfile RESTART = new GameProfile(
@@ -150,8 +164,15 @@ public final class ShiftySaleGameTests {
                     "Over-cap grant accepted");
             buyer.assertStock(0, 26, PRICE);
             inventory.clearContent();
+            var launcher = new ItemStack(RacMcItems.RYNO.get());
+            inventory.setItem(0, launcher);
+            h.assertTrue(buyer.status(QUOTE, null) == ALREADY_OWNED, "Hotbar launcher ignored");
+            inventory.setItem(0, ItemStack.EMPTY);
+            inventory.setItem(35, launcher);
+            h.assertTrue(buyer.status(QUOTE, null) == ALREADY_OWNED, "Main inventory launcher ignored");
+            inventory.setItem(35, ItemStack.EMPTY);
             q = buyer.quote();
-            inventory.offhand.set(0, new ItemStack(RacMcItems.RYNO.get()));
+            inventory.offhand.set(0, launcher);
             h.assertTrue(buyer.status(CONFIRM, q.id()) == ALREADY_OWNED && buyer.status(QUOTE, null) == ALREADY_OWNED,
                     "Offhand launcher ignored");
             buyer.assertStock(1, 0, PRICE);
@@ -163,8 +184,56 @@ public final class ShiftySaleGameTests {
             h.assertTrue(Rac1BoltLedger.get(h.getLevel()).tryDebit(buyer.player, 2)
                     && buyer.status(CONFIRM, q.id()) == INSUFFICIENT, "Balance loss after quote ignored");
             buyer.assertStock(0, 0, PRICE - 1);
-            h.assertTrue(!Rac1BoltLedger.get(h.getLevel()).hasShiftyPurchase(buyer.player.getUUID())
-                    && noDrops(h, support), "Failure persisted a claim or caused a drop");
+            h.assertTrue(noDrops(h, support), "Failed bundle spawned items into the world");
+            actor.discard();
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void creativeNativeUsePaysAndRebuyRejectsSameTickReplay(GameTestHelper h) throws Exception {
+        try (var buyer = new Buyer(h)) {
+            var support = pad(h);
+            var actor = place(h, buyer, support);
+            var inventory = buyer.player.getInventory();
+            var helmet = new ItemStack(Items.IRON_HELMET);
+            inventory.armor.set(3, helmet);
+            buyer.player.setGameMode(GameType.CREATIVE);
+            buyer.openFromNativePacket(actor);
+            h.assertTrue(buyer.status(QUOTE, null) == INSUFFICIENT, "Unfunded Creative buyer was quoted");
+            buyer.fund(PRICE * 3);
+            var quote = buyer.quote();
+            h.assertTrue(quote.price() == PRICE && quote.rounds() == 25, "Creative quote changed the terms");
+            long tick = h.getLevel().getGameTime();
+            h.assertTrue(buyer.status(CONFIRM, quote.id()) == PURCHASED
+                    && buyer.wire(new Command(buyer.token, buyer.sequence, CONFIRM, quote.id())).status() == STALE_REQUEST
+                    && h.getLevel().getGameTime() == tick, "Rapid Creative confirmations were not deduplicated");
+            buyer.assertStock(1, 25, PRICE * 2);
+            h.assertTrue(buyer.status(QUOTE, null) == ALREADY_OWNED, "A carried Creative launcher did not block buying");
+
+            inventory.setItem(0, ItemStack.EMPTY);
+            quote = buyer.quote();
+            h.assertTrue(buyer.status(CONFIRM, quote.id()) == PURCHASED, "Creative rebuy failed after removing the launcher");
+            buyer.assertStock(1, 50, PRICE);
+            h.assertTrue(inventory.armor.get(3) == helmet && inventory.offhand.getFirst().isEmpty(),
+                    "Purchase touched armor or equipped into an empty offhand");
+
+            // Stock and funds are eligible again, so stale nonce/sequence must stop payment on their own.
+            inventory.setItem(0, ItemStack.EMPTY);
+            inventory.getItem(1).shrink(25);
+            h.assertTrue(buyer.wire(new Command(buyer.token, buyer.sequence, CONFIRM, quote.id())).status() == STALE_REQUEST
+                    && buyer.status(CONFIRM, quote.id()) == STALE_QUOTE, "Replayed rebuy charged after the launcher was removed");
+            buyer.assertStock(0, 25, PRICE);
+
+            quote = buyer.quote();
+            buyer.player.setGameMode(GameType.ADVENTURE);
+            h.assertTrue(buyer.status(CONFIRM, quote.id()) == INVALID_SESSION, "Adventure confirmed a Creative quote");
+            for (var mode : List.of(GameType.ADVENTURE, GameType.SPECTATOR)) {
+                buyer.player.setGameMode(mode);
+                buyer.useNativePacket(actor);
+                h.assertFalse(actor.isConversing(), mode + " opened a sale");
+            }
+            buyer.assertStock(0, 25, PRICE);
             actor.discard();
         }
         h.succeed();
@@ -236,7 +305,7 @@ public final class ShiftySaleGameTests {
     }
 
     @GameTest(template = "empty", timeoutTicks = 300)
-    public static void sellerAndBuyerClaimSurviveDedicatedRestart(GameTestHelper h) {
+    public static void legacyMarkedBuyerCanRebuyAfterDedicatedRestart(GameTestHelper h) {
         var level = h.getLevel();
         var server = level.getServer();
         var root = server.getWorldPath(LevelResource.ROOT);
@@ -251,6 +320,8 @@ public final class ShiftySaleGameTests {
                 var ledger = Rac1BoltLedger.get(level);
                 if ("read".equals(stage)) {
                     h.assertTrue(Files.isRegularFile(proof) && Files.isRegularFile(save), "Reader did not get saved files");
+                    h.assertTrue(savedRestartAccount(NbtIo.readCompressed(ledgerFile(server), NbtAccounter.unlimitedHeap()))
+                            .getBoolean("shiftyPurchase"), "Reader did not get a legacy-marked ledger");
                     var stored = Files.readString(proof).split("\\s+");
                     var id = UUID.fromString(stored[0]);
                     h.assertTrue(level.getEntity(id) instanceof ShiftySalesman, "Placed seller was not loaded from the save");
@@ -258,18 +329,20 @@ public final class ShiftySaleGameTests {
                     h.assertTrue(!actor.isConversing() && actor.visualLookYaw(1) == 0 && actor.visualLookPitch(1) == 0
                             && actor.position().equals(Vec3.atBottomCenterOf(RESTART_PAD.above()))
                             && actor.getYRot() == Float.parseFloat(stored[1]), "Saved pose or transient state was incorrect");
-                    buyer.assertStock(1, 25, PRICE);
-                    h.assertTrue(ledger.hasShiftyPurchase(RESTART.getId()), "Buyer claim was not restored");
+                    buyer.assertStock(0, 25, PRICE);
+                    h.assertTrue(ledger.revision(RESTART.getId()) == 2, "Legacy account revision was lost");
                     buyer.near(RESTART_PAD);
                     buyer.open(actor);
                     h.assertTrue(buyer.wire(new Command(UUID.fromString(stored[2]), 2, CONFIRM,
                             UUID.fromString(stored[3]))).status() == INVALID_SESSION, "Restart restored old authority");
-                    buyer.player.getInventory().clearContent();
-                    h.assertTrue(buyer.status(QUOTE, null) == ALREADY_PURCHASED, "Lost launcher allowed a second bundle");
-                    buyer.assertStock(0, 0, PRICE);
+                    var quote = buyer.quote();
+                    h.assertTrue(buyer.status(CONFIRM, quote.id()) == PURCHASED
+                            && buyer.status(CONFIRM, quote.id()) == STALE_QUOTE, "Legacy-marked buyer could not rebuy exactly once");
+                    buyer.assertStock(1, 50, 0);
+                    h.assertTrue(ledger.revision(RESTART.getId()) == 3, "Legacy account did not receive exactly one new debit");
                 } else {
-                    h.assertTrue("write".equals(stage) && !Files.exists(proof)
-                            && !ledger.hasShiftyPurchase(RESTART.getId()), "Writer needs a fresh world");
+                    h.assertTrue("write".equals(stage) && !Files.exists(proof) && ledger.revision(RESTART.getId()) == 0,
+                            "Writer needs a fresh world");
                     level.setBlock(RESTART_PAD, Blocks.STONE.defaultBlockState(), 3);
                     var actor = place(h, buyer, RESTART_PAD);
                     buyer.fund(PRICE * 2);
@@ -277,6 +350,8 @@ public final class ShiftySaleGameTests {
                     var quote = buyer.quote();
                     h.assertTrue(buyer.status(CONFIRM, quote.id()) == PURCHASED, "Writer could not buy");
                     buyer.assertStock(1, 25, PRICE);
+                    buyer.player.getInventory().setItem(0, ItemStack.EMPTY);
+                    buyer.assertStock(0, 25, PRICE);
                     Files.writeString(proof, actor.getUUID() + " " + actor.getYRot() + " " + buyer.token + " " + quote.id());
                 }
             } catch (Exception failure) {
@@ -286,6 +361,33 @@ public final class ShiftySaleGameTests {
             System.out.println("P104 SHIFTY RESTART " + stage + " PASS");
             h.succeed();
         });
+    }
+
+    @SubscribeEvent
+    public static void addLegacyMarkerAfterWriterSave(ServerStoppedEvent event) throws IOException {
+        var server = event.getServer();
+        if (!(server instanceof GameTestServer) || !"write".equals(System.getProperty("racmc.shiftyStage"))
+                || !Files.isRegularFile(server.getWorldPath(LevelResource.ROOT).resolve("shifty-fixture-actor.txt"))) return;
+        // Simulate an older release's on-disk field without adding a production migration or test hook.
+        var file = ledgerFile(server);
+        var saved = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
+        var account = savedRestartAccount(saved);
+        if (account.getLong("balance") != PRICE || account.getLong("revision") != 2 || account.contains("shiftyPurchase")) {
+            throw new IllegalStateException("Writer did not produce the expected canonical account");
+        }
+        account.putBoolean("shiftyPurchase", true);
+        NbtIo.writeCompressed(saved, file);
+        System.out.println("P104 SHIFTY LEGACY MARKER WRITTEN");
+    }
+
+    private static Path ledgerFile(MinecraftServer server) {
+        return server.getWorldPath(LevelResource.ROOT).resolve("data/racmc_bolts.dat");
+    }
+
+    private static CompoundTag savedRestartAccount(CompoundTag saved) {
+        return saved.getCompound("data").getList("accounts", Tag.TAG_COMPOUND).stream()
+                .map(CompoundTag.class::cast).filter(account -> RESTART.getId().equals(account.getUUID("id")))
+                .findFirst().orElseThrow();
     }
 
     private static BlockPos pad(GameTestHelper h) {
@@ -361,6 +463,19 @@ public final class ShiftySaleGameTests {
         void open(ShiftySalesman actor) {
             h.assertTrue(actor.interact(player, InteractionHand.MAIN_HAND) == InteractionResult.CONSUME,
                     "Native Survival interaction did not open conversation");
+            readOpened(actor);
+        }
+
+        void useNativePacket(ShiftySalesman actor) {
+            player.connection.handleInteract(ServerboundInteractPacket.createInteractionPacket(actor, false, InteractionHand.MAIN_HAND));
+        }
+
+        void openFromNativePacket(ShiftySalesman actor) {
+            useNativePacket(actor);
+            readOpened(actor);
+        }
+
+        private void readOpened(ShiftySalesman actor) {
             var packet = outbound(Opened.class, opened -> true);
             h.assertTrue(packet.entityId() == actor.getId() && packet.entityUuid().equals(actor.getUUID()),
                     "Opening did not bind the actual actor");
