@@ -14,6 +14,7 @@ import com.github.giannigr.racmc.item.weapon.morph.MorphORayChicken;
 import com.github.giannigr.racmc.item.weapon.ryno.RynoMissile;
 import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonShot;
 import com.github.giannigr.racmc.item.weapon.visibomb.VisibombMissile;
+import com.github.giannigr.racmc.shifty.ShiftySalesman;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
@@ -104,6 +105,11 @@ public final class RacMcEntities {
     public static final DeferredHolder<EntityType<?>, EntityType<RynoMissile>> RYNO_MISSILE =
             ENTITIES.register("ryno_missile", () -> EntityType.Builder.<RynoMissile>of(RynoMissile::new, MobCategory.MISC)
                     .sized(.24F, .24F).clientTrackingRange(8).updateInterval(1).fireImmune().noSave().build("ryno_missile"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<ShiftySalesman>> SHIFTY_SALESMAN =
+            ENTITIES.register("shifty_salesman", () -> EntityType.Builder.<ShiftySalesman>of(ShiftySalesman::new, MobCategory.MISC)
+                    .sized(.65F, 1.8F).eyeHeight(1.55F).clientTrackingRange(8).fireImmune().noSummon()
+                    .build("shifty_salesman"));
 
     public static final DeferredHolder<EntityType<?>, EntityType<MorphORayChicken>> MORPH_O_RAY_CHICKEN =
             ENTITIES.register(MorphORayChicken.KEY, MorphORayChicken::createType);

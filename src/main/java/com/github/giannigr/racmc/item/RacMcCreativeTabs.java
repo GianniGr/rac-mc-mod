@@ -72,6 +72,7 @@ public final class RacMcCreativeTabs {
                         ammoRows().forEach(item -> output.accept(item.get()));
                         output.accept(RacMcItems.PDA.get());
                         output.accept(RacMcItems.VENDOR.get());
+                        output.accept(RacMcItems.SHIFTY_SALESMAN_PLACEMENT.get());
                         output.accept(RacMcItems.GOLD_BOLT.get());
                         RacMcItems.BOLTS.values().forEach(item -> output.accept(item.get()));
                         output.accept(RacMcItems.OMNIWRENCH.get());

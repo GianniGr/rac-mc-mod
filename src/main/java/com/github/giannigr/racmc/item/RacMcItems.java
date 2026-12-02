@@ -16,6 +16,7 @@ import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonMagazine;
 import com.github.giannigr.racmc.item.weapon.taunter.TaunterItem;
 import com.github.giannigr.racmc.item.weapon.visibomb.VisibombGunItem;
 import com.github.giannigr.racmc.item.weapon.walloper.WalloperItem;
+import com.github.giannigr.racmc.shifty.ShiftyPlacementItem;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -164,6 +165,9 @@ public final class RacMcItems {
 
     public static final DeferredItem<BlockItem> VENDOR =
             ITEMS.registerSimpleBlockItem("gadgetron_vendor", RacMcBlocks.VENDOR);
+
+    public static final DeferredItem<ShiftyPlacementItem> SHIFTY_SALESMAN_PLACEMENT =
+            ITEMS.registerItem("shifty_salesman_placement", ShiftyPlacementItem::new, new Item.Properties().stacksTo(1));
 
     public static final DeferredItem<BlockItem> GOLD_BOLT =
             ITEMS.registerSimpleBlockItem("gold_bolt", RacMcBlocks.GOLD_BOLT);

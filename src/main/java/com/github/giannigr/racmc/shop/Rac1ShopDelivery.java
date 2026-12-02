@@ -75,15 +75,29 @@ public final class Rac1ShopDelivery {
         if (offer(inventory,weapon,offer,portable)!=expected)
             return new Staged(null,Failure.STALE_OFFER);
         if (expected==Kind.AMMO && quantity>Math.max(0,stock.cap()-count)) return new Staged(null,Failure.STOCK_CAP);
-        var before=snapshot(inventory); var after=copy(before);
         int grant=expected==Kind.WEAPON ? Math.max(0,stock.weaponFill()-count):quantity;
+        long price=expected==Kind.WEAPON ? stock.weaponPrice():Math.multiplyExact((long)quantity,stock.unitPrice(portable));
+        return stageDelivery(inventory,weapon,ammo,expected,count,quantity,grant,price);
+    }
+
+    static Staged stageShiftySale(Inventory inventory) {
+        var launcher = RacMcItems.RYNO.get();
+        var ammo = RacMcItems.RYNO_AMMO.get();
+        if (Rac1AmmoPolicy.owns(inventory, launcher)) return new Staged(null, Failure.STALE_OFFER);
+        int count = Rac1AmmoPolicy.count(inventory, ammo);
+        if (count > Rac1AmmoPolicy.RYNO.cap() - Rac1ShiftySale.ROUNDS) return new Staged(null, Failure.STOCK_CAP);
+        return stageDelivery(inventory, launcher, ammo, Kind.WEAPON, count, 1, Rac1ShiftySale.ROUNDS, Rac1ShiftySale.PRICE);
+    }
+
+    private static Staged stageDelivery(Inventory inventory,Item weapon,Item ammo,Kind expected,
+                                        int count,int quantity,int grant,long price) {
+        var before=snapshot(inventory); var after=copy(before);
         // Stage weapon FIRST. A spare slot that fits only the weapon is not complete capacity.
         if (expected==Kind.WEAPON && !insert(after,new ItemStack(weapon),1,inventory))
             return new Staged(null,Failure.FULL);
         if (grant>0 && !insert(after,new ItemStack(ammo),grant,inventory))
             return new Staged(null,Failure.FULL);
-        return new Staged(new Rac1ShopDelivery(before,after,expected,count,quantity,grant,
-                expected==Kind.WEAPON ? stock.weaponPrice():Math.multiplyExact((long)quantity,stock.unitPrice(portable))),null);
+        return new Staged(new Rac1ShopDelivery(before,after,expected,count,quantity,grant,price),null);
     }
     private static boolean insert(List<ItemStack> slots,ItemStack delivery,int remaining,Inventory inventory) {
         // Merge compatible main/offhand stacks, but never auto-equip into armor or an empty offhand.

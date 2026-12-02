@@ -4,8 +4,26 @@ The base launcher is `racmc:ryno` (**R.Y.N.O.**, stack 1); a round of
 `racmc:ryno_ammo` (**R.Y.N.O. Ammo**, stack 64) buys a seven-missile salvo.
 Both are named Creative entries. In the original game the **Shifty Salesman**
 on Rilgar (Blackwater City) sold item **23** for **150,000 bolts**, including
-the original first fill of **25** rounds. Minecraft does not add that merchant,
-an automatic launcher grant, or an acquisition gate.
+the original first fill of **25** rounds.
+
+## Acquisition and ammo
+
+Until Rilgar is available, use **Shifty Salesman (Creative Placement)** on
+the top of a solid block with clear, dry space above it. The seller remains
+in the world across sales and saves; a Creative attack removes him. In
+Survival, use the seller with your main hand and explicitly confirm his
+server quote. The complete sale costs **150,000 bolts** and delivers **one
+launcher and 25 additional rounds**, once per buyer in the world. The server
+rejects an existing launcher in main inventory or offhand, a previous purchase
+even if the launcher is gone, or inadequate room for both items. If the full
+25 rounds would exceed the 50-round cap, the sale is unavailable.
+
+Quotes reserve nothing. They expire after up to 200 server game ticks or when
+the conversation ends, and can be canceled before confirmation. The server
+rechecks the same live seller, player and level, reach, line of sight,
+balance revision and inventory fit before committing. Delivery and debit are
+one server-thread transaction under normal play and save/restart; Minecraft's
+separate player and world files do not provide crash-atomic saving.
 
 Gadgetron and the PDA never sell the launcher or grant its original initial
 fill. Both storefronts list the **ammo-only** refill when the player owns a
