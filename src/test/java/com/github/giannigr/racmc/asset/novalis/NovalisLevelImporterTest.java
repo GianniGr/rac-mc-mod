@@ -111,6 +111,7 @@ class NovalisLevelImporterTest {
         var used = new HashSet<TextureKey>();
         var faces = new EnumMap<SceneryKind, Integer>(SceneryKind.class);
         var instances = new EnumMap<SceneryKind, Integer>(SceneryKind.class);
+        var placedFaces = new EnumMap<SceneryKind, Integer>(SceneryKind.class);
         double low = Double.POSITIVE_INFINITY, high = Double.NEGATIVE_INFINITY;
         int terrainFaces = 0;
         for (int id = 0; id < art.terrain().size(); id++) {
@@ -132,15 +133,30 @@ class NovalisLevelImporterTest {
         }
         var checkedIds = new HashSet<String>();
         var pads = new ArrayList<Instance>();
+        var arms = new ArrayList<Instance>();
+        Instance ship = null;
         for (var instance : art.instances()) {
             var kind = instance.key().kind();
             assertTrue(checkedIds.add(kind + ":" + instance.id()));
-            assertTrue(art.scenery().containsKey(instance.key()));
+            var mesh = art.scenery().get(instance.key());
+            assertNotNull(mesh);
+            int slots = switch (kind) { case TIE -> 64; case SHRUB -> 24; case MOBY -> 0; };
+            assertEquals(slots, instance.lightArgb().size());
+            placedFaces.merge(kind, mesh.faces().size(), Integer::sum);
             if (instance.key().equals(new ClassKey(SceneryKind.MOBY, 1135))) pads.add(instance);
+            if (instance.key().equals(new ClassKey(SceneryKind.MOBY, 315))) arms.add(instance);
+            if (instance.key().equals(new ClassKey(SceneryKind.MOBY, 531))) ship = instance;
             instances.merge(kind, 1, Integer::sum);
         }
+        assertEquals(95, art.scenery().keySet().stream().filter(k -> k.kind() == SceneryKind.TIE).count());
+        assertEquals(51, art.scenery().keySet().stream().filter(k -> k.kind() == SceneryKind.SHRUB).count());
         assertEquals(1508, instances.get(SceneryKind.TIE));
         assertEquals(1208, instances.get(SceneryKind.SHRUB));
+        assertEquals(85, instances.get(SceneryKind.MOBY));
+        assertEquals(624_706, placedFaces.get(SceneryKind.TIE));
+        assertEquals(430_644, placedFaces.get(SceneryKind.SHRUB));
+        assertTrue(art.bounds().maxZ() >= 167.442825 && art.bounds().maxZ() < 200,
+                "retain high scenery without the distant water controller pivot");
         assertEquals(2, pads.size());
         var exterior = pads.getFirst();
         assertEquals(961, exterior.id());
@@ -149,14 +165,28 @@ class NovalisLevelImporterTest {
         assertEquals(60, exterior.transform().z(), 0.00001);
         assertEquals(962, pads.getLast().id());
         assertEquals(60.274747, exterior.bounds().maxZ(), 0.00001);
+        assertEquals(List.of(961, 961, 961, 962, 962, 962), arms.stream().map(Instance::parentPlacementId).toList());
+        assertEquals(List.of(984, 985, 986, 987, 988, 989), arms.stream().map(Instance::id).toList());
+        assertNotNull(ship);
+        assertEquals(983, ship.id());
+        assertEquals(167.226563, ship.transform().x(), 0.00001);
+        assertEquals(125.846519, ship.transform().y(), 0.00001);
+        assertEquals(61.154892, ship.transform().z(), 0.00001);
         assertEquals(1992, art.visibility().maskAt(253.863800, 128.129501, 54.468517));
         assertEquals(2822, art.visibility().maskCount());
         assertEquals(6039, art.visibility().cellCount());
         assertEquals(24, art.terrain().stream().filter(f -> art.visibility().visible(1992, f.visibilityBit())).count());
+        for (double[] eye : new double[][] {{162.53, 136.39, 62}, {173.75, 174.73, 42},
+                {159.51, 208.44, 42}, {143.90, 60.90, 67}, {251.52, 187.86, 97}}) {
+            int mask = art.visibility().maskAt(eye[0], eye[1], eye[2]);
+            assertNotEquals(NovalisLevelVisibility.ALL_VISIBLE, mask, "surveyed routes must have native masks");
+            assertTrue(art.terrain().stream().anyMatch(f -> art.visibility().visible(mask, f.visibilityBit())));
+        }
         assertEquals(new NovalisRoomFog(0x697fb4, 0, 240, 255, 102), art.fog());
         verifyWater(art);
-        System.out.printf("%s source LOD0: %d terrain faces; %s unique scenery faces; %s placements; %d textures%n",
-                art.revision(), terrainFaces, faces, instances, used.size());
+        System.out.printf("%s source LOD0: %d terrain faces; %s unique scenery faces; %s placements; "
+                        + "%s placed scenery faces; %d mesh-referenced textures; 17 water strips%n",
+                art.revision(), terrainFaces, faces, instances, placedFaces, used.size());
     }
 
     private void verifyWater(NovalisLevelArt art) {
@@ -169,6 +199,11 @@ class NovalisLevelImporterTest {
         assertEquals(82.25, art.waters().get(8).bounds().minZ());
         assertEquals(WaterMotion.RAPIDS_BOB, art.waters().get(10).motion());
         assertTrue(art.waters().get(10).vertices().stream().allMatch(v -> Math.abs(v.z0() - v.z1()) > 0.09f));
+        var rapids = art.waters().get(10).vertices();
+        assertTrue(rapids.get(0).z0() < rapids.get(0).z1());
+        assertTrue(rapids.get(1).z0() > rapids.get(1).z1());
+        assertTrue(rapids.get(2).z0() > rapids.get(2).z1());
+        assertTrue(art.waters().get(11).vertices().getFirst().z0() > art.waters().get(11).vertices().getFirst().z1());
         assertEquals(WaterMotion.DARK_POOL_BOB, art.waters().getLast().motion());
         for (var water : art.waters()) {
             assertEquals(WaterCoverage.AUTHORED_STRIPS, art.waterCoverage().get(water.classId()));
@@ -195,7 +230,15 @@ class NovalisLevelImporterTest {
             assertTrue(face.a() >= 0 && face.a() < vertices && face.b() >= 0 && face.b() < vertices
                     && face.c() >= 0 && face.c() < vertices);
             var key = face.material().texture();
-            if (key != null && used.add(key)) assertFalse(art.textures().get(key).isEmpty());
+            if (key != null && used.add(key)) {
+                var chain = art.textures().get(key);
+                assertNotNull(chain);
+                assertFalse(chain.isEmpty());
+                for (int i = 1; i < chain.size(); i++) {
+                    assertEquals(chain.get(i - 1).width() / 2, chain.get(i).width());
+                    assertEquals(chain.get(i - 1).height() / 2, chain.get(i).height());
+                }
+            }
         }
     }
 }

@@ -58,6 +58,8 @@ final class NovalisLevelWater {
         var pos = section(overlay, desc.getInt(0), count * 16);
         var uv = section(overlay, desc.getInt(4), count * 8);
         section(overlay, desc.getInt(8), 16);
+        require(table.motion() != WaterMotion.RAPIDS_BOB || count % 4 == 0,
+                "rapids strip does not contain paired rungs");
         var vertices = new ArrayList<WaterVertex>(count);
         Bounds extent = null;
         for (int i = 0; i < count; i++) {
@@ -66,7 +68,7 @@ final class NovalisLevelWater {
             if (table.motion() == WaterMotion.RAPIDS_BOB) {
                 // Retail class 761's one-time initializer expands the dormant Z1 channel, then
                 // alternates opposing offsets for the two corners of each consecutive rung.
-                float bias = (i + i / 2 + id) % 2 == 0 ? 0.05f : -0.05f;
+                float bias = (i + i / 2 + id) % 2 == 0 ? -0.05f : 0.05f;
                 z1 = z0 - 0.45f - bias;
                 z0 = z0 - 0.45f + bias;
             }
