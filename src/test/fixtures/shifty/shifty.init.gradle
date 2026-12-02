@@ -1,0 +1,12 @@
+// Combine with integration.init.gradle and shop/shop.init.gradle; use a private runtime for each process.
+allprojects {
+    def root = file(project.property('integrationDirectory'))
+    def stage = project.property('shiftyStage').toString()
+    if (!(stage in ['write', 'read'])) throw new GradleException('Use -PshiftyStage=write/read')
+    layout.buildDirectory.set(new File(root, 'build'))
+    afterEvaluate {
+        sourceSets.main.java.srcDir(new File(project.projectDir, 'src/test/fixtures/shifty/java'))
+        tasks.named('generateModMetadata').configure { into(layout.buildDirectory.dir('generated/sources/modMetadata')) }
+        neoForge.runs.gameTestServer.systemProperty('racmc.shiftyStage', stage)
+    }
+}
