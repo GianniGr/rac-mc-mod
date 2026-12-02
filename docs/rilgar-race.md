@@ -53,7 +53,8 @@ server can mount, run and finish the entire event without disc media.
 
 ## Headless verification
 
-Use Java 21. Run the core gate, rank, pickup and rival pace checks:
+Use Java 21. In the native course and hoverboard composition, run the core gate,
+rank, pickup and rival pace checks:
 
 ```powershell
 .\gradlew.bat --offline --max-workers=2 test --tests '*RaceRulesTest'
@@ -76,6 +77,9 @@ The neutral fixture covers ordered three-lap completion, rival contact, pickup,
 falls, invalid sweeps and exclusive admission/retry. The composed fixture adds
 the actual operator commands, native board input and countdown, blocked return
 retry, and a bounded replay of every production gate for the player and four
-simulated rivals. The gate replay is a gameplay-rules oracle; it does not drive
-the real board with keyboard input through an entire course. GUI fit, rendering,
-audio and real multiplayer synchronization require independent connected checks.
+simulated rivals. An additional end-to-end fixture finishes three laps using
+only accepted mount-scoped input, the real hoverboard and generated course
+collision. It observes the resolved samples to steer and uses temporary
+entity-ticking tickets for the isolated GameTest rider. The gate replay and
+native control drive are separate checks. GUI fit, rendering, audio and real
+multiplayer synchronization require independent connected checks.

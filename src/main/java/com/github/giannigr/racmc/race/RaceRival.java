@@ -59,8 +59,6 @@ final class RaceRival {
     Vec3 position() { return position; }
     float yaw() { return yaw; }
     RaceProgress progress() { return progress; }
-    boolean boosting(long elapsed) { return elapsed < lane.pace.boostTicks || pickupTicks > 0; }
-
     List<RaceMotion> tick(long elapsed, boolean ahead, List<RacePickup> pickups) {
         if (progress.finished()) return List.of();
         List<RaceMotion> pieces = move(elapsed);

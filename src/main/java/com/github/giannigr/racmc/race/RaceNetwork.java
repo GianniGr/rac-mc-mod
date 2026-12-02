@@ -63,7 +63,6 @@ public final class RaceNetwork {
                 buf.writeDouble(rival.feet().y);
                 buf.writeDouble(rival.feet().z);
                 buf.writeFloat(rival.yaw());
-                buf.writeBoolean(rival.boosting());
             }
         }
 
@@ -78,7 +77,7 @@ public final class RaceNetwork {
             var rivals = new ArrayList<RaceView.Rival>(count);
             for (int i = 0; i < count; i++) {
                 rivals.add(new RaceView.Rival(buf.readVarInt(), new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble()),
-                        buf.readFloat(), buf.readBoolean()));
+                        buf.readFloat()));
             }
             return new Frame(new RaceView(dimension, phase, milliseconds, lap, laps, place, field, countdown,
                     warning, rivals));

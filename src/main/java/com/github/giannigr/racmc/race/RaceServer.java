@@ -242,8 +242,7 @@ final class RaceServer {
         if (phase != RaceView.Phase.RESULT) {
             for (RaceRival rival : run.attempt.rivals()) {
                 if (!rival.progress().finished() && run.player.distanceToSqr(rival.position()) <= 80 * 80) {
-                    rivalViews.add(new RaceView.Rival(rival.number(), rival.position(), rival.yaw(),
-                            phase != RaceView.Phase.COUNTDOWN && rival.boosting(run.attempt.elapsed())));
+                    rivalViews.add(new RaceView.Rival(rival.number(), rival.position(), rival.yaw()));
                 }
             }
         }

@@ -10,7 +10,7 @@ public record RaceView(ResourceLocation dimension, Phase phase, int milliseconds
     public enum Phase { CLOSED, COUNTDOWN, RACING, RECOVERING, RESULT }
     public enum Warning { NONE, MISSED_GATE, WRONG_WAY }
 
-    public record Rival(int number, Vec3 feet, float yaw, boolean boosting) {
+    public record Rival(int number, Vec3 feet, float yaw) {
         public Rival {
             if (number < 0 || !RaceGate.finite(feet) || !Float.isFinite(yaw)) {
                 throw new IllegalArgumentException("Invalid race presentation pose");
