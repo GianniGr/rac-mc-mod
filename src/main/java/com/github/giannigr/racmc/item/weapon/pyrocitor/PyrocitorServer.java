@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.item.weapon.pyrocitor;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.github.giannigr.racmc.item.PyrocitorItem;
 import com.github.giannigr.racmc.item.weapon.FireService;
 import com.github.giannigr.racmc.item.weapon.pyrocitor.PyrocitorSignal.Kind;
@@ -43,6 +45,7 @@ public final class PyrocitorServer {
         final long start;
         final GameType mode;
         final boolean creative;
+        final boolean gold;
         long session;
         boolean empty;
 
@@ -52,6 +55,7 @@ public final class PyrocitorServer {
             slot = owner.getInventory().selected;
             mode = owner.gameMode.getGameModeForPlayer();
             creative = owner.getAbilities().instabuild;
+            gold = Rac1GoldWeaponVariants.isGoldForUse(owner, Rac1GoldWeapon.PYROCITOR, stack);
         }
     }
 
@@ -67,7 +71,7 @@ public final class PyrocitorServer {
         input.attempt = tick;
         var pull = new Pull(player, stack, tick);
         boolean dry = withoutAmmo(player);
-        var sample = dry ? null : PyrocitorFlame.prepare(player, level);
+        var sample = dry ? null : PyrocitorFlame.prepare(player, level, pull.gold);
         if (!dry && sample == null) return;
         player.startUsingItem(InteractionHand.MAIN_HAND);
         if (INPUT.get(player) != input || level.getGameTime() != tick || !ownsUse(player, input, pull)) return;
@@ -91,7 +95,7 @@ public final class PyrocitorServer {
             runDry(player, input, pull);
             return;
         }
-        var sample = PyrocitorFlame.prepare(player, input.level);
+        var sample = PyrocitorFlame.prepare(player, input.level, pull.gold);
         if (sample == null) {
             finish(player, input, true);
             return;
@@ -127,7 +131,7 @@ public final class PyrocitorServer {
                     long edge = ++revision;
                     if (pull.session == 0) pull.session = edge;
                     PyrocitorSignal.send(player, input.level, Kind.SAMPLE, edge, pull.session,
-                            admitted.muzzle(), admitted.end());
+                            admitted.muzzle(), admitted.end(), pull.gold);
                 });
         if (!accepted) finishIfCurrent(player, input, pull);
     }
@@ -185,7 +189,7 @@ public final class PyrocitorServer {
 
     private static void edge(ServerPlayer player, Input input, Kind kind, long session) {
         var position = player.position();
-        PyrocitorSignal.send(player, input.level, kind, ++revision, session, position, position);
+        PyrocitorSignal.send(player, input.level, kind, ++revision, session, position, position, false);
     }
 
     private static Input input(ServerPlayer player) {

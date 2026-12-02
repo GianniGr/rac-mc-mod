@@ -60,6 +60,17 @@ public final class Rac1EffectNetwork {
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
+    public record GoldWeaponPacket(EffectSignal signal) implements CustomPacketPayload {
+        public GoldWeaponPacket {
+            if (!signal.gold()) throw new IllegalArgumentException("Expected a Gold weapon effect");
+        }
+        public static final Type<GoldWeaponPacket> TYPE = new Type<>(
+                ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "gold_weapon_effect"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GoldWeaponPacket> CODEC =
+                Packet.CODEC.map(packet -> new GoldWeaponPacket(packet.signal()), packet -> new Packet(packet.signal()));
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
     @SubscribeEvent public static void register(RegisterPayloadHandlersEvent event) {
         var registrar = event.registrar("1").optional();
         registrar.playToClient(Packet.TYPE, Packet.CODEC, (packet, context) ->
@@ -68,9 +79,21 @@ public final class Rac1EffectNetwork {
                 context.enqueueWork(() -> receiver.accept(packet.signal())));
         registrar.playToClient(AmmoBreakPacket.TYPE, AmmoBreakPacket.CODEC, (packet, context) ->
                 context.enqueueWork(() -> receiver.accept(packet.signal())));
+        registrar.playToClient(GoldWeaponPacket.TYPE, GoldWeaponPacket.CODEC, (packet, context) ->
+                context.enqueueWork(() -> receiver.accept(packet.signal())));
     }
     public static void send(ServerLevel level, EffectSignal signal) {
         if (!level.dimension().location().toString().equals(signal.dimension())) return;
+        if (signal.gold()) {
+            for (var player : level.players()) {
+                if (player.distanceToSqr(signal.anchor().x(), signal.anchor().y(), signal.anchor().z()) > 128 * 128)
+                    continue;
+                var packet = player.connection.hasChannel(GoldWeaponPacket.TYPE)
+                        ? new GoldWeaponPacket(signal) : legacyGoldPacket(signal, player);
+                if (packet != null) PacketDistributor.sendToPlayer(player, packet);
+            }
+            return;
+        }
         if (signal.semantic() == EffectSignal.Semantic.CRATE_BREAK_AMMO) {
             for (var player : level.players()) {
                 if (player.distanceToSqr(signal.anchor().x(), signal.anchor().y(), signal.anchor().z()) > 128 * 128)
@@ -87,6 +110,16 @@ public final class Rac1EffectNetwork {
             if (player.distanceToSqr(signal.anchor().x(), signal.anchor().y(), signal.anchor().z()) <= 128 * 128
                     && (!(packet instanceof DryBurstPacket) || player.connection.hasChannel(DryBurstPacket.TYPE)))
                 PacketDistributor.sendToPlayer(player, packet);
+    }
+
+    private static CustomPacketPayload legacyGoldPacket(EffectSignal signal, net.minecraft.server.level.ServerPlayer player) {
+        if (signal.semantic() == EffectSignal.Semantic.BLASTER_RICOCHET) return null;
+        var fallback = new EffectSignal(signal.semantic(), signal.dimension(), signal.lifecycle(),
+                signal.sequence(), signal.serverTick(), signal.seed(), signal.op(), signal.anchor(), signal.impact());
+        if (signal.semantic() == EffectSignal.Semantic.BOMB_GLOVE_DRY_BURST) {
+            return player.connection.hasChannel(DryBurstPacket.TYPE) ? new DryBurstPacket(fallback) : null;
+        }
+        return player.connection.hasChannel(Packet.TYPE) ? new Packet(fallback) : null;
     }
 
     static CustomPacketPayload ammoBreakPacket(EffectSignal signal, boolean ammoChannel, boolean legacyChannel) {

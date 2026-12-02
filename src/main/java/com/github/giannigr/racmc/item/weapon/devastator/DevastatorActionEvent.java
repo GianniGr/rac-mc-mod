@@ -24,10 +24,13 @@ public final class DevastatorActionEvent extends Event {
     private final @Nullable Vec3 direction;
     private final @Nullable Vec3 normal;
     private final @Nullable HitResult contact;
+    private final boolean gold;
+    private final int blastIndex;
+    private final boolean continuing;
 
     private DevastatorActionEvent(Kind kind, ServerLevel level, EquipIdentity equip, @Nullable UUID missileId,
                                   Vec3 position, @Nullable Vec3 direction, @Nullable Vec3 normal,
-                                  @Nullable HitResult contact) {
+                                  @Nullable HitResult contact, boolean gold, int blastIndex, boolean continuing) {
         this.kind = kind;
         this.level = level;
         this.equip = equip;
@@ -37,6 +40,9 @@ public final class DevastatorActionEvent extends Event {
         this.direction = direction;
         this.normal = normal;
         this.contact = contact;
+        this.gold = gold;
+        this.blastIndex = blastIndex;
+        this.continuing = continuing;
     }
 
     public Kind kind() { return kind; }
@@ -52,14 +58,19 @@ public final class DevastatorActionEvent extends Event {
     /** Outward surface normal on block contact. */
     public @Nullable Vec3 normal() { return normal; }
     public @Nullable HitResult contact() { return contact; }
+    public boolean gold() { return gold; }
+    public int blastIndex() { return blastIndex; }
+    public boolean continuing() { return continuing; }
 
     static void held(Kind kind, ServerLevel level, EquipIdentity equip, Vec3 position) {
-        emit(new DevastatorActionEvent(kind, level, equip, null, position, null, null, null));
+        emit(new DevastatorActionEvent(kind, level, equip, null, position, null, null, null, false, 0, false));
     }
 
     static void missile(Kind kind, ServerLevel level, EquipIdentity equip, UUID missileId, Vec3 position,
-                        Vec3 direction, @Nullable Vec3 normal, @Nullable HitResult contact) {
-        emit(new DevastatorActionEvent(kind, level, equip, missileId, position, direction, normal, contact));
+                        Vec3 direction, @Nullable Vec3 normal, @Nullable HitResult contact,
+                        boolean gold, int blastIndex, boolean continuing) {
+        emit(new DevastatorActionEvent(kind, level, equip, missileId, position, direction, normal, contact,
+                gold, blastIndex, continuing));
     }
 
     private static void emit(DevastatorActionEvent event) {

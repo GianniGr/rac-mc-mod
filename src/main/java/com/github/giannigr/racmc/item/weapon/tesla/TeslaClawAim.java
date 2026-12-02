@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.tesla;
 
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.BiPredicate;
 import java.util.function.Supplier;
@@ -62,6 +63,30 @@ final class TeslaClawAim {
         if (aim != null) return new Contact(muzzle, aim.point(), aim.target(), null, null);
 
         return trace(level, owner, muzzle, muzzle.add(forward.scale(reach)));
+    }
+
+    static Aim<LivingEntity> chain(ServerPlayer owner, Contact first) {
+        if (first.target() == null) return null;
+        double remaining = SEARCH_RANGE - first.from().distanceTo(first.end());
+        if (remaining <= 0) return null;
+        return owner.serverLevel().getEntitiesOfClass(Mob.class, new AABB(first.end(), first.end()).inflate(remaining),
+                        target -> target != first.target() && targetable(owner, target)).stream()
+                .map(target -> new Aim<LivingEntity>(target, aimPoint(target)))
+                .filter(candidate -> currentChain(owner, first, candidate))
+                .min(Comparator.<Aim<LivingEntity>>comparingDouble(candidate -> candidate.point().distanceToSqr(first.end()))
+                        .thenComparingInt(candidate -> candidate.target().getId()))
+                .orElse(null);
+    }
+
+    static boolean currentChain(ServerPlayer owner, Contact first, Aim<LivingEntity> second) {
+        Vec3 eye = owner.getEyePosition();
+        return targetable(owner, first.target()) && targetable(owner, second.target())
+                && first.target().getBoundingBox().inflate(1.0e-6).contains(first.end())
+                && aimPoint(second.target()).equals(second.point())
+                && first.from().distanceTo(first.end()) + first.end().distanceTo(second.point()) < SEARCH_RANGE
+                && owner.getLookAngle().dot(second.point().subtract(eye).normalize()) >= VIEW_CONE
+                && visible(owner, eye, first.from(), first.end())
+                && visible(owner, eye, first.end(), second.point());
     }
 
     /** Direct contact is ordered by ray entry, independently of the original-style seek score. */

@@ -20,7 +20,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
 @SuppressWarnings("removal")
 public record PyrocitorSignal(Kind kind, UUID owner, ResourceLocation dimension, long tick,
-                              long revision, long session, Vec3 from, Vec3 end)
+                              long revision, long session, Vec3 from, Vec3 end, boolean gold)
         implements CustomPacketPayload {
     public enum Kind { SAMPLE, STOP, DRY, DRAW_START, DRAW_FINISH }
 
@@ -36,16 +36,23 @@ public record PyrocitorSignal(Kind kind, UUID owner, ResourceLocation dimension,
                 buffer.writeLong(signal.session);
                 buffer.writeVec3(signal.from);
                 buffer.writeVec3(signal.end);
+                buffer.writeBoolean(signal.gold);
             }, buffer -> new PyrocitorSignal(buffer.readEnum(Kind.class), buffer.readUUID(),
                     buffer.readResourceLocation(), buffer.readLong(), buffer.readLong(), buffer.readLong(),
-                    buffer.readVec3(), buffer.readVec3()));
+                    buffer.readVec3(), buffer.readVec3(), buffer.readBoolean()));
 
     private static Consumer<PyrocitorSignal> receiver = ignored -> {};
+
+    public PyrocitorSignal(Kind kind, UUID owner, ResourceLocation dimension, long tick,
+                          long revision, long session, Vec3 from, Vec3 end) {
+        this(kind, owner, dimension, tick, revision, session, from, end, false);
+    }
 
     public PyrocitorSignal {
         if (revision <= 0 || session < 0 || session > revision || kind == null || owner == null
                 || dimension == null || !bounded(from) || !bounded(end)
-                || from.distanceToSqr(end) > Math.pow(PyrocitorFlame.RANGE + .001, 2)
+                || gold && kind != Kind.SAMPLE
+                || from.distanceToSqr(end) > Math.pow((gold ? PyrocitorFlame.GOLD_RANGE : PyrocitorFlame.RANGE) + .001, 2)
                 || ((kind == Kind.SAMPLE || kind == Kind.STOP) != (session > 0))) {
             throw new IllegalArgumentException("Invalid Pyrocitor action");
         }
@@ -57,9 +64,9 @@ public record PyrocitorSignal(Kind kind, UUID owner, ResourceLocation dimension,
     }
 
     static void send(ServerPlayer owner, ServerLevel level, Kind kind, long revision, long session,
-                     Vec3 from, Vec3 end) {
+                     Vec3 from, Vec3 end, boolean gold) {
         var signal = new PyrocitorSignal(kind, owner.getUUID(), level.dimension().location(),
-                level.getGameTime(), revision, session, from, end);
+                level.getGameTime(), revision, session, from, end, gold);
         try {
             if (owner.level() != level || owner.hasDisconnected() || owner.isRemoved()) return;
             if (kind == Kind.DRAW_START || kind == Kind.DRAW_FINISH) {
@@ -79,7 +86,7 @@ public record PyrocitorSignal(Kind kind, UUID owner, ResourceLocation dimension,
     @Override public Type<PyrocitorSignal> type() { return TYPE; }
 
     @SubscribeEvent public static void register(RegisterPayloadHandlersEvent event) {
-        event.registrar("1").playToClient(TYPE, CODEC,
+        event.registrar("2").playToClient(TYPE, CODEC,
                 (signal, context) -> context.enqueueWork(() -> receiver.accept(signal)));
     }
 }

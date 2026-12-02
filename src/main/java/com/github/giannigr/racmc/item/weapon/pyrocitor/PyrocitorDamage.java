@@ -42,9 +42,9 @@ public final class PyrocitorDamage {
 
     private PyrocitorDamage() {}
 
-    static void deliver(LivingEntity target, DamageSource source, BooleanSupplier current,
+    static void deliver(LivingEntity target, DamageSource source, float damage, BooleanSupplier current,
                         BooleanSupplier validContact) {
-        deliver(current, validContact, () -> hurt(target, source),
+        deliver(current, validContact, () -> hurt(target, source, damage),
                 () -> !target.isInvulnerableTo(source) && !target.fireImmune()
                         && !target.hasEffect(MobEffects.FIRE_RESISTANCE),
                  ticks -> igniteAtLeast(target, ticks));
@@ -66,12 +66,12 @@ public final class PyrocitorDamage {
         }
     }
 
-    private static boolean hurt(LivingEntity target, DamageSource source) {
+    private static boolean hurt(LivingEntity target, DamageSource source, float damage) {
         var previous = ACTIVE.get();
         var acceptance = new Acceptance();
         ACTIVE.set(new Attempt(target, source, acceptance));
         try {
-            return acceptance.accepted(target.hurt(source, PyrocitorFlame.DAMAGE));
+            return acceptance.accepted(target.hurt(source, damage));
         } finally {
             if (previous == null) ACTIVE.remove();
             else ACTIVE.set(previous);

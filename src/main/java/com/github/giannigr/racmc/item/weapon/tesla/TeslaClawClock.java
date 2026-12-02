@@ -14,6 +14,7 @@ final class TeslaClawClock {
     private long lastUpdate = Long.MIN_VALUE;
     private int ammoCountdown;
     private int targetCountdown;
+    private int chainCountdown;
     private double reach = 0.8;
 
     TeslaClawClock(long equippedTick) {
@@ -37,15 +38,20 @@ final class TeslaClawClock {
 
     /** Returns the paid wake offset, or -1 when a previously paid interval covers this update. */
     int step() {
+        return step(false);
+    }
+
+    int step(boolean gold) {
         int wake = -1;
         for (int i = 0; i < COUNTS_PER_TICK; i++) {
             if (ammoCountdown == 0) {
                 wake = i;
                 ammoCountdown = AMMO_COUNTS;
                 targetCountdown = Math.max(0, targetCountdown - 1);
+                chainCountdown = Math.max(0, chainCountdown - 1);
             }
             ammoCountdown--;
-            reach += (12 - reach) * 0.07;
+            reach += ((gold ? 18 : 12) - reach) * 0.07;
         }
         return wake;
     }
@@ -60,6 +66,14 @@ final class TeslaClawClock {
 
     void guardTarget() {
         targetCountdown = TARGET_GUARD_WAKES;
+    }
+
+    boolean chainReady() {
+        return chainCountdown == 0;
+    }
+
+    void guardChain() {
+        chainCountdown = TARGET_GUARD_WAKES;
     }
 
     void resetBeam() {

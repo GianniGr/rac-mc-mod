@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.item.weapon.tesla;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.github.giannigr.racmc.item.TeslaClawItem;
 import com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
@@ -34,6 +36,7 @@ public final class TeslaClawUse {
         boolean drawFirstPlayed;
         boolean pulling;
         boolean active;
+        boolean gold;
         LivingEntity target;
 
         Equipped(ServerPlayer player, ItemStack stack, TeslaClawClock previousClock) {
@@ -89,7 +92,10 @@ public final class TeslaClawUse {
         }
         if (!current.clock.update(current.level.getGameTime())) return;
 
-        boolean paidWake = current.clock.step() >= 0;
+        // A live beam keeps the admitted variant until that effect stops.
+        if (!current.active)
+            current.gold = Rac1GoldWeaponVariants.isGoldForUse(player, Rac1GoldWeapon.TESLA_CLAW, stack);
+        boolean paidWake = current.clock.step(current.gold) >= 0;
         if (paidWake) spend(player, ammo);
         var contact = TeslaClawAim.resolve(player, current.target, current.clock.reach());
         if (contact == null) {
@@ -97,12 +103,14 @@ public final class TeslaClawUse {
             return;
         }
         LivingEntity target = contact.target();
+        var chain = current.gold ? TeslaClawAim.chain(player, contact) : null;
         boolean acquired = target != null && target != current.target;
         current.target = target;
+        float damage = current.gold ? CONTACT_HP * 1.5f : CONTACT_HP;
         if (target != null && current.clock.targetReady() && TeslaClawAim.targetable(player, target)) {
             // Guard before the native damage event, including when a receiver refuses the hit.
             current.clock.guardTarget();
-            target.hurt(player.damageSources().playerAttack(player), CONTACT_HP);
+            target.hurt(player.damageSources().playerAttack(player), damage);
         } else if (paidWake && contact.blocked()) {
             var crate = contact.block() != null ? RangedCrateHits.capture(current.level, contact.block())
                     : RangedCrateHits.capture(current.level, contact.carrier());
@@ -116,10 +124,23 @@ public final class TeslaClawUse {
             stopBeam(player, current);
             return;
         }
+        Vec3 chainedEnd = null;
+        if (chain != null && contact.equals(TeslaClawAim.resolve(player, target, current.clock.reach()))
+                && TeslaClawAim.currentChain(player, contact, chain)) {
+            if (current.clock.chainReady()) {
+                current.clock.guardChain();
+                chain.target().hurt(player.damageSources().playerAttack(player), damage);
+            }
+            if (!current.using(player) || PLAYERS.get(player) != current) {
+                stopBeam(player, current);
+                return;
+            }
+            if (TeslaClawAim.currentChain(player, contact, chain)) chainedEnd = chain.point();
+        }
 
         current.active = true;
         TeslaClawNetwork.broadcast(player, acquired ? TeslaClawNetwork.Kind.LOCK : TeslaClawNetwork.Kind.BEAM,
-                contact.from(), contact.end());
+                contact.from(), contact.end(), current.gold, chainedEnd);
     }
 
     private static boolean hasAmmo(ServerPlayer player, Item ammo) {

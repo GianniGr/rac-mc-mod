@@ -7,11 +7,12 @@ import java.util.UUID;
  * hooks are a later single-owner integration seam; this codec contains no client or sound links. */
 public final class EffectSignalCodec {
     public static final int VERSION = 1, MAX_BYTES = 384;
+    private static final int GOLD_VERSION = 2;
     private EffectSignalCodec() {}
     public static byte[] write(EffectSignal signal) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(bytes)) {
-            out.writeByte(VERSION);
+            out.writeByte(signal.gold() ? GOLD_VERSION : VERSION);
             out.writeUTF(signal.semantic().name());
             out.writeUTF(signal.dimension());
             out.writeLong(signal.lifecycle().getMostSignificantBits());
@@ -38,7 +39,8 @@ public final class EffectSignalCodec {
     public static EffectSignal read(byte[] bytes) throws IOException {
         if (bytes.length < 1 || bytes.length > MAX_BYTES) throw new IOException("Invalid effect signal extent");
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
-            if (in.readUnsignedByte() != VERSION) throw new IOException("Unsupported semantic effect version");
+            int version = in.readUnsignedByte();
+            if (version != VERSION && version != GOLD_VERSION) throw new IOException("Unsupported semantic effect version");
             var semantic = EffectSignal.Semantic.valueOf(in.readUTF());
             String dimension = in.readUTF();
             UUID lifecycle = new UUID(in.readLong(), in.readLong());
@@ -53,7 +55,7 @@ public final class EffectSignalCodec {
                     new EffectSignal.Point(in.readDouble(), in.readDouble(), in.readDouble()));
             if (in.available() != 0) throw new IOException("Trailing effect signal bytes");
             return new EffectSignal(semantic, dimension, lifecycle, sequence, tick, seed,
-                    op == 0 ? EffectSignal.Op.START : EffectSignal.Op.STOP, point, impact);
+                    op == 0 ? EffectSignal.Op.START : EffectSignal.Op.STOP, point, impact, version == GOLD_VERSION);
         } catch (IllegalArgumentException error) {
             throw new IOException("Invalid semantic effect signal", error);
         }
