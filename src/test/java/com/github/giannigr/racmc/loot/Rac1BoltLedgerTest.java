@@ -6,6 +6,20 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Rac1BoltLedgerTest {
+    @Test void goldGrantsPersistWithoutNormalCreditsAndRejectOverflow() {
+        UUID player = UUID.randomUUID();
+        var ledger = new Rac1BoltLedger();
+        assertTrue(ledger.creditGoldBolts(player, Integer.MAX_VALUE - 1, 1));
+        assertFalse(ledger.creditGoldBolts(player, 1, 1));
+        assertFalse(ledger.creditGoldBolts(player, 0, 0));
+        var reloaded = Rac1BoltLedger.load(ledger.save(new CompoundTag(), null), null);
+        assertEquals(Integer.MAX_VALUE - 1, reloaded.availableGoldBolts(player, 0));
+        assertEquals(Integer.MAX_VALUE, reloaded.availableGoldBolts(player, 1));
+        assertEquals(0, reloaded.balance(player));
+        assertEquals(0, reloaded.revision(player));
+        assertEquals(0, reloaded.availableGoldBolts(UUID.randomUUID(), 0));
+    }
+
     @Test void accountsAndUnspawnedRewardsRoundtripExactlyWithoutPlayerEntity() {
         UUID player = UUID.randomUUID(), pickup = UUID.randomUUID(), incarnation = UUID.randomUUID();
         CompoundTag input = new CompoundTag();

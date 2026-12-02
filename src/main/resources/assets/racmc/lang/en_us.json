@@ -1,6 +1,8 @@
 {
   "commands.racmc.bolts.added": "Added %s bolts to %s. Balance: %s.",
   "commands.racmc.bolts.overflow": "That would exceed the maximum bolt balance for %s.",
+  "commands.racmc.goldbolts.added": "Added %s Gold Bolts to %s. Spendable: %s.",
+  "commands.racmc.goldbolts.overflow": "That would exceed the maximum Gold Bolt total for %s.",
   "itemGroup.racmc": "Ratchet & Clank: Getting Wood",
   "block.racmc.gold_bolt": "Gold Bolt",
   "block.racmc.swingshot_pull_target": "Pull Versa-Target",

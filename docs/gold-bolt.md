@@ -6,6 +6,14 @@ not move with pistons. Creative pick-block gives a placement stack with no
 incarnation or ownership. This collectible is separate from the spendable
 [bolt wallet](bolt-currency.md).
 
+## Operator command
+
+Use `/goldbolts <amount>` to grant yourself spendable Gold Bolts or
+`/goldbolts <players> <amount>` to grant them to online players. For example,
+`/goldbolts @a 4` grants four to each online player. Grants persist across
+restarts and can pay for Novalis Gold Weapons; they do not increase the HUD's
+collectible count or play the pickup sequence.
+
 ## Collection and saves
 
 - The loaded block checks alive Survival, Adventure and Creative players in

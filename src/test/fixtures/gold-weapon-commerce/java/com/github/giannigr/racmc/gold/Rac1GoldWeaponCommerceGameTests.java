@@ -218,11 +218,12 @@ public final class Rac1GoldWeaponCommerceGameTests {
             if (reader) {
                 var quote = Rac1GoldWeaponCommerce.quote(paid.player, BOMB_GLOVE);
                 var oldAccount = Rac1GoldWeaponCommerce.quote(legacy.player, BOMB_GLOVE);
-                h.assertTrue(quote.owned() && quote.hasBase() && quote.normalBalance() == 1 && quote.goldAvailable() == 0
-                                && ledger.revision(PAID.getId()) == 2 && Rac1GoldBoltProgress.collected(level, PAID.getId()) == 4
+                h.assertTrue(quote.owned() && quote.hasBase() && quote.normalBalance() == 1 && quote.goldAvailable() == 1
+                                && ledger.revision(PAID.getId()) == 2 && Rac1GoldBoltProgress.collected(level, PAID.getId()) == 1
                                 && only(h, paid.loginTraffic, Self.class).owns(BOMB_GLOVE),
-                        "Restart lost the durable owner mask, normal debit, private sync or untouched collection");
+                        "Restart lost the durable owner mask, normal debit, Gold grant or untouched collection");
                 h.assertTrue(!oldAccount.owned() && oldAccount.hasBase() && oldAccount.normalBalance() == 7
+                                && oldAccount.goldAvailable() == 0
                                 && only(h, legacy.loginTraffic, Self.class).ownedMask() == 0,
                         "Legacy account without paid flags failed to load empty");
                 h.assertTrue(Rac1GoldWeaponCommerce.confirmAuthorized(paid.player, BOMB_GLOVE) == ALREADY_OWNED
@@ -233,9 +234,25 @@ public final class Rac1GoldWeaponCommerceGameTests {
                 legacy.player.getInventory().setItem(18, new ItemStack(RacMcItems.BOMB_GLOVE.get()));
                 fund(paid.player, BOMB_GLOVE.normalBoltPrice() + 1);
                 fund(legacy.player, 7);
-                collect(h, paid, site, 4);
+                var server = level.getServer();
+                var commands = server.getCommands();
+                var source = paid.player.createCommandSourceStack().withSuppressedOutput();
+                var id = paid.player.getUUID();
+                commands.performPrefixedCommand(source.withPermission(0), "goldbolts 4");
+                commands.performPrefixedCommand(source.withPermission(2), "goldbolts 0");
+                h.assertTrue(ledger.availableGoldBolts(id, 0) == 0, "Invalid command granted Gold Bolts");
+                commands.performPrefixedCommand(source.withPermission(2), "goldbolts 2");
+                h.assertTrue(ledger.availableGoldBolts(id, 0) == 2, "Self command did not grant exactly two Gold Bolts");
+                commands.performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
+                        "goldbolts " + PAID.getName() + " 2");
+                h.assertTrue(ledger.availableGoldBolts(id, 0) == 4
+                                && ledger.availableGoldBolts(LEGACY.getId(), 0) == 0
+                                && Rac1GoldBoltProgress.collected(level, id) == 0 && ledger.revision(id) == 1
+                                && paid.drain().stream().noneMatch(Rac1GoldBoltNetwork.PickupFeedback.class::isInstance),
+                        "Targeted grant was not private spendable currency independent of pickup progress");
+                collect(h, paid, site, 1);
                 h.assertTrue(Rac1GoldWeaponCommerce.confirmAuthorized(paid.player, BOMB_GLOVE) == PURCHASED,
-                        "Writer failed to purchase from native balances");
+                        "Writer failed to purchase with granted Gold Bolts");
             }
         }
         System.out.println("P135 NATIVE RESTART " + (reader ? "READ" : "WRITE") + " PASS");

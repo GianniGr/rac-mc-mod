@@ -23,6 +23,7 @@ import com.github.giannigr.racmc.loot.Rac1BoltMotion.V;
 public final class Rac1BoltLedger extends SavedData {
     private final Map<UUID, Long> balances = new HashMap<>();
     private final Map<UUID, Long> revisions = new HashMap<>();
+    private final Map<UUID, Integer> goldBoltGrants = new HashMap<>();
     private final Map<UUID, Integer> goldWeapons = new HashMap<>();
     private final Map<UUID, Pickup> pickups = new LinkedHashMap<>();
     private final Set<UUID> rewarded = new HashSet<>();
@@ -49,7 +50,18 @@ public final class Rac1BoltLedger extends SavedData {
 
     public int availableGoldBolts(UUID player, int collected) {
         int spent = Rac1GoldWeapon.GOLD_BOLT_PRICE * Integer.bitCount(goldWeaponMask(player));
-        return Math.max(0, Math.max(0, collected) - spent);
+        long total = (long) Math.max(0, collected) + goldBoltGrants.getOrDefault(player, 0);
+        return Math.clamp(total - spent, 0, Integer.MAX_VALUE);
+    }
+
+    /** Main server thread only. Grants are spendable but do not count as world pickups. */
+    boolean creditGoldBolts(UUID player, int amount, int collected) {
+        int before = goldBoltGrants.getOrDefault(player, 0);
+        if (amount <= 0 || collected < 0 || (long) before + collected + amount > Integer.MAX_VALUE) return false;
+        goldBoltGrants.put(player, before + amount);
+        balances.putIfAbsent(player, 0L);
+        setDirty();
+        return true;
     }
 
     /** Main server thread only. Administrative credits use the same saved account as pickups. */
@@ -174,6 +186,8 @@ public final class Rac1BoltLedger extends SavedData {
             CompoundTag account = new CompoundTag();
             account.putUUID("id", id); account.putLong("balance", value);
             account.putLong("revision", revision(id));
+            int grant = goldBoltGrants.getOrDefault(id, 0);
+            if (grant != 0) account.putInt("goldBoltGrants", grant);
             int paid = goldWeaponMask(id);
             if (paid != 0) account.putInt("goldWeapons", paid);
             accounts.add(account);
@@ -202,6 +216,8 @@ public final class Rac1BoltLedger extends SavedData {
             UUID id = account.getUUID("id");
             ledger.balances.put(id, Math.max(0, account.getLong("balance")));
             ledger.revisions.put(id, account.getLong("revision"));
+            int grant = account.getInt("goldBoltGrants");
+            if (grant > 0) ledger.goldBoltGrants.put(id, grant);
             int mask = account.getInt("goldWeapons");
             int paid = 0;
             for (Rac1GoldWeapon weapon : Rac1GoldWeapon.values()) {
