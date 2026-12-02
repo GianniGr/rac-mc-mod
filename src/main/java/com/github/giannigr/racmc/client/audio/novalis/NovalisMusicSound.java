@@ -8,10 +8,14 @@ import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.resources.ResourceLocation;
 
 final class NovalisMusicSound extends OriginalMusicSound implements NovalisMusicPlayback.Voice {
-    private static final ResourceLocation ID = ResourceLocation.fromNamespaceAndPath(
+    static final ResourceLocation ID = ResourceLocation.fromNamespaceAndPath(
             RacMcConstants.MOD_ID, "novalis_music");
 
     NovalisMusicSound(SoundManager manager, AudioStream source, BooleanSupplier current) {
-        super(manager, ID, source, current);
+        this(manager, ID, source, current);
+    }
+
+    NovalisMusicSound(SoundManager manager, ResourceLocation id, AudioStream source, BooleanSupplier current) {
+        super(manager, id, source, current);
     }
 }

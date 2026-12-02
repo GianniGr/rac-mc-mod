@@ -29,9 +29,9 @@ class NovalisMusicLifecycleTest {
         assertNull(NovalisMusicClient.Scope.exterior(world, null, NovalisLevel.LEVEL, true));
         var scope = NovalisMusicClient.Scope.exterior(world, player, NovalisLevel.LEVEL, true);
         assertNotNull(scope);
-        assertTrue(scope.matches(new NovalisMusicClient.Scope(world, player)));
-        assertFalse(scope.matches(new NovalisMusicClient.Scope(new Object(), player)));
-        assertFalse(scope.matches(new NovalisMusicClient.Scope(world, new Object())));
+        assertTrue(scope.matches(new NovalisMusicClient.Scope(world, player, NovalisLevel.LEVEL)));
+        assertFalse(scope.matches(new NovalisMusicClient.Scope(new Object(), player, NovalisLevel.LEVEL)));
+        assertFalse(scope.matches(new NovalisMusicClient.Scope(world, new Object(), NovalisLevel.LEVEL)));
         assertFalse(scope.matches(null));
     }
 

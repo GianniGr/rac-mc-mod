@@ -15,20 +15,27 @@ final class NovalisVag {
     private NovalisVag() {}
 
     static int bodyBytes(byte[] bytes) throws IOException {
+        return bodyBytes(bytes, MAX_BODY_BYTES);
+    }
+
+    static int bodyBytes(byte[] bytes, int maxBodyBytes) throws IOException {
         if (bytes.length < HEADER_BYTES) throw invalid();
         ByteBuffer header = ByteBuffer.wrap(bytes);
         int bodyBytes = header.getInt(12);
         if (header.getInt(0) != MAGIC || header.getInt(4) != 0x20 || header.getInt(8) != 0
                 || header.getInt(16) != RATE || header.getLong(20) != 0 || header.getInt(28) != 0
-                || bodyBytes < 3 * FRAME_BYTES || bodyBytes > MAX_BODY_BYTES
-                || bodyBytes % FRAME_BYTES != 0 || bodyBytes / FRAME_BYTES - 1 > PsAdpcm.MAX_FRAMES) {
+                || bodyBytes < 3 * FRAME_BYTES || bodyBytes > maxBodyBytes || bodyBytes % FRAME_BYTES != 0) {
             throw invalid();
         }
         return bodyBytes;
     }
 
     static byte[] decode(byte[] track) throws IOException {
-        if (bodyBytes(track) != track.length - HEADER_BYTES) throw invalid();
+        return decode(track, MAX_BODY_BYTES);
+    }
+
+    static byte[] decode(byte[] track, int maxBodyBytes) throws IOException {
+        if (bodyBytes(track, maxBodyBytes) != track.length - HEADER_BYTES) throw invalid();
         for (int i = HEADER_BYTES; i < HEADER_BYTES + FRAME_BYTES; i++) {
             if (track[i] != 0) throw invalid();
         }
@@ -37,10 +44,10 @@ final class NovalisVag {
         for (int frame = HEADER_BYTES; frame < pad - FRAME_BYTES; frame += FRAME_BYTES) {
             if (track[frame + 1] != 0) throw invalid();
         }
-        return PsAdpcm.decode(track, HEADER_BYTES, pad).pcm();
+        return PsAdpcm.decode(track, HEADER_BYTES, pad, maxBodyBytes / FRAME_BYTES).pcm();
     }
 
     private static IOException invalid() {
-        return new IOException("Unexpected Novalis music VAG format");
+        return new IOException("Unexpected original music VAG format");
     }
 }

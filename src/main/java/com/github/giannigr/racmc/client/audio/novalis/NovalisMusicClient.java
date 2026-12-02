@@ -9,6 +9,7 @@ import com.github.giannigr.racmc.client.shiptravel.ShipTravelScreen;
 import com.github.giannigr.racmc.iso.Rac1DiscCatalog;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
+import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -19,6 +20,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ReceivingLevelScreen;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
@@ -37,18 +39,29 @@ public final class NovalisMusicClient {
     private static final long CHECK_INTERVAL = TimeUnit.SECONDS.toNanos(5);
     private static final AtomicLong ENGINE_GENERATION = new AtomicLong();
     private static final OriginalMusicHandoff HANDOFF = new OriginalMusicHandoff();
+    private static final ResourceLocation KERWAN_SOUND = ResourceLocation.fromNamespaceAndPath(
+            RacMcConstants.MOD_ID, "kerwan_music");
     private static Visit visit;
     private static Job job;
     private static boolean closed;
 
-    record Scope(Object level, Object player) {
+    record Scope(Object level, Object player, ResourceKey<Level> dimension) {
         static Scope exterior(Object level, Object player, ResourceKey<Level> dimension, boolean playerReady) {
-            return level != null && player != null && playerReady && NovalisLevel.LEVEL.equals(dimension)
-                    ? new Scope(level, player) : null;
+            boolean supported = NovalisLevel.LEVEL.equals(dimension) || KerwanLevel.LEVEL.equals(dimension);
+            return level != null && player != null && playerReady && supported ? new Scope(level, player, dimension) : null;
         }
 
         boolean matches(Scope current) {
-            return current != null && level == current.level && player == current.player;
+            return current != null && level == current.level && player == current.player
+                    && dimension.equals(current.dimension);
+        }
+
+        boolean kerwan() {
+            return KerwanLevel.LEVEL.equals(dimension);
+        }
+
+        ResourceLocation soundId() {
+            return kerwan() ? KERWAN_SOUND : NovalisMusicSound.ID;
         }
     }
 
@@ -142,7 +155,7 @@ public final class NovalisMusicClient {
         poll(mc, media);
         if (visit == null || visit.selection == null || visit.unavailable) return;
         if (job == null && (visit.playback == null || System.nanoTime() - visit.nextCheck >= 0)) {
-            startJob(media, visit.selection, visit.playback == null ? null : visit.discKey);
+            startJob(media, visit.selection, visit.playback == null ? null : visit.discKey, visit.scope.kerwan());
         }
         if (visit.playback != null && !visit.blocked && !mc.isPaused()) {
             visit.playback.tick(visit.activeNanos, visit.route.sample(mc.player.position()));
@@ -226,9 +239,10 @@ public final class NovalisMusicClient {
             Selection owner = completed.owner;
             int track = prepared.key.equals(visit.discKey) ? visit.previousTrack : score.openingTrack();
             visit.route = new NovalisMusicRoute(score.boxes());
+            ResourceLocation soundId = visit.scope.soundId();
             visit.playback = new NovalisMusicPlayback(score, stream -> {
                 long engine = ENGINE_GENERATION.get();
-                var sound = new NovalisMusicSound(mc.getSoundManager(), stream,
+                var sound = new NovalisMusicSound(mc.getSoundManager(), soundId, stream,
                         () -> owner.current(media) && engine == ENGINE_GENERATION.get());
                 HANDOFF.play(mc, sound);
                 return sound;
@@ -236,20 +250,24 @@ public final class NovalisMusicClient {
             visit.discKey = prepared.key;
         } catch (CompletionException failure) {
             var cause = failure.getCause();
-            RacMcMod.LOGGER.warn("Novalis original music unavailable ({})", cause.getClass().getSimpleName());
+            RacMcMod.LOGGER.warn("Original music for {} unavailable ({})", visit.scope.dimension().location(),
+                    cause.getClass().getSimpleName());
             visit.suspend();
             visit.unavailable = true;
         }
     }
 
-    private static void startJob(Rac1MediaManager media, Selection owner, String verifyKey) {
+    private static void startJob(Rac1MediaManager media, Selection owner, String verifyKey, boolean kerwan) {
         var result = new CompletableFuture<Prepared>();
         Thread worker = new Thread(() -> {
             try {
                 Prepared prepared;
                 try (var lease = open(media, owner, verifyKey)) {
-                    if (lease.generation() != owner.generation) throw new IOException("Stale Novalis music lease");
-                    var score = verifyKey == null ? NovalisMusicMedia.read(lease) : null;
+                    if (lease.generation() != owner.generation) throw new IOException("Stale original music lease");
+                    NovalisMusicScore score = null;
+                    if (verifyKey == null) {
+                        score = kerwan ? KerwanMusicMedia.read(lease) : NovalisMusicMedia.read(lease);
+                    }
                     lease.checkValid();
                     prepared = new Prepared(lease.discKey(), score);
                 }
@@ -257,14 +275,14 @@ public final class NovalisMusicClient {
             } catch (Exception failure) {
                 result.completeExceptionally(failure);
             }
-        }, "racmc-novalis-music");
+        }, "racmc-original-music");
         worker.setDaemon(true);
         job = new Job(owner, worker, result);
         worker.start();
     }
 
     private static Rac1MediaLease open(Rac1MediaManager media, Selection owner, String verifyKey) throws IOException {
-        if (!owner.current(media)) throw new IOException("Stale Novalis music selection");
+        if (!owner.current(media)) throw new IOException("Stale original music selection");
         if (verifyKey != null) return media.lease(owner.path, verifyKey);
         for (var profile : Rac1DiscCatalog.supported().profiles()) {
             try {
@@ -273,7 +291,7 @@ public final class NovalisMusicClient {
                 // Only the media manager's retained path and fully verified edition can issue a lease.
             }
         }
-        throw new IOException("No verified Novalis disc selection");
+        throw new IOException("No verified original music disc selection");
     }
 
     private static void retireVisit() {
