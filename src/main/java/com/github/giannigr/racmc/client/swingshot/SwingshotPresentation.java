@@ -349,9 +349,13 @@ public final class SwingshotPresentation {
         if (mc.options.bobView().get()) renderer.racmc$bobView(pose, partial);
         pose.mulPose(Axis.XP.rotationDegrees((player.getViewXRot(partial) - Mth.lerp(partial, player.xBobO, player.xBob)) * .1f));
         pose.mulPose(Axis.YP.rotationDegrees((player.getViewYRot(partial) - Mth.lerp(partial, player.yBobO, player.yBob)) * .1f));
-        SwingshotItemRendering.firstPersonTransform(pose, SwingshotItemRendering.arm(player, frame.hand()) == HumanoidArm.LEFT);
+        boolean slim = SwingshotWrist.slim(player);
+        pose.mulPose(SwingshotWrist.inFirstPerson(
+                SwingshotItemRendering.arm(player, frame.hand()) == HumanoidArm.LEFT, slim));
         var sample = SwingshotPose.item(media.item(), true, deployAge(frame, partial));
-        var joint = pose.last().pose().transformPosition(new Vector3f(sample.joint()));
+        var original = sample.joint();
+        var joint = pose.last().pose().transformPosition(
+                SwingshotWrist.fitPoint(original.x, original.y, original.z, slim, new Vector3f()));
         var inverseWorld = new Matrix4f(event.getProjectionMatrix()).mul(event.getModelViewMatrix()).invert();
         var look = new Vector3f(0, 0, -1).rotate(camera.rotation());
         return SwingshotCable.firstPersonJoint(projection, inverseWorld, joint, frameCamera,

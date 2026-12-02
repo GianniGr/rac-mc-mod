@@ -50,11 +50,7 @@ public record SwingshotMedia(Rac1AnimatedAsset item, Rac1AnimatedAsset hook, Rac
         List<Rac1AudioCatalog.Clip> cues = List.of();
         if (gadget != null) {
             item = local.read("item", () -> readItem(gadget, pal));
-            hook = local.read("hook", () -> {
-                checkMoby(gadget, HOOK, pal ? 0xc11dc0 : 0xc109c0, 12672);
-                var art = Rac1AssetExtractor.readAnimatedAsset(gadget, HOOK);
-                return validate(art, 9, 470, 4, 1, 1, 6, 1, 1, 1, 1);
-            });
+            hook = local.read("hook", () -> readHook(gadget, pal));
             cable = local.read("cable", () -> {
                 var art = Rac1EffectBankImporter.read(gadget, profile.imageSha1()).fx().decode(CABLE_FX);
                 if (art.width() != 64 || art.height() != 64) throw new AssetFormatException("Unexpected cable dimensions");
@@ -97,6 +93,26 @@ public record SwingshotMedia(Rac1AnimatedAsset item, Rac1AnimatedAsset hook, Rac
             throw new AssetFormatException("Unexpected Swingshot joint-list 0");
         }
         return art;
+    }
+
+    private static Rac1AnimatedAsset readHook(Rac1LevelAssets level, boolean pal) throws AssetFormatException {
+        checkMoby(level, HOOK, pal ? 0xc11dc0 : 0xc109c0, 12672);
+        var art = validate(Rac1AssetExtractor.readAnimatedAsset(level, HOOK), 9, 470, 4, 1, 1, 6, 1, 1, 1, 1);
+        var mesh = art.mesh();
+        int[] materials = mesh.materials().clone();
+        // Class d1 has six untextured triangles. Use a neutral material for those
+        // faces so the mesh renderer doesn't treat them as a missing texture.
+        for (int i = 0; i < materials.length; i++) {
+            if (materials[i] == -1) materials[i] = 1;
+            else if (materials[i] != 0) throw new AssetFormatException("Unexpected original Swingshot hook material");
+        }
+        var neutral = new Rac1Texture(1, 1, new byte[] {-1, -1, -1, -1});
+        var converted = new Rac1SkinnedMesh(mesh.positions(), mesh.normals(), mesh.uvs(), mesh.indices(),
+                materials, mesh.joints(), mesh.weights());
+        int[][] attachments = new int[art.attachmentChainCount()][];
+        Arrays.setAll(attachments, art::attachmentChain);
+        return new Rac1AnimatedAsset(art.classNumber(), art.name(), converted, art.skeleton(), art.animations(),
+                new Rac1Texture[] {art.textures()[0], neutral}, attachments);
     }
 
     private static void checkMoby(Rac1LevelAssets level, int id, int offset, int span) throws AssetFormatException {

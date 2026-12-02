@@ -25,15 +25,32 @@ to the reported 35,712-byte class:
 | 803, swing target | 2 | `0xe7f780` | `0xe80b80` | 10,176 |
 
 The standard high-detail converter loads the item sequences 0/1/3/4 and the
-hook sequences 0/1/3/4/5/7. The cable starts on the item's evaluated joint-list
-0 and ends at the server-tracked hook, including during normal retraction. Its
-camera-facing strip uses Novalis FX texture `0xf` (64×64), a 0.1-block width,
+hook sequences 0/1/3/4/5/7. Item 12 uses [Ratchet attachment list 1](https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hero/items.rs),
+which ends at right wrist joint 55. The d0 origin sits there and +Z leads
+toward the palm. The held model follows Steve's or Alex's wrist in both
+perspectives. Its measured oval collar is fitted to the native
+square sleeve, with a mirrored fit for the left hand. First person
+uses the native skin and sleeve cubes in that same attachment frame.
+
+The cable starts on the item's evaluated joint-list 0 with the same wrist
+fit used by the docked hook, and ends at the server-tracked hook, including
+during normal retraction. Its camera-facing strip uses Novalis FX texture
+`0xf` (64×64), a 0.1-block width,
 segments at most 0.2 blocks long, and source wave damping. First person maps the
 projected hand joint through the world projection at its rendered depth;
 third person uses the joint from that observer's actual held-item draw. Both
 paths suppress the cable on missing or obstructed geometry. Targets draw at the
 exact shared placement anchor and scale; 758 samples its 9-key sequence and 803
 turns toward the local viewer.
+
+Creative, inventory and hotbar all use the same GUI rendering path. The
+gadget is a native custom-rendered item: with verified art it displays its
+unworn d0 mesh and docked hook fitted together, and otherwise it draws the
+vanilla baked tripwire hook. The d1 hook's six untextured faces use a neutral
+material. Pull and Swing target items use their original local meshes in
+GUI slots when each role is ready; their native baked models remain the
+fallback and the held-item appearance. The worker starts once the media
+selection is verified, before the first slot draw whenever possible.
 
 ## Accepted audio edges
 
@@ -57,5 +74,6 @@ PS2 mixer emulation.
 
 Run `gradlew.bat test --tests "*Swingshot*Test"` for headless coverage. Setting
 `RACMC_SWINGSHOT_NTSC_ISO` and `RACMC_SWINGSHOT_PAL_ISO` to authorized local
-images adds whole-image admission, decode, pose/socket and revoke checks.
-These checks do not exercise live rendering, connected observers or audio hardware.
+images adds whole-image admission, decode, pose/socket, GUI vertex submission
+and revoke checks. These checks do not exercise live rendering, connected
+observers or audio hardware.
