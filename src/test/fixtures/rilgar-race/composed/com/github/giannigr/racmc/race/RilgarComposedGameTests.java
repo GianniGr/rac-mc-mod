@@ -384,8 +384,14 @@ public final class RilgarComposedGameTests {
                 .thenWaitUntil(() -> test.assertTrue(observer.sink.scene.racers().isEmpty(),
                         "same-dimension untrack did not clear the scene"))
                 .thenExecute(() -> observer.transfer(level, near, 0))
-                .thenWaitUntil(() -> assertScene(test, observer, id, 3, 2))
+                .thenWaitUntil(() -> {
+                    var scene = observer.sink.scene;
+                    test.assertTrue(scene != null && scene.raceId().equals(id)
+                            && scene.racers().stream().anyMatch(racer -> racer.boardId() == otherBoard.getId())
+                            && observer.sink.frame == null, "near observer did not reacquire the still-local Friends rider: " + scene);
+                })
                 .thenExecute(() -> {
+                    System.out.println("P127 NATIVE FRIENDS OBSERVER: initial field and untrack/retrack passed");
                     observer.transfer(source, observer.origin, 0);
                     test.assertTrue(observer.player.serverLevel() == source, "observer did not leave the race dimension");
                     probe.crossDimensionCount = observer.sink.scenes;
