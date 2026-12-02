@@ -17,9 +17,13 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
 import net.minecraft.network.PacketSendListener;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
+import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
@@ -69,6 +73,7 @@ public final class RilgarComposedGameTests {
         new EmbeddedChannel(connection);
         NetworkRegistry.configureMockConnection(connection);
         player.server.getPlayerList().placeNewPlayer(connection, player, cookie);
+        connection.acknowledge(player);
         player.moveTo(origin.x, origin.y, origin.z, 18, 12);
         player.setOnGround(true);
         player.connection.resetPosition();
@@ -83,18 +88,18 @@ public final class RilgarComposedGameTests {
         // Fixture stages the exact requested chunks so the GameTestServer's turbo tick loop cannot
         // run down the real transfer deadline ahead of asynchronous generation.
         for (var chunk : required) destination.getChunk(chunk.x, chunk.z);
-        var startBody = player.getDimensions(Pose.STANDING).makeBoundingBox(course.start().feet());
-        for (var chunk : NovalisTerrainSupport.requiredChunks(startBody)) destination.getChunk(chunk.x, chunk.z);
         var exitBody = player.getDimensions(Pose.STANDING).makeBoundingBox(course.exit().feet());
         for (var chunk : NovalisTerrainSupport.requiredChunks(exitBody)) destination.getChunk(chunk.x, chunk.z);
         final long[] sequence = {0};
 
         test.startSequence().thenWaitUntil(() -> test.assertTrue(player.serverLevel() == destination,
                 "async transfer did not commit"))
-                .thenExecute(() -> {
-                    player.setOnGround(true);
-                    test.assertTrue(command(player, "start") == 1 && player.getVehicle() instanceof Rac1Hoverboard,
-                            "real command did not mount a real event board");
+                 .thenExecute(() -> {
+                     connection.acknowledge(player);
+                     loadFooting(destination, course.start().feet());
+                     player.setOnGround(true);
+                     test.assertTrue(command(player, "start") == 1 && player.getVehicle() instanceof Rac1Hoverboard,
+                             "real command did not mount a real event board: " + connection.feedback);
                     test.assertTrue(connection.frame != null && connection.frame.phase() == RaceView.Phase.COUNTDOWN
                             && connection.frame.field() == 5 && connection.frame.rivals().size() == 4,
                             "owner did not receive staged native race and four rivals");
@@ -136,7 +141,8 @@ public final class RilgarComposedGameTests {
                     source.setBlockAndUpdate(at, Blocks.GLASS.defaultBlockState());
                     test.assertTrue(command(player, "leave") == 1, "return was not scheduled");
                 })
-                .thenIdle(3)
+                 .thenWaitUntil(() -> test.assertTrue(connection.feedbackKey.equals("command.racmc.rilgar.travel.blocked"),
+                         "waiting for the blocked return decision"))
                 .thenExecute(() -> {
                     test.assertTrue(player.serverLevel() == destination, "blocked return moved the player");
                     source.removeBlock(at, false);
@@ -152,6 +158,7 @@ public final class RilgarComposedGameTests {
                 })
                 .thenSucceed();
         test.onEachTick(() -> {
+            connection.acknowledge(player);
             if (player.serverLevel() == destination) tickRiderChunk(player);
             if (sequence[0] > 0 && player.getVehicle() instanceof Rac1Hoverboard board && board.isReleased()) {
                 test.assertTrue(RaceFixtureInput.send(player, board.inputEpoch(), ++sequence[0], true, false,
@@ -216,11 +223,13 @@ public final class RilgarComposedGameTests {
         new EmbeddedChannel(connection);
         NetworkRegistry.configureMockConnection(connection);
         player.server.getPlayerList().placeNewPlayer(connection, player, cookie);
+        connection.acknowledge(player);
         var entry = course.entry();
         loadFooting(destination, entry.feet());
         loadFooting(destination, course.start().feet());
         test.assertTrue(player.changeDimension(new DimensionTransition(destination, entry.feet(), Vec3.ZERO,
                 entry.yaw(), 0, entity -> {})) == player, "could not stage the isolated full-lap rider");
+        connection.acknowledge(player);
         player.setOnGround(true);
         var drive = new Drive(RilgarRaceCourse.rankLegs());
         observedRace = new RaceServer(List.of(course), (rider, start, listener) ->
@@ -228,8 +237,10 @@ public final class RilgarComposedGameTests {
                     drive.resolved = sample;
                     listener.moved(board, actor, sample);
                 }), (rider, view) -> connection.frame = view);
-        test.assertTrue(observedRace.start(player) == RaceServer.Start.STARTED, "full native race start not accepted");
+        var admission = observedRace.start(player);
+        test.assertTrue(admission == RaceServer.Start.STARTED, "full native race start not accepted: " + admission);
         test.onEachTick(() -> {
+            connection.acknowledge(player);
             if (connection.frame != null && connection.frame.phase() == RaceView.Phase.RESULT) {
                 test.assertTrue(connection.frame.lap() == 3 && connection.frame.field() == 5
                         && connection.frame.milliseconds() > 0 && !player.isPassenger(),
@@ -385,16 +396,29 @@ public final class RilgarComposedGameTests {
     private static final class Sink extends Connection {
         private RaceView frame;
         private String feedback = "";
+        private String feedbackKey = "";
+        private int teleportId;
 
         Sink() { super(PacketFlow.SERVERBOUND); }
 
         @Override public void send(Packet<?> packet, PacketSendListener listener, boolean flush) {
             if (packet instanceof ClientboundCustomPayloadPacket payload
                     && payload.payload() instanceof RaceNetwork.Frame update) frame = update.view();
-            if (packet instanceof net.minecraft.network.protocol.game.ClientboundSystemChatPacket chat) {
+            if (packet instanceof ClientboundPlayerPositionPacket teleport) teleportId = teleport.getId();
+            if (packet instanceof ClientboundSystemChatPacket chat) {
                 feedback = chat.content().getString();
+                if (chat.content().getContents() instanceof TranslatableContents contents) {
+                    feedbackKey = contents.getKey();
+                }
             }
             super.send(packet, listener, flush);
+        }
+
+        private void acknowledge(ServerPlayer player) {
+            if (teleportId == 0) return;
+            int current = teleportId;
+            teleportId = 0;
+            player.connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(current));
         }
     }
 }

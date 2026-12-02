@@ -13,20 +13,9 @@ record RaceGate(Vec3 center, Vec3 forward, double halfWidth, double minY, double
         forward = forward.normalize();
     }
 
-    record Crossing(double fraction, boolean forward) {}
-
-    Crossing crossing(Vec3 from, Vec3 to) {
-        double before = signedDistance(from);
-        double after = signedDistance(to);
-        // A sweep reaching the plane still belongs to the side it approached from.
-        // Credit is granted when it leaves that side, once, on the next nonzero step.
-        boolean downstream = before <= 0 && after > 0;
-        if (!downstream && !(before >= 0 && after < 0)) return null;
-        double fraction = before / (before - after);
-        Vec3 point = from.lerp(to, fraction);
+    boolean withinBounds(Vec3 point) {
         double lateral = (point.z - center.z) * forward.x - (point.x - center.x) * forward.z;
-        return Math.abs(lateral) <= halfWidth && point.y >= minY && point.y <= maxY
-                ? new Crossing(fraction, downstream) : null;
+        return Math.abs(lateral) <= halfWidth && point.y >= minY && point.y <= maxY;
     }
 
     double signedDistance(Vec3 point) {

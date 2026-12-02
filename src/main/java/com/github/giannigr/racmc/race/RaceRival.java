@@ -77,7 +77,10 @@ final class RaceRival {
     }
 
     private List<RaceMotion> move(long elapsed) {
-        if (speed == 0) return List.of(RaceMotion.stopped(position));
+        if (speed == 0) {
+            progress.sweep(position, position, elapsed - 1, elapsed);
+            return List.of(RaceMotion.stopped(position));
+        }
         List<RaceMotion> pieces = new ArrayList<>();
         double budget = speed;
         int remainingPoints = lane.launch.size() + lane.circuit.size();
@@ -95,7 +98,7 @@ final class RaceRival {
             budget -= traveled;
             double to = 1 - budget / speed;
             if (distance > 1e-9 && to > from) {
-                Vec3 end = position.add(delta.scale(traveled / distance));
+                Vec3 end = traveled == distance ? target.feet : position.add(delta.scale(traveled / distance));
                 airborne = target.airborne;
                 if (delta.horizontalDistanceSqr() > 0) {
                     yaw = (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
@@ -113,6 +116,10 @@ final class RaceRival {
                 if (launching) waypoint++;
                 else waypoint = (waypoint + 1) % lane.circuit.size();
             }
+        }
+        double lastFraction = pieces.isEmpty() ? 0 : pieces.getLast().endFraction();
+        if (!progress.finished() && lastFraction < 1) {
+            progress.sweep(position, position, elapsed - 1 + lastFraction, elapsed);
         }
         return pieces;
     }

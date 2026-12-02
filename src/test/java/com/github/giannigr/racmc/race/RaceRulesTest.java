@@ -65,6 +65,82 @@ final class RaceRulesTest {
     }
 
     @Test
+    void preservesTheApproachSideAcrossStationaryAndCoplanarPieces() {
+        var rider = new RaceProgress(route());
+        rider.sweep(v(2, 2), v(2, 4), 0, 1);
+        rider.sweep(v(2, 8), v(2, 7), 1, 2);
+        rider.sweep(v(2, 7), v(2, 7), 2, 3);
+        rider.sweep(v(2, 7), v(2.5, 7), 3, 4);
+        rider.sweep(v(2.5, 7), v(2.5, 8), 4, 5);
+        assertEquals(0, rider.nextGate(), "touching and returning from downstream did not cross");
+        assertEquals(RaceProgress.Notice.NONE, rider.notice());
+
+        rider.sweep(v(2.5, 8), v(2.5, 7), 5, 6);
+        rider.sweep(v(2.5, 7), v(2, 7), 6, 7);
+        rider.sweep(v(2, 7), v(2, 6), 7, 8);
+        assertEquals(RaceProgress.Notice.WRONG_WAY, rider.notice());
+        rider.sweep(v(2, 6), v(2, 7), 8, 9);
+        rider.sweep(v(2, 7), v(2.5, 7), 9, 10);
+        rider.sweep(v(2.5, 7), v(2.5, 8), 10, 11);
+        assertEquals(1, rider.nextGate(), "a genuine split forward crossing must still count");
+        assertEquals(RaceProgress.Notice.NONE, rider.notice());
+    }
+
+    @Test
+    void dropsAnUnknownApproachOnARecoveryOrDiscontinuousSweepAndStillChecksFiniteBounds() {
+        var rider = new RaceProgress(route());
+        rider.sweep(v(2, 2), v(2, 4), 0, 1);
+        rider.sweep(v(2, 6), v(2, 7), 1, 2);
+        rider.recovered(v(2, 7));
+        rider.sweep(v(2, 7), v(2, 8), 2, 3);
+        assertEquals(0, rider.nextGate(), "recovery onto the plane cannot supply an approach side");
+        rider.sweep(v(2, 6), v(2, 7), 3, 4);
+        rider.sweep(v(2.5, 7), v(2.5, 8), 4, 5);
+        assertEquals(0, rider.nextGate(), "discontinuous position retained an approach side");
+        rider.sweep(v(2, 6), v(2, 7), 5, 6);
+        rider.sweep(v(2, 7), v(2, 8), 7, 8);
+        assertEquals(0, rider.nextGate(), "a gap in the samples retained an approach side");
+        rider.sweep(v(2, 6), v(2, 7), 8, 9);
+        rider.sweep(v(2, 7), v(4.5, 7), 9, 10);
+        rider.sweep(v(4.5, 7), v(4.5, 8), 10, 11);
+        assertEquals(0, rider.nextGate(), "leaving the plane outside the gate width credited a crossing");
+    }
+
+    @Test
+    void splitFinishKeepsThePreciseDepartureTime() {
+        var template = route();
+        var rider = new RaceProgress(new RaceRoute(template.gates(), template.legs(), 1, true));
+        rider.sweep(v(2, 2), CIRCUIT.getFirst(), 0, 1);
+        for (int i = 1; i < CIRCUIT.size() - 1; i++) {
+            rider.sweep(CIRCUIT.get(i - 1), CIRCUIT.get(i), i, i + 1);
+        }
+        Vec3 line = CIRCUIT.get(9);
+        assertFalse(rider.finished(), "being on the plane did not finish");
+        rider.sweep(line, line, 10, 10.25);
+        rider.sweep(line, CIRCUIT.getLast(), 10.25, 11);
+        assertTrue(rider.finished());
+        assertEquals(10.25, rider.finishTick());
+    }
+
+    @Test
+    void rivalAlsoRejectsAPlaneTouchAndCreditsTheNextTrueCrossing() {
+        var grid = List.of(v(2, 2), v(2, 4), v(5, 4), v(5, 8), v(2, 8), v(2, 7),
+                v(2, 8), v(2, 6), v(2, 7), v(2, 8));
+        var launch = grid.stream().map(point -> new RaceRival.Point(point, false)).toList();
+        var rail = List.of(launch.getLast(), new RaceRival.Point(v(8, 8), false),
+                new RaceRival.Point(v(8, 1), false));
+        var pace = new RaceRival.Pace(1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1);
+        var rival = new RaceRival(new RaceRival.Lane(0, 0, launch, rail, pace), route());
+        for (int tick = 1; tick <= 15; tick++) rival.tick(tick, true, List.of());
+        assertEquals(v(2, 8), rival.position());
+        assertEquals(0, rival.progress().nextGate());
+        assertEquals(RaceProgress.Notice.NONE, rival.progress().notice());
+        for (int tick = 16; tick <= 19; tick++) rival.tick(tick, true, List.of());
+        assertEquals(v(2, 8), rival.position());
+        assertEquals(1, rival.progress().nextGate());
+    }
+
+    @Test
     void comparesSameTimeSweepsAndClipsRotatedPickupAxes() {
         var rider = new RaceMotion(v(-2, 0), v(2, 0), 0, 1);
         assertTrue(rider.contacts(new RaceMotion(v(0, -2), v(0, 2), 0, 1), .2, .4));
