@@ -327,6 +327,7 @@ public final class RilgarComposedGameTests {
         var first = NativeClient.login(source, "FriendsOwner");
         var second = NativeClient.login(source, "FriendsRider");
         var observer = NativeClient.login(source, "RaceObserver");
+        observer.player.setNoGravity(true);
         var host = new RilgarRaceLobby.Host() {
             private final UUID id = UUID.randomUUID();
 
@@ -338,7 +339,14 @@ public final class RilgarComposedGameTests {
                 return Optional.of(new RilgarRaceLobby.ReturnSpot(course.entry().feet(), course.entry().yaw()));
             }
         };
-        course.grid().forEach(pose -> loadFooting(level, pose.feet()));
+        var heldGrid = new LinkedHashSet<ChunkPos>();
+        for (var pose : course.grid()) {
+            var feet = pose.feet();
+            for (var chunk : NovalisTerrainSupport.requiredChunks(
+                    new AABB(feet.add(-.45, 0, -.45), feet.add(.45, 2, .45)))) {
+                if (level.setChunkForced(chunk.x, chunk.z, true)) heldGrid.add(chunk);
+            }
+        }
         first.transfer(level, course.entry().feet(), course.entry().yaw());
         second.transfer(level, course.exit().feet(), course.exit().yaw());
         test.assertTrue(RilgarRaceLobby.available(first.player, host), "production backend not installed");
@@ -417,6 +425,7 @@ public final class RilgarComposedGameTests {
                             && !second.sink.frame.raceId().equals(id) && second.sink.frame.countdown() == 3,
                             "Solo retry inherited Friends state: " + solo.status());
                     soloObserver[0] = NativeClient.login(source, "SoloObserver");
+                    soloObserver[0].player.setNoGravity(true);
                     soloObserver[0].transfer(level, near, 0);
                     test.assertTrue(soloObserver[0].player.serverLevel() == level,
                             "new Solo observer did not enter the race dimension");
@@ -434,6 +443,7 @@ public final class RilgarComposedGameTests {
                     second.remove();
                     observer.remove();
                     soloObserver[0].remove();
+                    heldGrid.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
                 })
                 .thenSucceed();
     }
@@ -531,7 +541,8 @@ public final class RilgarComposedGameTests {
                 return;
             }
             if (board.inputEpoch() != epoch) {
-                test.assertTrue(parked >= 8 && progress().nextGate() == checkpoint && progress().completedLaps() == lap,
+                test.assertTrue(parked >= 8, "fixture did not block every checked fall recovery (parked " + parked + ")");
+                test.assertTrue(progress().nextGate() == checkpoint && progress().completedLaps() == lap,
                         "rebase credited or erased a gate");
                 test.assertFalse(RaceFixtureInput.send(owner.player, epoch, sequence + 1,
                         true, false, false, false, false, false), "pre-rebase input epoch accepted");
@@ -543,14 +554,15 @@ public final class RilgarComposedGameTests {
                 System.out.printf("P127 NATIVE FRIENDS RECOVERY: parked=%d checkpoint=%d lap=%d epoch=%d ms=%d%n",
                         parked, checkpoint, lap, epoch, rebaseClock);
             }
-            if (frame.milliseconds() >= 750 && parked == 0 && obstructed.isEmpty()) {
-                for (var recovery : RilgarRaceCourse.recoverySpots()) {
+            var recoverySpots = RilgarRaceCourse.recoverySpots();
+            if (frame.milliseconds() >= 750 && parked == 0 && obstructed.isEmpty()
+                    && recoverySpots.stream().noneMatch(pose -> pose.position().distanceToSqr(feet) <= 9)) {
+                for (var recovery : recoverySpots) {
                     var point = recovery.position();
                     var block = BlockPos.containing(point.add(0, 1, 0));
-                    if (point.distanceToSqr(feet) > 9 && level.hasChunkAt(block)) {
-                        obstructed.put(block, level.getBlockState(block));
-                        level.setBlock(block, Blocks.GLASS.defaultBlockState(), 2);
-                    }
+                    loadFooting(level, point);
+                    obstructed.put(block, level.getBlockState(block));
+                    level.setBlock(block, Blocks.GLASS.defaultBlockState(), 2);
                 }
             }
             test.assertTrue(RaceFixtureInput.send(owner.player, epoch, ++sequence, true, false,
