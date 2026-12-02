@@ -379,8 +379,8 @@ public final class RilgarComposedGameTests {
         test.onEachTick(() -> {
             first.sink.acknowledge(first.player);
             second.sink.acknowledge(second.player);
-            observer.sink.acknowledge(observer.player);
-            if (soloObserver[0] != null) soloObserver[0].sink.acknowledge(soloObserver[0].player);
+            observer.tickTracking();
+            if (soloObserver[0] != null) soloObserver[0].tickTracking();
             tickRiderChunk(first.player);
             tickRiderChunk(second.player);
             probe.tick();
@@ -477,6 +477,13 @@ public final class RilgarComposedGameTests {
             else player.changeDimension(new DimensionTransition(level, feet, Vec3.ZERO, yaw, 0, entity -> {}));
             player.setOnGround(true);
             sink.acknowledge(player);
+        }
+
+        void tickTracking() {
+            sink.acknowledge(player);
+            // A mock client sends no ordinary movement packet after acknowledging its teleport.
+            // Update the same vanilla chunk/entity trackers that a stationary movement packet would touch.
+            player.serverLevel().getChunkSource().move(player);
         }
 
         void remove() {
