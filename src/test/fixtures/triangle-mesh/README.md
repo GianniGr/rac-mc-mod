@@ -58,6 +58,13 @@ independently authored static `List<TriangleMesh.Triangle>` in Minecraft block
 coordinates after any translation/rotation/scale. The input index is the
 triangle ID. Faces are two-sided; finite, nondegenerate input is required.
 
+Movement and ray callers share `LevelTriangleMeshes.get(Level)`. It returns an
+`Optional<TriangleMesh>` for the exact loaded level instance; callers should keep
+their ordinary behavior when empty and query again for each operation. The common
+authored geometry provider must call `register(Level, TriangleMesh)` once per
+logical side during level setup. Level unload clears the binding. No production
+level, including Novalis, currently registers geometry.
+
 | API | Contract |
 | --- | --- |
 | `nearby(AABB bounds)` | Broad phase: triangle IDs whose world AABBs meet the query, inclusive of contact; includes BVH node and triangle-bounds visit counts. The IDs are unordered. |
