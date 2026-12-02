@@ -255,6 +255,7 @@ public final class DevastatorGameTests {
         h.getLevel().setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState());
         var blocked = prepare(player, center.add(0, .4, -1.2), new Vec3(0, 0, 1));
         var timedOut = prepare(player, center.add(0, 3, 0), new Vec3(0, 1, 0));
+        var goldTimedOut = prepare(player, center.add(0, 3, 0), new Vec3(0, 1, 0), true);
         var events = new ArrayList<DevastatorActionEvent>();
         var observer = observe(player, events);
         var solidVetoes = new ArrayList<HitResult>();
@@ -269,21 +270,31 @@ public final class DevastatorGameTests {
         try {
             blocked.commit(h.getLevel());
             timedOut.commit(h.getLevel());
+            goldTimedOut.commit(h.getLevel());
             for (int tick = 0; tick < DevastatorFlight.LIFE_TICKS - 1; tick++) {
                 blocked.tick();
                 timedOut.tick();
+                goldTimedOut.tick();
             }
-            h.assertTrue(!timedOut.isRemoved(), "Clear vertical flight expired before the lifetime budget");
+            h.assertTrue(!timedOut.isRemoved() && !goldTimedOut.isRemoved(),
+                    "Clear vertical flight expired before the lifetime budget");
             timedOut.tick();
+            goldTimedOut.tick();
+            var blasts = eventsOf(events, Kind.BLAST);
             h.assertTrue(blocked.isRemoved() && timedOut.isRemoved() && solidVetoes.size() == 1
-                            && eventsOf(events, Kind.BLAST).isEmpty(),
+                            && blasts.stream().allMatch(event -> event.missileId().equals(goldTimedOut.getUUID())),
                     "Vetoed solid tunneled or quiet removal emitted a contact blast");
+            h.assertTrue(goldTimedOut.isRemoved() && blasts.size() == 1 && blasts.getFirst().gold()
+                            && blasts.getFirst().blastIndex() == 1 && !blasts.getFirst().continuing()
+                            && blasts.getFirst().contact() == null,
+                    "Gold lifetime expiry must blast once with no fabricated receiver");
             h.succeed();
         } finally {
             NeoForge.EVENT_BUS.unregister(observer);
             NeoForge.EVENT_BUS.unregister(veto);
             blocked.discard();
             timedOut.discard();
+            goldTimedOut.discard();
             remove(player);
         }
     }
@@ -707,11 +718,15 @@ public final class DevastatorGameTests {
     }
 
     private static Rac1DevastatorMissile prepare(ServerPlayer shooter, Vec3 from, Vec3 heading) {
+        return prepare(shooter, from, heading, false);
+    }
+
+    private static Rac1DevastatorMissile prepare(ServerPlayer shooter, Vec3 from, Vec3 heading, boolean gold) {
         var level = shooter.serverLevel();
         var missile = new Rac1DevastatorMissile(RacMcEntities.DEVASTATOR_MISSILE.get(), level);
         var equip = new DevastatorActionEvent.EquipIdentity(shooter.getUUID(), UUID.randomUUID(),
                 level.getGameTime() - DevastatorTiming.READY_TICKS);
-        missile.prepare(shooter, equip, new DevastatorFlight.Launch(from, heading, null));
+        missile.prepare(shooter, equip, new DevastatorFlight.Launch(from, heading, null), gold);
         level.addFreshEntity(missile);
         return missile;
     }
