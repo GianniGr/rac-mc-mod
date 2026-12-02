@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.github.giannigr.racmc.client.audio.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["MusicManagerAccess", "MusicSoundManagerAccess", "MusicSoundEngineAccess", "MusicChannelAccess"]
+}
