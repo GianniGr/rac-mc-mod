@@ -80,6 +80,11 @@ public final class Rac1BlasterClient {
         return current;
     }
 
+    /** The arm of the model currently drawing the player, with its live animation pose. */
+    public static net.minecraft.client.model.geom.ModelPart renderArm(Player player, boolean left) {
+        return current != player || currentModel == null ? null : left ? currentModel.leftArm : currentModel.rightArm;
+    }
+
     public static float renderPartial(LivingEntity entity) {
         return current == entity ? currentPartial
                 : Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);

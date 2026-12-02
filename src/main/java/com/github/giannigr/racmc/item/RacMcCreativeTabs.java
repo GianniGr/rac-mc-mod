@@ -77,6 +77,7 @@ public final class RacMcCreativeTabs {
                         output.accept(RacMcItems.OMNIWRENCH.get());
                         output.accept(RacMcItems.CLANK_HELI_PACK.get());
                         output.accept(RacMcItems.CLANK_THRUSTER_PACK.get());
+                        output.accept(RacMcItems.SWINGSHOT.get());
                         output.accept(RacMcItems.BOLT_GRABBER.get());
                         output.accept(Rac1PodRegistration.DECORATIVE.get());
                         output.accept(Rac1Ships.PLACEMENT_ITEM.get());
@@ -85,6 +86,8 @@ public final class RacMcCreativeTabs {
                         for (Rac1CrateDefinition definition : Rac1Crates.definitions()) {
                             output.accept(RacMcBlocks.crate(definition).get().asItem());
                         }
+                        output.accept(RacMcItems.SWINGSHOT_PULL_TARGET.get());
+                        output.accept(RacMcItems.SWINGSHOT_SWING_TARGET.get());
                     })
                     .build());
 

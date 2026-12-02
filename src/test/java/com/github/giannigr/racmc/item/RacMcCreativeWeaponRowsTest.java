@@ -73,9 +73,10 @@ class RacMcCreativeWeaponRowsTest {
         expected.addAll(AMMO);
         expected.addAll(List.of("pda", "gadgetron_vendor", "gold_bolt"));
         expected.addAll(RacMcItems.BOLTS.keySet());
-        expected.addAll(List.of("omniwrench", "clank_heli_pack", "clank_thruster_pack", "bolt_grabber",
+        expected.addAll(List.of("omniwrench", "clank_heli_pack", "clank_thruster_pack", "swingshot", "bolt_grabber",
                 "decorative_crashed_pod", "travel_ship_fixture"));
         expected.addAll(RacMcItems.crates().keySet());
+        expected.addAll(List.of("swingshot_pull_target", "swingshot_swing_target"));
         var ids = expected.stream().map(id -> "racmc:" + id).toList();
         assertEquals(ids, tab.getDisplayItems().stream().map(stack ->
                 BuiltInRegistries.ITEM.getKey(stack.getItem()).toString()).toList());

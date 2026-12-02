@@ -4,6 +4,8 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.Rac1CrateDefinition;
 import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltBlock;
+import com.github.giannigr.racmc.swingshot.SwingshotTarget;
+import com.github.giannigr.racmc.swingshot.SwingshotTargetBlock;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -41,6 +43,16 @@ public final class RacMcBlocks {
             BLOCKS.registerBlock("gold_bolt", Rac1GoldBoltBlock::new, BlockBehaviour.Properties.of()
                     .noCollission().noOcclusion().noLootTable().strength(0.3f).sound(SoundType.METAL)
                     .pushReaction(PushReaction.BLOCK));
+
+    public static final DeferredHolder<Block, SwingshotTargetBlock> SWINGSHOT_PULL_TARGET =
+            BLOCKS.registerBlock("swingshot_pull_target",
+                    properties -> new SwingshotTargetBlock(SwingshotTarget.Kind.PULL, properties),
+                    SwingshotTargetBlock.targetProperties());
+
+    public static final DeferredHolder<Block, SwingshotTargetBlock> SWINGSHOT_SWING_TARGET =
+            BLOCKS.registerBlock("swingshot_swing_target",
+                    properties -> new SwingshotTargetBlock(SwingshotTarget.Kind.SWING, properties),
+                    SwingshotTargetBlock.targetProperties());
 
     /** The crates of the game, by the key they are known by. */
     private static final Map<String, DeferredHolder<Block, Rac1CrateBlock>> CRATES =
