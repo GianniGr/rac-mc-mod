@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.race;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.novalis.NovalisRoomVisit;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -33,6 +34,8 @@ public final class RilgarRaceEvents {
                         .executes(ctx -> travel(ctx.getSource(), ctx.getSource().getPlayerOrException(), true)))
                 .then(Commands.literal("leave").requires(source -> source.hasPermission(2))
                         .executes(ctx -> travel(ctx.getSource(), ctx.getSource().getPlayerOrException(), false)))
+                .then(Commands.literal("return").executes(ctx ->
+                        returnFromShipVisit(ctx.getSource(), ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("start").executes(ctx -> start(ctx.getSource(), ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("retry").executes(ctx -> start(ctx.getSource(), ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("cancel").executes(ctx -> {
@@ -51,6 +54,10 @@ public final class RilgarRaceEvents {
     }
 
     private static int travel(CommandSourceStack source, ServerPlayer player, boolean enter) {
+        if (!enter && NovalisRoomVisit.isRilgarShipVisitor(player)) {
+            source.sendFailure(NovalisRoomVisit.rilgarReturnMessage("stand_on_pad"));
+            return 0;
+        }
         var state = state(player.server);
         RaceTravel.Request result = state.race.active(player) ? RaceTravel.Request.UNSAFE_SOURCE
                 : state.travel.request(player, enter);
@@ -60,6 +67,18 @@ public final class RilgarRaceEvents {
             return 0;
         }
         source.sendSuccess(() -> message, false);
+        return 1;
+    }
+
+    private static int returnFromShipVisit(CommandSourceStack source, ServerPlayer player) {
+        var state = SERVERS.get(player.server);
+        var result = state != null && state.race.active(player) ? NovalisRoomVisit.Result.STAND_ON_PAD
+                : NovalisRoomVisit.requestRilgarReturn(player);
+        if (result != NovalisRoomVisit.Result.OK) {
+            source.sendFailure(NovalisRoomVisit.rilgarReturnMessage(result.name().toLowerCase(Locale.ROOT)));
+            return 0;
+        }
+        source.sendSuccess(() -> NovalisRoomVisit.rilgarReturnMessage("waiting"), false);
         return 1;
     }
 

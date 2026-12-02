@@ -7,6 +7,7 @@ import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay;
 import com.github.giannigr.racmc.client.novalis.Rac1LevelDisplay;
 import com.github.giannigr.racmc.client.shipmap.media.GalacticMapSound;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
+import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Presentation;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Stage;
@@ -89,8 +90,7 @@ public final class ShipTravelScreen extends Screen {
                              ShipTravelPreview.Mode mode, int shipClass, Status accepted,
                              BooleanSupplier ownsPilot) {
         super(accepted == null ? Component.literal("Novalis flight preview")
-                : Component.translatable(TRAVEL + (ShipTravelNetwork.KERWAN.equals(accepted.route())
-                        ? "to_kerwan" : "to_novalis")));
+                : Component.translatable(TRAVEL + "to_" + accepted.route().getPath()));
         this.client = client;
         this.level = client.level;
         this.connection = client.getConnection();
@@ -201,6 +201,7 @@ public final class ShipTravelScreen extends Screen {
     }
 
     static boolean isArrivalDimension(ResourceLocation route, ResourceKey<Level> dimension) {
+        if (ShipTravelNetwork.RILGAR.equals(route)) return RilgarRaceCourse.LEVEL.equals(dimension);
         return ShipTravelNetwork.supportsRoute(route) && route.equals(dimension.location());
     }
 
@@ -419,9 +420,13 @@ public final class ShipTravelScreen extends Screen {
 
     private void notifyFlight(String message) {
         if (connected() && client.player != null) {
-            String key = trip != null && ShipTravelNetwork.KERWAN.equals(trip.route()) ? "kerwan_" + message : message;
-            client.player.displayClientMessage(Component.translatable(TRAVEL + key), true);
+            client.player.displayClientMessage(flightMessage(trip.route(), message), true);
         }
+    }
+
+    public static Component flightMessage(ResourceLocation route, String message) {
+        String key = ShipTravelNetwork.NOVALIS.equals(route) ? message : route.getPath() + "_" + message;
+        return Component.translatable(TRAVEL + key);
     }
 
     private void shutdown(GameShuttingDownEvent event) {

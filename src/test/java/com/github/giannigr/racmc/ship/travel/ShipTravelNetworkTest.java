@@ -62,6 +62,17 @@ class ShipTravelNetworkTest {
         }
     }
 
+    @Test
+    void rilgarUsesTheExistingRouteCorrelatedWireFormat() {
+        var route = ShipTravelNetwork.RILGAR;
+        assertEquals("racmc:rilgar", route.toString());
+        roundTrip(Probe.CODEC, new Probe(SEAT, route, REQUEST));
+        roundTrip(BlastOff.CODEC, new BlastOff(SEAT, route, REQUEST, OFFER));
+        roundTrip(Presentation.CODEC, new Presentation(SEAT, route, REQUEST, ShipTravelNetwork.NO_OFFER, false));
+        roundTrip(Status.CODEC, new Status(SEAT, route, REQUEST, OFFER, Stage.ARRIVED, Failure.NONE, 630));
+        roundTrip(Status.CODEC, new Status(SEAT, route, REQUEST, OFFER, Stage.CANCELLED, Failure.ARRIVAL_BLOCKED, 630));
+    }
+
     private static <T> void roundTrip(StreamCodec<FriendlyByteBuf, T> codec, T packet) {
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         try {

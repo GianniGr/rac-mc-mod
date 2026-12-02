@@ -338,7 +338,7 @@ final class GalacticMapScreen extends Screen {
             if (preparation != null && ShipTravelScreen.openAccepted(minecraft, status, preparation, clip,
                     () -> pilot.matches(GalacticMapPilot.current(minecraft)))) return;
             abort(new Presentation(status.seat(), status.route(), status.requestId(), status.offerId(), false));
-            minecraft.player.displayClientMessage(Component.translatable("screen.racmc.ship_travel.unavailable"), true);
+            minecraft.player.displayClientMessage(ShipTravelScreen.flightMessage(status.route(), "unavailable"), true);
         }
         returnToBrowse();
     }

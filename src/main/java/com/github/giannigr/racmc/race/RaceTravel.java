@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.race;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.novalis.terrain.ArrivalOccupancy;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
@@ -32,7 +33,6 @@ final class RaceTravel {
 
     private final RaceCourse course;
     private final Map<ServerPlayer, Transfer> pending = new IdentityHashMap<>();
-    private final Map<Transfer, AABB> arrivals = new IdentityHashMap<>();
 
     RaceTravel(RaceCourse course) {
         this.course = course;
@@ -69,7 +69,7 @@ final class RaceTravel {
     void tick() {
         for (ServerPlayer player : List.copyOf(pending.keySet())) {
             Transfer transfer = pending.get(player);
-            if (transfer == null || arrivals.containsKey(transfer)) continue;
+            if (transfer == null || transfer.reservedBody != null) continue;
             if (!validSource(player, transfer)) {
                 fail(player, transfer, "source_changed");
             } else if (player.server.getTickCount() - transfer.startTick >= TIMEOUT) {
@@ -87,10 +87,12 @@ final class RaceTravel {
             fail(player, transfer, "blocked");
             return;
         }
-        // Hold only this footprint until the native transition publishes its new player.
-        // Reentrant server callbacks may run during changeDimension.
-        arrivals.put(transfer, body);
-        try {
+        try (var arrival = ArrivalOccupancy.reserve(transfer.target, player, body)) {
+            if (arrival == null) {
+                fail(player, transfer, "blocked");
+                return;
+            }
+            transfer.reservedBody = body;
             var transition = new DimensionTransition(transfer.target, destination.feet, Vec3.ZERO, destination.yaw,
                     destination.pitch, entity -> entity.resetFallDistance());
             if (player.changeDimension(transition) != player || player.serverLevel() != transfer.target) {
@@ -101,7 +103,7 @@ final class RaceTravel {
             else player.getPersistentData().remove(RETURN_TAG);
             report(player, transfer.enter ? "entered" : "returned");
         } finally {
-            arrivals.remove(transfer);
+            transfer.reservedBody = null;
             close(player, transfer);
         }
     }
@@ -115,18 +117,14 @@ final class RaceTravel {
     private boolean validTarget(ServerPlayer player, Transfer transfer, AABB body) {
         return transfer.chunks.equals(NovalisTerrainSupport.requiredChunks(body))
                 && readyChunks(transfer)
-                && transfer.target.players().stream().noneMatch(other -> other != player
-                    && other.isAlive() && !other.isRemoved() && !other.isSpectator()
-                    && body.intersects(other.getBoundingBox()))
-                && arrivals.entrySet().stream().noneMatch(entry -> entry.getKey() != transfer
-                    && entry.getKey().target == transfer.target && body.intersects(entry.getValue()))
+                && ArrivalOccupancy.clear(transfer.target, player, body)
                 && RaceServer.safeStanding(transfer.target, player, transfer.destination.feet)
                 && (!transfer.enter || course.ready(transfer.target, course.entry()));
     }
 
     boolean allowNativeTransfer(ServerPlayer player, ResourceKey<Level> target) {
         Transfer transfer = pending.get(player);
-        AABB reserved = arrivals.get(transfer);
+        AABB reserved = transfer == null ? null : transfer.reservedBody;
         return reserved == null || (target.equals(transfer.target.dimension()) && validSource(player, transfer)
                 && reserved.equals(standingAt(player, transfer.destination)) && validTarget(player, transfer, reserved));
     }
@@ -153,7 +151,7 @@ final class RaceTravel {
 
     void dimensionChanged(ServerPlayer player) {
         Transfer transfer = pending.get(player);
-        if (transfer != null && !arrivals.containsKey(transfer)) close(player, transfer);
+        if (transfer != null && transfer.reservedBody == null) close(player, transfer);
     }
 
     void departed(ServerPlayer player) {
@@ -222,6 +220,7 @@ final class RaceTravel {
         final List<ChunkPos> chunks;
         final UUID token;
         final int startTick;
+        @Nullable AABB reservedBody;
 
         Transfer(ServerLevel source, ServerLevel target, Berth origin, Berth destination,
                  boolean enter, List<ChunkPos> chunks, UUID token, int startTick) {

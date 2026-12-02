@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.ship.travel;
 
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
+import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.NovalisRoomVisit;
@@ -39,9 +41,11 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.PacketSendListener;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
@@ -87,6 +91,10 @@ public final class NovalisTravelGameTests {
             UUID.fromString("672c7e38-5023-4f4b-8e10-dc81262010a0"), "NovalisRider");
     private static final GameProfile KERWAN_VISITOR = new GameProfile(
             UUID.fromString("16043c82-d13b-4bb5-bef7-db0249a33af6"), "KerwanVisitor");
+    private static final GameProfile RILGAR_VISITOR = new GameProfile(
+            UUID.fromString("d2c193d9-acc0-414d-80e1-4ceaa1421f57"), "RilgarVisitor");
+    private static final GameProfile RILGAR_OTHER = new GameProfile(
+            UUID.fromString("29e5fc6e-389c-4cfd-a37b-a71a33996784"), "RilgarOther");
     private static final String RIDE_TAG = "racmc:novalis_platform_ride";
     private static final Vec3 UPPER_DECK = PlatformRoute.CRATER.stops().getFirst();
     private static final Vec3 LOWER_DECK = PlatformRoute.CRATER.stops().getLast();
@@ -101,7 +109,7 @@ public final class NovalisTravelGameTests {
     @GameTest(template = "empty", timeoutTicks = 340)
     public static void routeLifecycle(GameTestHelper h) {
         String stage = System.getProperty("racmc.novalisTravelStage", "check");
-        if (stage.startsWith("kerwan")) {
+        if (stage.startsWith("kerwan") || stage.startsWith("rilgar")) {
             h.succeed();
             return;
         }
@@ -208,6 +216,187 @@ public final class NovalisTravelGameTests {
                 h.succeed();
             });
         });
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 700)
+    public static void rilgarLifecycle(GameTestHelper h) {
+        var stage = System.getProperty("racmc.novalisTravelStage", "check");
+        if (!stage.startsWith("rilgar")) {
+            h.succeed();
+            return;
+        }
+        var overworld = h.getLevel();
+        var course = overworld.getServer().getLevel(RilgarRaceCourse.LEVEL);
+        h.assertTrue(course != null, "Missing production race-course dimension");
+        if (stage.equals("rilgarRead")) {
+            var firstPilot = login(overworld, RILGAR_VISITOR);
+            if (firstPilot.serverLevel() != course) logout(firstPilot);
+            var visitor = firstPilot.serverLevel() == course ? firstPilot : login(overworld, RILGAR_OTHER);
+            h.assertTrue(visitor.serverLevel() == course && "rilgar_landing".equals(context(visitor).getString("route"))
+                    && !visitor.isPassenger(), "Native restart did not load the Rilgar visit on foot");
+            h.startSequence().thenWaitUntil(() -> awaitTicketsClosed(h, course))
+                    .thenExecute(() -> tryRilgarReturn(h, visitor));
+            return;
+        }
+
+        var pilot = login(overworld, RILGAR_VISITOR);
+        var other = login(overworld, RILGAR_OTHER);
+        var firstPort = new BlockPos(514, 65, 514);
+        var secondPort = firstPort.offset(0, 0, 21);
+        for (var port : List.of(firstPort, secondPort)) {
+            var chunk = new ChunkPos(port);
+            overworld.getChunkSource().addRegionTicket(FIXTURE_TICKET, chunk, 2, chunk);
+            for (var pos : NovalisTerrainSupport.requiredChunks(new AABB(port).inflate(7, 1, 7))) {
+                overworld.getChunk(pos.x, pos.z);
+            }
+        }
+        var ship = board(h, pilot, firstPort);
+        var secondShip = board(h, other, secondPort);
+        h.assertTrue(ship.hasRefitCockpit() && secondShip.hasRefitCockpit(), "Rilgar must use the production cockpit");
+        var entry = RilgarRaceCourse.entry();
+        var halo = travelHalo(pilot, entry.position());
+        var offered = new Status[2];
+        var requests = new Probe[2];
+        h.startSequence().thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(ship.routePose(pilot) != null && secondShip.routePose(other) != null, "Parked ships are not ready");
+        }).thenExecute(() -> {
+            h.assertTrue(halo.stream().noneMatch(pos -> course.getChunkSource().getChunkNow(pos.x, pos.z) != null),
+                    "Rilgar must start with a cold arrival halo");
+            var abandoned = probeRilgar(pilot, ship);
+            assertTickets(h, course, halo);
+            h.assertTrue(latest(pilot) == null, "Cold Rilgar prep published synchronously");
+            new ServerboundCustomPayloadPacket(new Presentation(abandoned.seat(), abandoned.route(),
+                    abandoned.requestId(), ShipTravelNetwork.NO_OFFER, false)).handle(pilot.connection);
+            assertTickets(h, course, Set.of());
+        }).thenExecuteAfter(1, () -> {
+            requests[0] = probeRilgar(pilot, ship);
+            requests[1] = probeRilgar(other, secondShip);
+            assertTickets(h, course, halo);
+        }).thenWaitUntil(() -> {
+            if (offered[0] == null) offered[0] = latest(pilot);
+            if (offered[1] == null) offered[1] = latest(other);
+            if (offered[0] == null || offered[1] == null) {
+                // The fixture uses turbo server ticks; budget the normal wall time for real cold generation.
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+            }
+            h.assertTrue(offered[0] != null && offered[0].stage() == Stage.AVAILABLE
+                    && offered[1] != null && offered[1].stage() == Stage.AVAILABLE,
+                    "Rilgar did not publish both offers: " + java.util.Arrays.toString(offered));
+        }).thenExecute(() -> {
+            h.assertTrue(halo.stream().allMatch(pos -> course.areEntitiesLoaded(pos.toLong()))
+                            && RilgarRaceCourse.isReady(course, entry),
+                    "Rilgar offer preceded entity or exact support readiness");
+            new ServerboundCustomPayloadPacket(new BlastOff(offered[0].seat(), ShipTravelNetwork.KERWAN,
+                    requests[0].requestId(), offered[0].offerId())).handle(pilot.connection);
+            h.assertTrue(latest(pilot).failure() == Failure.STALE, "Cross-route Blast Off changed the Rilgar offer");
+            acceptRilgar(h, pilot, requests[0], offered[0]);
+            acceptRilgar(h, other, requests[1], offered[1]);
+        }).thenExecuteAfter(ShipTravelNetwork.MIN_TRAVEL_TICKS + 3, () -> {
+            var a = latest(pilot);
+            var b = latest(other);
+            h.assertTrue(a != null && b != null && (a.stage() == Stage.ARRIVED ^ b.stage() == Stage.ARRIVED),
+                    "Competing Rilgar offers did not admit exactly one pilot: " + a + " / " + b);
+            boolean first = a.stage() == Stage.ARRIVED;
+            var arrived = first ? a : b;
+            var denied = first ? b : a;
+            var visitor = first ? pilot : other;
+            var waiting = first ? other : pilot;
+            h.assertTrue(arrived.serverTick() == denied.serverTick() && denied.stage() == Stage.CANCELLED
+                    && denied.failure() == Failure.ARRIVAL_BLOCKED && waiting.isPassenger()
+                    && !waiting.getPersistentData().contains(ANCHOR), "Same-tick loser was not retained at its ship");
+            h.assertTrue(visitor.serverLevel() == course && visitor.position().equals(entry.position())
+                    && visitor.getYRot() == entry.yaw() && !visitor.isPassenger()
+                    && "rilgar_landing".equals(context(visitor).getString("route"))
+                    && !visitor.getPersistentData().contains("racmc:rilgar_test_return"),
+                    "Wrong Rilgar arrival: level=" + visitor.serverLevel().dimension().location()
+                            + ", feet=" + visitor.position() + ", yaw=" + visitor.getYRot()
+                            + ", expected=" + entry + ", mounted=" + visitor.isPassenger()
+                            + ", ship anchor=" + context(visitor) + ", admin anchor="
+                            + visitor.getPersistentData().contains("racmc:rilgar_test_return"));
+            assertTickets(h, course, Set.of());
+            var exit = RilgarRaceCourse.exit();
+            for (var pos : travelHalo(visitor, exit.position())) course.getChunk(pos.x, pos.z);
+            for (var pos : travelHalo(visitor, RilgarRaceCourse.startGrid().getFirst().position())) course.getChunk(pos.x, pos.z);
+            acknowledgeTeleport(visitor, (PacketSink) connection(visitor));
+            visitor.setOnGround(true);
+            h.assertTrue(!visitor.hasPermissions(2) && command(visitor, "leave") == 0
+                    && command(visitor, "return") == 0, "Arrival location or operator path granted departure");
+            h.assertTrue(command(visitor, "start") == 1 && command(visitor, "return") == 0
+                    && command(visitor, "cancel") == 1, "Ship arrival broke race start/cancel or mounted return");
+            place(visitor, exit.position(), 0);
+            course.getChunkSource().move(visitor);
+            overworld.setBlockAndUpdate(BlockPos.containing(berth(visitor)), Blocks.GLASS.defaultBlockState());
+            System.out.println("RILGAR SHIP WRITE: cold ready arrival, canceled selection, same-tick occupancy; writer="
+                    + visitor.getUUID() + ", berth=" + berth(visitor));
+            logout(visitor);
+            logout(waiting);
+        }).thenSucceed();
+    }
+
+    private static Probe probeRilgar(ServerPlayer pilot, Rac1TravelShip ship) {
+        var probe = new Probe(seat(ship), ShipTravelNetwork.RILGAR, UUID.randomUUID());
+        new ServerboundCustomPayloadPacket(probe).handle(pilot.connection);
+        return probe;
+    }
+
+    private static void acceptRilgar(GameTestHelper h, ServerPlayer player, Probe probe, Status offer) {
+        h.assertTrue(offer.seat().equals(probe.seat()) && offer.route().equals(probe.route())
+                && offer.requestId().equals(probe.requestId()), "Rilgar offer lost correlation");
+        new ServerboundCustomPayloadPacket(new BlastOff(offer.seat(), offer.route(), offer.requestId(),
+                offer.offerId())).handle(player.connection);
+        var accepted = latest(player);
+        h.assertTrue(accepted != null && accepted.stage() == Stage.ACCEPTED
+                && accepted.offerId().equals(offer.offerId()), "Rilgar Blast Off was not accepted: " + accepted);
+        new ServerboundCustomPayloadPacket(new Presentation(accepted.seat(), accepted.route(),
+                accepted.requestId(), accepted.offerId(), true)).handle(player.connection);
+        h.assertTrue(player.isPassenger(), "Presentation completion moved the pilot before the server clock");
+    }
+
+    private static void tryRilgarReturn(GameTestHelper h, ServerPlayer pilot) {
+        var overworld = h.getLevel();
+        var course = pilot.serverLevel();
+        var saved = context(pilot).copy();
+        var berth = berth(pilot);
+        var halo = travelHalo(pilot, berth);
+        var block = BlockPos.containing(berth);
+        h.assertTrue(halo.stream().anyMatch(pos -> overworld.getChunkSource().getChunkNow(pos.x, pos.z) == null),
+                "Reader did not test a cold return halo");
+        var sink = (PacketSink) connection(pilot);
+        acknowledgeTeleport(pilot, sink);
+        pilot.setOnGround(true);
+        h.assertTrue(command(pilot, "return") == 1, "Restart visitor could not request their own return");
+        assertTickets(h, overworld, halo);
+        h.startSequence().thenWaitUntil(() -> awaitTicketsClosed(h, overworld)).thenExecute(() -> {
+            h.assertTrue(pilot.serverLevel() == course && saved.equals(context(pilot))
+                    && overworld.getBlockState(block).is(Blocks.GLASS)
+                    && sink.feedbackKey.equals("command.racmc.rilgar.ship.blocked_return"),
+                    "Blocked return moved pilot, consumed ship berth or gave the wrong feedback: " + sink.feedbackKey);
+            overworld.setBlockAndUpdate(block, Blocks.AIR.defaultBlockState());
+            pilot.setOnGround(true);
+            h.assertTrue(command(pilot, "return") == 1, "Cleared berth could not be retried");
+            assertTickets(h, overworld, halo);
+        }).thenWaitUntil(() -> {
+            if (pilot.serverLevel() != overworld) allowBackgroundChunkTime();
+            h.assertTrue(pilot.serverLevel() == overworld, "Retry did not return: " + sink.feedback);
+        }).thenExecute(() -> {
+            var pose = saved.getCompound("overworld");
+            h.assertTrue(pilot.position().equals(berth) && pilot.getYRot() == pose.getFloat("yaw")
+                    && pilot.getXRot() == pose.getFloat("pitch") && !pilot.getPersistentData().contains(ANCHOR),
+                    "Return did not consume the exact saved ship pose");
+            assertTickets(h, overworld, Set.of());
+            logout(pilot);
+            System.out.println("RILGAR SHIP READ: blocked cold berth preserved, exact return and ticket cleanup at " + berth);
+        }).thenSucceed();
+    }
+
+    private static int command(ServerPlayer player, String action) {
+        try {
+            return player.server.getCommands().getDispatcher().execute("racmc_rilgar " + action,
+                    player.createCommandSourceStack());
+        } catch (CommandSyntaxException denied) {
+            return 0;
+        }
     }
 
     @GameTest(template = "empty", timeoutTicks = 700)
@@ -819,7 +1008,14 @@ public final class NovalisTravelGameTests {
         var ship = new Rac1TravelShip(Rac1Ships.SHIP.get(), level);
         ship.setPos(center);
         level.addFreshEntity(ship);
-        place(pilot, center.add(-2, 0, 0), 0);
+        if (ship.hasRefitCockpit()) {
+            acknowledgeTeleport(pilot, (PacketSink) connection(pilot));
+            place(pilot, center.add(5.70, 0, 2.12), 0);
+            pilot.setYRot(90);
+            level.getChunkSource().move(pilot);
+        } else {
+            place(pilot, center.add(-2, 0, 0), 0);
+        }
         h.assertTrue(ship.interact(pilot, InteractionHand.MAIN_HAND).consumesAction() && pilot.getVehicle() == ship,
                 "Fixture cannot board supported ship at " + base);
         return ship;
@@ -902,6 +1098,7 @@ public final class NovalisTravelGameTests {
     private static final class PacketSink extends Connection {
         private Status latest;
         private String feedback = "";
+        private String feedbackKey = "";
         private int teleportId;
         private int acceptedTeleport;
         private boolean holdTeleport;
@@ -922,8 +1119,11 @@ public final class NovalisTravelGameTests {
                 carried++;
             }
             if (packet instanceof ClientboundPlayerPositionPacket position) teleportId = position.getId();
-            if (packet instanceof ClientboundSystemChatPacket chat && chat.overlay()) {
-                feedback = chat.content().getString();
+            if (packet instanceof ClientboundSystemChatPacket chat) {
+                if (chat.overlay()) feedback = chat.content().getString();
+                if (chat.content().getContents() instanceof TranslatableContents text) {
+                    feedbackKey = text.getKey();
+                }
             }
             super.send(packet, listener, flush);
         }

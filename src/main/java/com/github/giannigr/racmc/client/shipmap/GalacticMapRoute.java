@@ -32,6 +32,7 @@ final class GalacticMapRoute {
         return switch (mapId) {
             case 1 -> ShipTravelNetwork.NOVALIS;
             case 3 -> ShipTravelNetwork.KERWAN;
+            case 5 -> ShipTravelNetwork.RILGAR;
             default -> null;
         };
     }
@@ -73,7 +74,7 @@ final class GalacticMapRoute {
     }
 
     @Nullable Presentation abandon() {
-        if (!ShipTravelNetwork.KERWAN.equals(destination) || request == null
+        if (!ShipTravelNetwork.usesAsyncArrival(destination) || request == null
                 || (currentOffer() && availability.stage() != Stage.AVAILABLE)) return null;
         UUID offer = currentOffer() ? availability.offerId() : ShipTravelNetwork.NO_OFFER;
         return new Presentation(seat, destination, request, offer, false);

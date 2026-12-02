@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.ship.travel;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.novalis.NovalisRoomVisit;
+import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import com.github.giannigr.racmc.ship.Rac1TravelShip;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.BlastOff;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
@@ -17,7 +18,9 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.Connection;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -51,7 +54,7 @@ public final class ShipTravelServer {
     private record Trip(ShipTravelOffer offer, Rac1TravelShip ship, Rac1TravelShip.RoutePose pose, Vec3 berth,
                         @Nullable NovalisRoomVisit.ArrivalLease arrival, long prepareUntil) {
         ResourceLocation route() { return offer.request.route(); }
-        boolean kerwan() { return ShipTravelNetwork.KERWAN.equals(route()); }
+        boolean usesAsyncArrival() { return ShipTravelNetwork.usesAsyncArrival(route()); }
     }
 
     private final Map<ServerPlayer, Session> sessions = new IdentityHashMap<>();
@@ -117,7 +120,7 @@ public final class ShipTravelServer {
                 now + ARRIVAL_PREPARE_TICKS);
         session.lastOffer = trip.offer.id;
         session.trip = trip;
-        if (trip.kerwan()) {
+        if (trip.usesAsyncArrival()) {
             pollArrival(pilot, session, trip, now);
             return;
         }
@@ -188,7 +191,7 @@ public final class ShipTravelServer {
         Session session = sessions.get(pilot);
         if (session == null || session.connection != connection || session.trip == null) return;
         Trip trip = session.trip;
-        if (!packet.complete() && trip.kerwan() && ShipTravelNetwork.NO_OFFER.equals(packet.offerId())
+        if (!packet.complete() && trip.usesAsyncArrival() && ShipTravelNetwork.NO_OFFER.equals(packet.offerId())
                 && (trip.offer.phase() == Phase.PREPARING || trip.offer.phase() == Phase.OFFERED)
                 && trip.offer.matchesRequest(packet.seat(), packet.route(), packet.requestId())) {
             // The client may abandon a probe before the AVAILABLE reply reaches it.
@@ -218,7 +221,7 @@ public final class ShipTravelServer {
             if (trip == null || trip.offer.phase() == Phase.COMMITTING) continue;
             long now = now();
             if (trip.offer.phase() == Phase.PREPARING) {
-                if (trip.kerwan()) pollArrival(pilot, session, trip, now);
+                if (trip.usesAsyncArrival()) pollArrival(pilot, session, trip, now);
                 continue;
             }
             Tick tick = trip.offer.onTick(now);
@@ -244,6 +247,11 @@ public final class ShipTravelServer {
         if (!isCurrent(pilot, session, trip)) return;
         if (result == NovalisRoomVisit.Result.OK) {
             finish(pilot, session, trip, Stage.ARRIVED, Failure.NONE);
+            if (ShipTravelNetwork.RILGAR.equals(trip.route())) {
+                var exit = BlockPos.containing(RilgarRaceCourse.exit().position());
+                pilot.displayClientMessage(Component.translatable("command.racmc.rilgar.ship.arrived",
+                        exit.getX(), exit.getY(), exit.getZ()), false);
+            }
         } else {
             finish(pilot, session, trip, Stage.CANCELLED, failureFor(result));
         }
