@@ -27,15 +27,41 @@ sky and class `994` sea grid are deferred; this slice has no water overlay strip
 Original scenery can extend beyond the authored native route. Drawing a surface does
 not make it walkable. Dedicated servers do not read player discs or run this renderer.
 
+## Original soundtrack
+
+Kerwan uses the corrected shared original-music player and the Minecraft **Music**
+and **Master** sliders. A confirmed local visit prepares the score under the arrival
+screen and starts when that screen clears. Slot `0` plays once, followed by the
+repeating slot `1` at 44,100 Hz mono on both disc revisions. The verified Level 03
+main loop needs its own 6 MiB / 393,216-frame allocation bound; the existing
+Level 01 reader keeps its previous bound.
+
+The two original directional music boxes request `(track 0, cue 8)` or
+`(track 2, cue 6)` after a sampled inside-to-outside crossing. The west threshold
+in the first route changes to track `2` going west and back to `0` going east;
+the other box is beyond the playable slice. A fresh visit and a position jump do
+not synthesize a crossing. Slots `4`, `5`, and `7` belong to the unimplemented
+train sequence and are not loaded by the walking score.
+
+Leaving the exact world or replacing the player retires its score and voices before
+default selection or another planet's score. Disc-generation changes and sound
+reload use the same retirement and retry rules as Novalis. In T54's corrected
+handoff fixture, late original callbacks were retired safely. A pending stock
+vanilla JOrbis decode could still read 8,192 bytes without explicitly closing on
+vanilla's late-attachment disposal path; vanilla's own mute and disposal are outside
+this soundtrack binding.
+
 ## Headless checks
 
-Set `RACMC_KERWAN_LEVEL_NTSC` and `RACMC_KERWAN_LEVEL_PAL` only to authorized verified
-in-place retail images. With Java 21, run:
+Set `RACMC_KERWAN_LEVEL_NTSC`, `RACMC_KERWAN_LEVEL_PAL`, `RACMC_KERWAN_MUSIC_NTSC`,
+and `RACMC_KERWAN_MUSIC_PAL` only to authorized verified in-place retail images.
+With Java 21, run:
 
 ```powershell
-.\gradlew.bat --offline --max-workers=2 test --tests '*KerwanLevelRetailRenderTest' --tests '*NovalisLevelTeardownTest'
+.\gradlew.bat --offline --max-workers=2 test --tests '*KerwanLevelRetailRenderTest' --tests '*NovalisLevelTeardownTest' --tests '*KerwanMusic*Test'
 ```
 
-The retail test checks the actual Kerwan preparation path and camera selection without
-starting Minecraft or allocating GPU resources. Visual fit and live client rendering
-still need an in-game check.
+The retail checks exercise actual Kerwan preparation and viewport selection, all nine
+music digests and onsets, the playing intro/loop join, and the two directional music
+boxes. Visual fit, live client rendering, and audible transitions still need an
+in-game check.
