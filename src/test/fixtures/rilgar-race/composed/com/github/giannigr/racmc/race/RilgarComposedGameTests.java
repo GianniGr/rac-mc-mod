@@ -367,10 +367,12 @@ public final class RilgarComposedGameTests {
         var near = course.entry().feet().add(0, 3, 0);
         var far = near.add(130, 0, 0);
         var probe = new FriendsFall(test, course, first, second, board, otherBoard);
+        var soloObserver = new NativeClient[1];
         test.onEachTick(() -> {
             first.sink.acknowledge(first.player);
             second.sink.acknowledge(second.player);
             observer.sink.acknowledge(observer.player);
+            if (soloObserver[0] != null) soloObserver[0].sink.acknowledge(soloObserver[0].player);
             tickRiderChunk(first.player);
             tickRiderChunk(second.player);
             probe.tick();
@@ -385,6 +387,7 @@ public final class RilgarComposedGameTests {
                 .thenWaitUntil(() -> assertScene(test, observer, id, 3, 2))
                 .thenExecute(() -> {
                     observer.transfer(source, observer.origin, 0);
+                    test.assertTrue(observer.player.serverLevel() == source, "observer did not leave the race dimension");
                     probe.crossDimensionCount = observer.sink.scenes;
                 })
                 .thenWaitUntil(() -> test.assertTrue(probe.rebased && probe.continued(), "waiting for post-rebase native motion"))
@@ -407,15 +410,24 @@ public final class RilgarComposedGameTests {
                     test.assertTrue(solo.status() == RilgarRaceLobby.Status.STARTED
                             && !second.sink.frame.raceId().equals(id) && second.sink.frame.countdown() == 3,
                             "Solo retry inherited Friends state: " + solo.status());
-                    observer.transfer(level, near, 0);
+                    soloObserver[0] = NativeClient.login(source, "SoloObserver");
+                    soloObserver[0].transfer(level, near, 0);
+                    test.assertTrue(soloObserver[0].player.serverLevel() == level,
+                            "new Solo observer did not enter the race dimension");
                 })
-                .thenWaitUntil(() -> assertScene(test, observer, second.sink.frame.raceId(), 4, 1))
+                .thenWaitUntil(() -> assertScene(test, soloObserver[0], second.sink.frame.raceId(), 4, 1))
                 .thenExecute(() -> test.assertTrue(command(second.player, "cancel") == 1, "Solo cancel failed"))
-                .thenWaitUntil(() -> test.assertTrue(observer.sink.scene.racers().isEmpty(), "retirement left public rivals"))
+                .thenWaitUntil(() -> test.assertTrue(soloObserver[0].sink.scene.racers().isEmpty(),
+                        "retirement left public rivals"))
                 .thenExecute(() -> {
+                    test.assertTrue(observer.sink.scenes == probe.crossDimensionCount,
+                            "new race leaked its scene to the old cross-dimension observer");
+                    System.out.println("P127 NATIVE OBSERVER PASS: Friends late tracking, untrack and retrack, cross-level isolation, "
+                            + "new Solo public field and retirement without private HUD");
                     first.remove();
                     second.remove();
                     observer.remove();
+                    soloObserver[0].remove();
                 })
                 .thenSucceed();
     }
@@ -425,7 +437,9 @@ public final class RilgarComposedGameTests {
         test.assertTrue(scene != null && scene.raceId().equals(id)
                 && scene.racers().stream().filter(RaceScene.Racer::rival).count() == ai
                 && scene.racers().size() == ai + humans && observer.sink.frame == null,
-                "observer has not received the complete public field without a private HUD: " + scene);
+                "observer has not received public field " + id + " with " + ai + " AI and " + humans
+                        + " humans; scene=" + scene + "; player=" + observer.player.position()
+                        + "; level=" + observer.player.serverLevel().dimension().location());
     }
 
     private record NativeClient(ServerPlayer player, Sink sink, Vec3 origin) {
