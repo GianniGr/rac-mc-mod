@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.swingshot;
 
 import com.github.giannigr.racmc.swingshot.SwingshotTarget.Kind;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 
 /** Source60 units at one source unit per block, adapted to native collision between source steps. */
@@ -125,7 +126,17 @@ final class SwingshotMotion {
     }
 
     Vec3 releaseVelocity(Vec3 nativeVelocity) {
-        return kind == Kind.PULL ? cap(nativeVelocity, PULL_RELEASE_CAP) : capNative(nativeVelocity);
+        Vec3 released = kind == Kind.PULL ? cap(nativeVelocity, PULL_RELEASE_CAP) : capNative(nativeVelocity);
+        return checkpointVelocity(released);
+    }
+
+    /** Match the per-axis cutoff in LivingEntity.aiStep for velocities handed to native travel. */
+    static Vec3 checkpointVelocity(Vec3 velocity) {
+        return new Vec3(nativeAxis(velocity.x), nativeAxis(velocity.y), nativeAxis(velocity.z));
+    }
+
+    private static double nativeAxis(double velocity) {
+        return Math.abs(velocity) < LivingEntity.MIN_MOVEMENT_DISTANCE ? 0 : velocity;
     }
 
     static double hookSpeed(Kind kind, double distance, boolean highAir, long heldTicks) {

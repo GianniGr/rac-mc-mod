@@ -9,6 +9,7 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -18,6 +19,8 @@ import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
@@ -219,6 +222,146 @@ public final class SwingshotMovementGameTests {
         h.runAtTickTime(53, () -> h.fail("No native body obstruction terminal: " + trace(rig, start)));
     }
 
+    @GameTest(template = "empty", batch = "swingshot_live_pull", timeoutTicks = 75)
+    public static void offAxisPullSurvivesNativeConnectionTicks(GameTestHelper h) {
+        BlockPos start = course(h, 512);
+        var rig = player(h, Vec3.atLowerCornerOf(start).add(.5, 0, .62));
+        connectedUse(h, rig, Vec3.atCenterOf(start.offset(SwingshotTestCourse.PULL)));
+        for (int tick = 1; tick <= 50; tick++) {
+            int now = tick;
+            h.runAtTickTime(tick, () -> connectedStep(rig, now));
+        }
+        h.runAtTickTime(51, () -> {
+            h.assertTrue(rig.frames.stream().anyMatch(frame -> frame.phase() == Phase.RETRACT),
+                    "Off-axis Pull dropped before a normal finish: " + trace(rig, start)
+                            + " native velocity changes=" + rig.nativeVelocityChanges);
+            checkNativeCheckpoint(h, rig, start, .62);
+            h.assertTrue(relative(rig, start).x > 8.3, "Off-axis Pull missed the cyan ledge");
+            finish(h, rig, start);
+        });
+    }
+
+    @GameTest(template = "empty", batch = "swingshot_live_swing", timeoutTicks = 65)
+    public static void offAxisSwingSurvivesNativeConnectionTicks(GameTestHelper h) {
+        BlockPos start = course(h, 640);
+        var rig = player(h, Vec3.atLowerCornerOf(start).add(15.1, 2, .52));
+        connectedUse(h, rig, Vec3.atCenterOf(start.offset(SwingshotTestCourse.SWING_A)));
+        for (int tick = 1; tick <= 18; tick++) {
+            int now = tick;
+            h.runAtTickTime(tick, () -> connectedStep(rig, now));
+        }
+        h.runAtTickTime(19, () -> {
+            h.assertTrue(SwingshotServer.ownsTravel(rig.player) && relative(rig, start).x > 19.5,
+                    "Off-axis Swing lost the rope before forward rise: " + trace(rig, start)
+                            + " native velocity changes=" + rig.nativeVelocityChanges);
+            checkNativeCheckpoint(h, rig, start, .52);
+            release(h, rig);
+            finish(h, rig, start);
+        });
+    }
+
+    @GameTest(template = "empty", batch = "swingshot_live_support", timeoutTicks = 65)
+    public static void swingFromWithinLedgeSurvivesNativeConnectionTicks(GameTestHelper h) {
+        BlockPos start = course(h, 768);
+        var rig = player(h, Vec3.atLowerCornerOf(start).add(13.5, 2, .5));
+        Vec3 anchor = Vec3.atCenterOf(start.offset(SwingshotTestCourse.SWING_A));
+        connectedUse(h, rig, anchor);
+        for (int tick = 1; tick <= 16; tick++) {
+            int now = tick;
+            h.runAtTickTime(tick, () -> {
+                connectedStep(rig, now);
+                var frame = rig.last();
+                if (frame != null && frame.phase() == Phase.RESET && rig.player.verticalCollisionBelow
+                        && !rig.player.horizontalCollision) {
+                    h.fail("Downward-only native support retired an otherwise clear Swing: " + trace(rig, start));
+                }
+            });
+        }
+        h.runAtTickTime(17, () -> {
+            h.assertTrue(SwingshotServer.ownsTravel(rig.player) && relative(rig, start).x > 16,
+                    "Swing did not continue from the ledge: " + trace(rig, start));
+            finish(h, rig, start);
+        });
+    }
+
+    @GameTest(template = "empty", batch = "swingshot_live_slot", timeoutTicks = 65)
+    public static void actualNativeSlotChangeStillTerminatesPull(GameTestHelper h) {
+        stopForNativeChange(h, 896, player -> {
+            player.getInventory().setItem(1, new ItemStack(RacMcItems.SWINGSHOT.get()));
+            player.connection.handleSetCarriedItem(new ServerboundSetCarriedItemPacket(1));
+            h.assertTrue(player.getInventory().selected == 1 && !player.isUsingItem(),
+                    "The native slot change did not invalidate the original Use");
+        });
+    }
+
+    @GameTest(template = "empty", batch = "swingshot_live_impulse", timeoutTicks = 65)
+    public static void externalVelocityStillTerminatesPull(GameTestHelper h) {
+        stopForNativeChange(h, 1024, player -> player.push(.05, 0, .02));
+    }
+
+    @GameTest(template = "empty", batch = "swingshot_live_position", timeoutTicks = 65)
+    public static void externalPositionStillTerminatesPull(GameTestHelper h) {
+        stopForNativeChange(h, 1152, player -> {
+            player.setPos(player.position().add(.01, 0, 0));
+            player.connection.resetPosition();
+        });
+    }
+
+    private static void stopForNativeChange(GameTestHelper h, int lane, Consumer<ServerPlayer> change) {
+        BlockPos start = course(h, lane);
+        var rig = player(h, Vec3.atBottomCenterOf(start));
+        connectedUse(h, rig, Vec3.atCenterOf(start.offset(SwingshotTestCourse.PULL)));
+        int[] changed = {-1};
+        for (int tick = 1; tick <= 40; tick++) {
+            int now = tick;
+            h.runAtTickTime(tick, () -> {
+                connectedStep(rig, now);
+                var frame = rig.last();
+                if (changed[0] < 0 && frame != null && frame.controlsTravel()) {
+                    change.accept(rig.player);
+                    changed[0] = now;
+                } else if (changed[0] == now - 1) {
+                    h.assertTrue(frame.phase() == Phase.RESET && !frame.handoff()
+                                    && !SwingshotServer.ownsTravel(rig.player),
+                            "A genuine invalidation did not retire the rope: " + trace(rig, start));
+                    finish(h, rig, start);
+                }
+            });
+        }
+        h.runAtTickTime(41, () -> h.fail("Native invalidation control never reached powered Pull"));
+    }
+
+    private static void connectedUse(GameTestHelper h, Rig rig, Vec3 anchor) {
+        lookAt(rig.player, anchor);
+        rig.player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 1,
+                rig.player.getYRot(), rig.player.getXRot()));
+        h.assertTrue(rig.player.isUsingItem(), "Native UseItem packet did not establish the item hold");
+    }
+
+    private static void checkNativeCheckpoint(GameTestHelper h, Rig rig, BlockPos start, double startZ) {
+        var first = rig.frames.stream().filter(SwingshotFrame::controlsTravel).findFirst().orElseThrow();
+        h.assertTrue(first.feet().z - start.getZ() < startZ - .0005 && first.velocity().z == 0,
+                "The source step must still resolve the small lateral motion while the issued checkpoint rounds it");
+        h.assertTrue(rig.nativeVelocityChanges.isEmpty(), "A checkpoint diverged during native connection ticks");
+    }
+
+    private static void connectedStep(Rig rig, int tick) {
+        var player = rig.player;
+        if (tick % 2 == 0) SwingshotServer.held(player,
+                new SwingshotNetwork.Held(InteractionHand.MAIN_HAND, SwingshotNetwork.FORWARD, false));
+        if (SwingshotServer.ownsTravel(player)) {
+            // The real handler replays a movement packet between the server-authored checkpoints.
+            var feet = player.position();
+            player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.PosRot(
+                    feet.x - .10, feet.y, feet.z + .05, player.getYRot(), player.getXRot(), player.onGround()));
+        }
+        player.connection.tick();
+        var frame = rig.last();
+        if (frame != null && frame.controlsTravel() && !frame.velocity().equals(player.getDeltaMovement())) {
+            rig.nativeVelocityChanges.add(frame.velocity() + " -> " + player.getDeltaMovement());
+        }
+    }
+
     private static final class Chain {
         final Vec3 second;
         long firstSerial;
@@ -296,7 +439,7 @@ public final class SwingshotMovementGameTests {
         player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(RacMcItems.SWINGSHOT.get()));
         level.addNewPlayer(player);
         player.connection.resetPosition();
-        return new Rig(player, frames);
+        return new Rig(player, frames, new ArrayList<>());
     }
 
     private static Connection connection() {
@@ -338,7 +481,7 @@ public final class SwingshotMovementGameTests {
         h.succeed();
     }
 
-    private record Rig(ServerPlayer player, List<SwingshotFrame> frames) {
+    private record Rig(ServerPlayer player, List<SwingshotFrame> frames, List<String> nativeVelocityChanges) {
         SwingshotFrame last() {
             return frames.isEmpty() ? null : frames.getLast();
         }

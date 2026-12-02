@@ -320,7 +320,8 @@ public final class SwingshotServer {
             Vec3 resolved = blocked ? collisionVelocity(requested, actual) : actual;
             action.motion.resolved(resolved);
             action.expectedPosition = player.position();
-            action.expectedVelocity = resolved.scale(SwingshotMotion.STEPS_PER_TICK);
+            // aiStep still runs while Swingshot owns travel. Publish the exact velocity it will retain.
+            action.expectedVelocity = SwingshotMotion.checkpointVelocity(resolved.scale(SwingshotMotion.STEPS_PER_TICK));
             player.setDeltaMovement(action.expectedVelocity);
             player.connection.resetPosition();
             state.controlledTick = state.level.getGameTime();

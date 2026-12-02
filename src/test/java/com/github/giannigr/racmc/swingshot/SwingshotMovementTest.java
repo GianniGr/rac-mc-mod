@@ -8,12 +8,34 @@ import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class SwingshotMovementTest {
     private static final Vec3 EYE = new Vec3(0, 1.62, 0);
+
+    @Test
+    void checkpointVelocityMatchesVanillasStrictSignedAxisBoundary() {
+        double boundary = LivingEntity.MIN_MOVEMENT_DISTANCE;
+        double below = Math.nextDown(boundary);
+        double above = Math.nextUp(boundary);
+
+        assertEquals(new Vec3(0, boundary, -above),
+                SwingshotMotion.checkpointVelocity(new Vec3(-below, boundary, -above)));
+        assertEquals(new Vec3(-boundary, 0, above),
+                SwingshotMotion.checkpointVelocity(new Vec3(-boundary, below, above)));
+        assertEquals(Vec3.ZERO, SwingshotMotion.checkpointVelocity(new Vec3(-.00218848, .0011, -.0029)));
+    }
+
+    @Test
+    void pullHandoffAppliesNativeCutoffAfterSpeedCap() {
+        var pull = new SwingshotMotion(Kind.PULL, Vec3.ZERO, new Vec3(8, 0, 0), Vec3.ZERO, -90);
+        Vec3 released = pull.releaseVelocity(new Vec3(.8, 0, -.004));
+        assertTrue(released.x > .34 && released.x <= .35);
+        assertEquals(0, released.z);
+    }
 
     @Test
     void geometryUsesRangePullClearanceAndSwingFallCones() {
