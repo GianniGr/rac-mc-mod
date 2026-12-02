@@ -168,6 +168,11 @@ public final class RacMcItems {
     public static final DeferredItem<BlockItem> GOLD_BOLT =
             ITEMS.registerSimpleBlockItem("gold_bolt", RacMcBlocks.GOLD_BOLT);
 
+    public static final DeferredItem<BlockItem> SWINGSHOT_PULL_TARGET =
+            ITEMS.registerSimpleBlockItem("swingshot_pull_target", RacMcBlocks.SWINGSHOT_PULL_TARGET);
+    public static final DeferredItem<BlockItem> SWINGSHOT_SWING_TARGET =
+            ITEMS.registerSimpleBlockItem("swingshot_swing_target", RacMcBlocks.SWINGSHOT_SWING_TARGET);
+
     /** The items of the crates of the game, by the key of the crate. */
     private static final Map<String, DeferredItem<BlockItem>> CRATES = new LinkedHashMap<>();
 

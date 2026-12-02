@@ -85,6 +85,8 @@ public final class RacMcCreativeTabs {
                         for (Rac1CrateDefinition definition : Rac1Crates.definitions()) {
                             output.accept(RacMcBlocks.crate(definition).get().asItem());
                         }
+                        output.accept(RacMcItems.SWINGSHOT_PULL_TARGET.get());
+                        output.accept(RacMcItems.SWINGSHOT_SWING_TARGET.get());
                     })
                     .build());
 

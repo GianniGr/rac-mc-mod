@@ -3,6 +3,8 @@
   "commands.racmc.bolts.overflow": "That would exceed the maximum bolt balance for %s.",
   "itemGroup.racmc": "Ratchet & Clank: Getting Wood",
   "block.racmc.gold_bolt": "Gold Bolt",
+  "block.racmc.swingshot_pull_target": "Pull Versa-Target",
+  "block.racmc.swingshot_swing_target": "Swing Versa-Target",
   "message.racmc.gold_bolt.acquired": "Gold Bolt Acquired",
   "hud.racmc.gold_bolts": "Gold Bolts: %s",
   "item.racmc.blaster": "Blaster",
