@@ -130,7 +130,7 @@ final class NovalisLevelRender implements AutoCloseable {
         }
     }
 
-    void draw(RenderLevelStageEvent event, ShaderInstance shader, boolean alphaPass) {
+    boolean draw(RenderLevelStageEvent event, ShaderInstance shader, boolean alphaPass) {
         var client = Minecraft.getInstance();
         Vec3 eye = event.getCamera().getPosition();
         var modelView = event.getModelViewMatrix();
@@ -172,9 +172,9 @@ final class NovalisLevelRender implements AutoCloseable {
                 double elapsed = Math.max(0, tick - waterStarted)
                         + event.getPartialTick().getGameTimeDeltaPartialTick(false);
                 water.draw(view, elapsed * sourceFramesPerTick, (material, opacity) -> apply(shader, material, opacity, 0));
-            } else {
-                drawOpaque(shader, departureTiles);
+                return false;
             }
+            return drawOpaque(shader, departureTiles);
         } finally {
             shader.clear();
             NovalisLevelGpuPage.unbind();
@@ -188,7 +188,7 @@ final class NovalisLevelRender implements AutoCloseable {
         }
     }
 
-    private void drawOpaque(ShaderInstance shader, int departureTiles) {
+    private boolean drawOpaque(ShaderInstance shader, int departureTiles) {
         Material current = null;
         for (GpuPage page : pages) {
             if (page.material().alpha() == Alpha.BLEND) {
@@ -210,6 +210,7 @@ final class NovalisLevelRender implements AutoCloseable {
                 page.buffer().draw(offsets.flip(), count.flip());
             }
         }
+        return current != null;
     }
 
     private void drawBlended(ShaderInstance shader, NovalisLevelView view, int departureTiles) {

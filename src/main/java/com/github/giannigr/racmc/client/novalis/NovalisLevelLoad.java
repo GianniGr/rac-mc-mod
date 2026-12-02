@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.novalis;
 
+import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay.Status;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -18,6 +19,7 @@ final class NovalisLevelLoad<T> implements AutoCloseable {
     private Object level;
     private long generation;
     private Future<T> pending;
+    private Status status = Status.PREPARING;
 
     NovalisLevelLoad() {
         worker.allowCoreThreadTimeOut(true);
@@ -25,6 +27,23 @@ final class NovalisLevelLoad<T> implements AutoCloseable {
 
     boolean matches(Object expectedLevel, long expectedGeneration) {
         return level != null && level == expectedLevel && generation == expectedGeneration;
+    }
+
+    Status status(Object expectedLevel, long expectedGeneration) {
+        return matches(expectedLevel, expectedGeneration) ? status : Status.PREPARING;
+    }
+
+    void opaqueDrawn(Object expectedLevel, long expectedGeneration) {
+        if (matches(expectedLevel, expectedGeneration) && pending == null && status == Status.PREPARING) {
+            status = Status.READY;
+        }
+    }
+
+    void unavailable(Object expectedLevel, long expectedGeneration) {
+        if (matches(expectedLevel, expectedGeneration)) {
+            cancelPending();
+            status = Status.UNAVAILABLE;
+        }
     }
 
     void start(Object newLevel, long newGeneration, Callable<T> prepare) {
@@ -49,6 +68,11 @@ final class NovalisLevelLoad<T> implements AutoCloseable {
 
     void invalidate() {
         level = null;
+        status = Status.PREPARING;
+        cancelPending();
+    }
+
+    private void cancelPending() {
         if (pending != null) {
             pending.cancel(true);
             worker.purge();

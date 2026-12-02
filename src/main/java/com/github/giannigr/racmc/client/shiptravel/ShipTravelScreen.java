@@ -3,9 +3,9 @@ package com.github.giannigr.racmc.client.shiptravel;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia;
 import com.github.giannigr.racmc.client.RacMcClient;
-import com.github.giannigr.racmc.client.novalis.NovalisRoomDisplay;
+import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay;
 import com.github.giannigr.racmc.client.shipmap.media.GalacticMapSound;
-import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
+import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Presentation;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Stage;
@@ -30,6 +30,8 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -189,9 +191,13 @@ public final class ShipTravelScreen extends Screen {
     private boolean observeTarget() {
         if (!connected()) return false;
         var levelOnWire = connection.getLevel();
-        if (levelOnWire == null || !levelOnWire.dimension().equals(NovalisGoldRoom.LEVEL)) return false;
+        if (levelOnWire == null || !isArrivalDimension(levelOnWire.dimension())) return false;
         if (target == null) target = levelOnWire;
         return target == levelOnWire;
+    }
+
+    static boolean isArrivalDimension(ResourceKey<Level> dimension) {
+        return NovalisLevel.LEVEL.equals(dimension);
     }
 
     private boolean inTarget() {
@@ -219,10 +225,11 @@ public final class ShipTravelScreen extends Screen {
     @Override public void tick() {
         if (!ownsPresentation()) onClose();
         else if (trip != null) {
-            if (System.nanoTime() - acceptedAt >= HANDOFF_TIMEOUT
-                    || (trip.arrived() && NovalisRoomDisplay.status() == NovalisRoomDisplay.Status.UNAVAILABLE)) {
+            if (System.nanoTime() - acceptedAt >= HANDOFF_TIMEOUT) {
                 notifyFlight("unavailable");
                 onClose();
+            } else if (trip.arrived()) {
+                closeIfUnavailable(arrivalStatus());
             }
         } else if (loading != null && System.nanoTime() - loadStarted >= LOAD_TIMEOUT) {
             failed("The verified flight media did not finish loading.", null);
@@ -312,9 +319,15 @@ public final class ShipTravelScreen extends Screen {
 
     private void renderHandoff(GuiGraphics gui) {
         long now = System.nanoTime();
-        if (trip.arrived() && inTarget() && client.player != null && client.player.level() == target
-                && client.levelRenderer.isSectionCompiled(client.player.blockPosition())
-                && NovalisRoomDisplay.status() == NovalisRoomDisplay.Status.READY && revealStarted == 0) {
+        var status = trip.arrived() ? arrivalStatus() : NovalisLevelDisplay.Status.PREPARING;
+        if (closeIfUnavailable(status)) {
+            return;
+        }
+        boolean exactTarget = inTarget() && client.player != null && client.player.level() == target;
+        boolean compiled = exactTarget && client.levelRenderer.isSectionCompiled(client.player.blockPosition());
+        if (!canReveal(trip.arrived(), exactTarget, compiled, status)) {
+            revealStarted = 0;
+        } else if (revealStarted == 0) {
             revealStarted = now;
         }
         int opacity = revealStarted == 0 ? 255
@@ -324,6 +337,23 @@ public final class ShipTravelScreen extends Screen {
         } else {
             gui.fill(0, 0, width, height, opacity << 24);
         }
+    }
+
+    private NovalisLevelDisplay.Status arrivalStatus() {
+        return NovalisLevelDisplay.status(target, selection.generation());
+    }
+
+    static boolean canReveal(boolean arrived, boolean exactTarget, boolean compiled, NovalisLevelDisplay.Status status) {
+        return arrived && exactTarget && compiled && status == NovalisLevelDisplay.Status.READY;
+    }
+
+    private boolean closeIfUnavailable(NovalisLevelDisplay.Status status) {
+        if (status != NovalisLevelDisplay.Status.UNAVAILABLE && status != NovalisLevelDisplay.Status.STALE) {
+            return false;
+        }
+        notifyFlight("unavailable");
+        onClose();
+        return true;
     }
 
     private void enterTick(int variant, int rawTick) {

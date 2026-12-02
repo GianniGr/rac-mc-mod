@@ -30,10 +30,23 @@ import org.joml.Matrix4d;
 /** Original Level 01 is presentation for the exterior dimension only. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
 public final class NovalisLevelDisplay {
+    public enum Status { STALE, PREPARING, READY, UNAVAILABLE }
+
     private static final NovalisLevelLoad<NovalisLevelScene> LOAD = new NovalisLevelLoad<>();
     private static NovalisLevelRender render;
 
     private NovalisLevelDisplay() {}
+
+    /** Client-thread presentation status for the exact arrival level and accepted disc generation. */
+    public static Status status(ClientLevel target, long generation) {
+        var client = Minecraft.getInstance();
+        var media = RacMcClient.media();
+        if (target == null || client.level != target || !target.dimension().equals(NovalisLevel.LEVEL)
+                || !mediaAvailable(media) || generation != media.generation()) {
+            return Status.STALE;
+        }
+        return LOAD.status(target, generation);
+    }
 
     @SubscribeEvent
     public static void onTick(ClientTickEvent.Post event) {
@@ -64,8 +77,13 @@ public final class NovalisLevelDisplay {
             retire();
             return;
         }
+        if (LOAD.status(level, generation) == Status.UNAVAILABLE) {
+            return;
+        }
         var shader = NovalisLevelShader.program();
         if (shader == null) {
+            LOAD.unavailable(level, generation);
+            releaseRender();
             return;
         }
         try {
@@ -82,8 +100,8 @@ public final class NovalisLevelDisplay {
                 if (!current(level, media, generation)) {
                     retire();
                 } else if (render.ready()) {
-                    render.draw(event, shader, !opaque);
-                    if (opaque) {
+                    if (render.draw(event, shader, !opaque) && current(level, media, generation)) {
+                        LOAD.opaqueDrawn(level, generation);
                         NovalisLevelPadAppearance.cover(render.originalPadBounds());
                     }
                 }
@@ -93,6 +111,7 @@ public final class NovalisLevelDisplay {
             retire();
         } catch (ExecutionException | RuntimeException failure) {
             if (current(level, media, generation)) {
+                LOAD.unavailable(level, generation);
                 releaseRender();
                 var cause = failure instanceof ExecutionException ? failure.getCause() : failure;
                 LogUtils.getLogger().warn("Novalis level visuals are unavailable ({}).", cause.getClass().getSimpleName());

@@ -1,5 +1,8 @@
 package com.github.giannigr.racmc.client.shiptravel;
 
+import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay;
+import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
+import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Seat;
@@ -8,6 +11,7 @@ import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Status;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import net.minecraft.world.level.Level;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -72,6 +76,20 @@ class ShipTravelProgressTest {
         assertTrue(trip.arrived());
         assertNull(trip.abort());
         assertFalse(trip.receive(status(Stage.CANCELLED, Failure.CLIENT_ABORT, earliest + 1, offer)));
+    }
+
+    @Test
+    void revealTargetsOnlyTheExteriorAndWaitsForTerrainAndAnOpaqueFrame() {
+        assertTrue(ShipTravelScreen.isArrivalDimension(NovalisLevel.LEVEL));
+        assertFalse(ShipTravelScreen.isArrivalDimension(NovalisGoldRoom.LEVEL));
+        assertFalse(ShipTravelScreen.isArrivalDimension(Level.OVERWORLD));
+        var ready = NovalisLevelDisplay.Status.READY;
+        assertFalse(ShipTravelScreen.canReveal(false, true, true, ready));
+        assertFalse(ShipTravelScreen.canReveal(true, false, true, ready));
+        assertFalse(ShipTravelScreen.canReveal(true, true, false, ready));
+        for (var status : NovalisLevelDisplay.Status.values()) {
+            assertEquals(status == ready, ShipTravelScreen.canReveal(true, true, true, status));
+        }
     }
 
     @Test

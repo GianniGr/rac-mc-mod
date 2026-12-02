@@ -169,7 +169,7 @@
   "screen.racmc.galactic_map.blast_off": "Blast Off",
   "screen.racmc.galactic_map.back_to_map": "Back to map",
   "screen.racmc.galactic_map.confirm_novalis": "Travel to %s",
-  "screen.racmc.galactic_map.confirm_prompt": "Blast off for the Gold Weapons room?",
+  "screen.racmc.galactic_map.confirm_prompt": "Blast off for the Novalis landing area?",
   "screen.racmc.galactic_map.awaiting_blast_off": "Waiting for the server to confirm departure…",
   "screen.racmc.galactic_map.preparing_flight": "Preparing original flight media…",
   "screen.racmc.galactic_map.travel_media_unavailable": "The original flight presentation is unavailable.",
