@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.decoy.DecoyGloveArt;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
 import com.github.giannigr.racmc.client.bomb.GloveSkinCuff;
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponClient;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
@@ -124,7 +125,7 @@ public final class DecoyGloveRendering extends BlockEntityWithoutLevelRenderer {
                 boolean third = display == ItemDisplayContext.THIRD_PERSON_LEFT_HAND
                         || display == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND;
                 if (third && player != null) {
-                    thirdPerson(media, sample, (DecoyGloveItem) stack.getItem(), player, left, poses, buffers, light);
+                    thirdPerson(media, sample, stack, player, left, poses, buffers, light);
                 } else {
                     Rac1ImportedItemDrawing.fitGui(poses, sample.vertices());
                     poses.mulPose(DecoyGloveView.upright(155, 8));
@@ -136,7 +137,7 @@ public final class DecoyGloveRendering extends BlockEntityWithoutLevelRenderer {
         }
     }
 
-    private static void thirdPerson(DecoyGloveArt.Media media, DecoyGloveView.Sample sample, DecoyGloveItem item,
+    private static void thirdPerson(DecoyGloveArt.Media media, DecoyGloveView.Sample sample, ItemStack stack,
                                     AbstractClientPlayer player, boolean left, PoseStack poses,
                                     MultiBufferSource buffers, int light) {
         boolean slim = player.getSkin().model() == PlayerSkin.Model.SLIM;
@@ -154,7 +155,7 @@ public final class DecoyGloveRendering extends BlockEntityWithoutLevelRenderer {
         } finally {
             poses.popPose();
         }
-        if (!dominant || !loadedHand(item, player, partial) || entityFrame == null) return;
+        if (!dominant || !loadedHand((DecoyGloveItem) stack.getItem(), player, partial) || entityFrame == null) return;
         var local = new Matrix4f(entityFrame).invert().transformPosition(nativeSeat);
         Vec3 idle = new Vec3(local.x, local.y, local.z);
         var at = idle.lerp(releasePoint(player, partial).subtract(player.getPosition(partial)), cast.release());
@@ -163,7 +164,8 @@ public final class DecoyGloveRendering extends BlockEntityWithoutLevelRenderer {
             poses.mulPose(new Matrix4f(poses.last().pose()).invert().mul(entityFrame));
             poses.translate(at.x, at.y, at.z);
             poses.mulPose(com.mojang.math.Axis.YP.rotationDegrees(-Mth.rotLerp(partial, player.yRotO, player.getYRot())));
-            DecoyRenderer.draw(media, 0, 0, DecoyGloveView.HELD_SCALE, poses, buffers, light);
+            boolean gold = Rac1GoldWeaponClient.isGold(player, InteractionHand.MAIN_HAND, stack);
+            DecoyRenderer.draw(media, gold, 0, 0, DecoyGloveView.HELD_SCALE, poses, buffers, light);
         } finally {
             poses.popPose();
         }
@@ -229,7 +231,8 @@ public final class DecoyGloveRendering extends BlockEntityWithoutLevelRenderer {
                 poses.translate(position.x, position.y, position.z);
                 poses.mulPose(new Quaternionf(camera.rotation()).conjugate()
                         .rotateY((float) Math.toRadians(-player.getYRot())));
-                DecoyRenderer.draw(media, 0, 0, DecoyGloveView.HELD_SCALE, poses, buffers, light);
+                boolean gold = Rac1GoldWeaponClient.isGold(player, InteractionHand.MAIN_HAND, player.getMainHandItem());
+                DecoyRenderer.draw(media, gold, 0, 0, DecoyGloveView.HELD_SCALE, poses, buffers, light);
             }
         } finally {
             poses.popPose();

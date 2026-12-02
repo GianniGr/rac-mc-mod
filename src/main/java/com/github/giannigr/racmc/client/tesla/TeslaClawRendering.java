@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.client.tesla;
 
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponDrawing;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.effect.EffectAssetRef;
 import com.github.giannigr.racmc.asset.tesla.TeslaClawArt;
@@ -125,6 +127,8 @@ public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
                 var textures = HELD_TEXTURE.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
                 Rac1MeshRenderer.render(poses, buffers, art.mesh(), held.vertices(), held.normals(), textures,
                         gui ? Rac1MeshRenderer.FULL_LIGHT : light, !gui && buffers instanceof MultiBufferSource.BufferSource);
+                Rac1GoldWeaponDrawing.overlay(Rac1GoldWeaponDrawing.isGold(stack, display), Rac1GoldWeapon.TESLA_CLAW,
+                        art, held.skin(), poses, buffers, gui ? Rac1MeshRenderer.FULL_LIGHT : light);
             }
         } finally {
             poses.popPose();

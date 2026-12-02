@@ -17,16 +17,7 @@ public final class Rac1HudImporter {
             throws IOException, AssetFormatException, DiscFormatException, WadFormatException {
         if (level.level() != 1) throw new AssetFormatException("HUD font source must be Novalis");
         byte[] toc = Rac1DiscTables.read(image).bytes();
-        byte[] header = sectorRange(image, toc, 0x14F8, 64 * 1024);
-        byte[][] banks = new byte[5][];
-        for (int bank = 0; bank < banks.length; bank++) {
-            int expected = word(header, 0x54 + bank * 4);
-            if (expected < 0 || expected > 16 * 1024 * 1024)
-                throw new AssetFormatException("Oversized HUD bank");
-            banks[bank] = WadDecoder.decode(sectorRange(image, toc, 0x1500 + bank * 8,
-                    4 * 1024 * 1024), expected);
-        }
-        var decoder = new Rac1HudBankDecoder(header, banks);
+        var decoder = readBanks(image, toc);
         Map<String, List<Rac1Texture>> sprites = Map.of(
                 "bolt", decoder.decode(Rac1BoltHudDefinition.ICON),
                 "bolt_panel", decoder.decode(Rac1BoltHudDefinition.PANEL));
@@ -76,6 +67,20 @@ public final class Rac1HudImporter {
         var result = new Rac1HudAssets(sprites, Map.of(Rac1BoltHudDefinition.FONT, font), properties);
         if (!Rac1BoltHudDefinition.complete(result)) throw new AssetFormatException("Incomplete original bolt HUD");
         return result;
+    }
+
+    public static Rac1HudBankDecoder readBanks(Rac1DiscImage image, byte[] toc)
+            throws IOException, AssetFormatException, WadFormatException {
+        byte[] header = sectorRange(image, toc, 0x14F8, 64 * 1024);
+        byte[][] banks = new byte[5][];
+        for (int bank = 0; bank < banks.length; bank++) {
+            int expected = word(header, 0x54 + bank * 4);
+            if (expected < 0 || expected > 16 * 1024 * 1024)
+                throw new AssetFormatException("Oversized HUD bank");
+            banks[bank] = WadDecoder.decode(sectorRange(image, toc, 0x1500 + bank * 8,
+                    4 * 1024 * 1024), expected);
+        }
+        return new Rac1HudBankDecoder(header, banks);
     }
 
     private static byte[] sectorRange(Rac1DiscImage image, byte[] toc, int at, int limit)

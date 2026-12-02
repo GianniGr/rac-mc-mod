@@ -6,7 +6,11 @@ import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 
 /** Stateless sequence/time sampling. No action clock, event dispatch or Minecraft dependency. */
 public final class Rac1ImportedItemPose {
-    public record Sample(float[] positions, float[] normals) { }
+    public record Sample(float[] positions, float[] normals, float[] skin) {
+        public Sample(float[] positions, float[] normals) {
+            this(positions, normals, new float[0]);
+        }
+    }
 
     private Rac1ImportedItemPose() { }
 
@@ -24,11 +28,11 @@ public final class Rac1ImportedItemPose {
                     float[] matrices = Rac1AnimationEvaluator.evaluate(asset.skeleton(),
                             animation, seconds, 1.0f);
                     Rac1AnimationEvaluator.pose(asset.mesh(), matrices, positions, normals);
-                    return new Sample(positions, normals);
+                    return new Sample(positions, normals, matrices);
                 }
             }
         }
-        return new Sample(new float[0], new float[0]);
+        return new Sample(new float[0], new float[0], new float[0]);
     }
 
     public static float[] bounds(float[] positions) {

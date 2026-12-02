@@ -3,10 +3,12 @@ package com.github.giannigr.racmc.client.devastator;
 import com.github.giannigr.racmc.asset.Rac1AnimatedAsset;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
 import com.github.giannigr.racmc.client.RacMcClient;
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
 import com.github.giannigr.racmc.item.weapon.RangedPlayerPose;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
@@ -59,7 +61,7 @@ final class DevastatorItemRenderer extends BlockEntityWithoutLevelRenderer {
                     Rac1ImportedItemDrawing.fitGui(pose, pickup.mesh().positions());
                 Rac1MeshRenderer.render(pose, buffers, pickup.mesh(), locations, packedLight, false);
             } else {
-                launcher(source, context, pose, buffers, packedLight);
+                launcher(source, context, pose, buffers, packedLight, Rac1GoldWeaponDrawing.isGold(stack, context));
             }
         } finally {
             pose.popPose();
@@ -67,7 +69,7 @@ final class DevastatorItemRenderer extends BlockEntityWithoutLevelRenderer {
     }
 
     private void launcher(DevastatorMedia source, ItemDisplayContext context, PoseStack pose,
-                          MultiBufferSource buffers, int light) {
+                          MultiBufferSource buffers, int light, boolean gold) {
         var launcher = source.models().launcher();
         var locations = textures.get(launcher, Rac1ImportedItemDrawing.epoch(), launcher.textures())
                 .toArray(ResourceLocation[]::new);
@@ -91,6 +93,7 @@ final class DevastatorItemRenderer extends BlockEntityWithoutLevelRenderer {
         }
         Rac1MeshRenderer.render(pose, buffers, launcher.mesh(), drawn.vertices(), drawn.normals(),
                 locations, light, false);
+        Rac1GoldWeaponDrawing.overlay(gold, Rac1GoldWeapon.DEVASTATOR, launcher, drawn.skin(), pose, buffers, light);
     }
 
     private DevastatorPose.Sample thirdPerson(DevastatorMedia source, Player player, Player main,

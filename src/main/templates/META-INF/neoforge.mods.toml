@@ -65,6 +65,9 @@ config="racmc.bolt-hud.mixins.json"
 config="racmc.gold-bolt-pose.mixins.json"
 
 [[mixins]]
+config="racmc.gold-weapon-presentation.mixins.json"
+
+[[mixins]]
 config="racmc.mine-glove.mixins.json"
 
 [[mixins]]

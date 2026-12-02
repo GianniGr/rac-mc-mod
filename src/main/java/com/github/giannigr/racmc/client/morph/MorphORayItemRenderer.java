@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.client.morph;
 
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponDrawing;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.morph.MorphORayMedia;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
@@ -78,10 +80,13 @@ final class MorphORayItemRenderer extends BlockEntityWithoutLevelRenderer {
         try {
             Rac1ImportedItemDrawing.restoreSocketOrigin(poses);
             var sample = idle(media);
+            boolean gold = Rac1GoldWeaponDrawing.isGold(stack, display);
             if (display == ItemDisplayContext.GUI) {
                 var art = media.held();
                 var textures = HELD.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
                 Rac1ImportedItemDrawing.drawGui(poses, buffers, art.mesh(), sample.vertices(), sample.normals(), textures);
+                Rac1GoldWeaponDrawing.overlay(gold, Rac1GoldWeapon.MORPH_O_RAY, art, sample.skin(),
+                        poses, buffers, Rac1MeshRenderer.FULL_LIGHT);
                 return;
             }
             boolean left = display == ItemDisplayContext.THIRD_PERSON_LEFT_HAND
@@ -114,6 +119,8 @@ final class MorphORayItemRenderer extends BlockEntityWithoutLevelRenderer {
             var textures = HELD.get(media, epoch, media.held().textures()).toArray(ResourceLocation[]::new);
             Rac1MeshRenderer.render(poses, buffers, media.held().mesh(), sample.vertices(), sample.normals(),
                     textures, light, buffers instanceof MultiBufferSource.BufferSource);
+            Rac1GoldWeaponDrawing.overlay(gold, Rac1GoldWeapon.MORPH_O_RAY, media.held(), sample.skin(),
+                    poses, buffers, light);
         } finally {
             poses.popPose();
         }

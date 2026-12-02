@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.decoy;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.decoy.DecoyGloveArt;
 import com.github.giannigr.racmc.asset.effect.EffectAssetRef;
 import com.github.giannigr.racmc.client.effect.EffectGpuCatalog;
@@ -43,10 +44,12 @@ import org.joml.Vector3f;
 public final class DecoyPresentation {
     private static final ResourceLocation SOUND = ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "decoy");
     private static final Rac1ItemTextureLease<ResourceLocation> FLASH = Rac1ImportedItemDrawing.textures("decoy_flash");
+    private static final Rac1ItemTextureLease<ResourceLocation> GOLD_FLASH =
+            Rac1ImportedItemDrawing.textures("decoy_gold_flash");
     private static final int CAP = 64;
     private static final RandomSource RANDOM = RandomSource.create();
 
-    private record Effect(Vec3 at, long tick, DecoySignal.Kind kind, long seed) {}
+    private record Effect(Vec3 at, long tick, DecoySignal.Kind kind, long seed, boolean gold) {}
     private record Playing(Voice voice, long end) {}
 
     private static final ArrayDeque<Effect> EFFECTS = new ArrayDeque<>();
@@ -56,6 +59,7 @@ public final class DecoyPresentation {
     private static EffectGpuCatalog gpu;
     private static long gpuGeneration = Long.MIN_VALUE / 2;
     private static long reload = -1;
+    private static Rac1Texture[] goldFlash;
 
     private DecoyPresentation() {}
 
@@ -63,14 +67,15 @@ public final class DecoyPresentation {
         var mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || !signal.dimension().equals(mc.level.dimension().location())
                 || signal.point().distanceToSqr(mc.player.position()) > 34 * 34) return;
-        if (!refresh(mc)) return;
+        boolean ready = refresh(mc);
         var at = signal.point();
         long tick = world.getGameTime();
         var kind = signal.kind();
         if (kind == DecoySignal.Kind.POP || kind == DecoySignal.Kind.BURST) {
             if (EFFECTS.size() == CAP) EFFECTS.removeFirst();
-            EFFECTS.addLast(new Effect(at, tick, kind, RANDOM.nextLong()));
+            EFFECTS.addLast(new Effect(at, tick, kind, RANDOM.nextLong(), signal.gold()));
         }
+        if (!ready) return;
         var clip = switch (kind) {
             case DRY -> media.dry();
             case RELEASE -> media.release();
@@ -97,7 +102,7 @@ public final class DecoyPresentation {
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         var mc = Minecraft.getInstance();
-        if (mc.level != world || media != null || mc.player != null
+        if (mc.level != world || media != null || !EFFECTS.isEmpty() || mc.player != null
                 && mc.player.getMainHandItem().getItem() instanceof DecoyGloveItem) refresh(mc);
         if (world == null) return;
         long tick = world.getGameTime();
@@ -108,8 +113,8 @@ public final class DecoyPresentation {
     private static boolean refresh(Minecraft mc) {
         long epoch = Rac1ImportedItemDrawing.epoch();
         var current = mc.level == null ? null : DecoyMedia.get();
+        if (world != mc.level) EFFECTS.clear();
         if (world != mc.level || reload != epoch || media != current) {
-            EFFECTS.clear();
             VOICES.forEach(voice -> mc.getSoundManager().stop(voice.voice()));
             VOICES.clear();
             if (gpu != null) gpu.close();
@@ -117,6 +122,8 @@ public final class DecoyPresentation {
             DecoyGloveRendering.clearMedia();
             DecoyRenderer.clearMedia();
             FLASH.clear();
+            GOLD_FLASH.clear();
+            goldFlash = null;
             world = mc.level;
             reload = epoch;
             media = current;
@@ -140,7 +147,7 @@ public final class DecoyPresentation {
             if (effect.kind() == DecoySignal.Kind.BURST) {
                 if (age >= 7) continue;
                 var art = media.flash();
-                var textures = FLASH.get(media, reload, art.textures()).toArray(ResourceLocation[]::new);
+                var textures = flashTextures(effect.gold());
                 poses.pushPose();
                 try {
                     poses.translate(point.x, point.y + .40, point.z);
@@ -169,6 +176,26 @@ public final class DecoyPresentation {
                 buffers.endBatch(type);
             }
         }
+    }
+
+    private static ResourceLocation[] flashTextures(boolean gold) {
+        var source = media.flash().textures();
+        if (!gold) return FLASH.get(media, reload, source).toArray(ResourceLocation[]::new);
+        if (goldFlash == null) {
+            goldFlash = new Rac1Texture[source.length];
+            for (int i = 0; i < source.length; i++) {
+                var base = source[i];
+                byte[] shifted = base.pixels().clone();
+                // The original Gold beam explosion applies shift bit 1: swap red/green.
+                for (int at = 0; at < shifted.length; at += 4) {
+                    byte red = shifted[at + 1];
+                    shifted[at + 1] = shifted[at + 2];
+                    shifted[at + 2] = red;
+                }
+                goldFlash[i] = new Rac1Texture(base.width(), base.height(), shifted);
+            }
+        }
+        return GOLD_FLASH.get(media, reload, goldFlash).toArray(ResourceLocation[]::new);
     }
 
     static void reticle(RenderLevelStageEvent event, LocalPlayer player) {

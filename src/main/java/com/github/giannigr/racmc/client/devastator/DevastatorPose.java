@@ -21,7 +21,7 @@ final class DevastatorPose {
     static final float LIP_FROM_JOINT = .10748f;
     private static final float LIP_SIDE = .38f, LIP_HEIGHT = -.47f;
     private static final float INNER_EDGE = .86f, OUTER_CROP = 1.12f, BOTTOM_CROP = 1.38f;
-    record Sample(float[] vertices, float[] normals, Vector3f muzzle, Vector3f bore) {
+    record Sample(float[] vertices, float[] normals, float[] skin, Vector3f muzzle, Vector3f bore) {
         Vector3f lip() { return new Vector3f(muzzle).fma(LIP_FROM_JOINT, bore); }
     }
 
@@ -44,7 +44,7 @@ final class DevastatorPose {
         int joint = launcher.attachmentChain(0)[2] * 16;
         var muzzle = new Vector3f(chain[joint + 12], chain[joint + 13], chain[joint + 14]);
         var bore = new Vector3f(chain[joint], chain[joint + 1], chain[joint + 2]).normalize();
-        return new Sample(points, normals, muzzle, bore);
+        return new Sample(points, normals, skin, muzzle, bore);
     }
 
     static Sample takeOut(Rac1AnimatedAsset launcher, Sample idle, double equipAge, double readyAge, float hz) {
