@@ -20,6 +20,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.world.level.block.Blocks;
@@ -48,6 +49,7 @@ final class NovalisLevelRender implements AutoCloseable {
     private final List<Part> parts;
     private final boolean[] visible;
     private final NovalisPlatformRenderPose platforms;
+    private final Rac1LevelPresentation.Hooks hooks;
     private final ArrayDeque<Page> pendingPages;
     private final ArrayDeque<Texture> pendingTextures;
     private final Map<TextureKey, NovalisLevelTexture> textures = new HashMap<>();
@@ -60,7 +62,7 @@ final class NovalisLevelRender implements AutoCloseable {
     private IntBuffer count;
     private long waterStarted = Long.MIN_VALUE;
 
-    NovalisLevelRender(NovalisLevelScene scene) {
+    NovalisLevelRender(NovalisLevelScene scene, Rac1LevelPresentation.Hooks hooks) {
         worldToSource = scene.worldToSource();
         origin = scene.origin();
         blocksPerUnit = scene.blocksPerUnit();
@@ -72,6 +74,7 @@ final class NovalisLevelRender implements AutoCloseable {
         parts = scene.parts();
         visible = new boolean[parts.size()];
         platforms = new NovalisPlatformRenderPose(parts.size(), scene.movingAnchors());
+        this.hooks = hooks;
         pendingPages = new ArrayDeque<>(scene.pages());
         pendingTextures = new ArrayDeque<>(scene.textures());
     }
@@ -82,6 +85,10 @@ final class NovalisLevelRender implements AutoCloseable {
 
     AABB originalPadBounds() {
         return originalPadBounds;
+    }
+
+    Set<Integer> originalMovingPlacements() {
+        return platforms.originalPlacements();
     }
 
     void upload() {
@@ -144,7 +151,9 @@ final class NovalisLevelRender implements AutoCloseable {
         var projection = event.getProjectionMatrix();
         var view = NovalisLevelView.from(eye, client.options.getEffectiveRenderDistance(),
                 worldToSource, visibility, modelView, projection);
-        platforms.sample(client.level, event.getPartialTick().getGameTimeDeltaPartialTick(false));
+        if (!platforms.originalPlacements().isEmpty()) {
+            platforms.sample(hooks.trackedPoses(client.level, event.getPartialTick().getGameTimeDeltaPartialTick(false)));
+        }
         for (Part part : parts) {
             Part tracked = platforms.atTrackedPose(part);
             visible[part.ordinal()] = tracked != null && view.sees(tracked);
@@ -157,11 +166,14 @@ final class NovalisLevelRender implements AutoCloseable {
         shader.safeGetUniform("LevelFogIntensity").set(fog.nearIntensity() / 255, fog.farIntensity() / 255);
         int rgb = fog.rgb();
         shader.safeGetUniform("LevelFogColor").set((rgb >>> 16 & 255) / 255f, (rgb >>> 8 & 255) / 255f, (rgb & 255) / 255f);
-        var departure = NovalisLevelDepartureAppearance.FIRST_TILE;
-        shader.safeGetUniform("DepartureSurface").set((float) (departure.getX() - origin.x),
-                (float) (departure.getY() + 1 - origin.y), (float) (departure.getZ() - origin.z));
-        int departureTiles = NovalisLevelDepartureAppearance.tiles(
-                pos -> client.level.getBlockState(pos).is(Blocks.CHISELED_STONE_BRICKS));
+        int departureTiles = 0;
+        var departure = hooks.firstDepartureTile();
+        if (departure != null) {
+            shader.safeGetUniform("DepartureSurface").set((float) (departure.getX() - origin.x),
+                    (float) (departure.getY() + 1 - origin.y), (float) (departure.getZ() - origin.z));
+            departureTiles = NovalisLevelDepartureAppearance.tiles(departure,
+                    pos -> client.level.getBlockState(pos).is(Blocks.CHISELED_STONE_BRICKS));
+        }
 
         int activeTexture = GlStateManager._getActiveTexture();
         RenderSystem.disableCull();
@@ -184,9 +196,7 @@ final class NovalisLevelRender implements AutoCloseable {
                 water.draw(view, elapsed * sourceFramesPerTick, (material, opacity) -> apply(shader, material, opacity, 0));
                 return false;
             }
-            boolean drawn = drawOpaque(shader, departureTiles, sceneOffset);
-            if (drawn) NovalisPlatformClient.publishOriginal(this, platforms.originalPlacements());
-            return drawn;
+            return drawOpaque(shader, departureTiles, sceneOffset);
         } finally {
             shader.clear();
             NovalisLevelGpuPage.unbind();
@@ -284,23 +294,26 @@ final class NovalisLevelRender implements AutoCloseable {
 
     @Override public void close() {
         RenderSystem.assertOnRenderThread();
-        NovalisPlatformClient.retireOriginal(this);
-        MemoryUtil.memFree(staging);
-        MemoryUtil.memFree(offsets);
-        MemoryUtil.memFree(count);
-        staging = null;
-        offsets = null;
-        count = null;
-        textures.values().forEach(NovalisLevelTexture::close);
-        pages.forEach(page -> page.buffer().close());
-        textures.clear();
-        pages.clear();
-        movingOpaque.clear();
-        blended.clear();
-        visibleBlended.clear();
-        pendingPages.clear();
-        pendingTextures.clear();
-        water.close();
+        try {
+            hooks.release(this);
+        } finally {
+            MemoryUtil.memFree(staging);
+            MemoryUtil.memFree(offsets);
+            MemoryUtil.memFree(count);
+            staging = null;
+            offsets = null;
+            count = null;
+            textures.values().forEach(NovalisLevelTexture::close);
+            pages.forEach(page -> page.buffer().close());
+            textures.clear();
+            pages.clear();
+            movingOpaque.clear();
+            blended.clear();
+            visibleBlended.clear();
+            pendingPages.clear();
+            pendingTextures.clear();
+            water.close();
+        }
     }
 
     private record GpuPage(Material material, List<Span> spans, NovalisLevelGpuPage buffer) {}

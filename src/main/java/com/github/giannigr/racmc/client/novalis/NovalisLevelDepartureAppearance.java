@@ -14,10 +14,14 @@ final class NovalisLevelDepartureAppearance {
     private NovalisLevelDepartureAppearance() {}
 
     static int tiles(Predicate<BlockPos> isNativeTile) {
+        return tiles(FIRST_TILE, isNativeTile);
+    }
+
+    static int tiles(BlockPos firstTile, Predicate<BlockPos> isNativeTile) {
         int present = 0;
         for (int z = 0; z < 2; z++) {
             for (int x = 0; x < 2; x++) {
-                if (isNativeTile.test(FIRST_TILE.offset(x, 0, z))) {
+                if (isNativeTile.test(firstTile.offset(x, 0, z))) {
                     present |= 1 << (x + 2 * z);
                 }
             }

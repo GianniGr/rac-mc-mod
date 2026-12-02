@@ -1,12 +1,10 @@
 package com.github.giannigr.racmc.client.novalis;
 
-import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.client.RacMcClient;
-import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainBlock;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.resources.model.BakedModel;
@@ -16,11 +14,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.state.BlockState;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.client.model.BakedModelWrapper;
 import net.neoforged.neoforge.client.model.data.ModelData;
@@ -28,46 +22,52 @@ import net.neoforged.neoforge.client.model.data.ModelProperty;
 import org.jetbrains.annotations.Nullable;
 
 /** Provides visible recovery surfaces until the current exterior's original art has drawn. */
-@EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
-public final class NovalisTerrainAppearance {
+final class NovalisTerrainAppearance {
     private static final ModelProperty<Boolean> HIDDEN = new ModelProperty<>();
-    private static volatile ClientLevel coveredLevel;
+    private static volatile Coverage coverage;
 
     private NovalisTerrainAppearance() {}
 
-    @SubscribeEvent
-    public static void onTick(ClientTickEvent.Post event) {
-        var client = Minecraft.getInstance();
-        ClientLevel level = client.level;
-        if (level == null || !level.dimension().equals(NovalisLevel.LEVEL)) {
-            coveredLevel = null;
+    static void cover(ClientLevel level, LevelRenderer renderer, BoundingBox bounds) {
+        var current = coverage;
+        if (current != null && current.level == level && current.renderer == renderer) {
             return;
         }
-        boolean ready = NovalisLevelDisplay.status(level, RacMcClient.media().generation())
-                == NovalisLevelDisplay.Status.READY;
-        boolean wasReady = coveredLevel == level;
-        coveredLevel = ready ? level : null;
-        if (wasReady != ready) {
-            // Rebuild visible native meshes on the readiness edge, not on camera movement.
-            client.levelRenderer.setBlocksDirty(-106, 40, -145, 114, 110, 65);
+        var next = new Coverage(level, renderer, bounds);
+        if (next.isLive()) {
+            coverage = next;
+            next.rebuild();
         }
     }
 
-    @SubscribeEvent
-    public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
-        coveredLevel = null;
+    static void clearCoverage() {
+        var previous = coverage;
+        coverage = null;
+        if (previous != null && previous.isLive()) {
+            previous.rebuild();
+        }
     }
 
-    @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
-    public static final class Resources {
-        private Resources() {}
+    static void bake(ModelEvent.ModifyBakingResult event) {
+        event.getModels().replaceAll((location, model) ->
+                NovalisTerrainBlock.ID.equals(location.id())
+                        && !ModelResourceLocation.INVENTORY_VARIANT.equals(location.variant())
+                        ? new FallbackModel(model) : model);
+    }
 
-        @SubscribeEvent
-        public static void models(ModelEvent.ModifyBakingResult event) {
-            event.getModels().replaceAll((location, model) ->
-                    NovalisTerrainBlock.ID.equals(location.id())
-                            && !ModelResourceLocation.INVENTORY_VARIANT.equals(location.variant())
-                            ? new FallbackModel(model) : model);
+    private record Coverage(ClientLevel level, LevelRenderer renderer, BoundingBox bounds) {
+        boolean isLive() {
+            var client = Minecraft.getInstance();
+            if (client == null || client.level != level || client.levelRenderer != renderer) {
+                return false;
+            }
+            var view = ((NovalisLevelViewAccess) renderer).racmc$novalisViewArea();
+            return view != null && view.getLevelHeightAccessor() == level;
+        }
+
+        void rebuild() {
+            renderer.setBlocksDirty(bounds.minX(), bounds.minY(), bounds.minZ(),
+                    bounds.maxX(), bounds.maxY(), bounds.maxZ());
         }
     }
 
@@ -79,8 +79,9 @@ public final class NovalisTerrainAppearance {
         @Override
         public ModelData getModelData(BlockAndTintGetter level, BlockPos pos, BlockState state, ModelData modelData) {
             ModelData data = super.getModelData(level, pos, state, modelData);
-            var covered = coveredLevel;
-            return covered != null && level.getLightEngine() == covered.getLightEngine()
+            var covered = coverage;
+            return covered != null && level.getLightEngine() == covered.level.getLightEngine()
+                    && covered.bounds.isInside(pos)
                     && NovalisTerrainBlock.hasRetailSurface(state)
                     ? data.derive().with(HIDDEN, true).build() : data;
         }

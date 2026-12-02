@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit;
 final class NovalisLevelLoad<T> implements AutoCloseable {
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 15, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(1), runnable -> {
-                var thread = new Thread(runnable, "racmc-novalis-level");
+                var thread = new Thread(runnable, "racmc-original-level");
                 thread.setDaemon(true);
                 return thread;
             });

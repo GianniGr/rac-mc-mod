@@ -42,10 +42,6 @@ final class NovalisPlatformRenderPose {
         return originalPlacements;
     }
 
-    void sample(ClientLevel level, float partialTick) {
-        if (movingOrdinals.length != 0) sample(tracking(level, partialTick));
-    }
-
     void sample(Map<Integer, Vec3> tracking) {
         for (int ordinal : movingOrdinals) {
             Vec3 offset = anchors[ordinal].translation(tracking);

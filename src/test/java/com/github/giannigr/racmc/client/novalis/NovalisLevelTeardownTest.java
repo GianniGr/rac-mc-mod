@@ -18,6 +18,7 @@ import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.server.packs.resources.ReloadableResourceManager;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
@@ -31,6 +32,7 @@ import sun.misc.Unsafe;
 /** Reconstructs disconnected and still-attached client objects without creating a window or GL resources. */
 class NovalisLevelTeardownTest {
     private static final AABB PAD = new AABB(-3, 65, -3, -1, 66, 0);
+    private static final BoundingBox NATIVE_ART = new BoundingBox(7, 64, 10, 31, 74, 30);
     private Minecraft client;
     private ClientLevel level;
     private RecordingRenderer renderer;
@@ -40,6 +42,7 @@ class NovalisLevelTeardownTest {
     void attachClient() throws Exception {
         assertNull(field(Minecraft.class, "instance").get(null));
         assertNull(field(NovalisLevelPadAppearance.class, "covered").get(null));
+        assertNull(field(NovalisTerrainAppearance.class, "coverage").get(null));
         client = allocate(Minecraft.class);
         level = allocate(ClientLevel.class);
         field(Level.class, "dimension").set(level, NovalisLevel.LEVEL);
@@ -58,7 +61,7 @@ class NovalisLevelTeardownTest {
         try {
             if (client != null) {
                 client.level = null;
-                NovalisLevelDisplay.logout(null);
+                Rac1LevelDisplay.logout(null);
             }
         } finally {
             field(Minecraft.class, "instance").set(null, null);
@@ -72,8 +75,8 @@ class NovalisLevelTeardownTest {
         var resources = installUnuploadedRender();
         field(LevelRenderer.class, "viewArea").set(renderer, null);
         client.level = null;
-        NovalisLevelDisplay.onTick(new ClientTickEvent.Post());
-        NovalisLevelDisplay.onTick(new ClientTickEvent.Post());
+        Rac1LevelDisplay.onTick(new ClientTickEvent.Post());
+        Rac1LevelDisplay.onTick(new ClientTickEvent.Post());
         assertEquals(1, renderer.dirtyCalls);
         assertCleared(resources);
     }
@@ -86,14 +89,15 @@ class NovalisLevelTeardownTest {
         assertEquals(List.of(-3, 65, -3, -1, 66, 0), renderer.lastBounds);
         var resources = installUnuploadedRender();
         try (var manager = new CapturingResources()) {
-            NovalisLevelDisplay.Resources.reload(new RegisterClientReloadListenersEvent(manager));
+            Rac1LevelDisplay.Resources.reload(new RegisterClientReloadListenersEvent(manager));
             ((ResourceManagerReloadListener) manager.listener).onResourceManagerReload(manager);
         }
         assertEquals(2, renderer.dirtyCalls);
         assertCleared(resources);
 
         NovalisLevelPadAppearance.cover(level, renderer, PAD);
-        NovalisLevelDisplay.onTick(new ClientTickEvent.Post()); // No verified media in the fixture.
+        installUnuploadedRender();
+        Rac1LevelDisplay.onTick(new ClientTickEvent.Post()); // No verified media in the fixture.
         assertEquals(4, renderer.dirtyCalls);
         assertNull(field(NovalisLevelPadAppearance.class, "covered").get(null));
     }
@@ -101,34 +105,39 @@ class NovalisLevelTeardownTest {
     @Test
     void detachedAndReplacementViewsAreNeverDirtiedByOldCoverage() throws Exception {
         NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        installUnuploadedRender();
         field(LevelRenderer.class, "viewArea").set(renderer, null);
-        NovalisLevelDisplay.logout(null); // The ClientLevel can still be set while its renderer is detached.
+        Rac1LevelDisplay.logout(null); // The ClientLevel can still be set while its renderer is detached.
         assertEquals(1, renderer.dirtyCalls);
 
         installView(renderer, level);
         NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        installUnuploadedRender();
         installView(renderer, level); // A rebuild can replace the grid on the same renderer and level.
-        NovalisLevelDisplay.logout(null);
+        Rac1LevelDisplay.logout(null);
         assertEquals(2, renderer.dirtyCalls);
 
         NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        installUnuploadedRender();
         var replacement = allocate(RecordingRenderer.class);
         installView(replacement, level);
         field(Minecraft.class, "levelRenderer").set(client, replacement);
-        NovalisLevelDisplay.logout(null);
+        Rac1LevelDisplay.logout(null);
         assertEquals(3, renderer.dirtyCalls);
         assertEquals(0, replacement.dirtyCalls);
 
         field(Minecraft.class, "levelRenderer").set(client, renderer);
         NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        installUnuploadedRender();
         client.level = allocate(ClientLevel.class);
-        NovalisLevelDisplay.logout(null);
+        Rac1LevelDisplay.logout(null);
         assertEquals(4, renderer.dirtyCalls);
 
         client.level = level;
         NovalisLevelPadAppearance.cover(level, renderer, PAD);
+        installUnuploadedRender();
         field(Minecraft.class, "levelRenderer").set(client, null);
-        NovalisLevelDisplay.logout(null);
+        Rac1LevelDisplay.logout(null);
         assertEquals(5, renderer.dirtyCalls);
         assertNull(field(NovalisLevelPadAppearance.class, "covered").get(null));
     }
@@ -138,26 +147,47 @@ class NovalisLevelTeardownTest {
         NovalisLevelPadAppearance.cover(level, renderer, PAD);
         var resources = installUnuploadedRender();
         renderer.failure = new IllegalStateException("fixture dirtying failure");
-        assertSame(renderer.failure, assertThrows(IllegalStateException.class, () -> NovalisLevelDisplay.logout(null)));
-        NovalisLevelDisplay.logout(null);
+        assertSame(renderer.failure, assertThrows(IllegalStateException.class, () -> Rac1LevelDisplay.logout(null)));
+        Rac1LevelDisplay.logout(null);
         assertEquals(2, renderer.dirtyCalls);
         assertCleared(resources);
+    }
+
+    @Test
+    void nativeSupportUsesTheVisitBoundsAndIsRestoredByTeardown() throws Exception {
+        var resources = installUnuploadedRender();
+        NovalisTerrainAppearance.cover(level, renderer, NATIVE_ART);
+        NovalisTerrainAppearance.cover(level, renderer, NATIVE_ART);
+        assertEquals(1, renderer.dirtyCalls);
+        assertEquals(List.of(7, 64, 10, 31, 74, 30), renderer.lastBounds);
+        Rac1LevelDisplay.logout(null);
+        assertEquals(2, renderer.dirtyCalls);
+        assertCleared(resources);
+
+        NovalisTerrainAppearance.cover(level, renderer, NATIVE_ART);
+        var replacement = allocate(ClientLevel.class);
+        installView(renderer, replacement);
+        client.level = replacement;
+        Rac1LevelDisplay.logout(null);
+        assertEquals(3, renderer.dirtyCalls, "Retiring the old visit must not dirty the replacement view");
+        assertNull(field(NovalisTerrainAppearance.class, "coverage").get(null));
     }
 
     private static CountingPages installUnuploadedRender() throws ReflectiveOperationException {
         var scene = new NovalisLevelScene(new Matrix4d(), Vec3.ZERO, 1, null, null,
                 List.of(), List.of(), List.of(), List.of(), 3, PAD, Map.of());
-        var render = new NovalisLevelRender(scene);
+        var render = new NovalisLevelRender(scene, NovalisLevelDisplay.PRESENTATION.hooks());
         NovalisPlatformClient.publishOriginal(render, Set.of(1));
         var resources = new CountingPages();
         field(NovalisLevelRender.class, "pendingPages").set(render, resources);
-        field(NovalisLevelDisplay.class, "render").set(null, render);
+        field(Rac1LevelDisplay.class, "render").set(null, render);
         return resources;
     }
 
     private static void assertCleared(CountingPages resources) throws ReflectiveOperationException {
         assertNull(field(NovalisLevelPadAppearance.class, "covered").get(null));
-        assertNull(field(NovalisLevelDisplay.class, "render").get(null));
+        assertNull(field(NovalisTerrainAppearance.class, "coverage").get(null));
+        assertNull(field(Rac1LevelDisplay.class, "render").get(null));
         assertNull(field(NovalisPlatformClient.class, "originalOwner").get(null));
         assertEquals(1, resources.releases);
     }
