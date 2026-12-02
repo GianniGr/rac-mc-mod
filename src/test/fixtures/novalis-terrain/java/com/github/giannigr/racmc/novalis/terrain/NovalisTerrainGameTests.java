@@ -25,6 +25,7 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -112,6 +113,11 @@ public final class NovalisTerrainGameTests {
         test.assertTrue(NovalisTerrainSupport.hasSafeSupport(level, steve, landingBody), "Landing is obstructed");
         test.assertTrue(NovalisTerrainBlock.hasRetailSurface(level.getBlockState(HUB_FLOOR)),
                 "The surveyed hub should have a native support and a missing-art fallback");
+        var fullFloor = level.getBlockState(HUB_FLOOR);
+        var nativeFloor = (NovalisTerrainBlock) fullFloor.getBlock();
+        test.assertFalse(nativeFloor.canPlaceLiquid(steve, level, HUB_FLOOR, fullFloor, Fluids.WATER)
+                        || nativeFloor.placeLiquid(level, HUB_FLOOR, fullFloor, Fluids.WATER.defaultFluidState()),
+                "A full terrain cell should contain water without becoming waterlogged");
         for (Player body : new Player[]{steve, alex}) {
             place(body, LANDING);
             Vec3 step = PAD.subtract(LANDING).multiply(0.125, 0, 0.125);
