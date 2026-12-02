@@ -95,30 +95,42 @@ final class DevastatorFx {
     }
 
     void blast(Vec3 at, Vec3 tangent, Vec3 normal, double cameraDistance, long seed) {
+        blast(at, tangent, normal, cameraDistance, seed, false);
+    }
+
+    void blast(Vec3 at, Vec3 tangent, Vec3 normal, double cameraDistance, long seed, boolean gold) {
+        int scale = gold ? 2 : 1;
         var rng = new SplittableRandom(seed);
         for (int i = 0; i < 10; i++) {
             Vec3 direction = normal == null ? randomDirection(rng)
                     : contactDirection(tangent, normal, rng.nextDouble(0, Math.TAU));
-            Vec3 streak = direction.scale(rng.nextDouble(8.5, 16.5) / 60).add(0, 5.0 / 60, 0);
-            spark(Shape.STREAK, at, streak, 40_000, rng.nextInt(60, 121), ORANGE, DARK_RED, rng);
+            Vec3 streak = direction.scale(rng.nextDouble(8.5, 16.5) / 60).add(0, 5.0 / 60, 0).scale(scale);
+            spark(Shape.STREAK, at, streak, 40_000 * scale, rng.nextInt(60, 121),
+                    blastColor(ORANGE, gold), blastColor(DARK_RED, gold), rng);
 
             add(new Particle(Shape.PUFF, DevastatorFxAssets.FIRST_BLAST_PUFF, at,
-                    velocity(randomDirection(rng).scale(rng.nextDouble(0, .05))), ticks(rng.nextInt(20, 36)),
-                    200_000, 0, 0, 1, 0, color(assets.blastStart(), rng), color(assets.blastEnd(), rng),
+                    velocity(randomDirection(rng).scale(rng.nextDouble(0, .05) * scale)), ticks(rng.nextInt(20, 36)),
+                    200_000 * scale, 0, 0, 1, 0, blastColor(color(assets.blastStart(), rng), gold),
+                    blastColor(color(assets.blastEnd(), rng), gold),
                     EffectMaterial.ADDITIVE, Vec3.ZERO));
         }
         int rings = Math.min(3, (int) (cameraDistance / 2));
         for (int i = 0; i < rings; i++) {
-            double speed = (rng.nextDouble(8, 10) - Math.max(0, 7 - cameraDistance)) / 60;
-            ring(at, speed, rng.nextInt(15, 21), color(assets.blastStart(), rng), color(assets.blastEnd(), rng), rng);
+            double speed = (rng.nextDouble(8, 10) - Math.max(0, 7 - cameraDistance)) / 60 * scale;
+            ring(at, speed, rng.nextInt(15, 21), blastColor(color(assets.blastStart(), rng), gold),
+                    blastColor(color(assets.blastEnd(), rng), gold), rng);
             ring(at, speed / 2, rng.nextInt(5, 11), 0x7fffffff, 0x00ffffff, rng);
         }
         if (cameraDistance > 9) {
-            shell(at, 4, 15, 0x207f7f7f, rng);
-            shell(at, 4, 24, 0x207f7f7f, rng);
+            shell(at, 4 * scale, 15, gold ? 0x203c7f3c : 0x207f7f7f, rng);
+            shell(at, 4 * scale, 24, gold ? 0x203c7f3c : 0x207f7f7f, rng);
         }
-        shell(at, 4, 20, 0x30007f7f, rng);
-        shell(at, 2, 19, 0x20ffffff, rng);
+        shell(at, 4 * scale, 20, gold ? 0x30007f20 : 0x30007f7f, rng);
+        shell(at, 2 * scale, 19, 0x20ffffff, rng);
+    }
+
+    private static int blastColor(int abgr, boolean gold) {
+        return gold ? (abgr & 0xffff0000) | (abgr & 0xff) << 8 | (abgr >>> 8 & 0xff) : abgr;
     }
 
     List<EffectRuntime.Draw> frame(double seconds, boolean paused, List<Flight> flights, Vec3 camera,

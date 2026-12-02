@@ -2,6 +2,8 @@ package com.github.giannigr.racmc.client.doom;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.doom.DoomMedia;
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponMedia;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.item.weapon.doom.DoomCanister;
 import com.github.giannigr.racmc.item.weapon.doom.DoomCue;
 import com.github.giannigr.racmc.item.weapon.doom.DoomRules;
@@ -186,7 +188,10 @@ public final class DoomClient {
         var clip = switch (cue.kind()) {
             case DRY -> media.dry();
             case RELEASE -> media.release();
-            case BLAST -> media.blast();
+            case BLAST -> {
+                var gold = cue.gold() ? Rac1GoldWeaponMedia.sound(Rac1GoldWeapon.GLOVE_OF_DOOM) : null;
+                yield gold == null ? media.blast() : gold;
+            }
             default -> null;
         };
         if (clip == null) return;

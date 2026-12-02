@@ -55,7 +55,7 @@ public final class PyrocitorClient {
         synchronize(minecraft);
         if (minecraft.player == null || world == null || !world.dimension().location().equals(signal.dimension())
                 || !PRESENTATION.accept(signal, world.getGameTime())) return;
-        if (signal.kind() == Kind.SAMPLE && PyrocitorClientMedia.current() != null) {
+        if (signal.kind() == Kind.SAMPLE) {
             FLAMES.putLast(signal.owner(), signal);
             if (FLAMES.size() > 128) FLAMES.pollFirstEntry();
         } else if (signal.kind() != Kind.SAMPLE && signal.kind() != Kind.STOP
@@ -70,7 +70,7 @@ public final class PyrocitorClient {
         PyrocitorClientMedia.update();
         if (world == null || minecraft.player == null) return;
         long now = world.getGameTime();
-        FLAMES.values().removeIf(sample -> now - sample.tick() > PyrocitorJet.LIFE);
+        FLAMES.values().removeIf(sample -> now - sample.tick() > PyrocitorJet.life(sample.gold()));
         var manager = minecraft.getSoundManager();
         ONE_SHOTS.removeIf(voice -> {
             if (manager.isActive(voice)) return false;

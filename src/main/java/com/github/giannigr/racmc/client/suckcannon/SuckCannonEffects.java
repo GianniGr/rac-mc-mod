@@ -120,12 +120,14 @@ final class SuckCannonEffects {
         buffers.endBatch(smoke);
     }
 
-    static void flash(RenderLevelStageEvent event, SuckCannonMedia media, Vec3 point, long age, boolean impact) {
+    static void flash(RenderLevelStageEvent event, SuckCannonMedia media, Vec3 point, long age,
+                      boolean impact, boolean gold) {
         var relative = point.subtract(event.getCamera().getPosition());
         if (relative.lengthSqr() > 64 * 64 || age >= (impact ? 7 : 3)) return;
         var type = textures(media).type(sprite(media, media.trail()), EffectMaterial.ADDITIVE);
         var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
-        card(event, buffers.getBuffer(type), relative, impact ? .15 + age * .14 : .095 + age * .035,
+        double size = impact ? .15 + age * (gold ? .475 : .14) : .095 + age * .035;
+        card(event, buffers.getBuffer(type), relative, size,
                 (int) ((impact ? 150 : 100) * (1 - age / (impact ? 7.0 : 3.0))));
         buffers.endBatch(type);
     }

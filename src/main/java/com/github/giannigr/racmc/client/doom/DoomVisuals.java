@@ -71,24 +71,29 @@ final class DoomVisuals {
             return;
         }
         if (cue.position().distanceToSqr(camera) > 81) {
-            flash(media, cue.owner(), point, rng, 2, 16, 0x20969696);
-            flash(media, cue.owner(), point, rng, 2, 22, 0x20507f7f);
+            flash(media, cue.owner(), point, rng, 2, 16, cue.gold() ? 0x20469646 : 0x20969696);
+            flash(media, cue.owner(), point, rng, 2, 22, cue.gold() ? 0x20507f3c : 0x20507f7f);
         }
-        flash(media, cue.owner(), point, rng, 2, 30, 0x30007f7f);
+        flash(media, cue.owner(), point, rng, 2, 30, cue.gold() ? 0x30007f3c : 0x30007f7f);
         flash(media, cue.owner(), point, rng, 1, 27, 0x20ffffff);
         for (int i = 0; i < 5; i++) {
             var direction = velocity(rng, .15, .12);
-            sprite(media, cue.owner(), point, direction, DoomMedia.STREAK, 40_000, 0x4f007fff, 64, .985f);
+            sprite(media, cue.owner(), point, direction, DoomMedia.STREAK, 40_000,
+                    burstColor(0x4f007fff, cue.gold()), 64, .985f);
             effects.spawn(new EffectRuntime.Spawn(cue.owner(), media.debris().source(), EffectRuntime.Geometry.MESH,
                     EffectRuntime.Program.SMOKE23_END, point, direction, .6f, .98f, velocity(rng, 1, 1), .08f,
                     0x7f7f7f7f, effects.profile().ticks(26), 0, EffectMaterial.NORMAL_REPEAT));
         }
         for (int i = 0; i < 4; i++) {
             sprite(media, cue.owner(), point, velocity(rng, .04, .025), DoomMedia.PUFF, 170_000,
-                    0x325f3780, rng.nextInt(30, 46), 1.014f);
+                    burstColor(0x325f3780, cue.gold()), rng.nextInt(30, 46), 1.014f);
             sprite(media, cue.owner(), point, velocity(rng, .10, .03), DoomMedia.SPARK, 45_000,
-                    0x7f8fffaf, rng.nextInt(8, 24), .976f);
+                    burstColor(0x7f8fffaf, cue.gold()), rng.nextInt(8, 24), .976f);
         }
+    }
+
+    private static int burstColor(int abgr, boolean gold) {
+        return gold ? (abgr & 0xffff0000) | (abgr & 0xff) << 8 | (abgr >>> 8 & 0xff) : abgr;
     }
 
     private static void flash(DoomMedia media, UUID owner, Point at, Random rng, float size, int ticks, int colour) {

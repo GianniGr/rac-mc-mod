@@ -192,8 +192,18 @@ public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
 
     static void drawBeam(RenderLevelStageEvent event, TeslaClawArt.Media media, Frame frame, long ticks,
                          TeslaClawBeamJoin.Join join, boolean localHand) {
+        drawSegment(event, media, frame.start(), frame.end(), ticks, join, localHand, frame.gold(), true);
+    }
+
+    static void drawChain(RenderLevelStageEvent event, TeslaClawArt.Media media, Vec3 from, Vec3 to, long ticks) {
+        drawSegment(event, media, from, to, ticks, null, false, true, false);
+    }
+
+    private static void drawSegment(RenderLevelStageEvent event, TeslaClawArt.Media media, Vec3 from, Vec3 to,
+                                    long ticks, TeslaClawBeamJoin.Join join, boolean localHand, boolean gold,
+                                    boolean atClaw) {
         Vec3 camera = event.getCamera().getPosition();
-        Vec3 start = frame.start().subtract(camera), end = frame.end().subtract(camera);
+        Vec3 start = from.subtract(camera), end = to.subtract(camera);
         Vec3 ray = end.subtract(start);
         if (ray.lengthSqr() < 1e-6 || start.lengthSqr() > 64 * 64) return;
         if (effects == null) {
@@ -231,25 +241,26 @@ public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
         outer[CHAIN_POINTS - 1] = end;
         var core = buffers.getBuffer(coreType);
         ribbon(core, chain, .05, 0xeefefeff, phase);
-        ribbon(core, outer, .034, 0xa04949ff, phase);
+        ribbon(core, outer, .034, beamColor(0xa04949ff, gold), phase);
         for (int arc = 0; arc < 4; arc++) {
             // Side arcs retain their accepted world origins; the checked near strip carries the join.
-            Vec3 from = arc < 2 ? start : end;
+            Vec3 arcStart = arc < 2 ? start : end;
             Vec3[] points = new Vec3[5];
             double angle = (arc * 2.4) + Math.floor(phase / (arc % 2 == 0 ? 8 : 4)) * 1.7;
             Vec3 outward = side.scale(Math.cos(angle)).add(up.scale(Math.sin(angle)));
             double sign = arc < 2 ? 1 : -1;
             for (int i = 0; i < points.length; i++) {
-                points[i] = from.add(axis.scale(sign * i * .11))
+                points[i] = arcStart.add(axis.scale(sign * i * .11))
                         .add(outward.scale((i + (i % 2 == 0 ? 0 : .5)) * .095));
             }
-            ribbon(core, points, .026, 0x965c5cff, phase);
+            ribbon(core, points, .026, beamColor(0x965c5cff, gold), phase);
         }
         buffers.endBatch(coreType);
         var glow = buffers.getBuffer(glowType);
-        ribbon(glow, chain, .16, 0x704040ff, phase);
-        ribbon(glow, outer, .11, 0x504040ff, phase);
+        ribbon(glow, chain, .16, beamColor(0x704040ff, gold), phase);
+        ribbon(glow, outer, .11, beamColor(0x504040ff, gold), phase);
         buffers.endBatch(glowType);
+        if (!atClaw) return;
         var claw = buffers.getBuffer(clawType);
         float glowRadius = localHand && join != null ? .08f : .23f;
         var horizontal = new Vector3f(glowRadius, 0, 0).rotate(event.getCamera().rotation());
@@ -258,8 +269,13 @@ public final class TeslaClawRendering extends BlockEntityWithoutLevelRenderer {
         Vec3 y = new Vec3(vertical.x, vertical.y, vertical.z);
         Vec3 emitter = chain[0];
         quad(claw, emitter.subtract(x).add(y), emitter.add(x).add(y), emitter.add(x).subtract(y),
-                emitter.subtract(x).subtract(y), 0x915c5cff, 0, 1);
+                 emitter.subtract(x).subtract(y), beamColor(0x915c5cff, gold), 0, 1);
         buffers.endBatch(clawType);
+    }
+
+    private static int beamColor(int argb, boolean gold) {
+        // The source swaps the colored strips from blue 0x7f2020 to green 0x207f20 (GS byte order).
+        return gold ? (argb & 0xffff0000) | (argb & 0xff) << 8 | (argb >>> 8 & 0xff) : argb;
     }
 
     private static EffectAssetRef ref(TeslaClawArt.Media media, int id) {

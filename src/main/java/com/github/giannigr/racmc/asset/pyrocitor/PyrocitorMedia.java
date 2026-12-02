@@ -22,7 +22,8 @@ import java.util.List;
 
 /** Memory-only Novalis product decoded from a locally verified media handle. */
 public record PyrocitorMedia(Rac1AnimatedAsset weapon, EffectMeshAsset ammo, EffectMeshAsset pilot,
-                            List<Sprite> flame, Sprite glow, List<Rac1AudioCatalog.Clip> clips) {
+                            List<Sprite> flame, List<Sprite> goldFlame, Sprite glow, Sprite spark,
+                            List<Rac1AudioCatalog.Clip> clips) {
     public static final int LEVEL = 1;
     public static final int ITEM_ID = 16;
     public static final int WEAPON_CLASS = 176;
@@ -31,12 +32,14 @@ public record PyrocitorMedia(Rac1AnimatedAsset weapon, EffectMeshAsset ammo, Eff
     private static final int PILOT_CLASS = 179;
     private static final int FLAME_TYPE = 12;
     private static final int GLOW_TYPE = 24;
+    private static final int SPARK_TYPE = 25;
     private static final int[] SAMPLE_COUNTS = {8708, 25928, 8708, 9268};
 
     public record Sprite(int id, Rac1Texture texture) {}
 
     public PyrocitorMedia {
         flame = List.copyOf(flame);
+        goldFlame = List.copyOf(goldFlame);
         clips = List.copyOf(clips);
     }
 
@@ -52,14 +55,29 @@ public record PyrocitorMedia(Rac1AnimatedAsset weapon, EffectMeshAsset ammo, Eff
             throw new AssetFormatException("Missing Pyrocitor particle definitions");
         }
         var flame = new ArrayList<Sprite>(8);
+        var goldFlame = new ArrayList<Sprite>(8);
         for (int i = 0; i < 8; i++) {
             int id = Byte.toUnsignedInt(flameIds[i]);
             flame.add(new Sprite(id, banks.particles().decode(id)));
         }
+        Sprite spark = null;
+        try {
+            for (int i = 8; i < 16; i++) {
+                int id = Byte.toUnsignedInt(flameIds[i]);
+                goldFlame.add(new Sprite(id, banks.particles().decode(id)));
+            }
+            byte[] sparkIds = banks.definitions().storedSpan(SPARK_TYPE);
+            if (sparkIds.length > 0) {
+                int id = Byte.toUnsignedInt(sparkIds[0]);
+                spark = new Sprite(id, banks.particles().decode(id));
+            }
+        } catch (AssetFormatException unavailable) {
+            goldFlame.clear();
+        }
         int glow = Byte.toUnsignedInt(glowIds[0]);
         return new PyrocitorMedia(readWeapon(assets), readAmmo(assets, sha1),
                 readStatic(assets, sha1, PILOT_CLASS, 7104, 254, 216, 32, 2),
-                flame, new Sprite(glow, banks.particles().decode(glow)),
+                flame, goldFlame, new Sprite(glow, banks.particles().decode(glow)), spark,
                 readClips(assets, new Rac1SoundBank(level.soundBank(image))));
     }
 

@@ -2,6 +2,8 @@ package com.github.giannigr.racmc.client.mine;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.mine.MineGloveArt;
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponMedia;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.client.mixin.BlasterGameRendererAccess;
 import com.github.giannigr.racmc.client.mixin.BlasterHandRendererAccess;
 import com.github.giannigr.racmc.item.weapon.mine.MineGloveAction;
@@ -89,8 +91,11 @@ public final class MineGloveClient {
             case WATER_ENTRY, WATER_BURST, BLAST, AIR_BLAST, RETIRE -> {
                 if (media == null) return;
                 MineGloveFx.accept(action, tick, media);
-                if (action.kind() != MineGloveAction.Kind.WATER_ENTRY && action.kind() != MineGloveAction.Kind.RETIRE)
-                    play(media.detonate(), action.point());
+                if (action.kind() != MineGloveAction.Kind.WATER_ENTRY && action.kind() != MineGloveAction.Kind.RETIRE) {
+                    var gold = action.gold() && action.kind() == MineGloveAction.Kind.BLAST
+                            ? Rac1GoldWeaponMedia.sound(Rac1GoldWeapon.MINE_GLOVE) : null;
+                    play(gold == null ? media.detonate() : gold, action.point());
+                }
             }
         }
     }

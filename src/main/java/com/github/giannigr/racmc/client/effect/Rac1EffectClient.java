@@ -10,9 +10,12 @@ import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.bomb.BombGloveFlightRenderer;
 import com.github.giannigr.racmc.client.bomb.BombGloveItemDrawing;
 import com.github.giannigr.racmc.client.bomb.BombGloveWornDrawing;
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponMedia;
 import com.github.giannigr.racmc.client.render.Rac1BlockDebris;
+import com.github.giannigr.racmc.client.sound.Rac1ClientAudio;
 import com.github.giannigr.racmc.disc.Rac1LevelAssets;
 import com.github.giannigr.racmc.effect.*;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.iso.*;
 import com.github.giannigr.racmc.item.Rac1BlasterArrow;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -22,6 +25,7 @@ import java.util.concurrent.*;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -29,7 +33,7 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
-/** Optional client-local provider. No media gate changes, proprietary server bytes or sound calls.
+/** Optional client-local provider; Gold one-shots use the existing shared audio budget.
  * No vanilla-arrow fallback; the existing imported drawing path owns available projectile graphics. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
 public final class Rac1EffectClient {
@@ -361,8 +365,15 @@ public final class Rac1EffectClient {
             return;
         }
         if (session == null) return;
-        session.receive(signal, tick,
+        boolean accepted = session.receive(signal, tick,
                 Rac1EffectTriggers.point(minecraft.gameRenderer.getMainCamera().getPosition()));
+        if (accepted && signal.gold() && signal.op() == EffectSignal.Op.START) {
+            var point = new Vec3(signal.anchor().x(), signal.anchor().y(), signal.anchor().z());
+            if (signal.semantic() == EffectSignal.Semantic.BLASTER_RICOCHET)
+                Rac1GoldWeaponMedia.play(Rac1GoldWeapon.BLASTER, signal.seed(), point);
+            else if (signal.semantic() == EffectSignal.Semantic.BOMB_GLOVE_DRY_BURST)
+                Rac1ClientAudio.playGoldBomb(signal.seed(), point, Rac1GoldWeaponMedia.sound(Rac1GoldWeapon.BOMB_GLOVE));
+        }
     }
 
     private static void presentAmmoBreaks(Minecraft minecraft, ClientLevel level, long tick) {

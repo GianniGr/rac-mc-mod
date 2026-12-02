@@ -14,7 +14,8 @@ public final class BombGloveDryAudio {
     @SubscribeEvent
     public static void action(BombGloveActionEvent event) {
         var cue = cueFor(event.kind());
-        if (cue == null || !(event.bomb().level() instanceof ServerLevel level)) return;
+        // The accepted Gold effect carries its own cue. Avoid stacking the normal dry sound on it.
+        if (cue == null || event.bomb().isGold() || !(event.bomb().level() instanceof ServerLevel level)) return;
         Rac1AudioSignal.emit(level, event.bomb().position(), cue);
     }
 

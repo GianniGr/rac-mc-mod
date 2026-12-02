@@ -75,6 +75,18 @@ public final class Rac1BlasterVisuals implements AutoCloseable {
     public void impact(Point point, Point incoming, Point normal) {
         if (closed) return;
         if (!active()) { close(); return; }
+        close();
+        impactSparks(runtime, sha1, owner, point, incoming, normal, random);
+        smoke(point);
+    }
+
+    static void ricochet(EffectRuntime runtime, String sha1, UUID owner, Point point, Point incoming,
+                         Point normal, long seed) {
+        impactSparks(runtime, sha1, owner, point, incoming, normal, new Random(seed));
+    }
+
+    private static void impactSparks(EffectRuntime runtime, String sha1, UUID owner, Point point,
+                                     Point incoming, Point normal, Random random) {
         double length = Math.sqrt(normal.distanceSquared(new Point(0, 0, 0)));
         if (length < 1.0e-8) throw new IllegalArgumentException("Missing impact normal");
         double nx = normal.x() / length, ny = normal.y() / length, nz = normal.z() / length;
@@ -82,9 +94,9 @@ public final class Rac1BlasterVisuals implements AutoCloseable {
         Point reflected = new Point(incoming.x() - 2 * dot * nx, incoming.y() - 2 * dot * ny,
                 incoming.z() - 2 * dot * nz);
         double reflectedLength = Math.sqrt(reflected.distanceSquared(new Point(0, 0, 0)));
-        close();
+        var texture = new EffectAssetRef(sha1, 1, EffectAssetRef.Bank.PARTICLE, 32);
         for (int spark = 0; spark < 5; spark++) {
-            Point noise = new Point(jitter(1), jitter(1), jitter(1));
+            Point noise = new Point(random.nextDouble(-1, 1), random.nextDouble(-1, 1), random.nextDouble(-1, 1));
             double noiseLength = Math.sqrt(noise.distanceSquared(new Point(0, 0, 0)));
             double noiseScale = noiseLength < 1.0e-8 ? 0 : .5 / noiseLength;
             double reflectScale = reflectedLength < 1.0e-8 ? 0 : 1 / reflectedLength;
@@ -96,11 +108,10 @@ public final class Rac1BlasterVisuals implements AutoCloseable {
             Point velocity = magnitude < 1.0e-8 ? new Point(0, speed, 0)
                     : new Point(direction.x() / magnitude * speed, direction.y() / magnitude * speed,
                     direction.z() / magnitude * speed);
-            runtime.spawn(new Spawn(owner, ref(32), Geometry.BILLBOARD, Program.SPARK27, point,
+            runtime.spawn(new Spawn(owner, texture, Geometry.BILLBOARD, Program.SPARK27, point,
                     velocity, 30000, 1, new Point(0, 0, random.nextDouble() * Math.PI * 2), 0,
                     0x7f2f4f6f, runtime.profile().ticks(10 + random.nextInt(6)), 0, EffectMaterial.ADDITIVE));
         }
-        smoke(point);
     }
     /** Terminal bursts have their own event seed: late tracking/trail RNG consumption cannot
      * change accepted impact presentation. */

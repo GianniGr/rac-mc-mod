@@ -2,6 +2,8 @@ package com.github.giannigr.racmc.client.morph;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.morph.MorphORayMedia;
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponMedia;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.client.mixin.BlasterGameRendererAccess;
 import com.github.giannigr.racmc.client.mixin.BlasterHandRendererAccess;
 import com.github.giannigr.racmc.item.Rac1BlasterMovement;
@@ -48,6 +50,7 @@ public final class MorphORayClient {
     private static final Map<UUID, Beam> BEAMS = new LinkedHashMap<>();
     private static final Map<UUID, MorphORayView.Emitter> EMITTERS = new HashMap<>();
     private static final ArrayList<Cue> CUES = new ArrayList<>();
+    private static final ArrayList<Burst> BURSTS = new ArrayList<>();
     private static Level world;
     private static MorphORayMedia media;
     private static Vec3 frameCamera;
@@ -66,6 +69,7 @@ public final class MorphORayClient {
     }
 
     private record Cue(Vec3 at, long created, MorphORaySound sound, boolean flash) {}
+    private record Burst(Vec3 at, long created) {}
 
     private MorphORayClient() {}
 
@@ -82,6 +86,15 @@ public final class MorphORayClient {
         var mc = Minecraft.getInstance();
         if (mc.level == null || mc.level != level || !level.dimension().location().equals(sample.dimension())) return;
         refresh(mc, true);
+        if (sample.kind() == MorphORayAction.Kind.CHICKEN_BURST) {
+            // The actor is the chicken, independent of the converter's held item or current beam pull.
+            if (sample.gold() && mc.player != null && sample.end().distanceToSqr(mc.player.position()) <= 48 * 48
+                    && BURSTS.size() < 12) {
+                BURSTS.add(new Burst(sample.end(), tick));
+                Rac1GoldWeaponMedia.play(Rac1GoldWeapon.MORPH_O_RAY, sample.actor(), sample.end());
+            }
+            return;
+        }
         Beam old = BEAMS.get(sample.owner());
         if (old != null && sample.pull() < old.sample.pull()) return;
         if (sample.kind() == MorphORayAction.Kind.STOP) {
@@ -130,7 +143,8 @@ public final class MorphORayClient {
         tick++;
         var mc = Minecraft.getInstance();
         boolean holding = mc.player != null && mc.player.getMainHandItem().getItem() instanceof MorphORayItem;
-        refresh(mc, !BEAMS.isEmpty() || holding);
+        refresh(mc, !BEAMS.isEmpty() || !BURSTS.isEmpty() || holding);
+        BURSTS.removeIf(burst -> tick - burst.created() >= 10);
         if (drawOwner != mc.player) {
             drawOwner = mc.player;
             held = holding;
@@ -199,13 +213,18 @@ public final class MorphORayClient {
             var points = MorphORayView.chain(sample.start(), sample.end(), emitter, player.getEyePosition(partial),
                     camera, (a, b) -> MorphORayAim.clear(player, a, b));
             MorphORayEffects.beam(event, media, points, tick - beam.started + partial, sample.charge(),
-                    local && emitter != null && points[0].equals(emitter.position()));
+                    local && emitter != null && points[0].equals(emitter.position()), sample.gold());
         }
         for (Cue cue : CUES) {
             float age = tick - cue.created() + partial;
             if (cue.flash() && age <= 5 && cue.at().distanceToSqr(camera) <= 48 * 48) {
-                MorphORayEffects.flash(event, media, cue.at(), age);
+                MorphORayEffects.flash(event, media, cue.at(), age, false);
             }
+        }
+        for (Burst burst : BURSTS) {
+            float age = tick - burst.created() + partial;
+            if (age < 10 && burst.at().distanceToSqr(camera) <= 48 * 48)
+                MorphORayEffects.flash(event, media, burst.at(), age, true);
         }
         EMITTERS.clear();
     }
@@ -270,6 +289,7 @@ public final class MorphORayClient {
         if (world != mc.level) {
             BEAMS.values().forEach(MorphORayClient::stop);
             BEAMS.clear();
+            BURSTS.clear();
             clearMedia();
             world = mc.level;
             drawOwner = null;

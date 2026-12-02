@@ -28,6 +28,12 @@ class RealDiscGoldWeaponArtTest {
             var art = Rac1GoldWeaponArt.readVerified(image);
             assertEquals(9, art.overlays().size());
             assertEquals(10, art.icons().size());
+            assertEquals(5, art.sounds().size());
+            assertEquals(104, art.sounds().get(Rac1GoldWeapon.BLASTER).cueId());
+            assertEquals(90, art.sounds().get(Rac1GoldWeapon.BOMB_GLOVE).cueId());
+            assertEquals(88, art.sounds().get(Rac1GoldWeapon.MINE_GLOVE).cueId());
+            assertEquals(88, art.sounds().get(Rac1GoldWeapon.GLOVE_OF_DOOM).cueId());
+            assertEquals(154, art.sounds().get(Rac1GoldWeapon.MORPH_O_RAY).cueId());
             assertEquals(128, art.environment().width());
             assertEquals(128, art.environment().height());
 

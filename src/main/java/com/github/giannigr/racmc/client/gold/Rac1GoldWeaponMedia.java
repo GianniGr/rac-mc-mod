@@ -4,11 +4,16 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.RacMcMod;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
+import com.github.giannigr.racmc.client.sound.Rac1ClientAudio;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.sound.Rac1AudioCatalog;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -35,6 +40,17 @@ public final class Rac1GoldWeaponMedia {
     @SubscribeEvent
     public static void onTick(ClientTickEvent.Post event) {
         get();
+    }
+
+    public static Rac1AudioCatalog.Clip sound(Rac1GoldWeapon weapon) {
+        var art = get();
+        return art == null ? null : art.sounds().get(weapon);
+    }
+
+    public static void play(Rac1GoldWeapon weapon, long seed, Vec3 point) {
+        var clip = sound(weapon);
+        if (clip != null) Rac1ClientAudio.playVerifiedOneShot(
+                ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "gold_" + weapon.id()), seed, point, clip);
     }
 
     static Rac1GoldWeaponArt get() {

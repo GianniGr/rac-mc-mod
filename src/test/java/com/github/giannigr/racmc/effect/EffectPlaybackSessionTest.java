@@ -67,6 +67,22 @@ class EffectPlaybackSessionTest {
         assertEquals(0, session.runtime().snapshot(ZERO, 1).stream()
                 .filter(draw -> draw.asset().sourceId() == 28).count());
     }
+
+    @Test void goldRicochetIsDeduplicatedWithoutStoppingTheTrackedTrail() {
+        var session = session();
+        UUID id = UUID.randomUUID();
+        var bounce = new EffectSignal(Semantic.BLASTER_RICOCHET, "minecraft:overworld", id, 1, 100, 7,
+                Op.START, ZERO, new Impact(new Point(1, 0, 0), new Point(-1, 0, 0)), true);
+        assertTrue(session.admitProjectile(source(id)));
+        assertTrue(session.receive(bounce, 100, ZERO));
+        assertFalse(session.receive(bounce, 100, ZERO));
+        assertEquals(18, session.projectileSprites(id).length);
+        assertEquals(23, session.runtime().size());
+
+        assertTrue(session.receive(shot(id, Semantic.BLASTER_END), 100, ZERO));
+        assertFalse(session.admitProjectile(source(id)));
+        assertEquals(0, session.projectileSprites(id).length);
+    }
     @Test void untrackingAndDimensionSwitchAreNotImpacts() {
         var session = session(); UUID id = UUID.randomUUID();
         session.advance(5, false, 100, List.of(source(id)));

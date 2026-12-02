@@ -10,15 +10,22 @@ import com.github.giannigr.racmc.asset.shop.Rac1ShopEnvironmentMaps;
 import com.github.giannigr.racmc.client.shop.Rac1ShopMetalGeometry;
 import com.github.giannigr.racmc.disc.Rac1DiscTables;
 import com.github.giannigr.racmc.disc.Rac1LevelAssets;
+import com.github.giannigr.racmc.disc.Rac1LevelData;
+import com.github.giannigr.racmc.disc.Rac1LevelHeader;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.iso.Rac1DiscImage;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
+import com.github.giannigr.racmc.sound.Rac1AudioCatalog;
+import com.github.giannigr.racmc.sound.Rac1LayeredBurst;
+import com.github.giannigr.racmc.sound.Rac1SoundBank;
+import com.github.giannigr.racmc.sound.Rac1SoundMap;
 import java.util.EnumMap;
 import java.util.Map;
 
 /** Client-only, in-memory supplement to the normal imported weapon assets. */
 record Rac1GoldWeaponArt(Rac1Texture environment, Map<Rac1GoldWeapon, Metal> overlays,
-                         Map<Rac1GoldWeapon, Rac1Texture> icons, Rac1AnimatedAsset decoy) {
+                         Map<Rac1GoldWeapon, Rac1Texture> icons, Rac1AnimatedAsset decoy,
+                         Map<Rac1GoldWeapon, Rac1AudioCatalog.Clip> sounds) {
     static final int GOLD_ICON_FRAME = 4;
     static final int GOLD_DECOY_CLASS = 1900;
 
@@ -34,6 +41,7 @@ record Rac1GoldWeaponArt(Rac1Texture environment, Map<Rac1GoldWeapon, Metal> ove
     Rac1GoldWeaponArt {
         overlays = Map.copyOf(overlays);
         icons = Map.copyOf(icons);
+        sounds = Map.copyOf(sounds);
     }
 
     static Rac1GoldWeaponArt read(Rac1MediaLease lease) throws Exception {
@@ -45,8 +53,9 @@ record Rac1GoldWeaponArt(Rac1Texture environment, Map<Rac1GoldWeapon, Metal> ove
 
     static Rac1GoldWeaponArt readVerified(Rac1DiscImage image) throws Exception {
         var level = Rac1LevelAssets.load(image, 1);
+        var tables = Rac1DiscTables.read(image);
         var environment = Rac1ShopEnvironmentMaps.readGold(level);
-        var decoder = Rac1HudImporter.readBanks(image, Rac1DiscTables.read(image).bytes());
+        var decoder = Rac1HudImporter.readBanks(image, tables.bytes());
         var overlays = new EnumMap<Rac1GoldWeapon, Metal>(Rac1GoldWeapon.class);
         var icons = new EnumMap<Rac1GoldWeapon, Rac1Texture>(Rac1GoldWeapon.class);
         for (var weapon : Rac1GoldWeapon.values()) {
@@ -64,7 +73,42 @@ record Rac1GoldWeaponArt(Rac1Texture environment, Map<Rac1GoldWeapon, Metal> ove
         var decoy = Rac1AssetExtractor.readAnimatedAsset(level, GOLD_DECOY_CLASS);
         if (decoy.skeleton().jointCount() != 62 || decoy.animations().length < 3)
             throw new AssetFormatException("Unexpected original Gold Decoy rig");
-        return new Rac1GoldWeaponArt(environment, overlays, icons, decoy);
+        var sounds = new EnumMap<Rac1GoldWeapon, Rac1AudioCatalog.Clip>(Rac1GoldWeapon.class);
+        try {
+            var data = Rac1LevelData.read(image, Rac1LevelHeader.read(image, tables.levelSector(1)));
+            byte[] audio = data.soundBank(image);
+            var bank = new Rac1SoundBank(audio);
+            sound(sounds, level, bank, audio, Rac1GoldWeapon.BLASTER, 168, 4, 104);
+            sound(sounds, level, bank, audio, Rac1GoldWeapon.BOMB_GLOVE, 121, 1, 90);
+            sound(sounds, level, bank, audio, Rac1GoldWeapon.MINE_GLOVE, 74, 3, 88);
+            sound(sounds, level, bank, audio, Rac1GoldWeapon.GLOVE_OF_DOOM, 186, 4, 88);
+            sound(sounds, level, bank, audio, Rac1GoldWeapon.MORPH_O_RAY, 270, 1, 154);
+        } catch (Exception unavailable) {
+            // Optional audio cannot prevent weapon or icon presentation.
+        }
+        return new Rac1GoldWeaponArt(environment, overlays, icons, decoy, sounds);
+    }
+
+    private static void sound(Map<Rac1GoldWeapon, Rac1AudioCatalog.Clip> sounds, Rac1LevelAssets level,
+                              Rac1SoundBank bank, byte[] audio, Rac1GoldWeapon weapon, int classId, int slot,
+                              int expectedCue) {
+        try {
+            var blob = weapon == Rac1GoldWeapon.BLASTER ? level.gadgetClass(classId)
+                    : level.classBlob(level.coreIndex().mobyClass(classId).offset());
+            var definition = Rac1SoundMap.resolve(level.coreIndex().bytes(), blob, classId, slot);
+            if (definition.cue() != expectedCue) return;
+            if (expectedCue == 88 || expectedCue == 90) {
+                sounds.put(weapon, Rac1LayeredBurst.oneShot(audio, definition));
+                return;
+            }
+            var tone = bank.tone(definition.cue());
+            var wave = tone.decoded();
+            if (!wave.repeat()) sounds.put(weapon, new Rac1AudioCatalog.Clip(wave.pcm(), tone.sampleRate(),
+                    definition.metadata(), tone.rawCue(), tone.rawGrain(), bank.digest(), tone.adpcmHash(),
+                    tone.cue(), wave.loopStart(), wave.loopEnd(), false));
+        } catch (Exception unavailable) {
+            // Existing per-weapon audio paths can still use their ordinary cue.
+        }
     }
 
     private static Metal readOverlay(Rac1LevelAssets level, int classNumber, boolean bareGlove) throws Exception {

@@ -120,6 +120,13 @@ public final class Rac1ClientAudio {
         };
     }
 
+    public static void playGoldBomb(long seed, Vec3 point, Rac1AudioCatalog.Clip gold) {
+        var catalog = IMPORT.current();
+        var clip = gold != null || catalog == null ? gold : catalog.clip(Rac1AudioEvent.BOMB_GLOVE_DRY_BURST);
+        playVerifiedOneShot(ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "gold_bomb_glove"),
+                seed, point, clip);
+    }
+
     private static void receive(Rac1AudioSignal signal) {
         if (signal.event() == Rac1AudioEvent.BLASTER_FIRE_LOOP) return; // never one intro per shot
         var mc = Minecraft.getInstance();

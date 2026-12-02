@@ -108,13 +108,18 @@ public final class DoomEntityDrawing {
                 clocks.put(entity, motion);
             }
             var art = media.bot();
-            var sample = Rac1ImportedItemPose.sample(art, sequence, (entity.tickCount - motion.started + partial) / 20);
+            float age = (entity.tickCount - motion.started + partial) / 20 * entity.animationSpeed();
+            var sample = Rac1ImportedItemPose.sample(art, sequence, age);
             if (sample.positions().length == 0) return;
             poses.pushPose();
             try {
                 float steering = Mth.rotLerp(partial, entity.yRotO, entity.getYRot());
                 poses.mulPose(Axis.YP.rotationDegrees(travelRotation(
                         entity.getX() - entity.xo, entity.getZ() - entity.zo, steering)));
+                if (entity.isGold()) {
+                    float scale = entity.getScale();
+                    poses.scale(scale, scale, scale);
+                }
                 Rac1MeshRenderer.render(poses, buffers, art.mesh(), sample.positions(), sample.normals(),
                         BOT.get(media, Rac1ImportedItemDrawing.epoch(), art.textures()).toArray(ResourceLocation[]::new),
                         light, false);

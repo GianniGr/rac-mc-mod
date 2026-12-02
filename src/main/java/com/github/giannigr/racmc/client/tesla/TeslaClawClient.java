@@ -181,6 +181,10 @@ public final class TeslaClawClient {
             var join = TeslaClawBeamJoin.choose(frame.start(), frame.end(), emitter, eye, player.getEyePosition(partial),
                     (from, to) -> clearJoin(player, from, to));
             TeslaClawRendering.drawBeam(event, media, frame, tick - beam.started, join, localHand);
+            var chained = frame.chainedEnd();
+            if (frame.gold() && chained != null && clearJoin(player, frame.end(), chained)) {
+                TeslaClawRendering.drawChain(event, media, frame.end(), chained, tick - beam.started);
+            }
         }
         EMITTERS.clear();
     }
