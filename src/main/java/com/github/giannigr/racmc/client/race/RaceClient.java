@@ -10,12 +10,14 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.world.entity.player.Player;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
@@ -36,6 +38,11 @@ public final class RaceClient {
         @SubscribeEvent
         public static void initialize(FMLClientSetupEvent event) {
             RaceNetwork.installClient(RaceClient::accept);
+        }
+
+        @SubscribeEvent
+        public static void reload(RegisterClientReloadListenersEvent event) {
+            event.registerReloadListener((ResourceManagerReloadListener) resources -> RivalPresentation.reset());
         }
 
         @SubscribeEvent
@@ -77,6 +84,7 @@ public final class RaceClient {
     private static void sync(Minecraft client) {
         if (client.level != world || client.player != owner) {
             reset();
+            RivalPresentation.reset();
             world = client.level;
             owner = client.player;
         }
@@ -86,7 +94,6 @@ public final class RaceClient {
         previous = null;
         view = null;
         age = 0;
-        RivalPresentation.reset();
     }
 
     private static void drawHud(GuiGraphics graphics) {

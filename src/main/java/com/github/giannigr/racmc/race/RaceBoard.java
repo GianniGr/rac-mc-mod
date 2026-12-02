@@ -8,7 +8,7 @@ import org.jetbrains.annotations.Nullable;
 /** Race operations on exactly one board mounted by its server-side rider. */
 interface RaceBoard {
     record Sample(long gameTick, int mountSession, float yaw, Vec3 feet,
-                  List<RaceMotion> motions, boolean jumped, boolean landed) {
+                  List<RaceMotion> motions, boolean grounded, boolean hazard) {
         public Sample {
             motions = List.copyOf(motions);
         }

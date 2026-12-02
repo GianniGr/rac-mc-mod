@@ -42,11 +42,13 @@ final class RaceServer {
         RaceCourse course = courses.get(level.dimension());
         if (course == null) return Start.WRONG_COURSE;
         if (running.containsKey(course.level())) return Start.BUSY;
-        if (!eligible(player) || player.isPassenger() || !player.onGround()
+        if (!eligible(player) || player.isPassenger() || player.isVehicle() || !player.onGround()
                 || (player.distanceToSqr(course.entry().feet()) > ENTRY_REACH_SQR
                 && player.distanceToSqr(course.exit().feet()) > ENTRY_REACH_SQR)
                 || player.distanceToSqr(course.start().feet()) > ENTRY_REACH_SQR) return Start.NOT_AT_START;
-        if (!ready(course, player, course.start())) return Start.UNSAFE;
+        if (!safeStanding(level, player, player.position()) || !ready(course, player, course.start())) {
+            return Start.UNSAFE;
+        }
 
         Run run = new Run(course, player);
         // The entity join and mount callbacks can run other mods' listeners inline.
@@ -98,7 +100,7 @@ final class RaceServer {
         if (from.distanceToSqr(sample.feet()) > PLACEMENT_EPSILON_SQR) return null;
         if (end < 1) motions.add(new RaceMotion(from, from, end, 1));
         return new RaceBoard.Sample(sample.gameTick(), sample.mountSession(), sample.yaw(),
-                sample.feet(), motions, sample.jumped(), sample.landed());
+                sample.feet(), motions, sample.grounded(), sample.hazard());
     }
 
     void tick() {
@@ -158,10 +160,14 @@ final class RaceServer {
     }
 
     private void recover(Run run) {
-        for (RaceCourse.Pose pose : run.course.recovery(run.attempt.player().nextGate())) {
+        for (RaceCourse.Pose pose : run.course.recovery(run.attempt.player().nextGate(), run.anchor)) {
             if (ready(run.course, run.player, pose)
-                    && run.board.recover(run.player, pose) && run.board.release(run.player, true)) {
+                    && run.board.recover(run.player, pose)) {
                 run.anchor = run.board.feet();
+                if (run.recovering && !run.board.release(run.player, true)) {
+                    end(run, RaceView.Phase.CLOSED, true);
+                    return;
+                }
                 run.attempt.recovered(pose);
                 run.recovering = false;
                 return;
@@ -219,7 +225,7 @@ final class RaceServer {
     private static RaceCourse.Pose exit(Run run) {
         var exit = run.course.exit();
         if (ready(run.course, run.player, exit)) return exit;
-        for (RaceCourse.Pose candidate : run.course.recovery(run.attempt.player().nextGate())) {
+        for (RaceCourse.Pose candidate : run.course.recovery(run.attempt.player().nextGate(), run.anchor)) {
             if (ready(run.course, run.player, candidate)) return candidate;
         }
         if (run.board != null && RaceGate.finite(run.board.feet()) && !run.course.outOfBounds(run.board.feet())

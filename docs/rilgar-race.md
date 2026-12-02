@@ -1,0 +1,79 @@
+# Standalone Rilgar hoverboard race
+
+| Command | Who can use it | Effect |
+|---|---|---|
+| `/racmc_rilgar enter` | Operator, standing safely in the Overworld | Travels to the course entry and remembers that player's exact dry Overworld stance. |
+| `/racmc_rilgar start` | Player at the course start | Mounts the event board and reserves the course for that rider. |
+| `/racmc_rilgar retry` | Player back at the course start | Starts a new attempt with a fresh board, countdown and result. |
+| `/racmc_rilgar cancel` | Active racer | Ends the attempt and dismounts at a checked loaded place. |
+| `/racmc_rilgar leave` | Operator, on foot on safe course ground | Returns to the saved Overworld stance. An obstructed or occupied return can be retried after it clears. |
+
+Travel checks the current player and destination again before committing. Stand still while
+it prepares. The only race tickets are temporary requests for the exact destination's
+standing collision neighborhood (at most four chunks); arrival, denial, timeout, dimension
+change and disconnect all release them. The race itself follows ordinary chunk loading.
+
+The board is parked for a server-owned three-second countdown. After **GO**, pass the
+line in the correct direction to begin the first lap. The HUD shows lap, running place,
+time, checkpoint and wrong-way feedback, then finishing place and time. A lap requires
+all the directional gates in course order. Side passes, passes above the gate, reversals
+and skipped gates do not advance it. The server checks only collision-resolved movement
+from the currently mounted event board. Recovery, dismount, teleporting and another
+board cannot supply a gate crossing.
+
+The course admits one racer at a time; a second player can visit and wait. Dismount,
+disconnect, death, dimension change and server stop retire the attempt and its
+transient board. Terrain outside the route and fluid falls trigger recovery to a
+checked, already-loaded course position. A board can park while waiting for clear
+recovery; those teleports do not earn progress. The race clock continues during native
+recovery. There is no campaign dependency or reward in this standalone event.
+
+## Retail facts and Minecraft fitting
+
+R43 verified both whole retail discs. L05 path 34 wraps at 399→0, with three complete
+wraps needed for a finish. Path 35 is the retail recovery reference. The native course
+uses independently fitted finite gates, support checks and local safe recovery rather
+than exporting either retail path.
+
+The four class-717 racers start in lane roles 98/100/102/99. Their native routes use
+the verified launch poses, the surveyed launch spans and individually offset rails
+fitted to the shared course. The simulation adapts the verified launch boost, pace
+targets, acceleration and player-relative pacing to 20 Hz. It is not a replay of
+recorded retail lap times or branch decisions. Racers use the same gate and finish
+rules as the rider. A closer rival can slow the player board on a same-time physical
+pass; exact finish ties share place. The retail field is four racers plus the player.
+
+The 15 pads and seven hoops use native yaw-aligned volumes at the measured sites.
+The common server-side pickup duration is 60 ticks (the nominal NTSC value), and
+the board owns application and audio. Rival boost follows its separately verified
+shorter duration and cooldown. The native countdown and the exclusive simultaneous
+access rule are Minecraft decisions. The class-717 rider art and class-439 board art
+are loaded only on the client from its verified local disc. The dedicated race
+server can mount, run and finish the entire event without disc media.
+
+## Headless verification
+
+Use Java 21. Run the core gate, rank, pickup and rival pace checks:
+
+```powershell
+.\gradlew.bat --offline --max-workers=2 test --tests '*RaceRulesTest'
+```
+
+In the composition with the native Rilgar course and hoverboard, use a fresh isolated
+GameTest directory:
+
+```powershell
+.\gradlew.bat --offline --no-configuration-cache --max-workers=2 -x downloadAssets `
+  -I src/test/fixtures/integration.init.gradle `
+  -I src/test/fixtures/rilgar-race/rilgar-race.init.gradle `
+  "-PintegrationDirectory=<private scratch directory>" -PintegrationNamespace=p119race `
+  -Pp119NativeRace=true runGameTestServer
+```
+
+The neutral fixture covers ordered three-lap completion, rival contact, pickup,
+falls, invalid sweeps and exclusive admission/retry. The composed fixture adds
+the actual operator commands, native board input and countdown, blocked return
+retry, and a bounded replay of every production gate for the player and four
+simulated rivals. The gate replay is a gameplay-rules oracle; it does not drive
+the real board with keyboard input through an entire course. GUI fit, rendering,
+audio and real multiplayer synchronization require independent connected checks.

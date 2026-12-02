@@ -6,9 +6,11 @@ import com.github.giannigr.racmc.asset.Rac1Animation;
 import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 import com.github.giannigr.racmc.asset.Rac1AssetExtractor;
 import com.github.giannigr.racmc.client.RacMcClient;
+import com.github.giannigr.racmc.client.hoverboard.HoverboardRenderer;
 import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
 import com.github.giannigr.racmc.disc.Rac1LevelAssets;
+import com.github.giannigr.racmc.hoverboard.Rac1Hoverboard;
 import com.github.giannigr.racmc.race.RaceView;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
@@ -44,7 +46,7 @@ final class RivalPresentation {
 
     static void tick(boolean active) {
         var media = RacMcClient.media();
-        if (!active || !media.isReady() || media.isChecking()) {
+        if (!media.isReady() || media.isChecking()) {
             reset();
             return;
         }
@@ -65,7 +67,7 @@ final class RivalPresentation {
             }
             pending = null;
         }
-        if (attempted) return;
+        if (!active || attempted) return;
         var cache = RacMcClient.assets().content().orElse(null);
         var path = media.configuredPath().orElse(null);
         if (cache == null || path == null) return;
@@ -111,7 +113,8 @@ final class RivalPresentation {
                 }
             }
             float seconds = frame.milliseconds() / 1000f;
-            Rac1AnimationEvaluator.pose(actor.mesh(), Rac1AnimationEvaluator.evaluatePose(actor.skeleton(), ride, seconds),
+            Rac1AnimationEvaluator.pose(actor.mesh(),
+                    Rac1AnimationEvaluator.evaluate(actor.skeleton(), ride, seconds, Rac1AssetExtractor.UNIT_SCALE),
                     positions, normals);
         }
         for (RaceView.Rival rival : frame.rivals()) {
@@ -125,16 +128,17 @@ final class RivalPresentation {
             pose.pushPose();
             var relative = feet.subtract(camera);
             pose.translate(relative.x, relative.y, relative.z);
-            draw(pose, buffers, yaw, light, rival.number(), original);
+            draw(pose, buffers, yaw, light, rival.number(), original, partial);
             pose.popPose();
         }
     }
 
-    private static void draw(PoseStack pose, MultiBufferSource buffers, float yaw, int light, int rival, boolean original) {
+    private static void draw(PoseStack pose, MultiBufferSource buffers, float yaw, int light, int rival,
+                             boolean original, float partial) {
+        HoverboardRenderer.drawBoard(pose, buffers, light, yaw, 0, 0, partial);
         pose.mulPose(Axis.YP.rotationDegrees(-yaw));
-        block(pose, buffers, Blocks.LIGHT_GRAY_CONCRETE, -.25f, .08f, -.44f, .5f, .1f, .88f, light);
+        pose.translate(0, Rac1Hoverboard.DECK_HEIGHT, 0);
         if (original) {
-            pose.translate(0, 0.19, 0);
             // The converted model's forward is +X; the board-facing native frame uses +Z.
             pose.mulPose(Axis.YP.rotationDegrees(-90));
             pose.scale(.75f, .75f, (rival & 1) == 0 ? .75f : -.75f);
@@ -146,8 +150,8 @@ final class RivalPresentation {
                 case 2 -> Blocks.GREEN_TERRACOTTA;
                 default -> Blocks.YELLOW_TERRACOTTA;
             };
-            block(pose, buffers, coat, -.26f, .18f, -.13f, .52f, .59f, .33f, light);
-            block(pose, buffers, Blocks.BROWN_TERRACOTTA, -.19f, .74f, -.05f, .38f, .34f, .35f, light);
+            block(pose, buffers, coat, -.26f, 0, -.13f, .52f, .59f, .33f, light);
+            block(pose, buffers, Blocks.BROWN_TERRACOTTA, -.19f, .56f, -.05f, .38f, .34f, .35f, light);
         }
     }
 

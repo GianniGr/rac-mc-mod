@@ -21,7 +21,7 @@ interface RaceCourse {
     RaceRoute route();
     List<RaceRival.Lane> rivals();
     List<RacePickup> pickups();
-    List<Pose> recovery(int nextGate);
+    List<Pose> recovery(int nextGate, Vec3 rider);
     boolean ready(ServerLevel level, Pose pose);
     boolean outOfBounds(Vec3 feet);
 }

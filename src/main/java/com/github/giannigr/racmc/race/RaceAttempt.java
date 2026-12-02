@@ -16,7 +16,6 @@ final class RaceAttempt {
     private long nextPickup;
     private long nextContact;
     private int wrongWayTicks;
-    private boolean airborne;
 
     RaceAttempt(RaceCourse course) {
         this.course = course;
@@ -32,8 +31,7 @@ final class RaceAttempt {
             for (RaceRival rival : rivals) rival.tick(elapsed, ahead(rival), course.pickups());
             return new Effect(false, false, 0);
         }
-        airborne = !sample.landed() && (airborne || sample.jumped());
-        boolean falling = course.outOfBounds(sample.feet());
+        boolean falling = sample.hazard() || course.outOfBounds(sample.feet());
         boolean contact = false;
         for (RaceRival rival : rivals) {
             List<RaceMotion> motion = rival.tick(elapsed, ahead(rival), course.pickups());
@@ -47,22 +45,21 @@ final class RaceAttempt {
         }
         if (player.finished()) return new Effect(false, false, 0);
         boolean reversed = course.route().legs().get(player.nextGate()).facesBackward(sample.feet(), sample.yaw());
-        wrongWayTicks = !airborne && reversed ? wrongWayTicks + 1 : 0;
+        wrongWayTicks = sample.grounded() && reversed ? wrongWayTicks + 1 : 0;
         if (wrongWayTicks > WRONG_WAY_RECOVERY_TICKS) return new Effect(true, false, 0);
         if (contact) nextContact = elapsed + CONTACT_COOLDOWN_TICKS;
-        return new Effect(false, contact, pickup(sample.motions()));
+        return new Effect(false, contact, pickup(sample.motions(), sample.grounded()));
     }
 
     void recovered(RaceCourse.Pose pose) {
         player.recovered(pose.feet());
-        airborne = false;
         wrongWayTicks = 0;
     }
 
-    private int pickup(List<RaceMotion> motion) {
+    private int pickup(List<RaceMotion> motion, boolean grounded) {
         if (elapsed < nextPickup) return 0;
         for (RacePickup pickup : course.pickups()) {
-            if (pickup.playerTouches(motion, airborne)) {
+            if (pickup.playerTouches(motion, !grounded)) {
                 nextPickup = elapsed + pickup.cooldownTicks();
                 return pickup.playerBoostTicks();
             }

@@ -51,7 +51,7 @@ record RaceRoute(List<RaceGate> gates, List<Leg> legs, int laps, boolean startBe
                     direction = segment.offset;
                 }
             }
-            return new Projection(distance, direction);
+            return new Projection(distance, direction, closest);
         }
 
         double progress(Vec3 point) {
@@ -62,8 +62,12 @@ record RaceRoute(List<RaceGate> gates, List<Leg> legs, int laps, boolean startBe
         boolean facesBackward(Vec3 point, float yaw) {
             return project(point).direction.normalize().dot(Vec3.directionFromRotation(0, yaw)) < -1e-6;
         }
+
+        double distanceToSqr(Vec3 point) {
+            return project(point).separation;
+        }
     }
 
     private record Segment(Vec3 from, Vec3 offset, double distance, double length) {}
-    private record Projection(double distance, Vec3 direction) {}
+    private record Projection(double distance, Vec3 direction, double separation) {}
 }

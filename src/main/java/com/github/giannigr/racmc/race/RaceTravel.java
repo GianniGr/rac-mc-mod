@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -79,8 +80,7 @@ final class RaceTravel {
 
     private void commit(ServerPlayer player, Transfer transfer) {
         Berth destination = transfer.destination;
-        if (!RaceServer.safeStanding(transfer.target, player, destination.feet)
-                || (transfer.enter && !course.ready(transfer.target, course.entry()))) {
+        if (!validTarget(player, transfer)) {
             fail(player, transfer, "blocked");
             return;
         }
@@ -104,6 +104,17 @@ final class RaceTravel {
         return player.hasPermissions(2) && grounded(player) && player.serverLevel() == transfer.source
                 && player.position().distanceToSqr(transfer.origin.feet) <= 1e-6
                 && RaceServer.safeStanding(transfer.source, player, transfer.origin.feet);
+    }
+
+    private boolean validTarget(ServerPlayer player, Transfer transfer) {
+        return RaceServer.safeStanding(transfer.target, player, transfer.destination.feet)
+                && (!transfer.enter || course.ready(transfer.target, course.entry()));
+    }
+
+    boolean allowNativeTransfer(ServerPlayer player, ResourceKey<Level> target) {
+        Transfer transfer = pending.get(player);
+        return transfer == null || !transfer.committing || (target.equals(transfer.target.dimension())
+                && validSource(player, transfer) && validTarget(player, transfer));
     }
 
     private static boolean grounded(ServerPlayer player) {

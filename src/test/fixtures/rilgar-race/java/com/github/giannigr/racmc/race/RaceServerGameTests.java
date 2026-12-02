@@ -98,7 +98,8 @@ public final class RaceServerGameTests {
         fixture.tick(62, () -> fixture.board.emit(fixture.course.points.get(1).add(0, -4, 0), true));
         fixture.tick(63, () -> {
             fixture.check(fixture.board.recoveries == 1 && fixture.frame().lap() == 1, "fall credited a gate or did not recover");
-            fixture.check(fixture.board.feet().equals(fixture.course.recovery(0).getFirst().feet()), "wrong recovery pose");
+            fixture.check(fixture.board.feet().equals(fixture.course.recovery(0, fixture.board.feet()).getFirst().feet()),
+                    "wrong recovery pose");
             var actual = fixture.board.feet();
             var fake = actual.add(0, 0, 12);
             fixture.board.listener.moved(fixture.board, fixture.owner, new RaceBoard.Sample(
@@ -200,7 +201,7 @@ public final class RaceServerGameTests {
                 var heading = to.subtract(from);
                 float yaw = (float) Math.toDegrees(Math.atan2(-heading.x, heading.z));
                 listener.moved(this, rider, new Sample(level.getGameTime(), mountSession(), yaw, to,
-                        List.of(new RaceMotion(from, to, 0, 1)), false, true));
+                        List.of(new RaceMotion(from, to, 0, 1)), true, false));
             }
 
             @Override public Vec3 feet() { return feet; }
@@ -246,7 +247,7 @@ public final class RaceServerGameTests {
         @Override public Pose start() { return new Pose(p(2.5, 2.5), 0); }
         @Override public Pose exit() { return new Pose(p(3.3, 2.7), 0); }
         @Override public RaceRoute route() { return route; }
-        @Override public List<Pose> recovery(int nextGate) { return List.of(new Pose(p(2.5, 4.5), 0)); }
+        @Override public List<Pose> recovery(int nextGate, Vec3 rider) { return List.of(new Pose(p(2.5, 4.5), 0)); }
         @Override public boolean ready(ServerLevel level, Pose pose) { return ready; }
         @Override public boolean outOfBounds(Vec3 feet) { return feet.y < origin.y - 2; }
 
