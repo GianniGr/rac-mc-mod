@@ -7,7 +7,6 @@ import com.github.giannigr.racmc.novalis.NovalisLevel;
 import java.util.Map;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4d;
@@ -38,8 +37,8 @@ public final class NovalisLevelDisplay {
                     return NovalisPlatformRenderPose.tracking(level, partialTick);
                 }
 
-                @Override public BlockPos firstDepartureTile() {
-                    return NovalisLevelDepartureAppearance.FIRST_TILE;
+                @Override public NovalisLevelDepartureAppearance.Marker departureMarker() {
+                    return NovalisLevelDepartureAppearance.NOVALIS;
                 }
 
                 @Override public void opaqueDrawn(ClientLevel level, LevelRenderer renderer, NovalisLevelRender art) {

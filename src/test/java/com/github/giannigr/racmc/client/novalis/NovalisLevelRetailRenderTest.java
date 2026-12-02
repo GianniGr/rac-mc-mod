@@ -166,7 +166,7 @@ class NovalisLevelRetailRenderTest {
         int coplanar = 0;
         for (double x : new double[] {1.125, 1.5, 2, 2.5, 2.875}) {
             for (double z : new double[] {1.125, 1.5, 2, 2.5, 2.875}) {
-                double height = terrainHeightNearDeparture(scene, x, z);
+                double height = terrainHeightNearDeparture(scene, x, z, false);
                 assertTrue(Double.isFinite(height), "Original landing floor under the separate native departure marker");
                 low = Math.min(height, low);
                 high = Math.max(height, high);
@@ -180,11 +180,12 @@ class NovalisLevelRetailRenderTest {
         assertEquals(25, coplanar, "All native marker squares share the thin intentional terrain mask");
     }
 
-    private static double terrainHeightNearDeparture(NovalisLevelScene scene, double x, double z) {
+    static double terrainHeightNearDeparture(NovalisLevelScene scene, double x, double z, boolean opaqueOnly) {
         double best = Double.NEGATIVE_INFINITY;
         for (var page : scene.pages()) {
             var texture = page.material().texture();
-            if (texture == null || texture.table() != TextureTable.TERRAIN) {
+            if (texture == null || texture.table() != TextureTable.TERRAIN
+                    || opaqueOnly && page.material().alpha() == Alpha.BLEND) {
                 continue;
             }
             var vertices = ByteBuffer.wrap(page.vertices()).order(ByteOrder.nativeOrder());

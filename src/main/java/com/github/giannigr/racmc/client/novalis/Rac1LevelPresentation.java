@@ -5,7 +5,6 @@ import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
 import java.util.Map;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
@@ -22,7 +21,7 @@ record Rac1LevelPresentation(Rac1ArtLevel artLevel, ResourceKey<Level> dimension
         default boolean isArrivalPad(Instance instance) { return false; }
         default int movingPlacement(Instance instance) { return -1; }
         default Map<Integer, Vec3> trackedPoses(ClientLevel level, float partialTick) { return Map.of(); }
-        default @Nullable BlockPos firstDepartureTile() { return null; }
+        default @Nullable NovalisLevelDepartureAppearance.Marker departureMarker() { return null; }
         default void opaqueDrawn(ClientLevel level, LevelRenderer renderer, NovalisLevelRender art) {}
         default void release(NovalisLevelRender art) {}
     }

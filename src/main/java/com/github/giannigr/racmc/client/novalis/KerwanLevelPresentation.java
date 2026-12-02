@@ -6,6 +6,8 @@ import com.github.giannigr.racmc.kerwan.KerwanLevel;
 
 /** Level 03's authored static city geometry and native fallback footprint. */
 final class KerwanLevelPresentation {
+    private static final NovalisLevelDepartureAppearance.Marker DEPARTURE =
+            new NovalisLevelDepartureAppearance.Marker(KerwanLevel.DEPARTURE_FLOOR, 0b0001, false);
     static final Rac1LevelPresentation PROFILE = new Rac1LevelPresentation(
             Rac1ArtLevel.KERWAN, KerwanLevel.LEVEL,
             Rac1LevelPresentation.matrix(KerwanLevel.BLOCKS_PER_SOURCE_UNIT,
@@ -16,6 +18,10 @@ final class KerwanLevelPresentation {
                         case TIE, SHRUB -> true;
                         case MOBY -> isNearbyLightpost(instance);
                     };
+                }
+
+                @Override public NovalisLevelDepartureAppearance.Marker departureMarker() {
+                    return DEPARTURE;
                 }
             });
 

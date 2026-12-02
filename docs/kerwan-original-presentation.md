@@ -15,7 +15,7 @@ and draw-distance data, within the client's camera frustum and render distance.
 | Level terrain and static city architecture | The 1,006 terrain fragments and 5,105 placed TIE meshes include the surrounding skyline. They use verified source textures and material passes. |
 | Static props | Authored TIE placements, 985 shrub placements, and four at-rest class `1827` lightposts: `990`, `994`, `1019`, and `1020`. The class update, collision, farther lightposts, and class `817` statue placement `922` are outside the presentation slice. |
 | Trains, traffic, actors, interactive transit and story objects | Outside this slice. These placements receive neither scenery meshes nor simulation. |
-| Native traversal and departure | Native collision and interactions remain in effect. Covered support states in `(-30, 58, -34)` through `(10, 71, 8)` show fallback quads until original art draws, and recover when art retires. Uncovered supports and the vanilla departure marker at `(-3, 64, 1)` keep their native appearance. |
+| Native traversal and departure | Native collision and interactions remain in effect. Covered support states in `(-30, 58, -34)` through `(10, 71, 8)` show fallback quads until original art draws, and recover when art retires. The vanilla departure marker at `(-3, 64, 1)` is coplanar with the original pavement on both discs. Its one-tile terrain cutout applies only while the matching chiseled block is present and loaded. |
 
 The skyline comes from the same world-space terrain and city meshes as the streets, including TIE
 placements `615` (class `854`), `443` (`847`) and `865` (`866`). It uses their native

@@ -44,6 +44,21 @@ class KerwanLevelRetailRenderTest {
         verify("RACMC_KERWAN_LEVEL_PAL", Rac1DiscRevision.PAL_V2_00);
     }
 
+    @Test
+    void cutoutRequiresTheExactLoadedMarkerAndExcludesBlendedTerrain() {
+        var marker = KerwanLevelPresentation.PROFILE.hooks().departureMarker();
+        var expected = KerwanLevel.DEPARTURE_FLOOR;
+        assertEquals(expected, marker.firstTile());
+        assertTrue(marker.appliesInPass(false));
+        assertFalse(marker.appliesInPass(true));
+        assertEquals(1, marker.presentTiles(pos -> true, expected::equals));
+        assertEquals(1, marker.presentTiles(pos -> true, pos -> true), "Cannot cover surrounding tiles");
+        assertEquals(0, marker.presentTiles(pos -> true, pos -> !expected.equals(pos)), "Marker absent or edited");
+        assertEquals(0, marker.presentTiles(pos -> false, pos -> {
+            throw new AssertionError("Must not query an unloaded block");
+        }));
+    }
+
     private void verify(String setting, Rac1DiscRevision revision) throws Exception {
         String path = System.getenv(setting);
         assumeTrue(path != null && !path.isBlank(), "No approved in-place retail fixture specified");
@@ -65,11 +80,11 @@ class KerwanLevelRetailRenderTest {
             assertEquals(10_638, scene.visibility().maskCount());
             verifyLandingViews(scene);
             verifySkyline(scene);
+            verifyDeparture(scene);
             assertTrue(scene.pages().stream().allMatch(page -> page.bytes() <= NovalisLevelScene.PAGE_BYTES));
             assertTrue(scene.waterSurfaces().isEmpty(), "Kerwan's liquid grid is not a Novalis overlay");
             assertNull(scene.originalPadBounds());
             assertTrue(scene.movingAnchors().isEmpty());
-            assertNull(profile.hooks().firstDepartureTile());
             System.out.printf("%s Kerwan: %,d parts, %,d pages, %,d textures, %d water strips%n",
                     revision, scene.parts().size(), scene.pages().size(), scene.textures().size(),
                     scene.waterSurfaces().size());
@@ -104,6 +119,17 @@ class KerwanLevelRetailRenderTest {
         assertTower(scene, landingEye, 3_034, 830, 111.85);
         var plazaEye = KerwanLevel.sourceToWorld(264, 141, 52.16);
         assertTower(scene, plazaEye, 2_105, 830, 111.85);
+    }
+
+    private static void verifyDeparture(NovalisLevelScene scene) {
+        var tile = KerwanLevel.DEPARTURE_FLOOR;
+        for (double dx : new double[] {0.125, 0.5, 0.875}) {
+            for (double dz : new double[] {0.125, 0.5, 0.875}) {
+                double height = NovalisLevelRetailRenderTest.terrainHeightNearDeparture(scene,
+                        tile.getX() + dx, tile.getZ() + dz, true);
+                assertEquals(tile.getY() + 1, height, 1e-6, "Original opaque terrain is coplanar with the marker");
+            }
+        }
     }
 
     private static void assertTower(NovalisLevelScene scene, Vec3 eye, int mask, int tiePlacement, double sourceTop) {

@@ -167,11 +167,12 @@ final class NovalisLevelRender implements AutoCloseable {
         int rgb = fog.rgb();
         shader.safeGetUniform("LevelFogColor").set((rgb >>> 16 & 255) / 255f, (rgb >>> 8 & 255) / 255f, (rgb & 255) / 255f);
         int departureTiles = 0;
-        var departure = hooks.firstDepartureTile();
-        if (departure != null) {
-            shader.safeGetUniform("DepartureSurface").set((float) (departure.getX() - origin.x),
-                    (float) (departure.getY() + 1 - origin.y), (float) (departure.getZ() - origin.z));
-            departureTiles = NovalisLevelDepartureAppearance.tiles(departure,
+        var departure = hooks.departureMarker();
+        if (departure != null && departure.appliesInPass(alphaPass)) {
+            var firstTile = departure.firstTile();
+            shader.safeGetUniform("DepartureSurface").set((float) (firstTile.getX() - origin.x),
+                    (float) (firstTile.getY() + 1 - origin.y), (float) (firstTile.getZ() - origin.z));
+            departureTiles = departure.presentTiles(client.level::hasChunkAt,
                     pos -> client.level.getBlockState(pos).is(Blocks.CHISELED_STONE_BRICKS));
         }
 
