@@ -8,13 +8,18 @@ import net.minecraft.world.entity.player.Player;
 
 /** Common-side bridge: no client class in a dedicated-server constant pool. */
 public final class Rac1ClankTravel {
+    public enum Result { VANILLA, OTHER_REPLACEMENT, LOCAL_CLANK_PREDICTION }
+
     private static Predicate<Player> prediction=player->false;
     private Rac1ClankTravel() {}
     public static void prediction(Predicate<Player> delegate) {prediction=java.util.Objects.requireNonNull(delegate);}
-    public static boolean replace(Player player) {
-        return player.level().isClientSide() ? SwingshotNetwork.ownsClientTravel(player) || prediction.test(player)
-                : player instanceof net.minecraft.server.level.ServerPlayer server
+    public static Result replace(Player player) {
+        if (player.level().isClientSide()) {
+            if (SwingshotNetwork.ownsClientTravel(player)) return Result.OTHER_REPLACEMENT;
+            return prediction.test(player) ? Result.LOCAL_CLANK_PREDICTION : Result.VANILLA;
+        }
+        return player instanceof net.minecraft.server.level.ServerPlayer server
                 && (Rac1GoldBoltStage.blocks(server) || Rac1ClankRuntime.ownsTravel(server)
-                    || SwingshotServer.replacesTravel(server));
+                    || SwingshotServer.replacesTravel(server)) ? Result.OTHER_REPLACEMENT : Result.VANILLA;
     }
 }
