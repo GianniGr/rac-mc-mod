@@ -7,6 +7,7 @@ import com.github.giannigr.racmc.asset.level.Rac1LevelArt.WaterLayer;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.WaterMotion;
 import com.github.giannigr.racmc.asset.level.Rac1LevelVisibility;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Part;
+import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiConsumer;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4dc;
 import org.joml.Vector3d;
 import org.lwjgl.opengl.GL11C;
@@ -73,7 +75,8 @@ final class NovalisLevelWaterRender implements AutoCloseable {
         return List.copyOf(surfaces);
     }
 
-    void draw(NovalisLevelView view, double sourceFrame, BiConsumer<Material, Float> apply) {
+    void draw(NovalisLevelView view, double sourceFrame, @Nullable RenderTarget blockTranslucency,
+              @Nullable RenderTarget particles, BiConsumer<Material, Float> apply) {
         draws.clear();
         BufferBuilder vertices = null;
         int first = 0;
@@ -122,10 +125,31 @@ final class NovalisLevelWaterRender implements AutoCloseable {
         if (vertices != null) {
             buffer.bind();
             buffer.upload(vertices.buildOrThrow());
-            for (Draw draw : draws) {
-                apply.accept(draw.layer().material(), draw.layer().source().fix() / 128f);
-                GL11C.glDrawArrays(GL11C.GL_TRIANGLE_STRIP, draw.first(), draw.count());
-            }
+            withNativeFluidDepth(blockTranslucency, particles, () -> {
+                for (Draw draw : draws) {
+                    apply.accept(draw.layer().material(), draw.layer().source().fix() / 128f);
+                    GL11C.glDrawArrays(GL11C.GL_TRIANGLE_STRIP, draw.first(), draw.count());
+                }
+            });
+        }
+    }
+
+    /**
+     * Fabulous's particles depth omits native translucent blocks. Use their target for the water
+     * overlay so a nearer native fluid rejects the rear strip just as it does in ordinary graphics.
+     * The caller keeps depth writes off and the two targets share the current viewport.
+     */
+    static void withNativeFluidDepth(@Nullable RenderTarget blockTranslucency,
+                                     @Nullable RenderTarget particles, Runnable draw) {
+        if (blockTranslucency == null || particles == null) {
+            draw.run();
+            return;
+        }
+        try {
+            blockTranslucency.bindWrite(false);
+            draw.run();
+        } finally {
+            particles.bindWrite(false);
         }
     }
 

@@ -168,7 +168,9 @@ public final class NovalisTerrainGameTests {
                 new Vec3(49, 77.5, 12), new Vec3(54, 79, 12), new Vec3(57, 80, 10), new Vec3(62, 81.25, 9),
                 new Vec3(68.5, 81.25, 6.5), new Vec3(68, 81.25, 0), new Vec3(68.5, 81.25, -5.5));
         walkBothWays(test, level, player, chunks, failures, "Waterworks reservoir west banks",
-                new Vec3(72.5, 83.5, -5.5), new Vec3(76, 84.25, -9), new Vec3(81, 84.25, -12.5),
+                new Vec3(72.5, 83.5, -5.5), new Vec3(73.5, 83.75, -6.5), new Vec3(74.5, 84.125, -8.5),
+                new Vec3(74.5, 84.125, -11.5), new Vec3(75.5, 84.125, -11.5), new Vec3(76.5, 84.125, -12.5),
+                new Vec3(81, 84.125, -12.5), new Vec3(83.5, 84.125, -10.5),
                 new Vec3(85.5, 84.25, -8.5));
         walkBothWays(test, level, player, chunks, failures, true, "Waterworks reservoir east banks",
                 new Vec3(88.5, 86.25, -8.5), new Vec3(94, 86, -12), new Vec3(97.5, 85.5, -12),
@@ -177,18 +179,10 @@ public final class NovalisTerrainGameTests {
         walkBothWays(test, level, player, chunks, failures, "Worker hall", new Vec3(94.5, 90.75, -28.5),
                 new Vec3(88, 91.25, -26), new Vec3(81, 91.5, -26.5), new Vec3(73, 91.5, -32.5),
                 new Vec3(67, 91.75, -38));
-        walkBothWays(test, level, player, chunks, failures, true, "Waterworks high bonus ledge",
-                new Vec3(44.5, 76.5, 14.5), new Vec3(48, 77.25, 16), new Vec3(50, 79, 20),
-                new Vec3(54, 81.25, 18), new Vec3(56, 83.5, 22), new Vec3(60, 85.5, 25));
         walkBothWays(test, level, player, chunks, failures, "Crater landing and upper lip", LANDING,
                 new Vec3(0.5, 65, -4.5));
         walkBothWays(test, level, player, chunks, failures, "Crater lower lip and north shore",
                 new Vec3(9.5, 50.25, -14.5), new Vec3(7.5, 49.75, -19.5), new Vec3(7.5, 49.25, -22.5));
-        walkBothWays(test, level, player, chunks, failures, true, "Crater cliff ledge bypass",
-                new Vec3(7, 65, -2.5), new Vec3(13, 65, -2.5), new Vec3(19, 63.5, -6.5),
-                new Vec3(24, 61.5, -13), new Vec3(26, 59, -22), new Vec3(22, 57, -28),
-                new Vec3(15, 55.25, -28), new Vec3(13, 54, -24), new Vec3(14, 53, -20),
-                new Vec3(15, 51.75, -16), new Vec3(12, 50.25, -14.5));
         walkBothWays(test, level, player, chunks, failures, "Crater mission terrace", new Vec3(5, 50, -39),
                 new Vec3(12, 50, -45), new Vec3(21, 50, -52), new Vec3(28, 50, -52));
         walkBothWays(test, level, player, chunks, failures, true, "Crater ridge approach", new Vec3(1, 50, -53.5),
@@ -223,11 +217,50 @@ public final class NovalisTerrainGameTests {
                 new Vec3(-62.25, 47.5, -75.5)));
         verify(failures, () -> mushroomBank(test, level, player, chunks));
         verify(failures, () -> docks(test, level, player, chunks));
+        verify(failures, () -> liveFitLandmarks(test, level, player, chunks));
         verify(failures, () -> clearanceAndRays(test, level, player, chunks));
         test.getLevel().getServer().sendSystemMessage(Component.literal(
                 "Novalis native route fixture evaluated " + chunks.size() + " loaded terrain chunks"));
         failures.forEach(failure -> level.getServer().sendSystemMessage(Component.literal(failure)));
         test.assertTrue(failures.isEmpty(), failures.size() + " terrain probes failed");
+    }
+
+    private static void liveFitLandmarks(GameTestHelper test, ServerLevel level, Player player, Set<ChunkPos> chunks) {
+        // Fixed leads from the composed trial, plus the neighboring opaque art contacts
+        // measured in place on both media revisions. This fixture uses no disc.
+        Vec3 caveEye = new Vec3(9.00302, 68.80988 + 1.62, 29.72729);
+        Vec3 caveLook = Vec3.directionFromRotation(31.2f, 75.29f);
+        for (Vec3 point : new Vec3[]{
+                new Vec3(74.72, 84.125, -10.02), new Vec3(89.5, 84.125, -21.5),
+                new Vec3(59.5, 85.625, 24.5), new Vec3(5.5, 65.75, 15.5),
+                new Vec3(9.5, 61.25, 29.5), new Vec3(2, 67.37, 15),
+                new Vec3(77.5, 84, -10.5), new Vec3(54.5, 81.5, 18.5),
+                new Vec3(26.5, 59, -21.5), caveEye, caveEye.add(caveLook.scale(20))}) {
+            load(test, level, player, chunks, point);
+        }
+        for (var mode : new ClipContext.Block[]{ClipContext.Block.COLLIDER, ClipContext.Block.OUTLINE,
+                ClipContext.Block.VISUAL}) {
+            ray(test, level, player, mode, new Vec3(74.72, 85, -10.02), new Vec3(74.72, 83, -10.02), 84.125);
+            ray(test, level, player, mode, new Vec3(89.5, 85, -21.5), new Vec3(89.5, 83, -21.5), 84.125);
+            ray(test, level, player, mode, new Vec3(59.5, 86.5, 24.5), new Vec3(59.5, 85, 24.5), 85.625);
+            ray(test, level, player, mode, new Vec3(5.5, 66.5, 15.5), new Vec3(5.5, 65, 15.5), 65.75);
+            ray(test, level, player, mode, new Vec3(9.5, 67, 29.5), new Vec3(9.5, 60, 29.5), 61.25);
+            openRay(test, level, player, mode, new Vec3(77.5, 85.5, -10.5), new Vec3(77.5, 83.5, -10.5));
+            openRay(test, level, player, mode, new Vec3(54.5, 82.5, 18.5), new Vec3(54.5, 80.5, 18.5));
+            openRay(test, level, player, mode, new Vec3(26.5, 60, -21.5), new Vec3(26.5, 58, -21.5));
+            openRay(test, level, player, mode, new Vec3(2, 67.37, 15), new Vec3(-2, 67.37, 15));
+            openRay(test, level, player, mode, new Vec3(2, 67.37, 15), new Vec3(2, 72.5, 15));
+            openRay(test, level, player, mode, caveEye, caveEye.add(caveLook.scale(16)));
+        }
+        test.assertTrue(level.getFluidState(new BlockPos(89, 81, -22)).is(FluidTags.WATER),
+                "The fitted reservoir shelf must keep native water below it");
+    }
+
+    private static void openRay(GameTestHelper test, ServerLevel level, Player player, ClipContext.Block mode,
+                                Vec3 from, Vec3 to) {
+        var hit = level.clip(new ClipContext(from, to, mode, ClipContext.Fluid.NONE, player));
+        test.assertTrue(hit.getType() == HitResult.Type.MISS, mode + " ray " + from + " hit unsupported geometry "
+                + hit.getLocation());
     }
 
     private static void enterMushroomPool(GameTestHelper test, ServerLevel level, Player player, Set<ChunkPos> chunks) {

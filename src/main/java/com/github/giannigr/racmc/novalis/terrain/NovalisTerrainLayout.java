@@ -42,8 +42,12 @@ final class NovalisTerrainLayout {
             mark(54, 12, 79, 3), mark(57, 10, 80, 3), mark(62, 9, 81.25, 3), mark(68.5, 6.5, 81.25, 3),
             mark(68, 0, 81.25, 3),
             mark(68, -5, 81.25, 1.5));
-    private static final Track UPPER_BEND = track(mark(73, -5, 83.5, 1.5), mark(76, -9, 84.25, 3),
-            mark(81, -12.5, 84.25, 3.25), mark(85, -9, 84.25, 1.5));
+    private static final Track WEST_PUMP_DOCK = track(mark(73, -5.5, 83.5, 1.25), mark(74.5, -8.5, 84.125, 1.25));
+    private static final Footprint WEST_PUMP_FLOOR = outline(73, -12, 76, -12, 76, -8, 73, -8);
+    private static final Footprint WEST_PUMP_BEND = outline(75, -12, 76, -13, 82, -13, 86, -10,
+            86, -8, 84, -8, 82, -11, 79, -11, 77, -12, 76, -11, 75, -11);
+    private static final Footprint RESERVOIR_SHELF = outline(88, -22, 89, -23, 91, -23,
+            91, -21, 90, -20, 89, -20, 88, -21);
     private static final Track UPPER_GALLERY = track(mark(88.5, -8.5, 86.25, 1.25), mark(94, -12, 86, 2.5),
             mark(97.5, -12, 85.5, 2.25),
             mark(100, -16, 84.25, 3.5), mark(102, -25, 84.25, 3.5), mark(96, -34, 84.25, 3),
@@ -52,14 +56,15 @@ final class NovalisTerrainLayout {
             mark(81, -26.5, 91.5, 3.25), mark(73, -32.5, 91.5, 3), mark(67, -38, 91.75, 4.25));
     private static final Track UPPER_POOL = track(mark(81, -13, 79, 2.5), mark(86, -17, 79, 4.5),
             mark(90, -23, 79, 5.5), mark(88, -30, 79, 3.5));
-    private static final Track BOLT_LEDGE = track(mark(44.5, 14.5, 76.5, 1.25), mark(48, 16, 77.25, 1.75),
-            mark(50, 20, 79, 1.75), mark(54, 18, 81.25, 1.75), mark(56, 22, 83.5, 1.75),
-            mark(60, 25, 85.5, 2.75));
+    private static final Footprint BOLT_LEDGE = outline(59, 24, 61, 24, 62, 25, 62, 27, 59, 27);
 
     private static final Track CAVE_ENTRY = track(mark(3, 10, 66, 3), mark(2, 15, 65.75, 3.5),
             mark(2, 17.5, 65.75, 2));
+    private static final Footprint CAVE_ENTRY_APRON = outline(4, 14, 6, 14, 6, 16, 5, 17, 4, 17);
     private static final Track CAVE_POOL = track(mark(1.5, 19.5, 60.25, 2.5), mark(0, 29, 60.25, 5.5),
             mark(4, 34, 60.5, 5.5), mark(8, 37, 61.5, 2.5));
+    private static final Footprint CAVE_DEEP_BEND = outline(-4, 27, 6, 26, 10, 28, 10, 31,
+            9, 32, 5, 34, 4, 36, -7, 36, -7, 32, -6, 30);
     private static final Track CAVE_SILL = track(mark(8, 34, 65.5, 1.75), mark(10, 37, 66.5, 2.75),
             mark(7, 41, 66.25, 1.75), mark(3, 39, 65.75, 1.5));
     private static final Track CAVE_PIPE = track(mark(4, 37, 61.25, 2.5), mark(-7, 40, 60.75, 2.5),
@@ -72,10 +77,6 @@ final class NovalisTerrainLayout {
     private static final Footprint CRATER_LIFT_BASIN = outline(-6, -9, 4, -10, 9, -13, 14, -14,
             17, -19, 14, -23, 5, -24, -4, -21, -8, -15);
     private static final Footprint CRATER_LIFT_LIP = outline(7, -15, 13, -15, 13, -13, 10, -12, 7, -13);
-    private static final Track CRATER_CLIFF_LEDGE = track(mark(7, -2.5, 65, 1.5), mark(13, -2.5, 65, 2),
-            mark(19, -6.5, 63.5, 2), mark(24, -13, 61.5, 2.5), mark(26, -22, 59, 2.5),
-            mark(22, -28, 57, 2.5), mark(15, -28, 55.25, 2.5), mark(13, -24, 54, 2),
-            mark(14, -20, 53, 2), mark(15, -16, 51.75, 2), mark(12, -14.5, 50.25, 1.5));
     private static final Footprint SOUTH_BANK = outline(-7, -37, 4, -35, 10, -36, 16, -42, 30, -47,
             34, -56, 21, -62, 7, -58, -7, -56);
     private static final Track CRATER_RIDGE = track(mark(1, -52, 50, 4), mark(5, -65, 50, 6),
@@ -174,7 +175,7 @@ final class NovalisTerrainLayout {
             c.solid(75, 76.5);
         }
         if (inside(x, z, 41, 14, 46, 16)) {
-            c.solid(75, 76.5, true);
+            c.solid(76, 76.5, true);
         }
         c.floor(UPPER_WORKS, x, z, 1.25);
         if (!inside(x, z, 43, 13, 54, 19)) {
@@ -183,7 +184,14 @@ final class NovalisTerrainLayout {
         if (inside(x, z, 66, 3, 73, 10)) {
             c.solid(89.25, 91);
         }
-        c.floor(UPPER_BEND, x, z, 1.5);
+        boolean westFloor = WEST_PUMP_FLOOR.contains(x, z) || WEST_PUMP_BEND.contains(x, z);
+        if (!westFloor) {
+            c.adaptedFloor(WEST_PUMP_DOCK, x, z, 0.5);
+        }
+        if (inside(x, z, 72, -12, 73, -9)) {
+            // Side of the west pump room. Keep both travel ends open.
+            c.solid(84, 87.25);
+        }
         c.floor(UPPER_GALLERY, x, z, 1.25);
         if (inside(x, z, 72, -7, 75, -4)) {
             c.solid(82.25, 83.5);
@@ -205,9 +213,6 @@ final class NovalisTerrainLayout {
         if (inside(x, z, 93, -29, 96, -27)) {
             c.solid(89.25, 90.75);
         }
-        // Short authored ledge steps stand in for the unavailable wall jump.
-        c.adaptedFloor(BOLT_LEDGE, x, z, 1.5);
-        c.cover(BOLT_LEDGE, x, z, 4.75, 1.5);
         // Block-rounded static clearances measured around the lift columns, including rider headroom.
         c.open(x, z, 35, 10, 38, 14, 70, 75.25);        // 703 #715
         c.open(x, z, 40, 10, 44, 14, 73, 78.5);         // 703 #714
@@ -216,24 +221,42 @@ final class NovalisTerrainLayout {
         c.open(x, z, 90, -33, 93, -30, 84.5, 89.75);    // 715 #729
         c.open(x, z, 93, -31, 95, -29, 87.5, 92.75);    // 715 #730
         c.open(x, z, 93, -18, 96, -16, 84.5, 88.25);    // 715 #731
+        if (x == 85 && z == -9) {
+            // Retain the checked #728 boarding height at the end of the shallower bend.
+            c.solid(83.75, 84.25);
+        } else if (westFloor || RESERVOIR_SHELF.contains(x, z)) {
+            // The reservoir lip is a separate, local deck: retain the swimming layer below it.
+            c.fittedFloor(83.75, 84, 1);
+        }
+        if (BOLT_LEDGE.contains(x, z)) {
+            // Keep the original bonus landing. No static substitute for the retail wall jump.
+            c.fittedFloor(85.25, 85, 5);
+        }
     }
 
     private static void mushroom(int x, int z, Column c) {
         c.floor(CAVE_ENTRY, x, z, 2);
-        if (!inside(x, z, -1, 18, 5, 23)) {
-            c.wall(CAVE_ENTRY, x, z, 1.75, 3.75);
+        c.terrace(CAVE_ENTRY_APRON, x, z, 65.75, 1);
+        if (CAVE_DEEP_BEND.contains(x, z)) {
+            // This measured bend stays deep on both sides; a vertical native rim here cuts
+            // through the basin floor and blocks movement well before the rock face.
+            double bed = x >= 6 ? 61.25 : x < -5 && z >= 33 ? 60.5 : 60.75;
+            c.pool(bed, 66);
+        } else {
+            if (z >= 19) {
+                c.basin(CAVE_POOL, CAVE_PIPE, x, z, 66, 1.75);
+            }
+            c.basin(CAVE_PIPE, CAVE_POOL, x, z, x < -31 ? 63 : x < -18 ? 64 : 66, 1.75);
         }
-        c.cover(CAVE_ENTRY, x, z, 4.25, 1.5);
-        c.basin(CAVE_POOL, CAVE_PIPE, x, z, 66, 1.75);
-        c.basin(CAVE_PIPE, CAVE_POOL, x, z, x < -31 ? 63 : x < -18 ? 64 : 66, 1.75);
-        c.cover(CAVE_POOL, x, z, 11.25, 2);
         if (inside(x, z, -8, 36, -5, 38)) {
             c.solid(60.5, 70);
         }
         c.floor(CAVE_SILL, x, z, 0.75);
-        c.cover(CAVE_SILL, x, z, 3, 2);
-        if (inside(x, z, -14, 34, -8, 45) || inside(x, z, -31, 30, -24, 43)) {
-            c.cover(CAVE_PIPE, x, z, x < -18 ? 4 : 5.5, 2);
+        if (inside(x, z, 7, 32, 10, 35)) {
+            c.solid(65.75, 66.5);
+        }
+        if (inside(x, z, 9, 36, 11, 38)) {
+            c.solid(70.75, 71.5);
         }
         c.floor(CAVE_GROTTO, x, z, 1.75);
         if (!inside(x, z, -40, 32, -32, 38)) {
@@ -250,14 +273,14 @@ final class NovalisTerrainLayout {
         if (inside(x, z, 11, -18, 14, -15)) {
             c.solid(47, 50);
         }
-        if (inside(x, z, 9, -20, 12, -18)) {
-            c.solid(48.5, 50.25, true);
+        if (inside(x, z, 9, -20, 11, -18)) {
+            c.solid(49.75, 50);
+            c.solid(50, 50.25, true);
         }
-        c.adaptedFloor(CRATER_CLIFF_LEDGE, x, z, 2.75);
         c.terrace(SOUTH_BANK, x, z, 50, 3);
         c.floor(CRATER_RIDGE, x, z, 3.5);
-        c.adaptedFloor(CRATER_NORTH_SHORE, x, z, 1.25);
-        c.adaptedFloor(CRATER_SOUTH_SHORE, x, z, 1.25);
+        c.floor(CRATER_NORTH_SHORE, x, z, 1.25);
+        c.floor(CRATER_SOUTH_SHORE, x, z, 1.25);
         if (inside(x, z, 30, -145, 38, -142)) {
             c.solid(58, 65);
         }
@@ -377,6 +400,9 @@ final class NovalisTerrainLayout {
 
         private void finish() {
             for (int i = first; i < end; i++) {
+                if (!states[i].isAir()) {
+                    continue;
+                }
                 int mask = solids[i];
                 if (mask != 0) {
                     // Coalesce sub-block seams between adjoining solids in a single cell.
@@ -431,6 +457,11 @@ final class NovalisTerrainLayout {
             }
         }
 
+        private void fittedFloor(double lower, int capY, int eighths) {
+            solid(lower, capY);
+            put(capY, support.fittedFloorCap(eighths));
+        }
+
         private void floor(Track track, int x, int z, double depth) {
             double y = track.height(x, z, 0);
             solid(y - depth, y);
@@ -465,14 +496,18 @@ final class NovalisTerrainLayout {
         private void basin(Track track, Track joined, int x, int z, int waterTop, double retainingWidth) {
             double bed = track.height(x, z, 0);
             if (Double.isFinite(bed)) {
-                solid(bed - 3, bed);
-                water((int) Math.floor(bed), waterTop);
+                pool(bed, waterTop);
             } else if (joined == null || !Double.isFinite(joined.height(x, z, 0))) {
                 double edge = track.height(x, z, retainingWidth);
                 if (Double.isFinite(edge)) {
                     solid(edge - 2, waterTop);
                 }
             }
+        }
+
+        private void pool(double bed, int waterTop) {
+            solid(bed - 3, bed);
+            water((int) Math.floor(bed), waterTop);
         }
 
         private void open(int x, int z, int minX, int minZ, int maxX, int maxZ, double lower, double upper) {

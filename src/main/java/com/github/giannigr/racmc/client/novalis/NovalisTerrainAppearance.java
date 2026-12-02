@@ -33,6 +33,7 @@ final class NovalisTerrainAppearance {
         if (current != null && current.level == level && current.renderer == renderer) {
             return;
         }
+        // Readiness switches the fallback; it cannot establish that a specific volume fits the art.
         var next = new Coverage(level, renderer, bounds);
         if (next.isLive()) {
             coverage = next;

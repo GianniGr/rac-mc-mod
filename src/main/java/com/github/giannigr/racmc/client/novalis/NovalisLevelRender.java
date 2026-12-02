@@ -194,7 +194,12 @@ final class NovalisLevelRender implements AutoCloseable {
                 }
                 double elapsed = Math.max(0, tick - waterStarted)
                         + event.getPartialTick().getGameTimeDeltaPartialTick(false);
-                water.draw(view, elapsed * sourceFramesPerTick, (material, opacity) -> apply(shader, material, opacity, 0));
+                var renderer = event.getLevelRenderer();
+                boolean separateTargets = Minecraft.useShaderTransparency();
+                water.draw(view, elapsed * sourceFramesPerTick,
+                        separateTargets ? renderer.getTranslucentTarget() : null,
+                        separateTargets ? renderer.getParticlesTarget() : null,
+                        (material, opacity) -> apply(shader, material, opacity, 0));
                 return false;
             }
             return drawOpaque(shader, departureTiles, sceneOffset);
