@@ -181,6 +181,7 @@ public final class SwingshotPresentation {
         tick++;
         var mc = Minecraft.getInstance();
         refresh(mc);
+        SwingshotMediaSlot.publishOnTick();
         HISTORY.expire(tick);
         if (world == null) return;
         trackEquipped();

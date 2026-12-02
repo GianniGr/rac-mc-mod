@@ -34,7 +34,7 @@ final class SwingshotMediaSlot {
 
     static SwingshotMedia get() {
         Key key = currentKey();
-        var media = CLIENT.update(key, () -> CompletableFuture.supplyAsync(() -> {
+        var media = CLIENT.request(key, () -> CompletableFuture.supplyAsync(() -> {
             try (var lease = RacMcClient.media().lease(key.path(), key.disc())) {
                 if (lease.generation() != key.generation()) throw new IOException("Stale Swingshot lease");
                 return SwingshotMedia.read(lease);
@@ -49,11 +49,30 @@ final class SwingshotMediaSlot {
         return Objects.equals(key, currentKey()) ? media : null;
     }
 
-    SwingshotMedia update(Key key, Supplier<CompletableFuture<SwingshotMedia>> begin) {
+    static void publishOnTick() {
+        CLIENT.publish(currentKey());
+    }
+
+    private void select(Key key) {
         if (!Objects.equals(requested, key)) {
             requested = null;
             ready = null;
         }
+    }
+
+    SwingshotMedia request(Key key, Supplier<CompletableFuture<SwingshotMedia>> begin) {
+        select(key);
+        if (key != null && requested == null && pending == null) {
+            requested = key;
+            pending = new Job(key, begin.get());
+        }
+        return ready;
+    }
+
+    void publish(Key key) {
+        // The hand-transform hook and baked item renderer must see the same art
+        // for the whole frame even if the worker completes between their calls.
+        select(key);
         if (pending != null && pending.result().isDone()) {
             Job completed = pending;
             pending = null;
@@ -69,10 +88,5 @@ final class SwingshotMediaSlot {
                 }
             }
         }
-        if (key != null && requested == null && pending == null) {
-            requested = key;
-            pending = new Job(key, begin.get());
-        }
-        return ready;
     }
 }
