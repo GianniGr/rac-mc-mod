@@ -29,38 +29,75 @@ final class BigAlResources {
     private static Key requested;
     private static Load loading;
     private static Prepared current;
+    private static boolean changingTextures;
 
     private BigAlResources() {}
 
     static void clear() {
         requested = null;
         current = null;
-        TEXTURES.clear();
+        // An upload callback can revoke the request. The upload owns disposal until it returns.
+        if (changingTextures) return;
+        changingTextures = true;
+        try {
+            TEXTURES.clear();
+        } finally {
+            changingTextures = false;
+        }
     }
 
     static Prepared get(boolean needed) {
         // Avoid touching media at all until a Big Al has needed this feature.
-        if (!needed && requested == null && loading == null) return null;
+        if (changingTextures || (!needed && requested == null && loading == null)) return null;
         var key = activeKey();
-        if (requested != null && !requested.equals(key)) clear();
+        if (requested != null && !requested.equals(key)) {
+            clear();
+            key = activeKey();
+        }
         if (loading != null && loading.result().isDone()) {
             var finished = loading;
             loading = null;
             if (finished.key().equals(requested) && finished.key().equals(activeKey())) {
-                try {
-                    var art = finished.result().join();
-                    var textures = TEXTURES.get(art, finished.key().reload(), art.actor().textures());
-                    current = new Prepared(art, textures.toArray(ResourceLocation[]::new));
-                } catch (RuntimeException failure) {
-                    RacMcMod.LOGGER.warn("Original Big Al media unavailable", failure);
-                }
+                key = publish(finished);
             }
         }
         if (needed && key != null && requested == null && loading == null) {
-            requested = key;
-            loading = new Load(key, CompletableFuture.supplyAsync(() -> read(key), WORKER));
+            Key selection = key;
+            requested = selection;
+            loading = new Load(selection, CompletableFuture.supplyAsync(() -> read(selection), WORKER));
         }
         return current;
+    }
+
+    private static Key publish(Load finished) {
+        // The texture IDs are reused. Keep other publications out until this upload either
+        // commits or releases its IDs, including if registration reenters the client lifecycle.
+        changingTextures = true;
+        try {
+            Prepared prepared = null;
+            try {
+                var art = finished.result().join();
+                var textures = TEXTURES.get(art, finished.key().reload(), art.actor().textures());
+                prepared = new Prepared(art, textures.toArray(ResourceLocation[]::new));
+            } catch (RuntimeException | LinkageError failure) {
+                RacMcMod.LOGGER.warn("Original Big Al media unavailable", failure);
+            }
+
+            var key = activeKey();
+            if (finished.key().equals(requested) && finished.key().equals(key)) {
+                current = prepared;
+            } else {
+                requested = null;
+                current = null;
+            }
+            if (current == null) {
+                TEXTURES.clear();
+                key = activeKey();
+            }
+            return key;
+        } finally {
+            changingTextures = false;
+        }
     }
 
     private static Key activeKey() {
