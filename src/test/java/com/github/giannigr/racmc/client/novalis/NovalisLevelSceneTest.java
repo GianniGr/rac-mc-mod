@@ -18,6 +18,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4d;
+import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
 class NovalisLevelSceneTest {
@@ -102,6 +103,26 @@ class NovalisLevelSceneTest {
         assertFalse(view.sees(part(new AABB(5, 15, 0, 6, 20, 1), 0)));
         assertEquals(20, view.depth(new AABB(18, 30, 8, 22, 40, 16)),
                 "Sort depth is along the camera direction, not radial distance");
+    }
+
+    @Test
+    void projectionEffectsAndViewportUseTheDrawnFrustumAtTheActualEye() {
+        var eye = new Vec3(100, 65, -40);
+        var side = part(new AABB(12.48, -.002, -10.002, 12.49, .002, -9.998).move(eye), 0);
+        var near = part(new AABB(-.005, -.005, -.04, .005, .005, -.01).move(eye), 0);
+        var modelView = new Matrix4f();
+        float fov = (float) Math.toRadians(70);
+        var wide = new Matrix4f().perspective(fov, 16f / 9, .05f, 512);
+        var bobbed = new Matrix4f(wide).translate(-.05f, 0, 0);
+        var narrow = new Matrix4f().perspective(fov, 4f / 3, .05f, 512).translate(-.05f, 0, 0);
+        var worldToSource = new Matrix4d();
+
+        assertFalse(NovalisLevelView.from(eye, 8, worldToSource, null, modelView, wide).sees(side));
+        var actual = NovalisLevelView.from(eye, 8, worldToSource, null, modelView, bobbed);
+        assertTrue(actual.sees(side), "The translated projection moves this part into the viewport");
+        assertFalse(actual.sees(near), "Geometry wholly between the eye and near plane is clipped");
+        assertFalse(NovalisLevelView.from(eye, 8, worldToSource, null, modelView, narrow).sees(side));
+        assertFalse(NovalisLevelView.from(eye.add(-4, 0, 0), 8, worldToSource, null, modelView, bobbed).sees(side));
     }
 
     @Test

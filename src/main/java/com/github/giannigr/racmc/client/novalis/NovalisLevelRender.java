@@ -134,13 +134,13 @@ final class NovalisLevelRender implements AutoCloseable {
         var client = Minecraft.getInstance();
         Vec3 eye = event.getCamera().getPosition();
         var modelView = event.getModelViewMatrix();
-        var forward = new Vec3(-modelView.m02(), -modelView.m12(), -modelView.m22()).normalize();
-        var view = NovalisLevelView.from(eye, forward, client.options.getEffectiveRenderDistance(),
-                worldToSource, visibility, event.getFrustum()::isVisible);
+        var projection = event.getProjectionMatrix();
+        var view = NovalisLevelView.from(eye, client.options.getEffectiveRenderDistance(),
+                worldToSource, visibility, modelView, projection);
         for (Part part : parts) {
             visible[part.ordinal()] = view.sees(part);
         }
-        shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, modelView, event.getProjectionMatrix(), client.getWindow());
+        shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, modelView, projection, client.getWindow());
         shader.safeGetUniform("SceneOffset").set(
                 (float) (origin.x - eye.x), (float) (origin.y - eye.y), (float) (origin.z - eye.z));
         shader.safeGetUniform("SourceUnitsPerBlock").set((float) (1 / blocksPerUnit));

@@ -3,7 +3,9 @@ package com.github.giannigr.racmc.client.novalis;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt;
 import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Alpha;
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.SceneryKind;
 import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.TextureTable;
 import com.github.giannigr.racmc.asset.novalis.NovalisLevelImporter;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
@@ -81,6 +83,7 @@ class NovalisLevelRetailRenderTest {
                 var landingView = probe(scene, "landing to original pad", landing, portal);
                 assertTrue(landingView.sees(scene.parts().stream().filter(part -> part.bounds() == pad)
                         .findFirst().orElseThrow()), "Actual #961 art is selected in the view from the landing");
+                checkTieDrawDistance(art, scene);
                 probe(scene, "Waterworks passage",
                         world(244.472, 125.022, 81.511), world(255.860, 143.616, 82.5));
                 probe(scene, "Mushroom Cave",
@@ -89,8 +92,10 @@ class NovalisLevelRetailRenderTest {
                         world(173.754, 174.734, 40.786), world(159.505, 208.443, 40));
                 checkDepartureSurface(scene);
                 NovalisLevelBerthFit.verify(art, scene);
-                System.out.printf("%s CPU resident set: %,d parts, %,d pages, %,d geometry bytes, %,d texture bytes%n",
-                        revision, scene.parts().size(), scene.pages().size(),
+                NovalisLevelVisibilitySweep.report(scene);
+                System.out.printf("%s CPU resident set: %,d parts, %,d pages, %,d textures, "
+                                + "%,d geometry bytes, %,d texture bytes%n",
+                        revision, scene.parts().size(), scene.pages().size(), scene.textures().size(),
                         scene.pages().stream().mapToLong(NovalisLevelScene.Page::bytes).sum(),
                         scene.textures().stream().mapToLong(NovalisLevelScene.Texture::bytes).sum());
             }
@@ -99,6 +104,27 @@ class NovalisLevelRetailRenderTest {
 
     private static Vec3 world(double x, double y, double z) {
         return NovalisLevel.sourceToWorld(x, y, z);
+    }
+
+    private static void checkTieDrawDistance(NovalisLevelArt art, NovalisLevelScene scene) {
+        var landing = NovalisLevel.WORLD_ORIGIN;
+        var east = probe(scene, "landing facing east", landing, landing.add(1, 1.62, 0));
+        var cave = probe(scene, "cave approach", new Vec3(2, 66, 15), new Vec3(2, 67.62, 16));
+        var instances = NovalisLevelScene.exteriorInstances(art);
+        for (int i = 0; i < instances.size(); i++) {
+            var instance = instances.get(i);
+            if (instance.key().kind() != SceneryKind.TIE) {
+                continue;
+            }
+            int id = instance.id();
+            var part = scene.parts().get(art.terrain().size() + i);
+            assertEquals(540, part.drawDistance(), "Level 01 tie " + id + " packed world cap");
+            if (id < 4) {
+                assertTrue(east.sees(part), "Landing tie " + id + " survives its decoded distance cap");
+            } else if (id == 821) {
+                assertTrue(cave.sees(part), "Cave tie 821 is already admitted before the camera reaches it");
+            }
+        }
     }
 
     private static NovalisLevelView probe(NovalisLevelScene scene, String label, Vec3 feet, Vec3 target) {

@@ -7,11 +7,14 @@ import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.u16;
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import java.nio.ByteBuffer;
 import java.util.BitSet;
+import org.jetbrains.annotations.Nullable;
 
 /** Level 01 precomputed camera visibility. ReRAC ae1e343, occlusion_rac1.md §1/3. */
 public final class NovalisLevelVisibility {
     public static final int ALL_VISIBLE = -1;
     public static final int ALWAYS_VISIBLE = 1023;
+    private static final int CELL_SIZE = 4;
+    private static final double BOUNDARY_MARGIN = 0.4; // source units; 0.3 exterior blocks
     private static final int MASK_BYTES = 128;
     private static final int MAX_MASKS = 8192;
     private final ByteBuffer grid;
@@ -74,11 +77,75 @@ public final class NovalisLevelVisibility {
     /** Missing cell, non-finite position or outside the native grid uses conservative visibility. */
     public int maskAt(double x, double y, double z) {
         if (!(Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z))) return ALL_VISIBLE;
-        int yNode = slot(4, (int) (z / 4));
+        return maskAtCell(cell(x), cell(y), cell(z));
+    }
+
+    /**
+     * Additional known masks touched by a small camera margin, for nearby exterior geometry only.
+     * A missing cell contributes no bits. The exact camera mask still applies.
+     */
+    public @Nullable BitSet boundaryBits(double x, double y, double z, int primaryMask) {
+        int lowX = cell(x - BOUNDARY_MARGIN);
+        int lowY = cell(y - BOUNDARY_MARGIN);
+        int lowZ = cell(z - BOUNDARY_MARGIN);
+        int extraX = cell(x + BOUNDARY_MARGIN) == lowX ? 0 : 1;
+        int extraY = cell(y + BOUNDARY_MARGIN) == lowY ? 0 : 1;
+        int extraZ = cell(z + BOUNDARY_MARGIN) == lowZ ? 0 : 1;
+        if (extraX + extraY + extraZ == 0) return null;
+        long[] bits = null;
+        for (int dz = 0; dz <= extraZ; dz++) {
+            for (int dy = 0; dy <= extraY; dy++) {
+                for (int dx = 0; dx <= extraX; dx++) {
+                    int mask = maskAtCell(lowX + dx, lowY + dy, lowZ + dz);
+                    if (mask >= 0 && mask != primaryMask) {
+                        if (bits == null) bits = new long[MASK_BYTES / Long.BYTES];
+                        include(bits, mask);
+                    }
+                }
+            }
+        }
+        return bits == null ? null : BitSet.valueOf(bits);
+    }
+
+    /**
+     * Like the retail missing-cell fallback, consult the face neighbors. Require a known
+     * cell on both sides of an axis before using them: an unbracketed Minecraft camera
+     * can be outside the retail camera envelope, where the neighbor masks are incomplete.
+     */
+    public @Nullable BitSet bracketedBits(double x, double y, double z) {
+        int lowX = maskAt(x - CELL_SIZE, y, z);
+        int highX = maskAt(x + CELL_SIZE, y, z);
+        int lowY = maskAt(x, y - CELL_SIZE, z);
+        int highY = maskAt(x, y + CELL_SIZE, z);
+        int lowZ = maskAt(x, y, z - CELL_SIZE);
+        int highZ = maskAt(x, y, z + CELL_SIZE);
+        if (!(lowX >= 0 && highX >= 0 || lowY >= 0 && highY >= 0 || lowZ >= 0 && highZ >= 0)) {
+            return null;
+        }
+        long[] bits = new long[MASK_BYTES / Long.BYTES];
+        for (int neighbor : new int[] {lowX, highX, lowY, highY, lowZ, highZ}) {
+            if (neighbor >= 0) include(bits, neighbor);
+        }
+        return BitSet.valueOf(bits);
+    }
+
+    private void include(long[] bits, int mask) {
+        int offset = masksOffset + mask * MASK_BYTES;
+        for (int i = 0; i < bits.length; i++) {
+            bits[i] |= grid.getLong(offset + i * Long.BYTES);
+        }
+    }
+
+    private static int cell(double coordinate) {
+        return (int) (coordinate / CELL_SIZE);
+    }
+
+    private int maskAtCell(int x, int y, int z) {
+        int yNode = slot(4, z);
         if (yNode == 0xffff || yNode == 0) return ALL_VISIBLE;
-        int xNode = slot(yNode * 4, (int) (y / 4));
+        int xNode = slot(yNode * 4, y);
         if (xNode == 0xffff || xNode == 0) return ALL_VISIBLE;
-        int mask = slot(xNode * 4, (int) (x / 4));
+        int mask = slot(xNode * 4, x);
         return mask == 0xffff ? ALL_VISIBLE : mask;
     }
 

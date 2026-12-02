@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
@@ -66,6 +67,37 @@ class NovalisLevelImporterTest {
         assertThrows(AssetFormatException.class, () -> NovalisLevelVisibility.read(bytes));
         bytes.putShort(16, (short) 8);
         assertThrows(AssetFormatException.class, () -> NovalisLevelVisibility.read(bytes));
+    }
+
+    @Test
+    void boundaryAllowanceAndBracketedMissUseOnlyKnownMasks() throws Exception {
+        int masks = 32;
+        var bytes = NovalisRoomMedia.view(new byte[masks + 3 * 128]);
+        bytes.putInt(0, masks);
+        bytes.putShort(4, (short) 2).putShort(6, (short) 1).putShort(8, (short) 3);
+        bytes.putShort(12, (short) 3).putShort(14, (short) 1).putShort(16, (short) 5);
+        bytes.putShort(20, (short) 5).putShort(22, (short) 4);
+        bytes.putShort(24, (short) 0).putShort(26, (short) 1)
+                .putShort(28, (short) 0xffff).putShort(30, (short) 2);
+        bytes.put(masks + 64, (byte) 1);          // bit 512
+        bytes.put(masks + 128 + 4, (byte) 32);    // bit 37
+        bytes.put(masks + 256 + 37, (byte) 16);  // bit 300
+        var visibility = NovalisLevelVisibility.read(bytes);
+
+        assertEquals(BitSet.valueOf(new long[] {1L << 37}), visibility.boundaryBits(23.9, 14, 10, 0));
+        var otherSide = visibility.boundaryBits(24.1, 14, 10, 1);
+        assertEquals(1, otherSide.cardinality());
+        assertTrue(otherSide.get(512));
+        assertNull(visibility.boundaryBits(23.5, 14, 10, 0));
+        assertNull(visibility.boundaryBits(27.9, 14, 10, 1), "A missing neighbor must not import an ALL mask");
+
+        assertEquals(NovalisLevelVisibility.ALL_VISIBLE, visibility.maskAt(30, 14, 10));
+        var hole = visibility.bracketedBits(30, 14, 10);
+        assertEquals(2, hole.cardinality());
+        assertTrue(hole.get(37) && hole.get(300));
+        assertNull(visibility.bracketedBits(36.1, 14, 10), "One-sided miss outside the grid");
+        assertNull(visibility.bracketedBits(80, 14, 10), "No previous mask can follow a detached camera");
+        assertNull(visibility.bracketedBits(Double.NaN, 14, 10));
     }
 
     @Test
