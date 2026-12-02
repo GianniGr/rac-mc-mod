@@ -1,0 +1,7 @@
+{
+  "type": "racmc:novalis",
+  "generator": {
+    "type": "racmc:novalis_terrain",
+    "biome": "minecraft:the_void"
+  }
+}

@@ -27,6 +27,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 /** Server-thread state for the one supported parked departure. Offers and cinematic progress are never saved. */
@@ -45,7 +46,8 @@ public final class ShipTravelServer {
         Session(Connection connection) { this.connection = connection; }
     }
 
-    private record Trip(ShipTravelOffer offer, Rac1TravelShip ship, Rac1TravelShip.RoutePose pose, Vec3 berth) {}
+    private record Trip(ShipTravelOffer offer, Rac1TravelShip ship, Rac1TravelShip.RoutePose pose, Vec3 berth,
+                        @Nullable NovalisRoomVisit.ArrivalLease arrival) {}
 
     private final Map<ServerPlayer, Session> sessions = new IdentityHashMap<>();
     private final MinecraftServer server;
@@ -105,13 +107,14 @@ public final class ShipTravelServer {
             reject(pilot, connection, packet, Failure.UNSAFE_BERTH);
             return;
         }
-        var trip = new Trip(new ShipTravelOffer(packet), ship, pose, berth);
+        var offer = new ShipTravelOffer(packet);
+        var trip = new Trip(offer, ship, pose, berth, NovalisRoomVisit.reserveShipArrival(pilot, offer.id));
         session.lastOffer = trip.offer.id;
         session.trip = trip;
         boolean prepared;
         try {
             // Chunk preparation may pump server tasks; the PREPARING offer reserves this generation.
-            prepared = NovalisRoomVisit.prepareForShip(server, trip.offer.id);
+            prepared = trip.arrival != null && trip.arrival.prepare();
         } catch (RuntimeException failure) {
             LOGGER.warn("Failed to prepare the Novalis ship arrival", failure);
             prepared = false;
@@ -247,6 +250,7 @@ public final class ShipTravelServer {
             case UNSAFE_ORIGIN -> Failure.UNSAFE_BERTH;
             case ROOM_UNAVAILABLE -> Failure.ROOM_UNAVAILABLE;
             case BLOCKED_LANDING -> Failure.ARRIVAL_BLOCKED;
+            case BUSY -> Failure.BUSY;
             default -> Failure.TRANSFER_DENIED;
         };
     }
@@ -256,7 +260,7 @@ public final class ShipTravelServer {
         if (trip != null) {
             session.trip = null;
             trip.offer.close();
-            NovalisRoomVisit.releaseShipRoom(server, trip.offer.id);
+            if (trip.arrival != null) trip.arrival.close();
         }
     }
 

@@ -1,4 +1,48 @@
-# Novalis Gold Room walkability test
+# Novalis travel and Gold Weapons room
+
+Park the Travel Ship on a supported Overworld berth, open the Galactic Map, select Novalis and
+confirm **Blast Off**. The server validates the parked pilot, ship, berth and destination; the
+cinematic leads to the Novalis landing area (`racmc:novalis`). The ship stays at its Overworld berth.
+Other planets can still be browsed on the map.
+
+| Where | Explicit use | Destination |
+|---|---|---|
+| Novalis, original exterior pad | Stand on the solid pad, look down at its top and use it with an empty main hand. | The supported floor of the Gold Weapons room (`racmc:novalis_gold_room`). |
+| Gold Weapons room, original partner pad | Stand on the pad and use its top the same way. | The supported exterior pad top near the landing area; the Overworld berth remains saved. |
+| Novalis, separate landing-area departure | Stand at the marked floor near `(2, 65, 2)`, look down at it and use it the same way. | The exact saved Overworld berth, provided it is still supported and clear. |
+
+Walking onto a use point never starts a transfer. Each use checks world permission, footing, the
+actual authored block at the clicked position, and the first solid hit from the server-retained eye
+and view direction. A blocked or occupied destination leaves the visitor and their route in place.
+Wait for the other visitor to move or clear the obstruction and try again. Player block placing and
+breaking are disabled in the two Novalis dimensions.
+
+The verified PAL v2.00 and NTSC-U v1.00 Level 01 placements link **1135 #961 / UID 402** in the
+exterior to **1135 #962 / UID 403** in the room and back. Retail uses grounded Triangle, activates
+the exterior pad only in Challenge Mode and transfers to the partner position plus `0.2` source Z.
+Minecraft uses explicit block interaction, makes the route available on the first visit, and
+lands on safe native support. There is no campaign or Gold Weapons purchase prerequisite.
+The separate Overworld departure is a Minecraft adaptation. The exterior transform is
+`0.75 × (dx, dz, -dy)` from source `(162.530319, 136.393478, 60)` to `(0.5, 65, 0.5)`;
+that supported landing is distinct from the original ship model berth. The exterior cap supports
+the return at Y `65.1875`, and the existing room cap remains at Y `65.125`.
+
+The save record under `racmc:novalis_test_return` retains beta versions 1 (operator room visit)
+and 2 (direct ship-to-room visit). New ship visits use version 3: a nested version 2 Overworld
+berth and the server-owned route identity (`novalis_landing` or `novalis_gold_link`). Neither pad
+action writes a new Overworld berth. Only a linked room visit returns to Novalis; the room pad
+on a beta or operator visit returns directly to the saved Overworld anchor. There is no saved
+cinematic offer, pad activation or stale exterior coordinate to replay.
+
+The server loads only the required native destination chunks; it uses loaded-state rechecks
+at approval and at the final native transition. A failed transfer does not consume the visit or
+detach a pilot who has not departed. Logout drops temporary tickets; a supported saved visit
+resumes after rejoin or restart. If the saved position or dimension cannot be restored safely,
+the server tries the exact saved Overworld berth. If that is also unavailable, it refuses the
+connection with a diagnostic and retains the anchor for retry. Death ends the visit and uses
+normal Minecraft respawn. The server does not read or require retail media.
+
+## Legacy direct room test
 
 The test dimension `racmc:novalis_gold_room` opens the room center, display aisles, reachable portions of the raised rim, and the return pad. Its invisible blocks are ordinary Minecraft block states shared by server and client. The shell follows the room perimeter, with a terrace at the rim and a taper toward the ceiling. Each of the ten displayed cases has its own blocker; space between cases is available where Steve's body fits.
 
@@ -7,11 +51,14 @@ The test dimension `racmc:novalis_gold_room` opens the room center, display aisl
 | Input | Effective behavior |
 |---|---|
 | `/racmc_novalis enter` | Operator permission level 2; self only, no arguments or target coordinates. Run as a grounded player in the Overworld at the intended return point. The server checks standing clearance, support, player overlap, hazards, chunk availability and world border, then records that pose and sends the player to the room center facing the pad. A failed check ends the request without moving the player. |
-| Right-click the return pad | Stand on the solid pad, look down and use the normal block-interact input (empty main hand for testing). The server checks actual pad support, current dimension and the caller's saved anchor, then revalidates the destination. Walking onto the pad alone never teleports. If the origin is obstructed, occupied or unloaded, the player remains in the room and may retry. |
+| Right-click the return pad | For a direct room test visit, the original room pad returns to the saved Overworld stand. Use the same on-pad interaction as a linked visitor. |
 
 The test command prepares the four room chunks around `X=0` and `Z=0`. Preparation first checks the entire footprint. It can replace air and a known original lane state at its original coordinate; other blocks deny preparation without being overwritten. A mixed layout left by interruption can be retried, but entry and saved-visit resumption require all four loaded chunks to match the current profile. Original lane state IDs remain readable for that migration.
 
-`NovalisRoomVisit.isReady` checks the loaded authoritative layout without preparing it; it does not represent client visual readiness. The server keeps the operator's origin chunk available while they are connected on the visit. The versioned anchor is saved on that player; migration keeps existing anchors. On rejoin a valid visitor resumes in place after clearance and overlap checks. Leaving the room or respawning ends the visit. An unsafe rejoin attempts the same validated saved return once; if that is unavailable, the connection is refused with a diagnostic.
+`NovalisRoomVisit.isReady` checks the loaded authoritative room layout without preparing it.
+Client visual readiness is separate. The Overworld anchor's local chunks are retained while a
+visitor is connected. A related room-to-exterior transition within a linked visit keeps the anchor;
+leaving the managed route ends the visit.
 
 ## Geometry references
 
@@ -24,6 +71,23 @@ The test command prepares the four room chunks around `X=0` and `Z=0`. Preparati
 ## Verification
 
 Run on Java 21: `.\gradlew.bat --offline --max-workers=2 compileJava test --tests 'com.github.giannigr.racmc.novalis.NovalisRoomTest' --tests 'com.github.giannigr.racmc.asset.Rac1CoordinateTransformTest'`. The unit fixture uses registered states, vanilla block collision and ray picking without opening a world or network session.
+
+On the combined tree with the exterior generator, the opt-in travel fixture runs an ISO-free
+Minecraft GameTest server without opening a listening socket. Use a fresh private directory
+outside the worktree. It generates a test-only flat preset using the production dimension
+definitions and uses embedded client packet channels.
+
+```powershell
+.\gradlew.bat --offline --no-configuration-cache -I src/test/fixtures/novalis-travel.init.gradle "-PnovalisTravelDirectory=$check" runGameTestServer
+.\gradlew.bat --offline --no-configuration-cache -I src/test/fixtures/novalis-travel.init.gradle "-PnovalisTravelDirectory=$writer" -PnovalisTravelStage=write runGameTestServer
+# After a passing writer shuts down, copy its runtime/world to the fresh reader's runtime/world.
+.\gradlew.bat --offline --no-configuration-cache -I src/test/fixtures/novalis-travel.init.gradle "-PnovalisTravelDirectory=$reader" -PnovalisTravelStage=read runGameTestServer
+```
+
+The fixture exercises the parked offer and cinematic timer, concurrent arrival, both pad uses
+and the separate departure; blocked or canceled transfers, a recreated connection, death and
+beta return; and a linked room visitor restored from native player and chunk files in another
+process. It does not exercise a live client's cinematic, rendered terrain or network timing.
 
 The private, read-only regional probe used the Level 01 native gameplay, baked shell and separate case faces. It compared continuous translating Steve-sized AABBs against one-sided source faces and against the authored native volumes. These are geometric sweeps, not a replay of Ratchet's capsule or Minecraft input. The original pad is excluded below so its step does not mask shell and case hits; its unchanged support and use are covered by the native fixture. The two verified discs gave identical summary results.
 
