@@ -21,7 +21,6 @@ public final class SwingshotPresentationRegistration {
     @SubscribeEvent public static void item(RegisterClientExtensionsEvent event) {
         SwingshotPresentation.registerItem(event, RacMcItems.SWINGSHOT.get(),
                 player -> presentationFrame(SwingshotView.latest(player)));
-        SwingshotView.installPresentation(frame -> SwingshotPresentation.accept(presentationFrame(frame)));
     }
 
     @SubscribeEvent public static void targets(EntityRenderersEvent.RegisterRenderers event) {
@@ -31,6 +30,11 @@ public final class SwingshotPresentationRegistration {
 
     private static SwingshotPresentation.Target target(SwingshotTargetBlockEntity block) {
         return new SwingshotPresentation.Target(block.kind().classId(), block.anchor());
+    }
+
+    /** Called at the accepted tail, after the native view has applied its motion checkpoint. */
+    public static void onAcceptedFrame(SwingshotFrame frame) {
+        SwingshotPresentation.accept(presentationFrame(frame));
     }
 
     static SwingshotPresentationFrame presentationFrame(SwingshotFrame frame) {

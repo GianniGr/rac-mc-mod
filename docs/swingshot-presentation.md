@@ -48,6 +48,9 @@ Class 208 resolves these three Novalis slots in class-table order on both discs:
 The client accepts each edge once per session, within its receipt window, and
 never backfills cues on late tracking or media recovery. The source does not
 call a retract cue. Slots 3/4 are equip-sequence triggers and are not bound here.
+The client hook sees the accepted tail of the native receiver, including RESET,
+after its identity, order and motion checks. Rendering reads the latest native
+snapshot; audio consumes individual accepted frames in packet order.
 World changes, reset and media revocation retire active playback. PCM follows
 the existing game's approximate mono gain/rate and attenuation, rather than a
 PS2 mixer emulation.

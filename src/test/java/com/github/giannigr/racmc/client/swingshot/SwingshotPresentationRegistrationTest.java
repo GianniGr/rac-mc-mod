@@ -7,9 +7,47 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SwingshotPresentationRegistrationTest {
+    @Test void nativeReceiverTailIsReachableOnlyAfterStoringAnAcceptedFrame() throws Exception {
+        var view = new ClassNode();
+        try (var bytes = SwingshotView.class.getResourceAsStream("SwingshotView.class")) {
+            assertNotNull(bytes);
+            new ClassReader(bytes).accept(view, 0);
+        }
+        var accept = view.methods.stream().filter(method -> method.name.equals("accept")
+                && method.desc.equals("(Lcom/github/giannigr/racmc/swingshot/SwingshotFrame;)V"))
+                .findFirst().orElseThrow();
+        var code = accept.instructions;
+        int store = -1;
+        int tail = -1;
+        int rejectedReturns = 0;
+        for (int i = 0; i < code.size(); i++) {
+            var instruction = code.get(i);
+            if (instruction instanceof MethodInsnNode call && call.owner.equals("java/util/Map")
+                    && call.name.equals("put")) {
+                assertEquals(-1, store, "There must be exactly one acceptance store");
+                store = i;
+            }
+            if (instruction.getOpcode() == Opcodes.RETURN) {
+                if (store < 0) rejectedReturns++;
+                tail = i;
+            }
+        }
+        assertTrue(store >= 0 && tail > store && rejectedReturns > 0);
+        for (int i = 0; i < store; i++) {
+            if (code.get(i) instanceof JumpInsnNode jump) {
+                assertTrue(code.indexOf(jump.label) <= store, "A rejected frame must not jump to the accepted tail");
+            }
+        }
+    }
+
     @Test void nativeFramePreservesEndpointHandAndCueWithoutMotionState() {
         var actor = new UUID(0, 7);
         var origin = new Vec3(0, 1, 0);
