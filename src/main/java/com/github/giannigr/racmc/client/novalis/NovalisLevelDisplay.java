@@ -1,8 +1,8 @@
 package com.github.giannigr.racmc.client.novalis;
 
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Instance;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.SceneryKind;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelImporter;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.SceneryKind;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import java.util.Map;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -17,8 +17,8 @@ public final class NovalisLevelDisplay {
     public enum Status { STALE, PREPARING, READY, UNAVAILABLE }
 
     static final Rac1LevelPresentation PRESENTATION = new Rac1LevelPresentation(
-            NovalisLevel.LEVEL, sourceToWorld(), NovalisLevel.BLOCKS_PER_SOURCE_UNIT,
-            new BoundingBox(-106, 40, -145, 114, 110, 65), NovalisLevelImporter::load,
+            Rac1ArtLevel.NOVALIS, NovalisLevel.LEVEL, sourceToWorld(), NovalisLevel.BLOCKS_PER_SOURCE_UNIT,
+            new BoundingBox(-106, 40, -145, 114, 110, 65),
             new Rac1LevelPresentation.Hooks() {
                 @Override public boolean includes(Instance instance) {
                     // The linked room's body and generated arm group belong to its own display.

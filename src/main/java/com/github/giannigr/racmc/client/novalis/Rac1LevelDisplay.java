@@ -1,13 +1,13 @@
 package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.asset.level.Rac1LevelImporter;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay.Status;
 import com.github.giannigr.racmc.iso.Rac1DiscCatalog;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
-import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -35,7 +35,14 @@ public final class Rac1LevelDisplay {
     private Rac1LevelDisplay() {}
 
     private static Rac1LevelPresentation presentation(ClientLevel level) {
-        return level != null && level.dimension().equals(NovalisLevel.LEVEL) ? NovalisLevelDisplay.PRESENTATION : null;
+        if (level == null) {
+            return null;
+        }
+        var dimension = level.dimension();
+        if (dimension.equals(NovalisLevelDisplay.PRESENTATION.dimension())) {
+            return NovalisLevelDisplay.PRESENTATION;
+        }
+        return dimension.equals(KerwanLevelPresentation.PROFILE.dimension()) ? KerwanLevelPresentation.PROFILE : null;
     }
 
     /** Client-thread presentation status for the exact arrival level and accepted disc generation. */
@@ -168,8 +175,8 @@ public final class Rac1LevelDisplay {
         return media.isReady() && !media.isChecking();
     }
 
-    private static NovalisLevelScene prepare(Rac1LevelPresentation presentation, Rac1MediaManager media,
-                                             Path path, long generation) throws Exception {
+    static NovalisLevelScene prepare(Rac1LevelPresentation presentation, Rac1MediaManager media,
+                                     Path path, long generation) throws Exception {
         for (var profile : Rac1DiscCatalog.supported().profiles()) {
             Rac1MediaLease lease;
             try {
@@ -181,9 +188,10 @@ public final class Rac1LevelDisplay {
                 if (lease.generation() != generation) {
                     throw new IOException("Level selection changed.");
                 }
-                var art = presentation.artLoader().load(lease);
-                if (art.generation() != generation) {
-                    throw new IOException("Level scene generation changed.");
+                var art = Rac1LevelImporter.load(lease, presentation.artLevel());
+                if (art.level() != presentation.artLevel() || art.revision() != lease.revision()
+                        || art.generation() != generation) {
+                    throw new IOException("Level scene identity does not match the request.");
                 }
                 var scene = NovalisLevelScene.prepare(art, presentation.sourceToWorld(),
                         presentation.blocksPerUnit(), presentation.hooks());

@@ -1,8 +1,7 @@
 package com.github.giannigr.racmc.client.novalis;
 
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Instance;
-import com.github.giannigr.racmc.iso.Rac1MediaLease;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
 import java.util.Map;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -16,13 +15,8 @@ import org.joml.Matrix4d;
 import org.joml.Matrix4dc;
 
 /** Level-specific inputs and native appearance hooks for the shared exterior renderer. */
-record Rac1LevelPresentation(ResourceKey<Level> dimension, Matrix4dc sourceToWorld, double blocksPerUnit,
-                             BoundingBox nativeArtBounds, ArtLoader artLoader, Hooks hooks) {
-    @FunctionalInterface
-    interface ArtLoader {
-        NovalisLevelArt load(Rac1MediaLease lease) throws Exception;
-    }
-
+record Rac1LevelPresentation(Rac1ArtLevel artLevel, ResourceKey<Level> dimension, Matrix4dc sourceToWorld,
+                             double blocksPerUnit, BoundingBox nativeArtBounds, Hooks hooks) {
     interface Hooks {
         default boolean includes(Instance instance) { return true; }
         default boolean isArrivalPad(Instance instance) { return false; }
