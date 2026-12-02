@@ -67,7 +67,8 @@ public final class Rac1GoldWeaponDrawing {
     }
 
     public static boolean isLocalInventoryGold(ItemStack stack) {
-        var player = Minecraft.getInstance().player;
+        var client = Minecraft.getInstance();
+        var player = client == null ? null : client.player;
         if (player == null || family(stack) == null) return false;
         var inventory = player.getInventory();
         for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
