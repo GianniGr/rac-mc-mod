@@ -1,11 +1,12 @@
 package com.github.giannigr.racmc.client.novalis;
 
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelArt.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.giannigr.racmc.asset.Rac1Texture;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt;
-import com.github.giannigr.racmc.asset.novalis.NovalisRoomFog;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
+import com.github.giannigr.racmc.asset.level.Rac1LevelFog;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import java.nio.ByteBuffer;
@@ -24,7 +25,7 @@ import org.junit.jupiter.api.Test;
 class NovalisLevelSceneTest {
     private static final Material OPAQUE = new Material(null, false, false, 0, Alpha.OPAQUE, false);
     private static final Bounds BOUNDS = new Bounds(0, 0, 0, 1, 1, 1);
-    private static final NovalisRoomFog FOG = new NovalisRoomFog(0x697fb4, 0, 240, 255, 102);
+    private static final Rac1LevelFog FOG = new Rac1LevelFog(0x697fb4, 0, 240, 255, 102);
 
     @Test
     void positionsAreComposedOnceAndPaletteAndNormalsSurvivePacking() throws Exception {
@@ -177,8 +178,8 @@ class NovalisLevelSceneTest {
         return new Mesh(vertices, List.of(new Face(0, 1, 2, material)), BOUNDS);
     }
 
-    private static NovalisLevelArt art(List<Fragment> terrain, Map<ClassKey, Mesh> scenery, List<Instance> instances) {
-        return new NovalisLevelArt(7, Rac1DiscRevision.NTSC_U_V1_00, BOUNDS, terrain, scenery, instances,
+    private static Rac1LevelArt art(List<Fragment> terrain, Map<ClassKey, Mesh> scenery, List<Instance> instances) {
+        return new Rac1LevelArt(Rac1ArtLevel.NOVALIS, 7, Rac1DiscRevision.NTSC_U_V1_00, BOUNDS, terrain, scenery, instances,
                 Map.of(), null, FOG, List.of());
     }
 }

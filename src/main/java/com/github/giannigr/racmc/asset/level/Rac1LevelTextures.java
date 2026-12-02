@@ -1,26 +1,26 @@
-package com.github.giannigr.racmc.asset.novalis;
+package com.github.giannigr.racmc.asset.level;
 
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.*;
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelDecode.require;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelArt.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.*;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.Rac1Texture;
+import com.github.giannigr.racmc.asset.Rac1TextureReader;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /** Level-local indexed textures, interned by table and ID rather than by placement or material. */
-final class NovalisLevelTextures {
+final class Rac1LevelTextures {
     private static final long MAX_TEXELS = 16_000_000;
-    private final NovalisRoomMedia media;
+    private final Rac1LevelMedia media;
     private final Map<TextureKey, List<Rac1Texture>> textures = new LinkedHashMap<>();
     private final Map<TextureKey, Alpha> alpha = new LinkedHashMap<>();
     private final Map<Material, Material> materials = new LinkedHashMap<>();
     private long texels;
 
-    NovalisLevelTextures(NovalisRoomMedia media) {
+    Rac1LevelTextures(Rac1LevelMedia media) {
         this.media = media;
     }
 
@@ -98,7 +98,7 @@ final class NovalisLevelTextures {
         require(palette <= size - 1024 && pixels <= size - width * height, "FX texture outside bank");
         texels += (long) width * height;
         require(texels <= MAX_TEXELS, "texture pixel budget exceeded");
-        return NovalisRoomTextures.indexed(media.coreBytes(), base + pixels, width, height,
+        return Rac1TextureReader.readIndexed(media.coreBytes(), base + pixels, width, height,
                 media.coreBytes(), base + palette);
     }
 
@@ -106,7 +106,7 @@ final class NovalisLevelTextures {
             throws AssetFormatException {
         texels += (long) width * height;
         require(texels <= MAX_TEXELS, "texture pixel budget exceeded");
-        return NovalisRoomTextures.indexed(bytes, start, width, height, media.gsBytes(), palette);
+        return Rac1TextureReader.readIndexed(bytes, start, width, height, media.gsBytes(), palette);
     }
 
     private static Alpha classify(Rac1Texture texture) {

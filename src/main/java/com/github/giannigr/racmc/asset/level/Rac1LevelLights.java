@@ -1,7 +1,6 @@
-package com.github.giannigr.racmc.asset.novalis;
+package com.github.giannigr.racmc.asset.level;
 
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelDecode.require;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.require;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.Rac1TextureReader;
@@ -10,22 +9,22 @@ import java.util.HashMap;
 import java.util.Map;
 
 /** CPU equivalent of the directional sets; retains GS RGB modulation units. */
-final class NovalisLevelLights {
-    private static final int SETS = 5;
+final class Rac1LevelLights {
     private static final Directional NONE = new Directional(0, 0, 0, 0, 0, 0, 0);
     private final Directional[][] sets = new Directional[16][2];
     private final Map<Integer, Directional[]> blended = new HashMap<>();
     private final ByteBuffer lookup;
 
-    NovalisLevelLights(NovalisRoomMedia media) throws AssetFormatException {
-        var records = NovalisLevelDecode.table(media.gameplay(), 4, SETS, 64);
+    Rac1LevelLights(Rac1LevelMedia media) throws AssetFormatException {
+        int count = media.profile().lightSets();
+        var records = Rac1LevelDecode.table(media.gameplay(), 4, count, 64);
         lookup = media.normalTable();
         for (int at = 0; at < records.limit(); at += 4) {
             require(Float.isFinite(records.getFloat(at)), "non-finite directional light");
         }
         for (int i = 0; i < sets.length; i++) {
-            sets[i][0] = i < SETS ? directional(records, i * 64) : NONE;
-            sets[i][1] = i < SETS ? directional(records, i * 64 + 32) : NONE;
+            sets[i][0] = i < count ? directional(records, i * 64) : NONE;
+            sets[i][1] = i < count ? directional(records, i * 64 + 32) : NONE;
         }
     }
 

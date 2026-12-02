@@ -90,17 +90,6 @@ final class NovalisRoomTextures {
 
     static Rac1Texture indexed(byte[] pixels, int start, int width, int height, byte[] gs, int palette)
             throws AssetFormatException {
-        int size = width * height;
-        require(start >= 0 && start <= pixels.length - size && palette >= 0 && palette <= gs.length - 1024,
-                "Missing indexed pixels or GS palette");
-        byte[] argb = new byte[size * 4];
-        for (int i = 0; i < size; i++) {
-            int entry = Byte.toUnsignedInt(pixels[start + i]);
-            int swapped = (entry & 0xe7) | ((entry & 8) << 1) | ((entry & 16) >> 1);
-            int color = palette + swapped * 4;
-            argb[i * 4] = (byte) Rac1TextureReader.alpha(Byte.toUnsignedInt(gs[color + 3]));
-            System.arraycopy(gs, color, argb, i * 4 + 1, 3);
-        }
-        return new Rac1Texture(width, height, argb);
+        return Rac1TextureReader.readIndexed(pixels, start, width, height, gs, palette);
     }
 }

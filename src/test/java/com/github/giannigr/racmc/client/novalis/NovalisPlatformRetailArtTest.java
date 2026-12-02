@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.github.giannigr.racmc.asset.novalis.NovalisLevelImporter;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelVisibility;
+import com.github.giannigr.racmc.asset.level.Rac1LevelVisibility;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.iso.Rac1DiscCatalog;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
@@ -52,7 +52,7 @@ class NovalisPlatformRetailArtTest {
     @Test
     void trackedBoundsDriveFrustumAndDepthAtTheNewPose() {
         var rest = new NovalisLevelScene.Part(0, new AABB(0, 0, 0, 1, 1, 1),
-                NovalisLevelVisibility.ALWAYS_VISIBLE, 0);
+                Rac1LevelVisibility.ALWAYS_VISIBLE, 0);
         var pose = new NovalisPlatformRenderPose(1, Map.of(0, new NovalisPlatformRenderPose.Anchor(1, Vec3.ZERO)));
         var view = NovalisLevelView.from(Vec3.ZERO, new Vec3(0, 0, 1), 8, new Matrix4d(), null,
                 box -> box.minZ > 2);

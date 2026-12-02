@@ -1,7 +1,7 @@
-package com.github.giannigr.racmc.asset.novalis;
+package com.github.giannigr.racmc.asset.level;
 
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.*;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelArt.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.*;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
@@ -9,16 +9,12 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.List;
 
-final class NovalisLevelDecode {
-    private NovalisLevelDecode() {}
-
-    static void require(boolean valid, String why) throws AssetFormatException {
-        if (!valid) throw new AssetFormatException("Novalis Level 01: " + why + ".");
-    }
+final class Rac1LevelDecode {
+    private Rac1LevelDecode() {}
 
     static void checkpoint(Rac1MediaLease lease) throws IOException {
         if (Thread.currentThread().isInterrupted() || !lease.isCurrent()) {
-            throw new IOException("Novalis level media load cancelled or revoked");
+            throw new IOException("RaC1 level media load cancelled or revoked");
         }
     }
 
@@ -30,7 +26,7 @@ final class NovalisLevelDecode {
         return slice(gameplay, at + 16, count * stride);
     }
 
-    static ByteBuffer coreBlock(NovalisRoomMedia media, int fromField, int toField) throws AssetFormatException {
+    static ByteBuffer coreBlock(Rac1LevelMedia media, int fromField, int toField) throws AssetFormatException {
         int from = media.index().getInt(fromField);
         int to = media.index().getInt(toField);
         require(from >= 0 && to > from && to <= media.coreBytes().length, "invalid core block extent");

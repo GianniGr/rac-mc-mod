@@ -1,7 +1,7 @@
 package com.github.giannigr.racmc.client.novalis;
 
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Material;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.TextureTable;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Material;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureTable;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;

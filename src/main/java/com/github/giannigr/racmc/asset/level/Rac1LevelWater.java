@@ -1,57 +1,71 @@
-package com.github.giannigr.racmc.asset.novalis;
+package com.github.giannigr.racmc.asset.level;
 
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.*;
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelDecode.*;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.fits;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.slice;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.u8;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.view;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelArt.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelDecode.checkpoint;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
-import com.github.giannigr.racmc.disc.DiscFormatException;
-import com.github.giannigr.racmc.disc.Rac1DiscTables;
-import com.github.giannigr.racmc.disc.Rac1LevelHeader;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
-/** Level 01 overlay water strips; descriptor layouts in ReRAC ae1e343 world_animation.md §1. */
-final class NovalisLevelWater {
+/** Authored overlay water strips; descriptor layouts in ReRAC ae1e343 world_animation.md §1. */
+final class Rac1LevelWater {
     private static final int STRIP_SIZE = 0x60;
-    private static final int MAX_OVERLAY_BYTES = 2 * 1024 * 1024;
-    private static final List<StripTable> TABLES = List.of(
+    private static final WaterProfile NOVALIS = new WaterProfile(new Bounds(0, 0, 0, 512, 512, 160),
+            Set.of(43, 44), List.of(
             new StripTable(676, 0x1e2fc0, 0x1e32a0, 8, WaterMotion.STATIC),
             new StripTable(678, 0x1e3380, 0x1e3660, 2, WaterMotion.STATIC),
             new StripTable(761, 0x1fbc80, 0x1fbf40, 4, WaterMotion.RAPIDS_BOB),
-            new StripTable(1225, 0x202d80, 0x203040, 3, WaterMotion.DARK_POOL_BOB));
+            new StripTable(1225, 0x202d80, 0x203040, 3, WaterMotion.DARK_POOL_BOB)),
+            Map.of(676, WaterCoverage.AUTHORED_STRIPS, 678, WaterCoverage.AUTHORED_STRIPS,
+                    761, WaterCoverage.AUTHORED_STRIPS, 1225, WaterCoverage.AUTHORED_STRIPS,
+                    751, WaterCoverage.UNSUPPORTED_RIPPLE_SIMULATION));
 
-    private NovalisLevelWater() {}
+    private Rac1LevelWater() {}
 
-    static List<Water> read(NovalisRoomMedia source, Rac1MediaLease lease, NovalisLevelTextures textures)
-            throws AssetFormatException, DiscFormatException, IOException {
-        var placements = NovalisRoomProps.placements(source.gameplay());
-        var overlay = overlay(lease);
-        var result = new ArrayList<Water>(17);
-        for (var table : TABLES) {
+    private static WaterProfile profile(Rac1ArtLevel level) {
+        return switch (level) {
+            case NOVALIS -> NOVALIS;
+            case KERWAN -> null;
+        };
+    }
+
+    static Map<Integer, WaterCoverage> coverage(Rac1ArtLevel level) {
+        return switch (level) {
+            case NOVALIS -> NOVALIS.coverage();
+            case KERWAN -> Map.of(994, WaterCoverage.UNSUPPORTED_LIQUID_GRID);
+        };
+    }
+
+    static List<Water> read(Rac1LevelMedia source, Rac1MediaLease lease, ByteBuffer placements,
+                            Rac1LevelTextures textures) throws AssetFormatException, IOException {
+        var profile = profile(source.profile().level());
+        if (profile == null) return List.of();
+        var overlay = overlay(source.overlay(lease));
+        var result = new ArrayList<Water>();
+        for (var table : profile.tables()) {
             int matches = 0;
-            for (int at = 0; at < placements.limit(); at += 0x78) {
+            for (int at = 0; at < placements.limit(); at += Rac1LevelMobys.STRIDE) {
                 if (placements.getInt(at + 0x18) == table.classId()) matches++;
             }
             require(matches == 1, "wrong water controller placement count for class " + table.classId());
             int address = lease.revision() == Rac1DiscRevision.NTSC_U_V1_00 ? table.ntsc() : table.pal();
             for (int id = 0; id < table.count(); id++) {
                 checkpoint(lease);
-                result.add(strip(overlay, table, address + id * STRIP_SIZE, id, textures));
+                result.add(strip(overlay, profile, table, address + id * STRIP_SIZE, id, textures));
             }
         }
         return result;
     }
 
-    private static Water strip(List<Section> overlay, StripTable table, int address, int id,
-                               NovalisLevelTextures textures) throws AssetFormatException {
+    private static Water strip(List<Section> overlay, WaterProfile profile, StripTable table, int address, int id,
+                               Rac1LevelTextures textures) throws AssetFormatException {
         var desc = section(overlay, address, STRIP_SIZE);
         int count = desc.getInt(0x0c);
         require(count >= 3 && count <= 128, "invalid water strip vertex count");
@@ -72,8 +86,10 @@ final class NovalisLevelWater {
                 z1 = z0 - 0.45f - bias;
                 z0 = z0 - 0.45f + bias;
             }
-            require(x >= 0 && x <= 512 && y >= 0 && y <= 512 && z0 >= 0 && z0 <= 160
-                    && z1 >= 0 && z1 <= 160, "water strip coordinates outside Level 01");
+            var admitted = profile.bounds();
+            require(x >= admitted.minX() && x <= admitted.maxX() && y >= admitted.minY() && y <= admitted.maxY()
+                    && Math.min(z0, z1) >= admitted.minZ() && Math.max(z0, z1) <= admitted.maxZ(),
+                    "water strip coordinates outside the admitted level bounds");
             vertices.add(new WaterVertex(x, y, z0, z1, finite(uv, i * 8), finite(uv, i * 8 + 4)));
             var vertexBounds = new Bounds(x, y, Math.min(z0, z1), x, y, Math.max(z0, z1));
             extent = extent == null ? vertexBounds : extent.union(vertexBounds);
@@ -82,7 +98,7 @@ final class NovalisLevelWater {
         for (int i = 0; i < 2; i++) {
             int fx = desc.getInt(0x34 + i * 4);
             int fix = u8(desc, 0x3c + i);
-            require((fx == 43 || fx == 44) && fix <= 128, "invalid water texture or FIX");
+            require(profile.textures().contains(fx) && fix <= 128, "invalid water texture or FIX");
             var texture = new TextureKey(TextureTable.FX, fx);
             textures.material(texture, false, false, 0, false);
             layers.add(new WaterLayer(texture, fix, finite(desc, 0x10 + i * 4),
@@ -103,32 +119,18 @@ final class NovalisLevelWater {
         return result;
     }
 
-    private static List<Section> overlay(Rac1MediaLease lease)
-            throws AssetFormatException, DiscFormatException, IOException {
-        var tables = Rac1DiscTables.read(lease);
-        long sector = tables.levelSector(1);
-        require(sector > 0, "missing Level 01 sector for water overlay");
-        var header = Rac1LevelHeader.read(lease, sector);
-        require(header.id() == 1 && header.dataSector() > 0 && header.dataSectors() <= 10_000,
-                "invalid Level 01 water overlay container");
-        long base = header.dataSector() * 2048L;
-        var container = view(lease.readBytes(base, 8));
-        int offset = container.getInt(0), size = container.getInt(4);
-        require(offset >= 0x58 && size > 16 && size <= MAX_OVERLAY_BYTES
-                && (long) offset + size <= header.dataSectors() * 2048L
-                && base + offset <= lease.imageSizeBytes() - size, "invalid Level 01 overlay range");
-        var bytes = view(lease.readBytes(base + offset, size));
+    private static List<Section> overlay(ByteBuffer bytes) throws AssetFormatException {
         int entry = bytes.getInt(12);
         var sections = new ArrayList<Section>(8);
         int at = 0;
         while (fits(bytes, at, 16) && bytes.getInt(at + 12) == entry) {
             int destination = bytes.getInt(at), length = bytes.getInt(at + 4), type = bytes.getInt(at + 8);
             require(sections.size() < 32 && destination > 0 && length > 0 && (type == 1 || type == 8)
-                    && fits(bytes, at + 16, length), "invalid Level 01 overlay section");
+                    && fits(bytes, at + 16, length), "invalid level overlay section");
             sections.add(new Section(destination, slice(bytes, at + 16, length)));
             at += 16 + length;
         }
-        require(!sections.isEmpty(), "empty Level 01 overlay");
+        require(!sections.isEmpty(), "empty level overlay");
         return sections;
     }
 
@@ -137,10 +139,13 @@ final class NovalisLevelWater {
             long delta = (long) address - section.address();
             if (fits(section.data(), delta, length)) return slice(section.data(), (int) delta, length);
         }
-        throw new AssetFormatException("Novalis water descriptor reference outside overlay");
+        throw new AssetFormatException("Water descriptor reference outside overlay");
     }
 
     private record Section(int address, ByteBuffer data) {}
 
     private record StripTable(int classId, int ntsc, int pal, int count, WaterMotion motion) {}
+
+    private record WaterProfile(Bounds bounds, Set<Integer> textures, List<StripTable> tables,
+                                Map<Integer, WaterCoverage> coverage) {}
 }

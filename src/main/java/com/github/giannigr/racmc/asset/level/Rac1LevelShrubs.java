@@ -1,11 +1,8 @@
-package com.github.giannigr.racmc.asset.novalis;
+package com.github.giannigr.racmc.asset.level;
 
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.*;
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelDecode.*;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.fits;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.u16;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.u8;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.view;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelArt.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelDecode.*;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.VifCommandList;
@@ -15,12 +12,12 @@ import java.util.Arrays;
 import java.util.List;
 
 /** Level 01 shrub mesh tier (no distance billboard or wind deformation). */
-final class NovalisLevelShrubs {
+final class Rac1LevelShrubs {
     private static final int GS_SLOTS = 0xa8;
 
-    private NovalisLevelShrubs() {}
+    private Rac1LevelShrubs() {}
 
-    static Mesh mesh(ByteBuffer blob, NovalisLevelScenery.ShrubClass entry, NovalisLevelTextures textures)
+    static Mesh mesh(ByteBuffer blob, Rac1LevelScenery.ShrubClass entry, Rac1LevelTextures textures)
             throws AssetFormatException {
         int packets = u16(blob, 0x28);
         float scale = blob.getFloat(0x20) / 1024;
@@ -131,6 +128,6 @@ final class NovalisLevelShrubs {
             if ((header & 0x8000) != 0) return material;
             cursor += 1 + 3 * count;
         }
-        throw new AssetFormatException("Novalis shrub packet lacks end-of-packet GIF tag");
+        throw new AssetFormatException("Shrub packet lacks end-of-packet GIF tag");
     }
 }

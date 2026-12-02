@@ -2,8 +2,8 @@ package com.github.giannigr.racmc.client.novalis;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Alpha;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelVisibility;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Alpha;
+import com.github.giannigr.racmc.asset.level.Rac1LevelVisibility;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Part;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import java.util.Arrays;
@@ -47,12 +47,12 @@ final class NovalisLevelVisibilitySweep {
         assertEquals(2309, left.mask());
         assertEquals(2310, right.mask());
         int changedBit = 0;
-        while (changedBit < NovalisLevelVisibility.ALWAYS_VISIBLE
+        while (changedBit < Rac1LevelVisibility.ALWAYS_VISIBLE
                 && !(scene.visibility().visible(left.mask(), changedBit)
                 && !scene.visibility().visible(right.mask(), changedBit))) {
             changedBit++;
         }
-        assertTrue(changedBit < NovalisLevelVisibility.ALWAYS_VISIBLE);
+        assertTrue(changedBit < Rac1LevelVisibility.ALWAYS_VISIBLE);
         var near = new Part(0, new AABB(leftEye, leftEye.add(.25, .25, .25)).move(3, 0, 0), changedBit, 0);
         var far = new Part(0, near.bounds().move(12, 0, 0), changedBit, 0);
         assertTrue(left.sees(near) && right.sees(near), "A subpixel eye step must not switch nearby seam coverage");
@@ -66,7 +66,7 @@ final class NovalisLevelVisibilitySweep {
         var known = camera(scene, knownEye, SOUTH, 8);
         var missed = camera(scene, missedEye, SOUTH, 8);
         assertEquals(2220, known.mask());
-        assertEquals(NovalisLevelVisibility.ALL_VISIBLE, missed.mask());
+        assertEquals(Rac1LevelVisibility.ALL_VISIBLE, missed.mask());
         int before = 0;
         int after = 0;
         int close = 0;
@@ -85,7 +85,7 @@ final class NovalisLevelVisibilitySweep {
         assertTrue(after < before / 2, "A step into the known gap should not admit the whole exterior");
         var outsideEye = world(-64, 128, 62);
         var outside = camera(scene, outsideEye, EAST, 8);
-        assertEquals(NovalisLevelVisibility.ALL_VISIBLE, outside.mask());
+        assertEquals(Rac1LevelVisibility.ALL_VISIBLE, outside.mask());
         var part = new Part(0, new AABB(outsideEye, outsideEye.add(.25, .25, .25)).move(16, 0, 0), 0, 0);
         assertTrue(outside.sees(part), "An unbracketed outside view must not inherit the cave mask");
         var waterworksEye = world(253.8638, 128.129501, 83.3);
@@ -152,7 +152,7 @@ final class NovalisLevelVisibilitySweep {
                 selected[ordinal] = visible;
             }
             selectionNanos += System.nanoTime() - startTime;
-            if (view.mask() == NovalisLevelVisibility.ALL_VISIBLE) misses++;
+            if (view.mask() == Rac1LevelVisibility.ALL_VISIBLE) misses++;
             for (var part : scene.parts()) {
                 int gates = legacyGates(view, part);
                 int last = previousGates[part.ordinal()];

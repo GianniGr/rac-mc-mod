@@ -1,7 +1,7 @@
 package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.asset.Rac1Texture;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Material;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Material;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.platform.TextureUtil;

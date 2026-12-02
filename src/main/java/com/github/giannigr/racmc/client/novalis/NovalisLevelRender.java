@@ -1,10 +1,10 @@
 package com.github.giannigr.racmc.client.novalis;
 
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Alpha;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Material;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.TextureKey;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelVisibility;
-import com.github.giannigr.racmc.asset.novalis.NovalisRoomFog;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Alpha;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Material;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureKey;
+import com.github.giannigr.racmc.asset.level.Rac1LevelFog;
+import com.github.giannigr.racmc.asset.level.Rac1LevelVisibility;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Page;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Part;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Span;
@@ -41,8 +41,8 @@ final class NovalisLevelRender implements AutoCloseable {
     private final Matrix4dc worldToSource;
     private final Vec3 origin;
     private final double blocksPerUnit;
-    private final NovalisLevelVisibility visibility;
-    private final NovalisRoomFog fog;
+    private final Rac1LevelVisibility visibility;
+    private final Rac1LevelFog fog;
     private final AABB originalPadBounds;
     private final NovalisLevelWaterRender water;
     private final double sourceFramesPerTick;

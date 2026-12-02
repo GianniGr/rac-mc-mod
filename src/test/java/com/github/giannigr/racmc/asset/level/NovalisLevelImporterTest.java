@@ -1,10 +1,12 @@
-package com.github.giannigr.racmc.asset.novalis;
+package com.github.giannigr.racmc.asset.level;
 
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelArt.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.view;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
+import com.github.giannigr.racmc.asset.novalis.NovalisLevelImporter;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.iso.Rac1DiscCatalog;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
@@ -16,8 +18,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -26,53 +30,66 @@ class NovalisLevelImporterTest {
     @TempDir Path temp;
 
     @Test
+    void levelSectionsMustStayInsideTheProfileAndImage() throws Exception {
+        Rac1LevelMedia.section(0x58, 64, 0x98);
+        assertThrows(AssetFormatException.class, () -> Rac1LevelMedia.section(0x57, 64, 0x98));
+        assertThrows(AssetFormatException.class, () -> Rac1LevelMedia.section(0x58, 65, 0x98));
+        assertThrows(AssetFormatException.class, () -> Rac1LevelMedia.section(Integer.MAX_VALUE, 64, 0x98));
+        var header = view(new byte[8]).putInt(0, 20).putInt(4, 2);
+        Rac1LevelMedia.checkRange(22L * 2048, header, 0, 20, 2);
+        assertThrows(AssetFormatException.class, () -> Rac1LevelMedia.checkRange(22L * 2048 - 1, header, 0, 20, 2));
+        assertThrows(AssetFormatException.class, () -> Rac1LevelMedia.checkRange(22L * 2048, header, 0, 19, 2));
+        assertThrows(AssetFormatException.class, () -> Rac1LevelMedia.checkRange(22L * 2048, header, 0, 20, 1));
+    }
+
+    @Test
     void tieAndShrubDistanceFieldsUseDifferentEncodings() throws Exception {
-        var placement = NovalisRoomMedia.view(new byte[24]);
+        var placement = view(new byte[24]);
         placement.putInt(12, 720);
-        assertEquals(720, NovalisLevelScenery.tieDistance(placement, 8));
+        assertEquals(720, Rac1LevelScenery.tieDistance(placement, 8));
         placement.putInt(12, 0);
-        assertEquals(0, NovalisLevelScenery.tieDistance(placement, 8));
+        assertEquals(0, Rac1LevelScenery.tieDistance(placement, 8));
         placement.putInt(12, 125);
-        assertEquals(125, NovalisLevelScenery.tieDistance(placement, 8));
+        assertEquals(125, Rac1LevelScenery.tieDistance(placement, 8));
         placement.putInt(12, -1);
-        assertThrows(AssetFormatException.class, () -> NovalisLevelScenery.tieDistance(placement, 8));
+        assertThrows(AssetFormatException.class, () -> Rac1LevelScenery.tieDistance(placement, 8));
         placement.putInt(12, 4097);
-        assertThrows(AssetFormatException.class, () -> NovalisLevelScenery.tieDistance(placement, 8));
+        assertThrows(AssetFormatException.class, () -> Rac1LevelScenery.tieDistance(placement, 8));
 
         placement.putFloat(12, 37.5f);
-        assertEquals(37.5f, NovalisLevelScenery.shrubDistance(placement, 8));
+        assertEquals(37.5f, Rac1LevelScenery.shrubDistance(placement, 8));
         placement.putFloat(12, Float.NaN);
-        assertThrows(AssetFormatException.class, () -> NovalisLevelScenery.shrubDistance(placement, 8));
+        assertThrows(AssetFormatException.class, () -> Rac1LevelScenery.shrubDistance(placement, 8));
     }
 
     @Test
     void nestedVisibilityUsesOriginalFourUnitCellsAndConservativeFallback() throws Exception {
-        var bytes = NovalisRoomMedia.view(new byte[28 + 128]);
+        var bytes = view(new byte[28 + 128]);
         bytes.putInt(0, 28);
         bytes.putShort(4, (short) 2).putShort(6, (short) 1).putShort(8, (short) 3);
         bytes.putShort(12, (short) 3).putShort(14, (short) 1).putShort(16, (short) 5);
         bytes.putShort(20, (short) 5).putShort(22, (short) 1).putShort(24, (short) 0);
         bytes.put(28 + 4, (byte) 32);
-        var visibility = NovalisLevelVisibility.read(bytes);
+        var visibility = Rac1LevelVisibility.read(bytes, 1);
         assertEquals(1, visibility.cellCount());
         assertEquals(0, visibility.maskAt(20, 12, 8));
         assertEquals(0, visibility.maskAt(23.999, 15.999, 11.999));
-        assertEquals(NovalisLevelVisibility.ALL_VISIBLE, visibility.maskAt(24, 12, 8));
-        assertEquals(NovalisLevelVisibility.ALL_VISIBLE, visibility.maskAt(Double.NaN, 12, 8));
+        assertEquals(Rac1LevelVisibility.ALL_VISIBLE, visibility.maskAt(24, 12, 8));
+        assertEquals(Rac1LevelVisibility.ALL_VISIBLE, visibility.maskAt(Double.NaN, 12, 8));
         assertTrue(visibility.visible(0, 37));
         assertFalse(visibility.visible(0, 36));
-        assertTrue(visibility.visible(0, NovalisLevelVisibility.ALWAYS_VISIBLE));
-        assertTrue(visibility.visible(NovalisLevelVisibility.ALL_VISIBLE, 36));
+        assertTrue(visibility.visible(0, Rac1LevelVisibility.ALWAYS_VISIBLE));
+        assertTrue(visibility.visible(Rac1LevelVisibility.ALL_VISIBLE, 36));
         bytes.putShort(24, (short) 1);
-        assertThrows(AssetFormatException.class, () -> NovalisLevelVisibility.read(bytes));
+        assertThrows(AssetFormatException.class, () -> Rac1LevelVisibility.read(bytes, 1));
         bytes.putShort(16, (short) 8);
-        assertThrows(AssetFormatException.class, () -> NovalisLevelVisibility.read(bytes));
+        assertThrows(AssetFormatException.class, () -> Rac1LevelVisibility.read(bytes, 1));
     }
 
     @Test
     void boundaryAllowanceAndBracketedMissUseOnlyKnownMasks() throws Exception {
         int masks = 32;
-        var bytes = NovalisRoomMedia.view(new byte[masks + 3 * 128]);
+        var bytes = view(new byte[masks + 3 * 128]);
         bytes.putInt(0, masks);
         bytes.putShort(4, (short) 2).putShort(6, (short) 1).putShort(8, (short) 3);
         bytes.putShort(12, (short) 3).putShort(14, (short) 1).putShort(16, (short) 5);
@@ -82,7 +99,7 @@ class NovalisLevelImporterTest {
         bytes.put(masks + 64, (byte) 1);          // bit 512
         bytes.put(masks + 128 + 4, (byte) 32);    // bit 37
         bytes.put(masks + 256 + 37, (byte) 16);  // bit 300
-        var visibility = NovalisLevelVisibility.read(bytes);
+        var visibility = Rac1LevelVisibility.read(bytes, 3);
 
         assertEquals(BitSet.valueOf(new long[] {1L << 37}), visibility.boundaryBits(23.9, 14, 10, 0));
         var otherSide = visibility.boundaryBits(24.1, 14, 10, 1);
@@ -91,7 +108,7 @@ class NovalisLevelImporterTest {
         assertNull(visibility.boundaryBits(23.5, 14, 10, 0));
         assertNull(visibility.boundaryBits(27.9, 14, 10, 1), "A missing neighbor must not import an ALL mask");
 
-        assertEquals(NovalisLevelVisibility.ALL_VISIBLE, visibility.maskAt(30, 14, 10));
+        assertEquals(Rac1LevelVisibility.ALL_VISIBLE, visibility.maskAt(30, 14, 10));
         var hole = visibility.bracketedBits(30, 14, 10);
         assertEquals(2, hole.cardinality());
         assertTrue(hole.get(37) && hole.get(300));
@@ -106,15 +123,15 @@ class NovalisLevelImporterTest {
         var second = new Material(new TextureKey(TextureTable.TERRAIN, 2), true, false, -137, Alpha.CUTOUT, false);
         byte[] raw = {-124, 0, 0, 0, -125, -128, 5, 0, -125, -128, -1, 0, 0, 0, 0, 0};
         byte[] indices = {0, 1, 2, 3, 0, 2, 3, 1, 2, 3, 0, 0};
-        var strips = NovalisRoomMedia.view(raw);
+        var strips = view(raw);
         var materials = new Material[] {first, second};
         assertEquals(List.of(new Face(0, 1, 2, first), new Face(2, 1, 3, first),
                 new Face(0, 2, 3, second), new Face(1, 2, 3, second)),
-                NovalisLevelTerrain.faces(strips, indices, 4, materials, 4));
+                Rac1LevelTerrain.faces(strips, indices, 4, materials, 4));
         indices[9] = -1;
-        assertThrows(AssetFormatException.class, () -> NovalisLevelTerrain.faces(strips, indices, 4, materials, 4));
+        assertThrows(AssetFormatException.class, () -> Rac1LevelTerrain.faces(strips, indices, 4, materials, 4));
         raw[6] = 4;
-        assertThrows(AssetFormatException.class, () -> NovalisLevelTerrain.faces(strips, indices, 4, materials, 4));
+        assertThrows(AssetFormatException.class, () -> Rac1LevelTerrain.faces(strips, indices, 4, materials, 4));
     }
 
     @Test
@@ -142,12 +159,18 @@ class NovalisLevelImporterTest {
             assertTrue(media.isReady(), "Retail source failed complete media validation");
             try (var lease = media.lease(media.configuredPath().orElseThrow(), key)) {
                 var art = NovalisLevelImporter.load(lease);
+                assertEquals(Rac1ArtLevel.NOVALIS, art.level());
                 assertEquals(lease.generation(), art.generation());
                 assertEquals(revision, art.revision());
                 verifyCoverage(art);
+                var kerwan = Rac1LevelImporter.load(lease, Rac1ArtLevel.KERWAN);
+                assertEquals(art.generation(), kerwan.generation());
+                assertEquals(art.revision(), kerwan.revision());
+                verifyKerwan(kerwan);
                 long old = media.generation();
                 media.invalidateLeases();
                 assertThrows(IOException.class, () -> NovalisLevelImporter.load(lease));
+                assertThrows(IOException.class, () -> Rac1LevelImporter.load(lease, Rac1ArtLevel.KERWAN));
                 try (var next = media.lease(media.configuredPath().orElseThrow(), key)) {
                     assertTrue(next.generation() > old);
                     assertEquals(art.terrain().size(), NovalisLevelImporter.load(next).terrain().size());
@@ -158,7 +181,79 @@ class NovalisLevelImporterTest {
         }
     }
 
-    private void verifyCoverage(NovalisLevelArt art) {
+    private static void verifyKerwan(Rac1LevelArt art) {
+        assertEquals(Rac1ArtLevel.KERWAN, art.level());
+        assertEquals(3, art.level().number());
+        assertEquals(1006, art.terrain().size());
+        assertEquals(61_624, art.terrain().stream().mapToInt(fragment -> fragment.mesh().faces().size()).sum());
+        assertEquals(new Rac1LevelFog(0x4b6496, 0.5f, 240, 255, 153), art.fog());
+        var counts = new EnumMap<SceneryKind, Integer>(SceneryKind.class);
+        var faces = new EnumMap<SceneryKind, Integer>(SceneryKind.class);
+        int nearDistanceTies = 0;
+        var ties = new HashMap<Integer, Instance>();
+        var lightposts = new HashSet<Integer>();
+        boolean statue = false;
+        for (var instance : art.instances()) {
+            var kind = instance.key().kind();
+            counts.merge(kind, 1, Integer::sum);
+            var mesh = art.scenery().get(instance.key());
+            assertNotNull(mesh);
+            faces.merge(kind, mesh.faces().size(), Integer::sum);
+            assertEquals(-1, instance.parentPlacementId());
+            switch (kind) {
+                case TIE -> {
+                    ties.put(instance.id(), instance);
+                    if (instance.drawDistance() == 140) nearDistanceTies++;
+                    else assertEquals(720, instance.drawDistance());
+                }
+                case MOBY -> {
+                    if (instance.id() == 922) {
+                        assertEquals(817, instance.key().id());
+                        statue = true;
+                    } else {
+                        assertEquals(1827, instance.key().id());
+                        assertTrue(instance.id() >= 990 && instance.id() <= 1028);
+                        assertTrue(lightposts.add(instance.id()));
+                    }
+                }
+                case SHRUB -> assertEquals(Rac1LevelVisibility.ALWAYS_VISIBLE, instance.visibilityBit());
+            }
+        }
+        assertEquals(5105, counts.get(SceneryKind.TIE));
+        assertEquals(985, counts.get(SceneryKind.SHRUB));
+        assertEquals(40, counts.get(SceneryKind.MOBY));
+        assertTrue(statue);
+        assertEquals(39, lightposts.size());
+        assertEquals(56, nearDistanceTies);
+        assertEquals(1_347_532, faces.get(SceneryKind.TIE));
+        assertEquals(8_984, faces.get(SceneryKind.MOBY));
+        boolean ntsc = art.revision() == Rac1DiscRevision.NTSC_U_V1_00;
+        assertEquals(ntsc ? 239_946 : 235_544, faces.get(SceneryKind.SHRUB));
+        assertEquals(ntsc ? 256 : 258, art.textures().size());
+        assertTrue(art.waters().isEmpty());
+        assertEquals(Map.of(994, WaterCoverage.UNSUPPORTED_LIQUID_GRID), art.waterCoverage());
+        assertEquals(16_445, art.visibility().cellCount());
+        assertEquals(10_638, art.visibility().maskCount());
+        int arrival = art.visibility().maskAt(263.981964, 102.092476, 56.66);
+        int plaza = art.visibility().maskAt(264, 141, 52.16);
+        assertEquals(3034, arrival);
+        assertEquals(2105, plaza);
+        assertEquals(297, art.terrain().stream().filter(f -> art.visibility().visible(arrival, f.visibilityBit())).count());
+        assertEquals(1110, ties.values().stream().filter(i -> art.visibility().visible(arrival, i.visibilityBit())).count());
+        verifyTower(art, ties.get(834), 861, 95.78998, arrival);
+        verifyTower(art, ties.get(830), 861, 111.85112, arrival);
+        verifyTower(art, ties.get(830), 861, 111.85112, plaza);
+        verifyTower(art, ties.get(615), 854, 229.94329, arrival);
+    }
+
+    private static void verifyTower(Rac1LevelArt art, Instance tie, int classId, double top, int view) {
+        assertNotNull(tie);
+        assertEquals(classId, tie.key().id());
+        assertEquals(top, tie.bounds().maxZ(), 0.00001);
+        assertTrue(art.visibility().visible(view, tie.visibilityBit()));
+    }
+
+    private void verifyCoverage(Rac1LevelArt art) {
         assertEquals(1004, art.terrain().size());
         var used = new HashSet<TextureKey>();
         var faces = new EnumMap<SceneryKind, Integer>(SceneryKind.class);
@@ -169,7 +264,7 @@ class NovalisLevelImporterTest {
         for (int id = 0; id < art.terrain().size(); id++) {
             var fragment = art.terrain().get(id);
             assertEquals(id, fragment.id());
-            assertTrue(fragment.visibilityBit() >= 0 && fragment.visibilityBit() < NovalisLevelVisibility.ALWAYS_VISIBLE);
+            assertTrue(fragment.visibilityBit() >= 0 && fragment.visibilityBit() < Rac1LevelVisibility.ALWAYS_VISIBLE);
             checked(fragment.mesh(), art, used);
             terrainFaces += fragment.mesh().faces().size();
             low = Math.min(low, fragment.mesh().bounds().minZ());
@@ -234,17 +329,17 @@ class NovalisLevelImporterTest {
         for (double[] eye : new double[][] {{162.53, 136.39, 62}, {173.75, 174.73, 42},
                 {159.51, 208.44, 42}, {143.90, 60.90, 67}, {251.52, 187.86, 97}}) {
             int mask = art.visibility().maskAt(eye[0], eye[1], eye[2]);
-            assertNotEquals(NovalisLevelVisibility.ALL_VISIBLE, mask, "surveyed routes must have native masks");
+            assertNotEquals(Rac1LevelVisibility.ALL_VISIBLE, mask, "surveyed routes must have native masks");
             assertTrue(art.terrain().stream().anyMatch(f -> art.visibility().visible(mask, f.visibilityBit())));
         }
-        assertEquals(new NovalisRoomFog(0x697fb4, 0, 240, 255, 102), art.fog());
+        assertEquals(new Rac1LevelFog(0x697fb4, 0, 240, 255, 102), art.fog());
         verifyWater(art);
         System.out.printf("%s source LOD0: %d terrain faces; %s unique scenery faces; %s placements; "
                         + "%s placed scenery faces; %d mesh-referenced textures; 17 water strips%n",
                 art.revision(), terrainFaces, faces, instances, placedFaces, used.size());
     }
 
-    private void verifyWater(NovalisLevelArt art) {
+    private void verifyWater(Rac1LevelArt art) {
         assertEquals(17, art.waters().size());
         assertEquals(WaterCoverage.UNSUPPORTED_RIPPLE_SIMULATION, art.waterCoverage().get(751));
         assertEquals(List.of(38, 30, 38, 30, 38, 30, 38, 30, 4, 4, 48, 48, 48, 40, 94, 70, 82),
@@ -273,7 +368,7 @@ class NovalisLevelImporterTest {
         }
     }
 
-    private void checked(Mesh mesh, NovalisLevelArt art, Set<TextureKey> used) {
+    private void checked(Mesh mesh, Rac1LevelArt art, Set<TextureKey> used) {
         assertFalse(mesh.faces().isEmpty());
         for (var v : mesh.vertices()) {
             assertTrue(Double.isFinite(v.x()) && Double.isFinite(v.y()) && Double.isFinite(v.z()));

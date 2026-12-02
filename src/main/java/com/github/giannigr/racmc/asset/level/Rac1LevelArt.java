@@ -1,4 +1,4 @@
-package com.github.giannigr.racmc.asset.novalis;
+package com.github.giannigr.racmc.asset.level;
 
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
@@ -6,16 +6,16 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * In-memory Level 01 presentation only. All positions, bounds and distances use original Z-up
+ * In-memory retail level presentation. All positions, bounds and distances use original Z-up
  * source units. Terrain is level-space; scenery meshes are class-local and shared by instances.
  * The client owns the world transform, render resources and generation check at publication.
  * As with other Rac1Texture consumers, treat the borrowed pixel buffers as read-only.
  */
-public record NovalisLevelArt(long generation, Rac1DiscRevision revision, Bounds bounds,
+public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision revision, Bounds bounds,
                               List<Fragment> terrain, Map<ClassKey, Mesh> scenery, List<Instance> instances,
-                              Map<TextureKey, List<Rac1Texture>> textures, NovalisLevelVisibility visibility,
-                              NovalisRoomFog fog, List<Water> waters) {
-    public NovalisLevelArt {
+                              Map<TextureKey, List<Rac1Texture>> textures, Rac1LevelVisibility visibility,
+                              Rac1LevelFog fog, List<Water> waters) {
+    public Rac1LevelArt {
         terrain = List.copyOf(terrain);
         scenery = Map.copyOf(scenery);
         instances = List.copyOf(instances);
@@ -76,31 +76,28 @@ public record NovalisLevelArt(long generation, Rac1DiscRevision revision, Bounds
 
     /**
      * Native ordinal within the placement table named by key.kind(); bounds are in level space.
-     * MOBY 983 is the ship spawned from level settings; 984–989 are the six generated pad arms
-     * (three for 961, then three for 962). Light palette is empty when colors live on mesh vertices.
+     * Generated props can carry a native parent placement ID; otherwise this is -1.
+     * Light palette is empty when colors live on mesh vertices.
      */
     public record Instance(int id, ClassKey key, int visibilityBit, float drawDistance, Transform transform,
-                           Bounds bounds, List<Integer> lightArgb) {
+                           Bounds bounds, List<Integer> lightArgb, int parentPlacementId) {
         public Instance {
             lightArgb = List.copyOf(lightArgb);
         }
 
-        /** Native parent placement for a generated pad arm, or -1. */
-        public int parentPlacementId() {
-            return key.kind() == SceneryKind.MOBY && key.id() == 315 && id >= 984 && id <= 989
-                    ? 961 + (id - 984) / 3 : -1;
+        public Instance(int id, ClassKey key, int visibilityBit, float drawDistance, Transform transform,
+                        Bounds bounds, List<Integer> lightArgb) {
+            this(id, key, visibilityBit, drawDistance, transform, bounds, lightArgb, -1);
         }
     }
 
     public enum WaterMotion { STATIC, RAPIDS_BOB, DARK_POOL_BOB }
 
-    public enum WaterCoverage { AUTHORED_STRIPS, UNSUPPORTED_RIPPLE_SIMULATION }
+    public enum WaterCoverage { AUTHORED_STRIPS, UNSUPPORTED_RIPPLE_SIMULATION, UNSUPPORTED_LIQUID_GRID }
 
     /** Coverage by original controller class; availability of live graphics also requires verified media. */
     public Map<Integer, WaterCoverage> waterCoverage() {
-        return Map.of(676, WaterCoverage.AUTHORED_STRIPS, 678, WaterCoverage.AUTHORED_STRIPS,
-                761, WaterCoverage.AUTHORED_STRIPS, 1225, WaterCoverage.AUTHORED_STRIPS,
-                751, WaterCoverage.UNSUPPORTED_RIPPLE_SIMULATION);
+        return Rac1LevelWater.coverage(level);
     }
 
     public record WaterVertex(float x, float y, float z0, float z1, float u, float v) {}

@@ -1,11 +1,11 @@
 package com.github.giannigr.racmc.client.novalis;
 
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Alpha;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Material;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Water;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.WaterLayer;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.WaterMotion;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelVisibility;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Alpha;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Material;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Water;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.WaterLayer;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.WaterMotion;
+import com.github.giannigr.racmc.asset.level.Rac1LevelVisibility;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Part;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
@@ -66,7 +66,7 @@ final class NovalisLevelWaterRender implements AutoCloseable {
             var layers = water.layers().stream().map(layer ->
                     new Layer(layer, new Material(layer.texture(), false, false, 0, Alpha.BLEND, false))).toList();
             var part = new Part(-1, NovalisLevelScene.worldBounds(water.bounds(), sourceToWorld),
-                    NovalisLevelVisibility.ALWAYS_VISIBLE, SOURCE_DRAW_DISTANCE * blocksPerUnit);
+                    Rac1LevelVisibility.ALWAYS_VISIBLE, SOURCE_DRAW_DISTANCE * blocksPerUnit);
             surfaces.add(new Surface(part, List.copyOf(points), layers, water.motion(),
                     water.zBlend(), water.wobbleAmplitude(), water.phaseStep(), water.argb()));
         }

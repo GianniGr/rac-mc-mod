@@ -1,10 +1,8 @@
-package com.github.giannigr.racmc.asset.novalis;
+package com.github.giannigr.racmc.asset.level;
 
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.*;
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelDecode.*;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.fits;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.slice;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.u8;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelArt.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelDecode.*;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.MobyClassReader;
@@ -19,38 +17,26 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
 
-/** Level 01 inert structural mobys, plus the paired pads and their Gold-room display scenery. */
-final class NovalisLevelMobys {
-    private static final int PLACEMENTS = 983;
-    private static final int STRIDE = 0x78;
-    private static final int OUTER_PAD = 961;
-    private static final int GOLD_PAD = 962;
-    private static final int SHIP = 531;
-    private static final int ARM = 315;
-    // See ReRAC ae1e343 moby_update_catalogue.md. Actor, pickup, effects and trigger classes
-    // are not scenery. These mesh-backed props are rendered in their authored, rest transforms.
-    private static final Set<Integer> SCENERY = Set.of(66, 280, 304, 310, 695, 701, 703, 704, 705, 715,
-            726, 729, 746, 754, 768, 769, 778, 1135, 1456, 1457, 1458, 1459, 1460, 1461, 1462, 1463, 1464, 1465);
+/** Mesh-backed, inert gameplay placements. */
+final class Rac1LevelMobys {
+    static final int STRIDE = 0x78;
+    private Rac1LevelMobys() {}
 
-    private NovalisLevelMobys() {}
-
-    static void read(NovalisRoomMedia source, Rac1MediaLease lease, ByteBuffer mapping, NovalisLevelScenery scenery)
+    static ByteBuffer read(Rac1LevelMedia source, Rac1MediaLease lease, ByteBuffer mapping, Rac1LevelScenery scenery)
             throws AssetFormatException, IOException {
-        var placements = table(source.gameplay(), 0x44, PLACEMENTS, STRIDE);
-        // Validate the original reciprocals through the same bounded source rule as the room.
-        NovalisRoomProps.pad(source.gameplay(), placements);
+        var profile = source.profile();
+        var placements = table(source.gameplay(), 0x44, profile.mobys(), STRIDE);
         var bits = new HashMap<Integer, Integer>();
-        for (int at = (NovalisLevelTerrain.FRAGMENTS + NovalisLevelScenery.TIES) * 8;
+        for (int at = (profile.terrain() + profile.ties()) * 8;
              at < mapping.limit(); at += 8) {
             bits.putIfAbsent(mapping.getInt(at + 4), mapping.getInt(at));
         }
-        for (int id = 0; id < PLACEMENTS; id++) {
+        for (int id = 0; id < profile.mobys(); id++) {
             int at = id * STRIDE;
             require(placements.getInt(at) == STRIDE, "invalid moby placement record size");
             int clazz = placements.getInt(at + 0x18);
-            if (!SCENERY.contains(clazz)) continue;
+            if (!profile.staticMobys().contains(clazz)) continue;
             checkpoint(lease);
             try {
                 var key = new ClassKey(SceneryKind.MOBY, clazz);
@@ -60,27 +46,26 @@ final class NovalisLevelMobys {
                     var entry = source.coreIndex().mobyClass(clazz);
                     var tint = new Tint(placements.getInt(at + 0x64), placements.getInt(at + 0x68),
                             placements.getInt(at + 0x6c), u8(placements, at + 0x70));
-                    mesh = mesh(scenery.blob(entry), entry, scenery, tint);
+                    mesh = mesh(scenery.blob(entry), entry, scenery, tint, -1);
                     scenery.meshes().put(key, mesh);
                 }
                 float distance = placements.getInt(at + 0x20);
                 require(distance >= 0 && distance <= 4096, "invalid moby draw distance");
                 int bit = placements.getInt(at + 0x5c) == 0
-                        ? bits.getOrDefault(placements.getInt(at + 0x0c), NovalisLevelVisibility.ALWAYS_VISIBLE)
-                        : NovalisLevelVisibility.ALWAYS_VISIBLE;
+                        ? bits.getOrDefault(placements.getInt(at + 0x0c), Rac1LevelVisibility.ALWAYS_VISIBLE)
+                        : Rac1LevelVisibility.ALWAYS_VISIBLE;
                 scenery.addInstance(id, key, bit, distance, transform, mesh, List.of());
             } catch (AssetFormatException malformed) {
-                throw new AssetFormatException("Novalis moby " + id + " (class " + clazz + "): "
+                throw new AssetFormatException("Moby " + id + " (class " + clazz + "): "
                         + malformed.getMessage(), malformed);
             }
         }
         checkpoint(lease);
-        addShip(source, scenery);
-        addArms(source, scenery, placements);
+        return placements;
     }
 
-    private static Mesh mesh(ByteBuffer blob, Rac1ClassEntry entry, NovalisLevelScenery scenery,
-                             Tint tint) throws AssetFormatException {
+    static Mesh mesh(ByteBuffer blob, Rac1ClassEntry entry, Rac1LevelScenery scenery,
+                     Tint tint, int poseSequence) throws AssetFormatException {
         require(fits(blob, 0, MobyClassReader.HEADER_SIZE), "missing moby class header");
         byte[] raw = new byte[blob.limit()];
         blob.get(0, raw);
@@ -90,10 +75,10 @@ final class NovalisLevelMobys {
         require(geometry.vertexCount() > 0 && geometry.triangleCount() > 0, "missing moby draw mesh");
         float[] positions = geometry.positions();
         float[] normals = geometry.normals();
-        if (entry.classNumber() == SHIP) {
+        if (poseSequence >= 0) {
             positions = new float[positions.length];
             normals = new float[normals.length];
-            poseParkedShip(reader, geometry, positions, normals);
+            pose(reader, geometry, poseSequence, positions, normals);
         }
         var vertices = new ArrayList<Vertex>(geometry.vertexCount());
         var materials = new HashMap<Integer, Material>();
@@ -141,73 +126,21 @@ final class NovalisLevelMobys {
         return new Mesh(vertices, faces, bounds(vertices));
     }
 
-    private static void poseParkedShip(MobyClassReader reader, MobyClassReader.Mesh geometry,
-                                       float[] positions, float[] normals) throws AssetFormatException {
-        int sequence = reader.sequenceOffset(1);
-        require(sequence > 0, "missing parked ship pose");
+    private static void pose(MobyClassReader reader, MobyClassReader.Mesh geometry, int poseSequence,
+                             float[] positions, float[] normals) throws AssetFormatException {
+        int sequence = reader.sequenceOffset(poseSequence);
+        require(sequence > 0, "missing scenery pose");
         var keys = reader.readSequence(sequence);
-        require(keys.times().length == 1, "parked ship pose must have one key");
+        require(keys.times().length == 1, "scenery pose must have one key");
         var rig = reader.readSkeleton();
         var skeleton = new Rac1Skeleton(rig.inverseBind(), rig.parents(), rig.restTranslations());
-        var animation = new Rac1Animation("novalis_parked", keys.times(), false, keys.rotations(),
+        var animation = new Rac1Animation("scenery_pose", keys.times(), false, keys.rotations(),
                 keys.translationKeys(), keys.translationJoints(), keys.translationValues(),
                 keys.scaleKeys(), keys.scaleJoints(), keys.scaleValues(), keys.scaleInherited());
         var skin = new Rac1SkinnedMesh(geometry.positions(), geometry.normals(), geometry.uvs(), geometry.indices(),
                 geometry.materials(), geometry.joints(), geometry.weights());
         float[] matrices = Rac1AnimationEvaluator.evaluate(skeleton, animation, 0, reader.scale());
         Rac1AnimationEvaluator.pose(skin, matrices, positions, normals);
-    }
-
-    private static void addShip(NovalisRoomMedia source, NovalisLevelScenery scenery) throws AssetFormatException {
-        // Level-loader spawn, not a row in the gameplay Moby table. ReRAC moby_update_catalogue.md.
-        var gameplay = source.gameplay();
-        int at = gameplay.getInt(0);
-        require(at > 0 && fits(gameplay, at, 0x3c), "missing ship settings");
-        double x = gameplay.getFloat(at + 0x2c), y = gameplay.getFloat(at + 0x30);
-        double z = gameplay.getFloat(at + 0x34), yaw = gameplay.getFloat(at + 0x38);
-        require(Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z) && Double.isFinite(yaw)
-                && x > 0, "invalid landed ship transform");
-        var entry = source.coreIndex().mobyClass(SHIP);
-        var key = new ClassKey(SceneryKind.MOBY, SHIP);
-        var mesh = mesh(scenery.blob(entry), entry, scenery, new Tint(64, 64, 64, 0));
-        scenery.meshes().put(key, mesh);
-        scenery.addInstance(PLACEMENTS, key, NovalisLevelVisibility.ALWAYS_VISIBLE, 255,
-                affine(x, y, z, 0, 0, yaw, 1, 1), mesh, List.of());
-    }
-
-    private static void addArms(NovalisRoomMedia source, NovalisLevelScenery scenery, ByteBuffer placements)
-            throws AssetFormatException {
-        var entry = source.coreIndex().mobyClass(ARM);
-        var key = new ClassKey(SceneryKind.MOBY, ARM);
-        var mesh = mesh(scenery.blob(entry), entry, scenery, new Tint(17, 17, 17, 4));
-        scenery.meshes().put(key, mesh);
-        var gameplay = source.gameplay();
-        int table = gameplay.getInt(0x54), data = gameplay.getInt(0x58);
-        for (int parent = OUTER_PAD; parent <= GOLD_PAD; parent++) {
-            int at = parent * STRIDE;
-            int pvar = placements.getInt(at + 0x58);
-            require(table > 0 && data > 0 && pvar >= 0 && fits(gameplay, table + (long) pvar * 8, 8),
-                    "missing pad arm pvars");
-            int row = table + pvar * 8;
-            int offset = gameplay.getInt(row), length = gameplay.getInt(row + 4);
-            require(offset >= 0 && length == 0x50 && fits(gameplay, data + (long) offset, length),
-                    "invalid pad arm pvar extent");
-            var pose = slice(gameplay, data + offset, length);
-            double spread = pose.getFloat(0x20), tilt = pose.getFloat(0x24);
-            require(spread >= 0 && spread <= 1 && tilt >= 0 && tilt <= 1, "invalid pad arm pose");
-            for (int arm = 0; arm < 3; arm++) {
-                double az = placements.getFloat(at + 0x44) + arm * (2 * Math.PI / 3);
-                double ay = Math.toRadians(-20);
-                double distance = spread * 2.4 - 1.2;
-                var radial = affine(0, 0, 0, 0, ay, az, 1, 1);
-                double x = placements.getFloat(at + 0x30) + distance * radial.xx();
-                double y = placements.getFloat(at + 0x34) + distance * radial.xy();
-                double z = placements.getFloat(at + 0x38) - 0.4 + distance * radial.xz();
-                var transform = affine(x, y, z, 0, ay - tilt * Math.PI / 3, az, 1, 1);
-                scenery.addInstance(PLACEMENTS + 1 + (parent - OUTER_PAD) * 3 + arm, key,
-                        NovalisLevelVisibility.ALWAYS_VISIBLE, 64, transform, mesh, List.of());
-            }
-        }
     }
 
     private static int multiply(int color, byte[] factors, int at) {
@@ -231,8 +164,8 @@ final class NovalisLevelMobys {
         return affine(x, y, z, ax, ay, az, scale, rowY);
     }
 
-    private static Transform affine(double x, double y, double z, double ax, double ay, double az,
-                                    double scale, double rowY) {
+    static Transform affine(double x, double y, double z, double ax, double ay, double az,
+                            double scale, double rowY) {
         double cx = Math.cos(ax), sx = Math.sin(ax), cy = Math.cos(ay), sy = Math.sin(ay);
         double cz = Math.cos(az), sz = Math.sin(az);
         return new Transform(scale * cz * cy, scale * (cz * sy * sx - sz * cx),
@@ -240,5 +173,5 @@ final class NovalisLevelMobys {
                 rowY * (sz * sy * cx - cz * sx), y, -scale * sy, scale * cy * sx, scale * cy * cx, z);
     }
 
-    private record Tint(int r, int g, int b, int set) {}
+    record Tint(int r, int g, int b, int set) {}
 }

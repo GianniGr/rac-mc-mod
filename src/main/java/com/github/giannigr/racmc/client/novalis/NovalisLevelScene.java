@@ -1,15 +1,15 @@
 package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.asset.Rac1Texture;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Bounds;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Instance;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Material;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Mesh;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.TextureKey;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Vertex;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelVisibility;
-import com.github.giannigr.racmc.asset.novalis.NovalisRoomFog;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Bounds;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Material;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Mesh;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureKey;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Vertex;
+import com.github.giannigr.racmc.asset.level.Rac1LevelFog;
+import com.github.giannigr.racmc.asset.level.Rac1LevelVisibility;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelWaterRender.Surface;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import java.nio.ByteBuffer;
@@ -29,8 +29,8 @@ import org.joml.Matrix4dc;
 import org.joml.Vector3d;
 
 /** CPU-side packing. Each material can draw its visible ranges without resubmitting vertices. */
-record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerUnit, NovalisLevelVisibility visibility,
-                         NovalisRoomFog fog, List<Part> parts, List<Page> pages, List<Texture> textures,
+record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerUnit, Rac1LevelVisibility visibility,
+                         Rac1LevelFog fog, List<Part> parts, List<Page> pages, List<Texture> textures,
                          List<Surface> waterSurfaces, double sourceFramesPerTick, AABB originalPadBounds,
                          Map<Integer, NovalisPlatformRenderPose.Anchor> movingAnchors) {
     static final int VERTEX_BYTES = 28;
@@ -53,12 +53,12 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
     }
     record Texture(TextureKey key, List<Rac1Texture> chain, int bytes) {}
 
-    static NovalisLevelScene prepare(NovalisLevelArt art, Matrix4dc sourceToWorld, double blocksPerUnit)
+    static NovalisLevelScene prepare(Rac1LevelArt art, Matrix4dc sourceToWorld, double blocksPerUnit)
             throws InterruptedException {
         return prepare(art, sourceToWorld, blocksPerUnit, NovalisLevelDisplay.PRESENTATION.hooks());
     }
 
-    static NovalisLevelScene prepare(NovalisLevelArt art, Matrix4dc sourceToWorld, double blocksPerUnit,
+    static NovalisLevelScene prepare(Rac1LevelArt art, Matrix4dc sourceToWorld, double blocksPerUnit,
                                      Rac1LevelPresentation.Hooks hooks) throws InterruptedException {
         var translation = sourceToWorld.getTranslation(new Vector3d());
         var origin = new Vec3(translation.x, translation.y, translation.z);
@@ -67,7 +67,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         var movingAnchors = new HashMap<Integer, NovalisPlatformRenderPose.Anchor>();
         long bytes = 0;
         AABB originalPadBounds = null;
-        var terrain = art.terrain().stream().sorted(Comparator.comparingInt(NovalisLevelArt.Fragment::id)).toList();
+        var terrain = art.terrain().stream().sorted(Comparator.comparingInt(Rac1LevelArt.Fragment::id)).toList();
         for (var fragment : terrain) {
             Part part = addPart(parts, fragment.mesh().bounds(), sourceToWorld, fragment.visibilityBit(), 0);
             bytes = append(fragment.mesh(), sourceToWorld, origin, List.of(), part, bytes, packing);
@@ -80,7 +80,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
             Part part = addPart(parts, instance.bounds(), sourceToWorld, instance.visibilityBit(),
                     instance.drawDistance() * blocksPerUnit);
             if (hooks.isArrivalPad(instance)
-                    && mesh.faces().stream().anyMatch(face -> face.material().alpha() != NovalisLevelArt.Alpha.BLEND)) {
+                    && mesh.faces().stream().anyMatch(face -> face.material().alpha() != Rac1LevelArt.Alpha.BLEND)) {
                 originalPadBounds = part.bounds();
             }
             var m = instance.transform();
@@ -131,11 +131,11 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
                 Map.copyOf(movingAnchors));
     }
 
-    static List<Instance> exteriorInstances(NovalisLevelArt art) {
+    static List<Instance> exteriorInstances(Rac1LevelArt art) {
         return exteriorInstances(art, NovalisLevelDisplay.PRESENTATION.hooks());
     }
 
-    static List<Instance> exteriorInstances(NovalisLevelArt art, Rac1LevelPresentation.Hooks hooks) {
+    static List<Instance> exteriorInstances(Rac1LevelArt art, Rac1LevelPresentation.Hooks hooks) {
         return art.instances().stream()
                 .filter(hooks::includes)
                 .sorted(Comparator.comparing((Instance i) -> i.key().kind()).thenComparingInt(Instance::id)).toList();

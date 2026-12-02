@@ -1,6 +1,6 @@
 package com.github.giannigr.racmc.client.novalis;
 
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelVisibility;
+import com.github.giannigr.racmc.asset.level.Rac1LevelVisibility;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Part;
 import java.util.BitSet;
 import java.util.function.Predicate;
@@ -13,12 +13,12 @@ import org.joml.Vector3d;
 
 /** Source occlusion and native camera clipping are independent visibility tests. */
 record NovalisLevelView(Vec3 eye, Vec3 forward, double distance, int mask,
-                        NovalisLevelVisibility visibility, BitSet adjacent, Predicate<AABB> frustum) {
+                        Rac1LevelVisibility visibility, BitSet adjacent, Predicate<AABB> frustum) {
     private static final double BOUNDARY_NEAR_SQUARED = 6 * 6;
     private static final double MISSING_CELL_NEAR_SQUARED = 8 * 8;
 
     static NovalisLevelView from(Vec3 eye, int renderChunks, Matrix4dc worldToSource,
-                                 NovalisLevelVisibility visibility, Matrix4f modelView, Matrix4f projection) {
+                                 Rac1LevelVisibility visibility, Matrix4f modelView, Matrix4f projection) {
         var forward = new Vec3(-modelView.m02(), -modelView.m12(), -modelView.m22()).normalize();
         // Vanilla's chunk frustum omits projection effects such as view bob.
         var frustum = new Frustum(modelView, projection);
@@ -27,14 +27,14 @@ record NovalisLevelView(Vec3 eye, Vec3 forward, double distance, int mask,
     }
 
     static NovalisLevelView from(Vec3 eye, Vec3 forward, int renderChunks, Matrix4dc worldToSource,
-                                 NovalisLevelVisibility visibility, Predicate<AABB> frustum) {
+                                 Rac1LevelVisibility visibility, Predicate<AABB> frustum) {
         double distance = renderChunks * 16.0;
         if (visibility == null) {
-            return new NovalisLevelView(eye, forward, distance, NovalisLevelVisibility.ALL_VISIBLE, null, null, frustum);
+            return new NovalisLevelView(eye, forward, distance, Rac1LevelVisibility.ALL_VISIBLE, null, null, frustum);
         }
         var source = worldToSource.transformPosition(new Vector3d(eye.x, eye.y, eye.z));
         int mask = visibility.maskAt(source.x, source.y, source.z);
-        BitSet adjacent = mask == NovalisLevelVisibility.ALL_VISIBLE
+        BitSet adjacent = mask == Rac1LevelVisibility.ALL_VISIBLE
                 ? visibility.bracketedBits(source.x, source.y, source.z)
                 : visibility.boundaryBits(source.x, source.y, source.z, mask);
         return new NovalisLevelView(eye, forward, distance, mask, visibility, adjacent, frustum);
@@ -62,13 +62,13 @@ record NovalisLevelView(Vec3 eye, Vec3 forward, double distance, int mask,
 
     private boolean passesSourceMask(Part part) {
         int bit = part.visibilityBit();
-        if (visibility == null || bit == NovalisLevelVisibility.ALWAYS_VISIBLE) {
+        if (visibility == null || bit == Rac1LevelVisibility.ALWAYS_VISIBLE) {
             return true;
         }
-        if (bit < 0 || bit > NovalisLevelVisibility.ALWAYS_VISIBLE) {
+        if (bit < 0 || bit > Rac1LevelVisibility.ALWAYS_VISIBLE) {
             return false;
         }
-        if (mask == NovalisLevelVisibility.ALL_VISIBLE) {
+        if (mask == Rac1LevelVisibility.ALL_VISIBLE) {
             // Nearby Minecraft viewpoints need coverage even where the PS2 camera grid has a hole.
             return adjacent == null || adjacent.get(bit) || part.bounds().distanceToSqr(eye) <= MISSING_CELL_NEAR_SQUARED;
         }

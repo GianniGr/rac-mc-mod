@@ -1,12 +1,8 @@
-package com.github.giannigr.racmc.asset.novalis;
+package com.github.giannigr.racmc.asset.level;
 
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.*;
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelDecode.*;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.fits;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.slice;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.u16;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.u8;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.view;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelArt.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelDecode.*;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.VifCommandList;
@@ -17,27 +13,28 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Level 01's complete tfrag table, represented at its highest stored detail (LOD 0). */
-final class NovalisLevelTerrain {
-    static final int FRAGMENTS = 1004;
+/** Complete tfrag table, represented at its highest stored detail (LOD 0). */
+public final class Rac1LevelTerrain {
     private static final int HEADER_BYTES = 64;
 
-    private NovalisLevelTerrain() {}
+    private Rac1LevelTerrain() {}
 
-    static List<Fragment> read(NovalisRoomMedia source, Rac1MediaLease lease, ByteBuffer mapping,
-                               NovalisLevelLights lights, NovalisLevelTextures textures)
+    static List<Fragment> read(Rac1LevelMedia source, Rac1MediaLease lease, ByteBuffer mapping,
+                               Rac1LevelLights lights, Rac1LevelTextures textures)
             throws AssetFormatException, IOException {
         var terrain = coreBlock(source, 8, 12);
         require(fits(terrain, 0, 16), "missing terrain header");
         int table = terrain.getInt(0);
-        require(terrain.getInt(4) == FRAGMENTS && table >= 16
-                && fits(terrain, table, FRAGMENTS * HEADER_BYTES), "invalid terrain table");
-        var result = new ArrayList<Fragment>(FRAGMENTS);
-        int start = start(terrain, table, table);
-        for (int id = 0; id < FRAGMENTS; id++) {
+        int count = source.profile().terrain();
+        int headers = count * HEADER_BYTES;
+        require(terrain.getInt(4) == count && table >= 16
+                && fits(terrain, table, headers), "invalid terrain table");
+        var result = new ArrayList<Fragment>(count);
+        int start = start(terrain, table, table, headers);
+        for (int id = 0; id < count; id++) {
             checkpoint(lease);
             int at = table + id * HEADER_BYTES;
-            int end = id == FRAGMENTS - 1 ? terrain.limit() : start(terrain, table, at + HEADER_BYTES);
+            int end = id == count - 1 ? terrain.limit() : start(terrain, table, at + HEADER_BYTES, headers);
             require(end > start && end - start <= 64 * 1024, "invalid terrain fragment extent");
             try {
                 var header = slice(terrain, at, HEADER_BYTES);
@@ -46,7 +43,7 @@ final class NovalisLevelTerrain {
                 var mesh = fragment(slice(terrain, start, end - start), header, lights, textures, triangles);
                 result.add(new Fragment(id, mapping.getInt(id * 8), mesh));
             } catch (AssetFormatException malformed) {
-                throw new AssetFormatException("Novalis terrain fragment " + id + ": " + malformed.getMessage(),
+                throw new AssetFormatException("Terrain fragment " + id + ": " + malformed.getMessage(),
                         malformed);
             }
             start = end;
@@ -54,15 +51,15 @@ final class NovalisLevelTerrain {
         return result;
     }
 
-    private static int start(ByteBuffer terrain, int table, int header) throws AssetFormatException {
+    private static int start(ByteBuffer terrain, int table, int header, int headers) throws AssetFormatException {
         int offset = terrain.getInt(header + 16);
-        require(offset >= FRAGMENTS * HEADER_BYTES && fits(terrain, (long) table + offset, 1),
+        require(offset >= headers && fits(terrain, (long) table + offset, 1),
                 "terrain fragment offset outside block");
         return table + offset;
     }
 
-    private static Mesh fragment(ByteBuffer bytes, ByteBuffer header, NovalisLevelLights lights,
-                                 NovalisLevelTextures textures, int triangles) throws AssetFormatException {
+    private static Mesh fragment(ByteBuffer bytes, ByteBuffer header, Rac1LevelLights lights,
+                                 Rac1LevelTextures textures, int triangles) throws AssetFormatException {
         int shared = u16(header, 0x16);
         int lod1 = u16(header, 0x18);
         int lod01 = u16(header, 0x1a);
@@ -116,7 +113,7 @@ final class NovalisLevelTerrain {
         return view(count == 0 ? new byte[0] : matches.getFirst().data());
     }
 
-    private static Material[] materials(ByteBuffer bytes, int count, NovalisLevelTextures textures)
+    private static Material[] materials(ByteBuffer bytes, int count, Rac1LevelTextures textures)
             throws AssetFormatException {
         var result = new Material[count];
         int[] registers = {0x06, 0x14, 0x08, 0x34, 0x36};
@@ -135,7 +132,7 @@ final class NovalisLevelTerrain {
     }
 
     private static List<Vertex> vertices(ByteBuffer data, int light, ByteBuffer vu, ByteBuffer[] positions,
-                                         ByteBuffer[] info, NovalisLevelLights lights) throws AssetFormatException {
+                                         ByteBuffer[] info, Rac1LevelLights lights) throws AssetFormatException {
         int x = data.getInt(light), y = data.getInt(light + 4), z = data.getInt(light + 8);
         var sites = new ArrayList<Vertex>();
         for (int tier = 0; tier < positions.length; tier++) {
@@ -155,12 +152,16 @@ final class NovalisLevelTerrain {
                 int word = u16(tier, at + 6);
                 require(word % 2 == 0 && word / 2 < sites.size(), "invalid VU terrain position address");
                 var p = sites.get(word / 2);
-                expanded.add(new Vertex(p.x(), p.y(), p.z(), NovalisRoomTerrain.uv(tier.getShort(at)),
-                        NovalisRoomTerrain.uv(tier.getShort(at + 2)), p.argb(), p.nx(), p.ny(), p.nz(), -1));
+                expanded.add(new Vertex(p.x(), p.y(), p.z(), uv(tier.getShort(at)),
+                        uv(tier.getShort(at + 2)), p.argb(), p.nx(), p.ny(), p.nz(), -1));
             }
         }
         require(expanded.size() <= 256, "terrain vertex indices exceed native capacity");
         return expanded;
+    }
+
+    public static float uv(short stored) {
+        return stored / (stored < 0 ? 8192f : 4096f);
     }
 
     static List<Face> faces(ByteBuffer strips, byte[] indices, int vertices, Material[] materials, int expected)
@@ -196,6 +197,6 @@ final class NovalisLevelTerrain {
             }
             next += count;
         }
-        throw new AssetFormatException("Novalis terrain strip terminator missing");
+        throw new AssetFormatException("Terrain strip terminator missing");
     }
 }

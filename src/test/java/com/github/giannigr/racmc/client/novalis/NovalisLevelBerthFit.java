@@ -2,8 +2,8 @@ package com.github.giannigr.racmc.client.novalis;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.SceneryKind;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.SceneryKind;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -29,7 +29,7 @@ final class NovalisLevelBerthFit {
 
     private NovalisLevelBerthFit() {}
 
-    static void verify(NovalisLevelArt art, NovalisLevelScene scene) {
+    static void verify(Rac1LevelArt art, NovalisLevelScene scene) {
         var instances = NovalisLevelScene.exteriorInstances(art);
         var ship = instances.stream().filter(i -> i.key().kind() == SceneryKind.MOBY && i.key().id() == 531
                 && i.id() == 983).findFirst().orElseThrow();
@@ -99,12 +99,12 @@ final class NovalisLevelBerthFit {
     }
 
     private static Map<String, Integer> sweep(NovalisLevelScene scene, int terrainCount,
-                                               List<NovalisLevelArt.Instance> instances, List<Sweep> route) {
+                                               List<Rac1LevelArt.Instance> instances, List<Sweep> route) {
         return sweep(scene, terrainCount, instances, route, false);
     }
 
     private static Map<String, Integer> sweep(NovalisLevelScene scene, int terrainCount,
-                                               List<NovalisLevelArt.Instance> instances, List<Sweep> route,
+                                               List<Rac1LevelArt.Instance> instances, List<Sweep> route,
                                                boolean checkCameraVisibility) {
         var contacts = new TreeMap<String, Integer>();
         for (var page : scene.pages()) {

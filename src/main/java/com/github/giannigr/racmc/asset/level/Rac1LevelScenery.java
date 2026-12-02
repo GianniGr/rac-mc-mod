@@ -1,12 +1,8 @@
-package com.github.giannigr.racmc.asset.novalis;
+package com.github.giannigr.racmc.asset.level;
 
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.*;
-import static com.github.giannigr.racmc.asset.novalis.NovalisLevelDecode.*;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.fits;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.slice;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.u16;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.u8;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.view;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelArt.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelDecode.*;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.TieClassReader;
@@ -21,18 +17,16 @@ import java.util.Map;
 import java.util.TreeSet;
 
 /** Static core class geometry and original placements, keyed independently of draw order. */
-final class NovalisLevelScenery {
-    static final int TIES = 1508;
-    static final int SHRUBS = 1208;
+final class Rac1LevelScenery {
     private static final int TIE_STRIDE = 0xe0;
-    private final NovalisRoomMedia source;
-    private final NovalisLevelTextures textures;
-    private final NovalisLevelLights lights;
+    private final Rac1LevelMedia source;
+    private final Rac1LevelTextures textures;
+    private final Rac1LevelLights lights;
     private final Map<ClassKey, Mesh> meshes = new LinkedHashMap<>();
     private final List<Instance> instances = new ArrayList<>();
     private final TreeSet<Integer> shrubStarts = new TreeSet<>();
 
-    NovalisLevelScenery(NovalisRoomMedia source, NovalisLevelTextures textures, NovalisLevelLights lights) {
+    Rac1LevelScenery(Rac1LevelMedia source, Rac1LevelTextures textures, Rac1LevelLights lights) {
         this.source = source;
         this.textures = textures;
         this.lights = lights;
@@ -46,7 +40,8 @@ final class NovalisLevelScenery {
         var index = source.index();
         int start = index.getInt(0x2c);
         int count = index.getInt(0x28);
-        require(count == 51 && start > 0 && fits(index, start, count * 48), "invalid shrub class table");
+        require(count == source.profile().shrubClasses() && start > 0 && fits(index, start, count * 48),
+                "invalid shrub class table");
         var shrubClasses = new LinkedHashMap<Integer, ShrubClass>();
         for (int i = 0; i < count; i++) {
             int at = start + i * 48;
@@ -60,7 +55,6 @@ final class NovalisLevelScenery {
         }
         ties(lease, mapping);
         shrubs(lease, shrubClasses);
-        NovalisLevelMobys.read(source, lease, mapping, this);
     }
 
     ByteBuffer blob(Rac1ClassEntry entry) throws AssetFormatException {
@@ -79,11 +73,12 @@ final class NovalisLevelScenery {
     }
 
     private void ties(Rac1MediaLease lease, ByteBuffer mapping) throws AssetFormatException, IOException {
-        var placements = table(source.gameplay(), 0x34, TIES, TIE_STRIDE);
-        for (int i = 0; i < TIES; i++) {
+        int count = source.profile().ties();
+        var placements = table(source.gameplay(), 0x34, count, TIE_STRIDE);
+        for (int i = 0; i < count; i++) {
             checkpoint(lease);
             int at = i * TIE_STRIDE;
-            int mapped = (NovalisLevelTerrain.FRAGMENTS + i) * 8;
+            int mapped = (source.profile().terrain() + i) * 8;
             require(mapping.getInt(mapped + 4) == placements.getInt(at + 0x0c), "stale tie visibility key");
             int distance = tieDistance(placements, at);
             if (distance == 0) {
@@ -96,7 +91,7 @@ final class NovalisLevelScenery {
                 try {
                     mesh = tieMesh(blob(entry), entry);
                 } catch (AssetFormatException malformed) {
-                    throw new AssetFormatException("Novalis tie class " + key.id() + ": " + malformed.getMessage(),
+                    throw new AssetFormatException("Tie class " + key.id() + ": " + malformed.getMessage(),
                             malformed);
                 }
                 meshes.put(key, mesh);
@@ -176,8 +171,9 @@ final class NovalisLevelScenery {
 
     private void shrubs(Rac1MediaLease lease, Map<Integer, ShrubClass> classes)
             throws AssetFormatException, IOException {
-        var placements = table(source.gameplay(), 0x3c, SHRUBS, 0x70);
-        for (int i = 0; i < SHRUBS; i++) {
+        int count = source.profile().shrubs();
+        var placements = table(source.gameplay(), 0x3c, count, 0x70);
+        for (int i = 0; i < count; i++) {
             checkpoint(lease);
             int at = i * 0x70;
             var key = new ClassKey(SceneryKind.SHRUB, placements.getInt(at));
@@ -186,16 +182,16 @@ final class NovalisLevelScenery {
                 var entry = classes.get(key.id());
                 try {
                     require(entry != null, "missing shrub class");
-                    mesh = NovalisLevelShrubs.mesh(blob(entry.offset()), entry, textures);
+                    mesh = Rac1LevelShrubs.mesh(blob(entry.offset()), entry, textures);
                 } catch (AssetFormatException malformed) {
-                    throw new AssetFormatException("Novalis shrub class " + key.id() + ": " + malformed.getMessage(),
+                    throw new AssetFormatException("Shrub class " + key.id() + ": " + malformed.getMessage(),
                             malformed);
                 }
                 meshes.put(key, mesh);
             }
             var transform = matrix(placements, at + 0x10);
             var palette = palette(mesh, 24, transform, placements.getInt(at + 0x60), placements, at + 0x50, false);
-            addInstance(i, key, NovalisLevelVisibility.ALWAYS_VISIBLE, shrubDistance(placements, at),
+            addInstance(i, key, Rac1LevelVisibility.ALWAYS_VISIBLE, shrubDistance(placements, at),
                     transform, mesh, palette);
         }
     }
@@ -227,15 +223,21 @@ final class NovalisLevelScenery {
 
     void addInstance(int id, ClassKey key, int bit, float distance, Transform transform, Mesh mesh,
                      List<Integer> palette) {
-        instances.add(new Instance(id, key, bit, distance, transform, transformBounds(mesh.bounds(), transform),
-                palette));
+        addInstance(id, key, bit, distance, transform, mesh, palette, -1);
     }
 
-    NovalisLevelTextures textures() { return textures; }
+    void addInstance(int id, ClassKey key, int bit, float distance, Transform transform, Mesh mesh,
+                     List<Integer> palette, int parent) {
+        instances.add(new Instance(id, key, bit, distance, transform, transformBounds(mesh.bounds(), transform),
+                palette, parent));
+    }
 
-    NovalisLevelLights lights() { return lights; }
+    Rac1LevelTextures textures() { return textures; }
+
+    Rac1LevelLights lights() { return lights; }
 
     static int tieDistance(ByteBuffer placements, int at) throws AssetFormatException {
+        // TieInstance stores a signed i32 here; the shrub field at the same offset is a float.
         int distance = placements.getInt(at + 4);
         require(distance >= 0 && distance <= 4096, "invalid tie draw distance");
         return distance;

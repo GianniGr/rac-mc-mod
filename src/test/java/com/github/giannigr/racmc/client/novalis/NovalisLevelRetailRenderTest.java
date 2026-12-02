@@ -3,10 +3,10 @@ package com.github.giannigr.racmc.client.novalis;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.Alpha;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.SceneryKind;
-import com.github.giannigr.racmc.asset.novalis.NovalisLevelArt.TextureTable;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Alpha;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.SceneryKind;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureTable;
 import com.github.giannigr.racmc.asset.novalis.NovalisLevelImporter;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.iso.Rac1DiscCatalog;
@@ -106,7 +106,7 @@ class NovalisLevelRetailRenderTest {
         return NovalisLevel.sourceToWorld(x, y, z);
     }
 
-    private static void checkTieDrawDistance(NovalisLevelArt art, NovalisLevelScene scene) {
+    private static void checkTieDrawDistance(Rac1LevelArt art, NovalisLevelScene scene) {
         var landing = NovalisLevel.WORLD_ORIGIN;
         var east = probe(scene, "landing facing east", landing, landing.add(1, 1.62, 0));
         var cave = probe(scene, "cave approach", new Vec3(2, 66, 15), new Vec3(2, 67.62, 16));
