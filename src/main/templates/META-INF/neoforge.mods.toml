@@ -70,6 +70,9 @@ config="racmc.visibomb-camera.mixins.json"
 [[mixins]]
 config="racmc.worn-gloves.mixins.json"
 
+[[mixins]]
+config="racmc.swingshot-presentation.mixins.json"
+
 # A list of mods - how many allowed here is determined by the individual mod loader.
 [[mods]] #mandatory
 
