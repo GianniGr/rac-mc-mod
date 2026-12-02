@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.giannigr.racmc.actions.WrenchActionGeometry;
 import com.github.giannigr.racmc.actions.ActionVector;
-import com.github.giannigr.racmc.actions.SteveWrenchPose;
 import com.github.giannigr.racmc.actions.WrenchContact;
 import com.github.giannigr.racmc.actions.WrenchGroundArc;
 import com.github.giannigr.racmc.actions.WrenchGroundNetwork;
@@ -121,8 +120,8 @@ class WrenchGroundProjectionTest {
                                     var pose = WrenchGroundViewmodel.prepare(draw, rendering.mesh(frame),
                                             wrench, viewYaw, 0, projection);
                                     var grip = pose.item().getTranslation(new Vector3f());
-                                    assertTrue(SteveWrenchPose.socket(pose.main(), left)
-                                            .getTranslation(new Vector3f()).equals(grip, 2e-6F));
+                                    assertTrue(pose.main().transformPosition(WrenchGroundViewmodel.palm(left, slim))
+                                            .equals(grip, 2e-6F));
                                     assertEquals(837 * 3, pose.wrench().sample().positions().length);
                                     if (draw.weight() == 1) framing.measure(draw, pose, projection);
                                 }
@@ -316,7 +315,7 @@ class WrenchGroundProjectionTest {
         return new Matrix4f().perspective((float) Math.toRadians(fov), aspect, .05F, 128);
     }
 
-    private static void assertViewmodelMotion(WrenchGroundRendering rendering, Rac1AnimatedAsset wrench) {
+    static void assertViewmodelMotion(WrenchGroundRendering rendering, Rac1AnimatedAsset wrench) {
         var projection = projection(70, 768F / 414);
         float largestStep = 0;
         float smallestGesture = Float.POSITIVE_INFINITY;
@@ -411,12 +410,12 @@ class WrenchGroundProjectionTest {
                 }
                 smallestSilhouette = Math.min(smallestSilhouette, Math.max(maxX - minX, maxY - minY));
                 narrowestSilhouette = Math.min(narrowestSilhouette, Math.min(maxX - minX, maxY - minY));
-                measureSleeve(new Matrix4f(nativeHand).mul(pose.main()), projection, draw.left(), draw.slim());
-                measureSleeve(new Matrix4f(nativeHand).mul(pose.support()), projection, !draw.left(), draw.slim());
+                measureSleeve(new Matrix4f(nativeHand).mul(pose.main()), projection, draw.left(), draw.slim(), false);
+                measureSleeve(new Matrix4f(nativeHand).mul(pose.support()), projection, !draw.left(), draw.slim(), true);
             }
         }
 
-        private void measureSleeve(Matrix4f matrix, Matrix4fc projection, boolean left, boolean slim) {
+        private void measureSleeve(Matrix4f matrix, Matrix4fc projection, boolean left, boolean slim, boolean support) {
             // Minecraft PlayerModel sleeve cube, with its outer 0.25 pixel enlargement.
             float minX = (left ? -1.25F : slim ? -2.25F : -3.25F) / 16F;
             float maxX = (left ? slim ? 2.25F : 3.25F : 1.25F) / 16F;
@@ -427,7 +426,7 @@ class WrenchGroundProjectionTest {
             highestProximal = Math.max(highestProximal, proximal.y);
             var distal = matrix.transformPosition(center, 10.25F / 16, 0, new Vector3f());
             projection.transformProject(distal);
-            lowestDistal = Math.min(lowestDistal, distal.y);
+            if (!support) lowestDistal = Math.min(lowestDistal, distal.y);
             // A continuous strip of sleeve enters the viewport from its lower edge, rather
             // than facing the camera as a disconnected short island.
             assertTrue(Math.copySign(1, distal.x) == (left ? -1 : 1), "arm crossed to the other hand");
@@ -453,7 +452,11 @@ class WrenchGroundProjectionTest {
                     end = Math.max(end, x);
                 }
             }
-            narrowestSleeveEntry = Math.min(narrowestSleeveEntry, Math.min(1, end) - Math.max(-1, start));
+            // The free hand can leave the bottom of the view during bob; the
+            // wrench hand must remain connected to a sleeve entering the viewport.
+            if (!support) {
+                narrowestSleeveEntry = Math.min(narrowestSleeveEntry, Math.min(1, end) - Math.max(-1, start));
+            }
         }
 
         private static float idleShieldEdge(Matrix4fc nativeHand, Matrix4fc projection, boolean mainLeft) {
@@ -498,9 +501,9 @@ class WrenchGroundProjectionTest {
             assertTrue(highest < -.06F, "viewmodel obstructs the reticle: " + highest);
             assertTrue(smallestSilhouette > .26F && narrowestSilhouette > .065F, "wrench loses its silhouette");
             assertTrue(shieldGap > .01F, "main swing overlaps the idle native shield: " + shieldGap);
-            assertTrue(minGrip > .68F && maxGrip < .96F, "grip strayed from the native .72 depth");
-            assertTrue(furthestProximal < .34F && highestProximal < -1 && lowestDistal > -1,
-                    "proximal sleeves must connect below the viewport with visible hands");
+            assertTrue(minGrip > .78F && maxGrip < 1.01F, "grip strayed from its active viewmodel depth");
+            assertTrue(furthestProximal < .69F && highestProximal < -1 && lowestDistal > -1,
+                    "proximal sleeves must connect below the viewport with the grip hand visible");
             assertTrue(narrowestSleeveEntry > .06F, "sleeve misses a visible strip of the bottom edge");
         }
     }

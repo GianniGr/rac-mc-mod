@@ -18,7 +18,7 @@ final class WrenchGroundMesh {
     private WrenchGroundMesh() {}
 
     static Rac1WrenchItemRenderer.GroundedGeometry fit(Rac1AnimatedAsset asset,
-            WrenchGroundRendering.Mesh view, Vector3f target, float weight) {
+            WrenchGroundRendering.Mesh view, Vector3f target, Vector3f across, float weight) {
         var held = Rac1ImportedItemPose.sample(asset, 1, 0);
         var heldHead = head(asset, 1, 0);
         if (heldHead == null || held.positions().length == 0 || !target.isFinite()
@@ -29,8 +29,17 @@ final class WrenchGroundMesh {
         float restLength = heldHead.length();
         var axis = new Vector3f(heldHead).div(restLength);
         float targetLength = target.length();
-        var aim = targetLength < .01F ? new Quaternionf()
-                : new Quaternionf().rotationTo(axis, new Vector3f(target).div(targetLength));
+        var aim = new Quaternionf();
+        if (targetLength >= .01F) {
+            var shaft = new Vector3f(target).div(targetLength);
+            aim.rotationTo(axis, shaft);
+            if (across != null) {
+                var span = aim.transform(headSpan(held.positions(), axis, restLength));
+                var normal = shaft.cross(span, new Vector3f());
+                float roll = (float) Math.atan2(normal.dot(across), span.dot(across));
+                aim.premul(new Quaternionf().rotationAxis(roll, shaft));
+            }
+        }
         var orientation = new Quaternionf().slerp(aim, weight);
         float length = restLength * (1 - weight) + Math.max(.01F, targetLength) * weight;
 
@@ -85,6 +94,27 @@ final class WrenchGroundMesh {
         var fittedHead = orientation.transform(new Vector3f(axis).mul(length));
         return new Rac1WrenchItemRenderer.GroundedGeometry(new Rac1ImportedItemPose.Sample(positions, normals),
                 fittedHead);
+    }
+
+    private static Vector3f headSpan(float[] positions, Vector3f axis, float length) {
+        // Find the widest radial direction at the held head. Use the held mesh
+        // so clip deformation cannot flip the chosen roll from frame to frame.
+        var u = axis.cross(Math.abs(axis.y) < .8F ? new Vector3f(0, 1, 0) : new Vector3f(0, 0, 1),
+                new Vector3f()).normalize();
+        var v = axis.cross(u, new Vector3f());
+        float uu = 0, vv = 0, uv = 0;
+        var point = new Vector3f();
+        for (int i = 0; i < positions.length; i += 3) {
+            point.set(positions[i], positions[i + 1], positions[i + 2]);
+            if (point.dot(axis) < length * .65F) continue;
+            float x = point.dot(u);
+            float y = point.dot(v);
+            uu += x * x;
+            vv += y * y;
+            uv += x * y;
+        }
+        float angle = .5F * (float) Math.atan2(2 * uv, uu - vv);
+        return u.mul((float) Math.cos(angle)).fma((float) Math.sin(angle), v);
     }
 
     private static Vector3f blendedHead(Rac1AnimatedAsset asset, WrenchGroundRendering.Mesh view, Vector3f held) {
