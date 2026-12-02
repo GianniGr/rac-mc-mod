@@ -9,8 +9,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /** One actor package and one in-flight read for the whole client. Only the client publishes it. */
-final class ShiftyMediaSlot<Decoded, Ready> {
-    record Selection(Path path, String discKey, long mediaGeneration, long resourceGeneration) {}
+public final class ShiftyMediaSlot<Decoded, Ready> {
+    public record Selection(Path path, String discKey, long mediaGeneration, long resourceGeneration) {}
 
     private final Executor worker;
     private final Function<Selection, Decoded> read;
@@ -23,8 +23,8 @@ final class ShiftyMediaSlot<Decoded, Ready> {
     private Ready ready;
     private boolean attempted;
 
-    ShiftyMediaSlot(Executor worker, Function<Selection, Decoded> read, Function<Decoded, Ready> publish,
-                    Consumer<Ready> release, Consumer<Throwable> report) {
+    public ShiftyMediaSlot(Executor worker, Function<Selection, Decoded> read, Function<Decoded, Ready> publish,
+                           Consumer<Ready> release, Consumer<Throwable> report) {
         this.worker = worker;
         this.read = read;
         this.publish = publish;
@@ -32,7 +32,7 @@ final class ShiftyMediaSlot<Decoded, Ready> {
         this.report = report;
     }
 
-    Ready update(Selection current, boolean needed) {
+    public Ready update(Selection current, boolean needed) {
         if (!Objects.equals(selection, current)) {
             selection = current;
             attempted = false;

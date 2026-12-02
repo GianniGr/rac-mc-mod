@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.asset.Rac1CrateDefinition;
 import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.bigal.BigAlSpawnEgg;
 import com.github.giannigr.racmc.block.RacMcBlocks;
+import com.github.giannigr.racmc.helga.HelgaSpawnEgg;
 import com.github.giannigr.racmc.item.weapon.decoy.DecoyGloveItem;
 import com.github.giannigr.racmc.item.weapon.doom.GloveOfDoomItem;
 import com.github.giannigr.racmc.item.weapon.drone.DroneDeviceItem;
@@ -136,6 +137,9 @@ public final class RacMcItems {
 
     public static final DeferredItem<BigAlSpawnEgg> BIG_AL_SPAWN_EGG =
             ITEMS.registerItem("big_al_spawn_egg", BigAlSpawnEgg::new, new Item.Properties().stacksTo(1));
+
+    public static final DeferredItem<HelgaSpawnEgg> HELGA_SPAWN_EGG =
+            ITEMS.registerItem("helga_spawn_egg", HelgaSpawnEgg::new, new Item.Properties().stacksTo(1));
 
     public static final DeferredItem<Rac1WrenchItem> OMNIWRENCH =
             ITEMS.registerItem("omniwrench", Rac1WrenchItem::new, new Item.Properties());

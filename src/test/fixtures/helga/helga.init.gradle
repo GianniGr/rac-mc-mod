@@ -1,0 +1,12 @@
+// Use with integration.init.gradle and shop/shop.init.gradle in a fresh private directory per stage.
+allprojects {
+    def root = file(project.property('integrationDirectory'))
+    def stage = project.property('helgaStage').toString()
+    if (!(stage in ['write', 'read'])) throw new GradleException('Use -PhelgaStage=write/read')
+    layout.buildDirectory.set(new File(root, 'build'))
+    afterEvaluate {
+        sourceSets.main.java.srcDir('src/test/fixtures/helga/java')
+        tasks.named('generateModMetadata').configure { into(layout.buildDirectory.dir('generated/sources/modMetadata')) }
+        neoForge.runs.gameTestServer.systemProperty('racmc.helgaStage', stage)
+    }
+}
