@@ -1,0 +1,112 @@
+package com.github.giannigr.racmc.race;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.Test;
+
+final class RaceRulesTest {
+    private static final List<Vec3> CIRCUIT = List.of(
+            v(2, 3), v(2, 7), v(2, 8), v(7, 8), v(8, 8), v(8, 4), v(8, 1),
+            v(4, 1), v(2, 1), v(2, 3), v(2, 4));
+
+    @Test
+    void acceptsExactlyThreeCompleteLapsAndOrdersFractionalFinishes() {
+        var route = route();
+        var rider = new RaceProgress(route);
+        var rival = new RaceProgress(route);
+        rider.sweep(v(2, 2), v(2, 4), 0, 1);
+        rival.sweep(v(2, 2), v(2, 4), 0, 1);
+        assertEquals(0, rider.completedLaps(), "initial line is an arm, not a lap");
+        assertEquals(0, RaceProgress.compare(rider, rival));
+        long tick = 1;
+        for (int lap = 1; lap <= 3; lap++) {
+            for (int i = 1; i < CIRCUIT.size(); i++) {
+                var from = CIRCUIT.get(i - 1);
+                var to = CIRCUIT.get(i);
+                rider.sweep(from, to, tick, tick + 1);
+                rival.sweep(from, to, tick + 0.125, tick + 1.125);
+                tick++;
+            }
+            assertEquals(lap, rider.completedLaps());
+            assertEquals(lap == 3, rider.finished());
+        }
+        assertTrue(RaceProgress.compare(rider, rival) < 0);
+        assertEquals(0.125, rival.finishTick() - rider.finishTick(), 1e-8);
+        double finish = rider.finishTick();
+        rider.sweep(v(2, 2), v(2, 4), 100, 101);
+        assertEquals(finish, rider.finishTick());
+    }
+
+    @Test
+    void missesOutsideWidthOrHeightAndDoesNotAdvanceOnShortcutOrReverse() {
+        var rider = new RaceProgress(route());
+        rider.sweep(v(2, 2), v(2, 4), 0, 1);
+        rider.sweep(v(4.5, 6), v(4.5, 8), 1, 2);
+        rider.sweep(new Vec3(2, 8, 6), new Vec3(2, 8, 8), 2, 3);
+        assertEquals(0, rider.nextGate());
+        rider.sweep(v(6, 8), v(8, 8), 3, 4);
+        assertEquals(RaceProgress.Notice.MISSED_GATE, rider.notice());
+        assertEquals(0, rider.nextGate());
+        rider.sweep(v(2, 8), v(2, 6), 4, 5);
+        assertEquals(RaceProgress.Notice.WRONG_WAY, rider.notice());
+        assertEquals(0, rider.nextGate());
+        rider.recovered(v(2, 6));
+        assertEquals(RaceProgress.Notice.NONE, rider.notice());
+        rider.sweep(v(2, 6), v(2, 7), 5, 6);
+        assertEquals(0, rider.nextGate());
+        rider.sweep(v(2, 7), v(2, 8), 6, 7);
+        assertEquals(1, rider.nextGate());
+        rider.sweep(v(2, 2), v(2, 4), 7, 8);
+        assertEquals(0, rider.completedLaps());
+        assertEquals(RaceProgress.Notice.MISSED_GATE, rider.notice());
+    }
+
+    @Test
+    void comparesSameTimeSweepsAndClipsRotatedPickupAxes() {
+        var rider = new RaceMotion(v(-2, 0), v(2, 0), 0, 1);
+        assertTrue(rider.contacts(new RaceMotion(v(0, -2), v(0, 2), 0, 1), .2, .4));
+        assertFalse(rider.contacts(new RaceMotion(v(0, -2), v(0, 2), 0, 0.15), .2, .4));
+        assertFalse(rider.contacts(new RaceMotion(new Vec3(0, 7, -2), new Vec3(0, 7, 2), 0, 1), .2, .4));
+        var half = new Vec3(.25, .6, 2);
+        var pickup = new RacePickup(v(0, 0), 90, half, half, true, 60, 40, 20);
+        assertTrue(pickup.playerTouches(List.of(RaceMotion.stopped(v(1.75, 0))), false));
+        assertFalse(pickup.playerTouches(List.of(RaceMotion.stopped(v(0, 1.75))), false));
+        assertFalse(pickup.playerTouches(List.of(rider), true));
+    }
+
+    @Test
+    void rivalStartsFromItsLanePacesDynamicallyAndFinishesWithTheSameGates() {
+        var route = route();
+        var points = CIRCUIT.subList(0, CIRCUIT.size() - 2).stream().map(feet -> new RaceRival.Point(feet, false)).toList();
+        var launch = List.of(new RaceRival.Point(v(2, 2), false), points.getFirst());
+        var pace = new RaceRival.Pace(.5, .9, .45, 12, 24, .1, -.15, .05, .07, .035, .08);
+        assertTrue(pace.approach(.55, 20, false, false, 0) > pace.approach(.55, 20, false, true, 0));
+        var rival = new RaceRival(new RaceRival.Lane(0, 0, launch, points, pace), route);
+        for (int tick = 1; tick <= 250 && !rival.progress().finished(); tick++) rival.tick(tick, true, List.of());
+        assertEquals(3, rival.progress().completedLaps());
+        assertTrue(rival.progress().finishTick() < 250);
+    }
+
+    private static RaceRoute route() {
+        var gates = List.of(gate(2, 7, 0, 1), gate(7, 8, 1, 0), gate(8, 4, 0, -1), gate(4, 1, -1, 0),
+                gate(2, 3, 0, 1));
+        var sections = new ArrayList<RaceRoute.Leg>();
+        sections.add(RaceRoute.Leg.along(CIRCUIT.subList(0, 2)));
+        sections.add(RaceRoute.Leg.along(CIRCUIT.subList(1, 4)));
+        sections.add(RaceRoute.Leg.along(CIRCUIT.subList(3, 6)));
+        sections.add(RaceRoute.Leg.along(CIRCUIT.subList(5, 8)));
+        sections.add(RaceRoute.Leg.along(CIRCUIT.subList(7, 10)));
+        return new RaceRoute(gates, sections, 3, true);
+    }
+
+    private static RaceGate gate(int x, int z, int dx, int dz) {
+        return new RaceGate(v(x, z), new Vec3(dx, 0, dz), 1.7, 0.5, 2);
+    }
+
+    private static Vec3 v(double x, double z) {
+        return new Vec3(x, 1, z);
+    }
+}
