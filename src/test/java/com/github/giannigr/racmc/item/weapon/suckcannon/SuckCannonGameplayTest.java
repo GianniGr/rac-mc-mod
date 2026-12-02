@@ -24,11 +24,13 @@ class SuckCannonGameplayTest {
         var bin = new SuckCannonMagazine(source);
         source.clear();
         assertEquals(List.of(CHICKEN, SMALL_SLIME), bin.creatures());
-        var loaded = bin.capture(BAT).capture(RABBIT).capture(SILVERFISH);
+        var loaded = bin.capture(BAT, false).capture(RABBIT, false).capture(SILVERFISH, false);
         assertFalse(loaded.canCapture(false));
         assertTrue(loaded.canCapture(true));
-        var overNormalCapacity = loaded.capture(ENDERMITE).capture(RABBIT);
+        assertThrows(IllegalStateException.class, () -> loaded.capture(ENDERMITE, false));
+        var overNormalCapacity = loaded.capture(ENDERMITE, true).capture(RABBIT, true);
         assertFalse(overNormalCapacity.canCapture(false));
+        assertThrows(IllegalStateException.class, () -> overNormalCapacity.capture(ENDERMITE, false));
         assertEquals(List.of(SMALL_SLIME, BAT, RABBIT, SILVERFISH, ENDERMITE, RABBIT),
                 overNormalCapacity.spendFirst().creatures());
         assertEquals(List.of(SMALL_SLIME, BAT, RABBIT, SILVERFISH), loaded.spendFirst().creatures());
@@ -37,9 +39,10 @@ class SuckCannonGameplayTest {
 
     @Test void persistentAndWireCodecsRejectOverCapacityAndUnknownTypes() {
         var legacy = new SuckCannonMagazine(List.of(CHICKEN, ENDERMITE, CHICKEN, SMALL_SLIME, SILVERFISH));
-        var gold = legacy.capture(BAT).capture(CHICKEN).capture(RABBIT).capture(SMALL_SLIME).capture(BAT);
+        var gold = legacy.capture(BAT, true).capture(CHICKEN, true).capture(RABBIT, true)
+                .capture(SMALL_SLIME, true).capture(BAT, true);
         assertFalse(gold.canCapture(true));
-        assertThrows(IllegalArgumentException.class, () -> gold.capture(CHICKEN));
+        assertThrows(IllegalStateException.class, () -> gold.capture(CHICKEN, true));
         for (var magazine : List.of(legacy, gold)) {
             var json = SuckCannonMagazine.CODEC.encodeStart(JsonOps.INSTANCE, magazine).getOrThrow();
             assertEquals(magazine, SuckCannonMagazine.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow());

@@ -169,7 +169,7 @@ public final class SuckCannonUse {
         // cannot credit this target twice; it has already been marked removed by Entity.
         target.discard();
         if (!target.isRemoved() || !current(player, hand) || cannon.magazine(hand.stack) != magazine) return;
-        var captured = magazine.capture(creature);
+        var captured = magazine.capture(creature, hand.goldSuction);
         cannon.magazine(hand.stack, captured);
         player.getInventory().setChanged();
         SuckCannonNetwork.send(player, Kind.SWALLOW, mouth.point(), mouth.point(), hand.goldSuction);

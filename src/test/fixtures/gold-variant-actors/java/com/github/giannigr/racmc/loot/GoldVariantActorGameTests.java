@@ -7,13 +7,18 @@ import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponCommerce;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import com.github.giannigr.racmc.item.RacMcItems;
+import com.github.giannigr.racmc.item.weapon.decoy.DecoySignal;
 import com.github.giannigr.racmc.item.weapon.decoy.Rac1Decoy;
 import com.github.giannigr.racmc.item.weapon.doom.DoomBot;
 import com.github.giannigr.racmc.item.weapon.doom.DoomCanister;
+import com.github.giannigr.racmc.item.weapon.doom.DoomCue;
+import com.github.giannigr.racmc.item.weapon.mine.MineGloveAction;
 import com.github.giannigr.racmc.item.weapon.mine.MineGloveCast;
 import com.github.giannigr.racmc.item.weapon.mine.MineGloveMine;
+import com.github.giannigr.racmc.item.weapon.morph.MorphORayAction;
 import com.github.giannigr.racmc.item.weapon.morph.MorphORayChicken;
 import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonMagazine;
+import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonNetwork;
 import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonShot;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.Channel;
@@ -30,6 +35,8 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
@@ -98,6 +105,9 @@ public final class GoldVariantActorGameTests {
             wall(h, 6, 8);
             checkBurst(h, restored, owner, clear, occluded,
                     () -> restored.hurt(level.damageSources().playerAttack(owner), 1));
+            h.assertTrue(fixture.cues(MineGloveAction.class).stream().filter(cue -> cue.gold()
+                            && cue.actor().equals(restored.getUUID()) && cue.kind() == MineGloveAction.Kind.BLAST).count() == 1,
+                    "Restored mine did not publish exactly one Gold blast cue");
         }
         h.succeed();
     }
@@ -129,6 +139,9 @@ public final class GoldVariantActorGameTests {
                         "Gold Doom bot lost its movement variant");
                 h.assertTrue(bot.hurt(level.damageSources().mobAttack(recipient), 1), "Accepted hit did not arm bot");
                 checkBurst(h, bot, owner, recipient, occluded, bot::tick);
+                h.assertTrue(fixture.cues(DoomCue.class).stream().filter(cue -> cue.gold()
+                                && cue.owner().equals(owner.getUUID()) && cue.kind() == DoomCue.Kind.BLAST).count() == 1,
+                        "Gold Doom blast cue lost its owner or was delivered twice");
             } finally {
                 fixture.close();
             }
@@ -157,12 +170,29 @@ public final class GoldVariantActorGameTests {
             attacker.setTarget(decoy);
             var clear = mob(h, EntityType.COW, center.add(2.4, 0, 0), true);
             var occluded = mob(h, EntityType.COW, center.add(0, 0, 2.4), true);
+            var protectedTarget = mob(h, EntityType.COW, center.add(0, 0, -2.4), true);
             wall(h, 6, 8);
             var crate = new BlockPos(4, 2, 6);
             h.setBlock(crate, RacMcBlocks.crate(Rac1Crates.BOLT).get());
             h.assertTrue(decoy.hurt(level.damageSources().mobAttack(attacker), 100), "Normal melee could not pop Gold Decoy");
-            checkBurst(h, decoy, owner, clear, occluded, decoy::tick);
+            Consumer<LivingIncomingDamageEvent> veto = event -> {
+                if (event.getEntity() == protectedTarget && event.getSource().getDirectEntity() == decoy) {
+                    event.setCanceled(true);
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(veto);
+            try {
+                checkBurst(h, decoy, owner, clear, occluded, decoy::tick);
+                h.assertTrue(protectedTarget.getHealth() == protectedTarget.getMaxHealth(),
+                        "Gold burst bypassed an ordinary incoming damage veto");
+            } finally {
+                NeoForge.EVENT_BUS.unregister(veto);
+            }
             h.assertBlockPresent(RacMcBlocks.crate(Rac1Crates.BOLT).get(), crate);
+            var cues = fixture.cues(DecoySignal.class);
+            h.assertTrue(cues.stream().filter(cue -> cue.gold() && cue.kind() == DecoySignal.Kind.RELEASE).count() == 1
+                            && cues.stream().filter(cue -> cue.gold() && cue.kind() == DecoySignal.Kind.BURST).count() == 1,
+                    "Paid Gold decoy must publish one release and one burst cue");
         }
         h.succeed();
     }
@@ -233,7 +263,10 @@ public final class GoldVariantActorGameTests {
         h.setBlock(crate, RacMcBlocks.crate(Rac1Crates.BOLT).get());
         var hits = new ArrayList<LivingIncomingDamageEvent>();
         Consumer<LivingIncomingDamageEvent> capture = event -> {
-            if (event.getEntity() == direct || event.getEntity() == clear || event.getEntity() == occluded) hits.add(event);
+            if (event.getSource().getDirectEntity() instanceof SuckCannonShot
+                    && (event.getEntity() == direct || event.getEntity() == clear || event.getEntity() == occluded)) {
+                hits.add(event);
+            }
         };
         NeoForge.EVENT_BUS.addListener(capture);
         fixture.use();
@@ -243,6 +276,9 @@ public final class GoldVariantActorGameTests {
                 h.assertTrue(!fixture.stack.has(RacMcItems.SUCK_CANNON_MAGAZINE.get()), "Gold shot did not debit FIFO once");
                 assertHits(h, hits, owner, direct, clear);
                 h.assertBlockPresent(RacMcBlocks.crate(Rac1Crates.BOLT).get(), crate);
+                h.assertTrue(fixture.cues(SuckCannonNetwork.Frame.class).stream().filter(cue -> cue.gold()
+                                && cue.owner().equals(owner.getUUID()) && cue.kind() == SuckCannonNetwork.Kind.IMPACT).count() == 1,
+                        "Gold Suck Cannon must publish exactly one attributed impact cue");
             } finally {
                 NeoForge.EVENT_BUS.unregister(capture);
                 fixture.close();
@@ -292,6 +328,10 @@ public final class GoldVariantActorGameTests {
                             () -> restored.hurt(level.damageSources().mobAttack(receiver), 100));
                     h.assertTrue(receiver.getTarget() != restored, "Dead Gold chicken retained a redirected target");
                     h.assertBlockPresent(RacMcBlocks.crate(Rac1Crates.BOLT).get(), crate);
+                    h.assertTrue(fixture.cues(MorphORayAction.class).stream().filter(cue -> cue.gold()
+                                    && cue.kind() == MorphORayAction.Kind.CHICKEN_BURST
+                                    && cue.owner().equals(owner.getUUID()) && cue.actor() == restored.getId()).count() == 1,
+                            "Restored Gold chicken must deliver one world cue after the ray is put away");
                 } finally {
                     fixture.close();
                 }
@@ -323,7 +363,7 @@ public final class GoldVariantActorGameTests {
         h.assertTrue(hits.size() == targets.length && hits.stream().allMatch(event -> event.getSource().getEntity() == owner)
                         && hits.stream().map(LivingIncomingDamageEvent::getEntity).toList().containsAll(List.of(targets)),
                 "Expected one attributed contact per admitted visible target; saw " + hits.stream()
-                        .map(event -> event.getEntity().getType().toString()).toList());
+                        .map(event -> event.getEntity().getId() + " via " + event.getSource().getMsgId()).toList());
     }
 
     private static <T extends Entity> T one(GameTestHelper h, Class<T> type) {
@@ -333,7 +373,8 @@ public final class GoldVariantActorGameTests {
     }
 
     private static AABB bounds(GameTestHelper h) {
-        return new AABB(h.absolutePos(new BlockPos(0, 0, 0)), h.absolutePos(new BlockPos(12, 9, 12)));
+        return new AABB(Vec3.atLowerCornerOf(h.absolutePos(BlockPos.ZERO)),
+                Vec3.atLowerCornerOf(h.absolutePos(new BlockPos(12, 9, 12))));
     }
 
     private static Vec3 at(GameTestHelper h, int x, int y, int z) {
@@ -362,6 +403,7 @@ public final class GoldVariantActorGameTests {
         final ServerPlayer player;
         final ItemStack stack;
         final EmbeddedChannel channel = new EmbeddedChannel();
+        final List<CustomPacketPayload> payloads = new ArrayList<>();
 
         Owner(GameTestHelper h, Item item, Item ammo) {
             var level = h.getLevel();
@@ -373,9 +415,12 @@ public final class GoldVariantActorGameTests {
             player.connection = new ServerGamePacketListenerImpl(level.getServer(), connection,
                     player, CommonListenerCookie.createInitial(profile, false)) {
                 @Override public boolean isAcceptingMessages() { return true; }
-                @Override public void send(Packet<?> packet) {}
+                @Override public void send(Packet<?> packet) {
+                    if (packet instanceof ClientboundCustomPayloadPacket custom) payloads.add(custom.payload());
+                }
             };
-            players().put(player.getUUID(), player);
+            playerIndex().put(player.getUUID(), player);
+            broadcastPlayers().add(player);
             player.setGameMode(GameType.SURVIVAL);
             player.setPos(at(h, 3, 2, 2));
             player.setNoGravity(true);
@@ -390,8 +435,9 @@ public final class GoldVariantActorGameTests {
             var ledger = Rac1BoltLedger.get(h.getLevel());
             h.assertTrue(ledger.credit(player.getUUID(), family.normalBoltPrice())
                             && ledger.commitGoldWeapon(player.getUUID(), family, 4) == Rac1GoldWeaponCommerce.Status.PURCHASED
-                            && Rac1GoldWeaponVariants.isGoldForUse(player, family, stack),
-                    "Fixture requires the authoritative Gold ledger and shared actor admission");
+                            && Rac1GoldWeaponVariants.isGoldForUse(player, family, stack)
+                            && !Rac1GoldWeaponVariants.isGoldForUse(player, family, stack.copy()),
+                    "Gold admission must use the authoritative ledger and exact held stack");
         }
 
         void use() { player.getMainHandItem().use(player.level(), player, InteractionHand.MAIN_HAND); }
@@ -404,19 +450,33 @@ public final class GoldVariantActorGameTests {
 
         boolean spentRound() { return player.getOffhandItem().getCount() == 1; }
 
+        <T extends CustomPacketPayload> List<T> cues(Class<T> type) {
+            return payloads.stream().filter(type::isInstance).map(type::cast).toList();
+        }
+
         @Override public void close() {
             player.stopUsingItem();
             NeoForge.EVENT_BUS.post(new PlayerEvent.PlayerLoggedOutEvent(player));
-            players().remove(player.getUUID(), player);
+            broadcastPlayers().remove(player);
+            playerIndex().remove(player.getUUID(), player);
             channel.finishAndReleaseAll();
         }
 
         @SuppressWarnings("unchecked")
-        private Map<UUID, ServerPlayer> players() {
+        private Map<UUID, ServerPlayer> playerIndex() {
+            return (Map<UUID, ServerPlayer>) playerListField("playersByUUID");
+        }
+
+        @SuppressWarnings("unchecked")
+        private List<ServerPlayer> broadcastPlayers() {
+            return (List<ServerPlayer>) playerListField("players");
+        }
+
+        private Object playerListField(String name) {
             try {
-                var field = PlayerList.class.getDeclaredField("playersByUUID");
+                var field = PlayerList.class.getDeclaredField(name);
                 field.setAccessible(true);
-                return (Map<UUID, ServerPlayer>) field.get(player.server.getPlayerList());
+                return field.get(player.server.getPlayerList());
             } catch (ReflectiveOperationException error) {
                 throw new AssertionError("Fixture cannot index its in-process owner", error);
             }

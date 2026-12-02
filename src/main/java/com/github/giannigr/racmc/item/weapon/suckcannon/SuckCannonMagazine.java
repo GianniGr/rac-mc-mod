@@ -84,7 +84,8 @@ public record SuckCannonMagazine(List<Creature> creatures) {
     static int capacity(boolean gold) { return gold ? GOLD_CAPACITY : CAPACITY; }
     boolean canCapture(boolean gold) { return size() < capacity(gold); }
 
-    SuckCannonMagazine capture(Creature creature) {
+    SuckCannonMagazine capture(Creature creature, boolean gold) {
+        if (!canCapture(gold)) throw new IllegalStateException("Suck Cannon has reached its capture limit");
         var next = new ArrayList<>(creatures);
         next.add(creature);
         return new SuckCannonMagazine(next);

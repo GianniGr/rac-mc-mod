@@ -39,6 +39,7 @@ final class MorphORayConversion {
         ServerLevel level;
         boolean joining;
         boolean firstJoin;
+        boolean accepted;
     }
 
     private MorphORayConversion() {}
@@ -62,7 +63,7 @@ final class MorphORayConversion {
 
     static boolean staged(ServerLevel level, Entity entity) {
         var attempt = ACTIVE.get(level.getServer());
-        return attempt != null && entity == attempt.replacement;
+        return attempt != null && entity == attempt.replacement && !attempt.accepted;
     }
 
     static boolean replace(ServerPlayer owner, Mob source, boolean gold, BooleanSupplier stillInContact) {
@@ -73,7 +74,6 @@ final class MorphORayConversion {
         var attempt = new Attempt();
         attempt.level = level;
         ACTIVE.put(server, attempt);
-        boolean committed = false;
         try {
             if (!sourceCurrent(owner, level, source, position, stillInContact)) return false;
             if (level.getEntitiesOfClass(MorphORayChicken.class, source.getBoundingBox().inflate(16),
@@ -102,11 +102,11 @@ final class MorphORayConversion {
                     || !replacementCurrent(level, chicken, position)
                     || !sourceCurrent(owner, level, source, position, stillInContact)) return false;
             source.discard();
-            committed = true;
+            attempt.accepted = true;
             EventHooks.onLivingConvert(source, chicken);
             return true;
         } finally {
-            if (!committed && attempt.replacement != null) attempt.replacement.discard();
+            if (!attempt.accepted && attempt.replacement != null) attempt.replacement.discard();
             ACTIVE.remove(server);
         }
     }

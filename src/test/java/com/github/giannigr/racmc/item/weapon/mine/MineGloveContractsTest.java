@@ -57,7 +57,7 @@ class MineGloveContractsTest {
         var dimension = ResourceLocation.withDefaultNamespace("overworld");
         var actor = UUID.randomUUID();
         var payload = new MineGloveAction(MineGloveAction.Kind.RELEASE, dimension, actor,
-                new Vec3(-2, 1.25, 4), UUID.randomUUID(), true);
+                new Vec3(-2, 1.25, 4), UUID.randomUUID(), true, true);
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             MineGloveAction.CODEC.encode(buffer, payload);
