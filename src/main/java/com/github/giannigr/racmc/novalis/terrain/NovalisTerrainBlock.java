@@ -67,7 +67,15 @@ public final class NovalisTerrainBlock extends Block implements SimpleWaterlogge
         return registered().piece(low, high, !covered, false);
     }
 
-    /** Authored links without corresponding retail geometry retain their own visible surface. */
+    BlockState fittedFloorCap(int eighths) {
+        return defaultBlockState().setValue(PIECE, switch (eighths) {
+            case 1 -> Piece.BOTTOM_EIGHTH;
+            case 5 -> Piece.BOTTOM_FIVE_EIGHTHS;
+            default -> throw new IllegalArgumentException("Unregistered Novalis floor cap: " + eighths);
+        });
+    }
+
+    /** Authored appearance flag. It makes no claim about which imported faces are drawn in a frame. */
     public static boolean hasRetailSurface(BlockState state) {
         return state.getBlock() instanceof NovalisTerrainBlock && !state.getValue(TRANSITION);
     }
@@ -122,12 +130,15 @@ public final class NovalisTerrainBlock extends Block implements SimpleWaterlogge
     private enum Piece implements StringRepresentable {
         FULL("full", 0, 4), BOTTOM_1("bottom_1", 0, 1), BOTTOM_2("bottom_2", 0, 2),
         BOTTOM_3("bottom_3", 0, 3), TOP_1("top_1", 3, 4), TOP_2("top_2", 2, 4),
-        TOP_3("top_3", 1, 4), MID_1("mid_1", 1, 2), MID_2("mid_2", 1, 3), MID_3("mid_3", 2, 3);
+        TOP_3("top_3", 1, 4), MID_1("mid_1", 1, 2), MID_2("mid_2", 1, 3), MID_3("mid_3", 2, 3),
+        BOTTOM_EIGHTH("bottom_eighth", 2), BOTTOM_FIVE_EIGHTHS("bottom_five_eighths", 10);
 
         private static final Piece[][] BY_HEIGHT = new Piece[4][5];
         static {
             for (var piece : values()) {
-                BY_HEIGHT[piece.low][piece.high] = piece;
+                if (piece.low >= 0) {
+                    BY_HEIGHT[piece.low][piece.high] = piece;
+                }
             }
         }
 
@@ -137,10 +148,18 @@ public final class NovalisTerrainBlock extends Block implements SimpleWaterlogge
         private final VoxelShape shape;
 
         Piece(String name, int low, int high) {
+            this(name, low, high, box(0, low * 4, 0, 16, high * 4, 16));
+        }
+
+        Piece(String name, int heightInPixels) {
+            this(name, -1, -1, box(0, 0, 0, 16, heightInPixels, 16));
+        }
+
+        Piece(String name, int low, int high, VoxelShape shape) {
             this.name = name;
             this.low = low;
             this.high = high;
-            this.shape = box(0, low * 4, 0, 16, high * 4, 16);
+            this.shape = shape;
         }
 
         @Override

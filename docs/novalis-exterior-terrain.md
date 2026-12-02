@@ -30,16 +30,17 @@ the same shape. The pad and departure marker have separate visual handling.
 ## Playable terrain
 
 The terrain follows separate floor, wall, ceiling, ledge and water layers. Quarter-block rises
-round authored slopes for the native player step height; a single column can have nothing
+round authored slopes for the native player step height, with eighth-block caps at the pump
+bend, reservoir lip and Waterworks bonus ledge. A single column can have nothing
 between a submerged bed and a higher platform or rock ceiling. Sound, renderer visibility and
 other scenic geometry do not create server supports.
 
 | Region | Native traversal | Limits |
 |---|---|---|
 | Landing hub and western overhang | Wider irregular pavement, raised berth, separate dry bypass and shallow-runout bed east of the pad; western ledge descends independently beneath the upper shelf. | The west reach ends near the measured wet cut. Its alternate exit is unconfirmed. |
-| Waterworks foot and upper chambers | Lower rising gallery, overhead arch, lift boarding shelves and clear flight columns; separate intermediate gallery, two-layer upper reservoir and Worker hall. Short authored ledge steps near the high Gold Bolt route represent a wall-jump adaptation. | Requires moving platforms to connect the vertical stages. The unmeasured continuous rapids descent, retail current and crank progression are outside the static terrain. |
-| Mushroom Cave | Dry entrance beyond the berth, a deep near pool, sill by the first door, a roofed swimming connection with spots to resurface, and a distinct far dry cavern with a ledge toward the second door. | Crank gates and breakable rock are unimplemented. Other deep branches and original item placement are unverified. |
-| Tobruk Crater | High and low banks for the class-726 lift, a separate cliff ledge bypass, lower basin, a wet crossing below the hinged-bridge gap, mission-side dry terrace, and rising ridge. | The bypass and ridge have short hops. The hinged-bridge mechanism and the route beyond the surveyed ridge are outside this fit. |
+| Waterworks foot and upper chambers | Lower rising gallery, overhead arch, lift boarding shelves and clear flight columns; separate intermediate gallery, a separate deck above the upper reservoir, and Worker hall. The west pump bend stays on the narrow rim around the open gap. | Moving platforms connect the vertical stages. The high Gold Bolt ledge has support but no wall-jump substitute. The rapids descent, currents, and crank progression remain unimplemented. |
+| Mushroom Cave | Dry entrance beyond the berth, a wider deep bend, sill by the first door, submerged passage with resurfacing space, and a distinct far dry cavern with a ledge toward the second door. | Crank gates and breakable rock are unimplemented. Other deep branches and original item placement are unverified. |
+| Tobruk Crater | High and low banks for the class-726 lift, lower basin, a wet crossing below the hinged-bridge gap, mission-side dry terrace, and rising ridge. | The lift replaces the cliff staircase. The hinged bridge and the route beyond the surveyed ridge are outside this fit. |
 | Crater river and Hydro-Pack cavern | Two swimmable reaches at the lower elevation, separated from higher rock at the tunnel, with recovery banks and a dry upper cavern ledge. | Retail currents and Hydro-Pack gating are unimplemented; the dry cavern opening and swim-bank transitions need a live pass. |
 
 Decorative scenery and distant vistas outside these footprints can have no playable floor. The
@@ -49,8 +50,28 @@ fluids. Diagonal side contacts, water surface heights and motion differ between 
 Covered terrain uses a native collision state with no rendered quads while original exterior
 art is ready. During loading or if art becomes unavailable, stone fallback quads show the
 generated support, including the arrival path to the pad and departure tiles. Authored short
-links that have no original art remain visible. Native fluids and interactions are independent
-of these visual states.
+links that have no original art remain visible. Scene readiness switches the fallback; it isn't
+evidence that a particular collider matches a visible surface. Check support and both sides of
+a route boundary against the local art, including overhead clearance and deliberate gaps.
+Native fluids and interactions are independent of these visual states.
+
+### Fit checks from the #73 live trial
+
+The supplied poses were replayed headlessly with the fresh generator and both discs' opaque
+art. These are local rays, not a reconstruction of the screenshots, player motion or GPU depth.
+
+| Site | Composed T55 pin | Corrected native terrain |
+|---|---|---|
+| Upper lift approach `(1.685, 65, -4.781)` | Native and imported floor both Y65; supplied yaw/pitch missed both. | Same floor and dock; removed the off-route cliff staircase whose mid-sections had no matching visible floor. |
+| West pump room `(74.720, 84.25, -10.020)` | Native floor Y84.25; art Y84.124. The diagonal connector also supported nearby empty art columns. | Floor Y84.125 around the room, with a narrower route around the open bend and a side wall at the measured west edge. |
+| Upper reservoir `(89.5, 84.25, -21.5)` | Native bed Y79 and water below the visible Y84.125 lip, with no lip support. | Local Y84.125 deck; water and submerged movement remain below it. |
+| Mushroom approach `(2, 65.75, 15)` | An up ray hit a native roof at Y70; a west eye-level ray hit at X-1. Neither ray hit nearby opaque art. | No artificial entry roof or side wall at these contacts. The entrance keeps its dry floor. |
+| Mushroom flying pose `(9.003, 68.810, 29.727)` | The center ray hit the native rim near `(-3.462, 62.626, 33)` before the selected rock floor near `(-6.775, 60.552, 33.870)`. | The bend is deeper through the earlier hit and has no solid hit within the first 16 blocks of the replay ray. |
+
+The opaque cave ties can still enter the original camera's near plane without a native hit.
+At the deep bend, the native source-water surface is Y65.889; R41 sampled original water at
+Y65.785 nearby. Native collision probes separate these from rock hits. Imported water ordering,
+near-plane clipping, and actual frame appearance remain renderer and client verification work.
 
 ## Moving-platform interfaces
 
@@ -73,8 +94,8 @@ deck does not abut a bank.
 
 Generation occurs in the noise stage. Existing full chunks, their blocks and prior edits remain as
 saved, and the next newly generated chunk uses the fitted layout. This preserves existing visit
-records, the pad, and Overworld return; a world with both layouts can have sharp seams or an old
-stair inside a newly used lift corridor. A saved block edit can still deny an unsafe endpoint.
+records, the pad, and Overworld return. A world with different terrain generations can retain the
+old stairs, raised banks, or sharp seams. A saved block edit can still deny an unsafe endpoint.
 
 For an upgrade of already generated terrain, first move visitors and their equipment to the
 Overworld and make a stopped-world copy. Inventory the generated chunks and edits within the
@@ -111,7 +132,7 @@ the fitted reader with `-PnovalisTerrainExpectLegacy=true`. This checks that the
 hub state, a removed floor and a placed glass block survive while a new Hydro-Pack chunk uses
 the fitted layout.
 
-The fitted writer checks more than 60 terrain chunks: two-way walking, short hops, swimming,
+The fitted writer checks two-way walking, short hops, swimming,
 Mushroom Cave dry-to-pool and swim-to-bank seams, 16 lift-bank standing poses, and clearance
 for the crater lift and seven Waterworks caps. Floor, wall,
 ceiling and gap rays use all three native pick modes. The [travel
