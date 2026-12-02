@@ -8,9 +8,10 @@ the original first fill of **25** rounds.
 
 ## Acquisition and ammo
 
-Until Rilgar is available, find **Shifty Salesman Spawn Egg** in the Creative
-Spawn Eggs or RaC tab and use it on the top of a solid block with clear, dry
-space above it. The seller remains in the world across sales and saves;
+The Rilgar visit covers the [hoverboard course](rilgar-race.md); Shifty is placed
+using **Shifty Salesman Spawn Egg** from the Creative Spawn Eggs or RaC tab. Use
+it on the top of a solid block with clear, dry space above it. The seller remains
+in the world across sales and saves;
 a Creative attack removes him. In Survival or Creative, use the seller with
 your main hand and explicitly confirm his server quote. The complete sale costs
 **150,000 bolts** and delivers **one launcher and 25 additional rounds** in
