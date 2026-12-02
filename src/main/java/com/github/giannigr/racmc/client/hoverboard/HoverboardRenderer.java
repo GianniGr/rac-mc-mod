@@ -52,24 +52,29 @@ public final class HoverboardRenderer extends EntityRenderer<Rac1Hoverboard> {
             poses.mulPose(Axis.YP.rotationDegrees(-yaw));
             poses.translate(0, Rac1Hoverboard.DECK_HEIGHT, 0);
             poses.mulPose(Axis.ZP.rotationDegrees(bank));
-            HoverboardResources.request();
-            var art = HoverboardResources.get();
-            if (art != null && art.textures().length != 0 && art.neutral() != null) {
-                poses.mulPose(Axis.YP.rotationDegrees(-90)); // Retail local +X points along Minecraft local +Z.
-                poses.scale(0.75F, 0.75F, 0.75F);
-                var frames = ramp ? art.ramp() : art.jump();
-                var sample = airTicks > 0
-                        ? frames[Math.min(frames.length - 1, (int) ((airTicks - 1 + partialTick) * 1.5F))]
-                        : art.neutral();
-                Rac1MeshRenderer.render(poses, buffers, art.media().art().mesh(), sample.positions(),
-                        sample.normals(), art.textures(), light, false);
-            } else {
-                box(poses, buffers, light, Blocks.GRAY_CONCRETE, -.22, -.10, -.35, .44F, .10F, .69F);
-                box(poses, buffers, light, Blocks.CYAN_CONCRETE, -.16, -.08, .34, .32F, .08F, .08F);
-                box(poses, buffers, light, Blocks.ORANGE_CONCRETE, -.15, -.11, -.41, .30F, .055F, .08F);
-            }
+            drawDeck(poses, buffers, light, airTicks, partialTick, ramp);
         } finally {
             poses.popPose();
+        }
+    }
+
+    static void drawDeck(PoseStack poses, MultiBufferSource buffers, int light,
+                         int airTicks, float partialTick, boolean ramp) {
+        HoverboardResources.request();
+        var art = HoverboardResources.get();
+        if (art != null && art.textures().length != 0 && art.neutral() != null) {
+            poses.mulPose(Axis.YP.rotationDegrees(-90)); // Retail local +X points along Minecraft local +Z.
+            poses.scale(0.75F, 0.75F, 0.75F);
+            var frames = ramp ? art.ramp() : art.jump();
+            var sample = airTicks > 0
+                    ? frames[Math.min(frames.length - 1, (int) ((airTicks - 1 + partialTick) * 1.5F))]
+                    : art.neutral();
+            Rac1MeshRenderer.render(poses, buffers, art.media().art().mesh(), sample.positions(),
+                    sample.normals(), art.textures(), light, false);
+        } else {
+            box(poses, buffers, light, Blocks.GRAY_CONCRETE, -.22, -.10, -.35, .44F, .10F, .69F);
+            box(poses, buffers, light, Blocks.CYAN_CONCRETE, -.16, -.08, .34, .32F, .08F, .08F);
+            box(poses, buffers, light, Blocks.ORANGE_CONCRETE, -.15, -.11, -.41, .30F, .055F, .08F);
         }
     }
 

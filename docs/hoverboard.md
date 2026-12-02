@@ -1,12 +1,14 @@
 # RaC1 hoverboard
 
-The hoverboard is a native one-seat, server-driven vehicle. The assigned race
-event creates a transient board at a checked start. For a standalone developer
-fixture, summon `racmc:hoverboard` with its feet on a dry floor and right-click
-it in normal interaction range. It needs a 0.78-block-wide footprint and 1.98
-blocks headroom for a standard player; scaled players use their actual standing
-dimensions. An event board never persists as a chunk entity or player root
-vehicle.
+The hoverboard is a native one-seat, server-driven vehicle. In Creative, take
+the **Hoverboard** from the RaC tab and right-click the top of a dry support
+block with clear space above it. Right-click the board to ride it, or crouch
+and right-click an empty placed board to return one item to a free inventory
+slot. If your inventory is full, the board stays in the world. Summoned boards
+can also be ridden but can't be picked up. A board needs a 0.78-block-wide
+footprint and 1.98 blocks of headroom for a standard player; scaled players use
+their actual standing dimensions. The race creates its own transient boards,
+which can't be picked up or saved.
 
 | Remappable Minecraft binding | Hoverboard action |
 |---|---|
@@ -15,11 +17,11 @@ vehicle.
 | Back (S) | Brake without reversing. |
 | Jump (Space) | Press to jump; holding extends an ordinary jump. |
 | Sprint (Left Ctrl) | Spend the short standalone boost reserve. Race pickups drive timed boost automatically. |
-| Sneak (Left Shift) | Dismount onto a checked loaded stand. Also works during countdown. |
+| Sneak (Left Shift) | Dismount from a free-ride board onto a checked loaded stand. Race boards ignore Sneak during countdown, laps and recovery. |
 
 No motion input is consumed when a menu is open or the window loses focus.
 Missing input expires after five server ticks. A fresh released key is required
-to arm jump or dismount. A first-person rider gets the rear third-person chase
+to arm jump or free-ride dismount. A first-person rider gets the rear third-person chase
 view by default; it follows the board's turn while preserving mouse look.
 Changing perspective manually gives camera control back to the player. When the
 automatically selected perspective is still active, dismount restores
@@ -79,9 +81,10 @@ uses `RACMC_P118_NTSC` and `RACMC_P118_PAL` only for optional in-place media
 checks. The isolated native tests use the opt-in
 `src/test/fixtures/hoverboard/hoverboard.init.gradle` and a fresh absolute
 `-PhoverboardGameTestDirectory` with `runGameTestServer`. They exercise native
-seating, tracker pairing, countdown cancellation, stale input and native
-vehicle packet rejection, wall/headroom shapes, ramp/jump/boost, ordered
-sweep reporting, and loaded recovery. Interactive rider fit, chase view,
+seating, tracker pairing, race Shift lock and explicit cancellation, Creative
+placement and reclaim, stale input and native vehicle packet rejection,
+wall/headroom shapes, ramp/jump/boost, ordered sweep reporting, and loaded
+recovery. Interactive rider fit, chase view,
 remaps and audible operation are separate verification.
 
 [hero]: https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hero/hoverboard.rs
