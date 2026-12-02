@@ -98,8 +98,8 @@ final class HoverboardMotion {
             jumpHold = 0;
             rampJump = false;
             vertical = 0;
-            // Native ramp proxy: an upward deck riser just traveled under power.
-            if (!blocked && movedY > 0.04 && requestedY < 0) {
+            // Small deck risers represent ramps; climbing a curb does not prime a ramp jump.
+            if (!blocked && movedY > 0.04 && movedY <= HoverboardSpace.RAMP_STEP + 1.0E-6 && requestedY < 0) {
                 rampWindow = 7;
                 slopeLift = Math.min((speed + extra) * 0.5, movedY / STEP_SECONDS);
             }
