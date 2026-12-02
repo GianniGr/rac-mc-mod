@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.novalis;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.novalis.NovalisExteriorRoute.Arrival;
 import com.github.giannigr.racmc.novalis.NovalisExteriorRoute.UsePoint;
+import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.NovalisVisitAnchor.Phase;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import com.github.giannigr.racmc.ship.Rac1TravelShip;
@@ -529,7 +530,7 @@ public final class NovalisRoomVisit {
             try (var lease = new ArrivalLease(level, chunks, UUID.randomUUID())) {
                 return lease.prepare() && player.serverLevel() == level && !player.isRemoved()
                         && player.position().equals(feet)
-                        && safeExterior(player, level, body);
+                        && (safeExterior(player, level, body) || NovalisPlatforms.hasSavedSupport(player));
             }
         }
         if (visit.phase() == Phase.LINKED_ROOM && player.server.getLevel(NovalisLevel.LEVEL) == null) return false;

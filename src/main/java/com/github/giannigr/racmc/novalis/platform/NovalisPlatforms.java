@@ -1,0 +1,287 @@
+package com.github.giannigr.racmc.novalis.platform;
+
+import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.SectionPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.BooleanOp;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
+import org.jetbrains.annotations.Nullable;
+
+/** Level-local authority. Entity chunks never own progress or spawn an independent copy. */
+@EventBusSubscriber(modid = RacMcConstants.MOD_ID)
+public final class NovalisPlatforms extends SavedData {
+    private static final String RIDE_TAG = "racmc:novalis_platform_ride";
+    private static final double CONTACT = .025;
+    private static final double CALL_RADIUS = 5;
+    private static final Factory<NovalisPlatforms> FACTORY = new Factory<>(NovalisPlatforms::new, NovalisPlatforms::load);
+    private final Map<Integer, PlatformMotion> motion = new HashMap<>();
+    private final Map<Integer, NovalisPlatformEntity> views = new HashMap<>();
+
+    private NovalisPlatforms() {}
+
+    static NovalisPlatforms get(ServerLevel level) {
+        return level.getDataStorage().computeIfAbsent(FACTORY, "racmc_novalis_platforms");
+    }
+
+    private static NovalisPlatforms load(CompoundTag tag, HolderLookup.Provider registries) {
+        var saved = new NovalisPlatforms();
+        if (tag.getInt("Version") == 1) {
+            for (var route : PlatformRoute.ALL) {
+                String key = Integer.toString(route.placement());
+                if (tag.contains(key, Tag.TAG_COMPOUND)) {
+                    saved.motion.put(route.placement(), PlatformMotion.load(tag.getCompound(key), route));
+                }
+            }
+        }
+        return saved;
+    }
+
+    @Override
+    public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
+        tag.putInt("Version", 1);
+        motion.forEach((placement, state) -> tag.put(Integer.toString(placement), state.save()));
+        return tag;
+    }
+
+    @SubscribeEvent
+    public static void onLevelTick(LevelTickEvent.Post event) {
+        if (event.getLevel() instanceof ServerLevel level && level.dimension().equals(NovalisLevel.LEVEL)
+                && level.tickRateManager().runsNormally()) {
+            get(level).tick(level);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player && player.level().dimension().equals(NovalisLevel.LEVEL)) {
+            get(player.serverLevel()).rememberRide(player);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onExit(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getFrom().equals(NovalisLevel.LEVEL)) {
+            event.getEntity().getPersistentData().remove(RIDE_TAG);
+        }
+    }
+
+    private void tick(ServerLevel level) {
+        for (var route : PlatformRoute.ALL) {
+            PlatformMotion state = state(route);
+            Vec3 top = route.at(state.progress());
+            var view = loadedView(level, route, top);
+            if (view == null || level.players().isEmpty() || level.getEntity(view.getUUID()) != view
+                    || !level.isPositionEntityTicking(view.blockPosition())) {
+                continue;
+            }
+            var next = tickPlatform(level, route, state, view);
+            if (!next.equals(state)) {
+                motion.put(route.placement(), next);
+                setDirty();
+            }
+        }
+        for (var player : level.players()) rememberRide(player);
+    }
+
+    private PlatformMotion state(PlatformRoute route) {
+        return motion.computeIfAbsent(route.placement(), unused -> PlatformMotion.atHome(route));
+    }
+
+    private @Nullable NovalisPlatformEntity loadedView(ServerLevel level, PlatformRoute route, Vec3 top) {
+        int id = route.placement();
+        var chunk = level.getChunkSource().getChunkNow(
+                SectionPos.blockToSectionCoord(top.x), SectionPos.blockToSectionCoord(top.z));
+        var view = views.get(id);
+        if (view != null && !view.isRemoved() && chunk != null) return view;
+        if (view != null) {
+            views.remove(id);
+            view.discard();
+        }
+        var deck = route.deck(top);
+        if (chunk == null || !PlatformSweep.loaded(level, deck) || !level.noBlockCollision(null, deck)
+                || !level.getEntities((Entity) null, deck, NovalisPlatforms::body).isEmpty()) {
+            return null;
+        }
+        view = NovalisPlatformEntity.create(level, route, top);
+        if (!level.addFreshEntity(view)) return null;
+        views.put(id, view);
+        return view;
+    }
+
+    private static PlatformMotion tickPlatform(ServerLevel level, PlatformRoute route, PlatformMotion state,
+                                               NovalisPlatformEntity view) {
+        var top = view.position();
+        var deck = view.getBoundingBox();
+        if (!PlatformSweep.loaded(level, deck)) return state;
+        var riders = level.getEntities(view, deck.inflate(0, CONTACT, 0),
+                entity -> rider(entity, deck) && !staticFooting(level, entity));
+        boolean vacant = riders.isEmpty() && level.players().stream().noneMatch(player ->
+                eligible(player) && Math.abs(player.getY() - top.y) < 2 && horizontalDistance(player, top) < 1.5);
+        boolean boarding = riders.stream().anyMatch(ServerPlayer.class::isInstance);
+        Vec3 opposite = route.stop(!state.atFarStop());
+        boolean called = !route.cyclic() && riders.isEmpty() && level.players().stream().anyMatch(player ->
+                eligible(player) && player.onGround() && player.distanceToSqr(opposite) <= CALL_RADIUS * CALL_RADIUS
+                        && player.distanceToSqr(opposite) < player.distanceToSqr(top));
+        PlatformMotion requested = state.demand(route, vacant, boarding, called);
+        if (requested.direction() == 0 || requested.ticksLeft() > 0) return requested;
+
+        PlatformMotion next = requested.advance(route);
+        Vec3 nextTop = route.at(next.progress());
+        Vec3 step = nextTop.subtract(top);
+        if (!level.isPositionEntityTicking(BlockPos.containing(nextTop))) return requested.blocked(route);
+        if (!route.cyclic() && step.y < 0 && level.players().stream().anyMatch(player ->
+                eligible(player) && top.y - player.getY() > .675 && top.y - player.getY() < 3
+                        && horizontalDistance(player, top) < 2.1225)) {
+            return requested.blocked(route);
+        }
+        if (riders.stream().anyMatch(rider -> rider instanceof ServerPlayer player
+                && (!(player.connection instanceof PlatformMovement movement) || !movement.canCarryOnPlatform()))) {
+            return requested.blocked(route);
+        }
+        if (!PlatformSweep.clear(level, view, deck, step, obstacles(level, view, deck, step, riders))) {
+            return requested.blocked(route);
+        }
+        for (Entity rider : riders) {
+            var box = rider.getBoundingBox();
+            if (!PlatformSweep.clear(level, rider, box, step, obstacles(level, view, box, step, riders))) {
+                return requested.blocked(route);
+            }
+        }
+        // The entire move was admitted. Update both support and carried bodies in this same server tick.
+        view.setPos(nextTop);
+        for (Entity rider : riders) {
+            rider.setPos(rider.position().add(step));
+            rider.setOnGround(true);
+            rider.resetFallDistance();
+            if (rider instanceof ServerPlayer player) PlatformCarryNetwork.send(player, view, step);
+        }
+        return next;
+    }
+
+    private static List<AABB> obstacles(ServerLevel level, NovalisPlatformEntity platform, AABB area,
+                                        Vec3 step, List<Entity> riders) {
+        return level.getEntities(platform, area.expandTowards(step), entity -> body(entity) && !riders.contains(entity))
+                .stream().map(Entity::getBoundingBox).toList();
+    }
+
+    private static boolean body(Entity entity) {
+        return !entity.isSpectator() && !entity.isRemoved()
+                && (entity instanceof LivingEntity living && living.isAlive()
+                    || entity instanceof ItemEntity || entity.canBeCollidedWith());
+    }
+
+    private static boolean eligible(Entity entity) {
+        return !entity.isSpectator() && !entity.isPassenger() && !entity.isVehicle() && !entity.noPhysics
+                && (!(entity instanceof LivingEntity living) || living.isAlive() && !living.isSleeping())
+                && (!(entity instanceof Player player) || !player.getAbilities().flying);
+    }
+
+    private static boolean rider(Entity entity, AABB deck) {
+        return body(entity) && eligible(entity) && !(entity instanceof NovalisPlatformEntity)
+                && entity.getDeltaMovement().y <= CONTACT && supported(deck, entity.getBoundingBox());
+    }
+
+    private static boolean supported(AABB deck, AABB body) {
+        return Math.abs(body.minY - deck.maxY) < CONTACT && body.maxX > deck.minX && body.minX < deck.maxX
+                && body.maxZ > deck.minZ && body.minZ < deck.maxZ;
+    }
+
+    private static boolean staticFooting(ServerLevel level, Entity entity) {
+        Vec3 feet = entity.position();
+        var sole = new AABB(feet.x - .0625, feet.y - CONTACT, feet.z - .0625,
+                feet.x + .0625, feet.y, feet.z + .0625);
+        return level.getBlockCollisions(entity, sole).iterator().hasNext();
+    }
+
+    private static double horizontalDistance(Entity entity, Vec3 top) {
+        return Math.hypot(entity.getX() - top.x, entity.getZ() - top.z);
+    }
+
+    private void rememberRide(ServerPlayer player) {
+        var persisted = player.getPersistentData();
+        for (var view : views.values()) {
+            if (!view.isRemoved() && rider(player, view.getBoundingBox()) && !staticFooting(player.serverLevel(), player)) {
+                var tag = new CompoundTag();
+                tag.putInt("Placement", view.route().placement());
+                tag.putDouble("Progress", state(view.route()).progress());
+                tag.putUUID("Entity", view.getUUID());
+                persisted.put(RIDE_TAG, tag);
+                return;
+            }
+        }
+        persisted.remove(RIDE_TAG);
+    }
+
+    /** Vanilla's floating check only looks for blocks. Recognize actual cap contact, not a rider tag. */
+    public static boolean hasCurrentDeckFooting(ServerPlayer player) {
+        ServerLevel level = player.serverLevel();
+        if (!level.dimension().equals(NovalisLevel.LEVEL) || !eligible(player)) return false;
+        var body = player.getBoundingBox();
+        for (var view : get(level).views.values()) {
+            var deck = view.getBoundingBox();
+            if (Math.abs(body.minY - deck.maxY) < .001 && supported(deck, body)
+                    && !view.isRemoved() && level.getEntity(view.getUUID()) == view
+                    && PlatformSweep.loaded(level, body.minmax(deck)) && level.noBlockCollision(view, deck)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Resume only the same loaded, live deck and exact supported pose; otherwise use normal visit recovery. */
+    public static boolean hasSavedSupport(ServerPlayer player) {
+        ServerLevel level = player.serverLevel();
+        if (!level.getServer().isSameThread() || !level.dimension().equals(NovalisLevel.LEVEL)
+                || !eligible(player)) return false;
+        var tag = player.getPersistentData().getCompound(RIDE_TAG);
+        var route = PlatformRoute.byPlacement(tag.getInt("Placement"));
+        if (route == null || !tag.hasUUID("Entity") || !tag.contains("Progress", Tag.TAG_DOUBLE)) return false;
+        var platforms = get(level);
+        var view = platforms.views.get(route.placement());
+        double progress = platforms.state(route).progress();
+        if (view == null || view.isRemoved() || level.getEntity(view.getUUID()) != view
+                || !view.getUUID().equals(tag.getUUID("Entity")) || progress != tag.getDouble("Progress")
+                || !route.at(progress).equals(view.position())) return false;
+
+        var body = player.getDimensions(Pose.STANDING).makeBoundingBox(player.position());
+        var deck = view.getBoundingBox();
+        var area = body.minmax(deck);
+        var standing = Shapes.create(body);
+        return supported(deck, body) && Math.abs(body.minY - deck.maxY) < 1E-6
+                && Math.abs(player.getX() - view.getX()) < route.halfWidth() - .0625
+                && Math.abs(player.getZ() - view.getZ()) < route.halfWidth() - .0625
+                && PlatformSweep.loaded(level, area) && level.getWorldBorder().isWithinBounds(area)
+                && area.minY >= level.getMinBuildHeight() && area.maxY <= level.getMaxBuildHeight()
+                // Vanilla's entity-collision query expands the box and reports a flush floor as an
+                // obstacle. Test exact overlap separately while retaining native block clearance.
+                && !body.intersects(deck) && level.noBlockCollision(view, deck) && level.noBlockCollision(player, body)
+                && level.getEntityCollisions(player, body).stream()
+                    .noneMatch(shape -> Shapes.joinIsNotEmpty(shape, standing, BooleanOp.AND))
+                && level.getEntities(player, body, NovalisPlatforms::body).isEmpty()
+                && BlockPos.betweenClosedStream(body.expandTowards(0, -1.0 / 1024, 0).deflate(1E-7)).noneMatch(pos ->
+                    EntityType.PLAYER.isBlockDangerous(level.getBlockState(pos)) || !level.getFluidState(pos).isEmpty());
+    }
+}
