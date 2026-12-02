@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.mine;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.client.sound.Rac1BurstPitch;
 import com.github.giannigr.racmc.client.sound.Rac1PcmStream;
 import com.github.giannigr.racmc.sound.Rac1AudioCatalog;
 import java.util.concurrent.CompletableFuture;
@@ -23,10 +24,14 @@ final class MineGloveSound extends AbstractSoundInstance implements TickableSoun
     private boolean stopped;
 
     MineGloveSound(Rac1AudioCatalog.Clip clip, Vec3 point) {
+        this(clip, point, 0);
+    }
+
+    MineGloveSound(Rac1AudioCatalog.Clip clip, Vec3 point, int pitchBendPercent) {
         super(ID, SoundSource.PLAYERS, RandomSource.create());
         move(point);
         volume = clip.gain();
-        pitch = 1;
+        pitch = Rac1BurstPitch.sample(pitchBendPercent, random);
         looping = clip.repeat();
         stream = new Rac1PcmStream(clip.pcm(), clip.rate(), clip.loopStart(), clip.loopEnd());
     }

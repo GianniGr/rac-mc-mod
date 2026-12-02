@@ -1,17 +1,19 @@
 package com.github.giannigr.racmc.item.weapon.decoy;
 
-import com.github.giannigr.racmc.item.weapon.bomb.BombGlovePose;
+import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.item.weapon.Rac1ActorBurst;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
+import com.github.giannigr.racmc.item.weapon.bomb.BombGlovePose;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
@@ -22,6 +24,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
@@ -41,6 +44,8 @@ public final class Rac1Decoy extends PathfinderMob {
             SynchedEntityData.defineId(Rac1Decoy.class, EntityDataSerializers.BYTE);
     private static final EntityDataAccessor<Boolean> SHRINKS_INFLATED =
             SynchedEntityData.defineId(Rac1Decoy.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Boolean> GOLD =
+            SynchedEntityData.defineId(Rac1Decoy.class, EntityDataSerializers.BOOLEAN);
 
     private final Set<UUID> redirected = new HashSet<>();
     private UUID owner;
@@ -54,6 +59,7 @@ public final class Rac1Decoy extends PathfinderMob {
     private UUID lastAttacker;
     private long lastHit = Long.MIN_VALUE / 2;
     private boolean deliveringHit;
+    private boolean finished;
 
     public Rac1Decoy(EntityType<? extends Rac1Decoy> type, Level level) {
         super(type, level);
@@ -79,9 +85,11 @@ public final class Rac1Decoy extends PathfinderMob {
         builder.define(PHASE_START, 0);
         builder.define(SURFACE, (byte) Direction.UP.get3DDataValue());
         builder.define(SHRINKS_INFLATED, false);
+        builder.define(GOLD, false);
     }
 
     public Phase phase() { return Phase.values()[entityData.get(PHASE)]; }
+    public boolean isGold() { return entityData.get(GOLD); }
     public int phaseAge() { return Math.max(0, (int) level().getGameTime() - entityData.get(PHASE_START)); }
     public Direction surface() { return Direction.from3DDataValue(entityData.get(SURFACE)); }
     public boolean shrinksInflated() { return entityData.get(SHRINKS_INFLATED); }
@@ -101,9 +109,21 @@ public final class Rac1Decoy extends PathfinderMob {
     }
 
     void release(ServerPlayer player, Vec3 point, Vec3 velocity) {
+        release(player, point, velocity, false);
+    }
+
+    void release(ServerPlayer player, Vec3 point, Vec3 velocity, boolean gold) {
+        if (owner != null) throw new IllegalStateException("Decoy was already released");
         owner = player.getUUID();
         ownerEntityId = player.getId();
         admittedAt = level().getGameTime();
+        if (gold) {
+            entityData.set(GOLD, true);
+            getAttribute(Attributes.MAX_HEALTH).addTransientModifier(new AttributeModifier(
+                    ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "gold_decoy_health"),
+                    1, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+            setHealth(getMaxHealth());
+        }
         setPos(point);
         setYRot(player.getYRot());
         setDeltaMovement(velocity);
@@ -142,7 +162,7 @@ public final class Rac1Decoy extends PathfinderMob {
         releaseCrate = null;
         if (crate != null) touchCrate(world, player, crate);
         if (isRemoved() || validOwner(world) != player) return;
-        DecoySignal.world(world, position(), DecoySignal.Kind.RELEASE, player);
+        DecoySignal.world(world, position(), DecoySignal.Kind.RELEASE, player, isGold());
         var owned = new ArrayList<Rac1Decoy>();
         for (var entity : world.getAllEntities()) {
             if (entity instanceof Rac1Decoy decoy && decoy.committed && !decoy.isRemoved()
@@ -220,7 +240,7 @@ public final class Rac1Decoy extends PathfinderMob {
                     verticalCollision, Math.abs(moved.z - velocity.z) > 1e-6));
             if (world.getGameTime() - lastBounce >= DecoyRules.CAST_LOCK) {
                 lastBounce = world.getGameTime();
-                DecoySignal.world(world, position(), DecoySignal.Kind.BOUNCE, null);
+                DecoySignal.world(world, position(), DecoySignal.Kind.BOUNCE, null, isGold());
             }
         } else setDeltaMovement(velocity);
         hasImpulse = true;
@@ -265,7 +285,7 @@ public final class Rac1Decoy extends PathfinderMob {
                 redirected.remove(id);
                 continue;
             }
-            if (eligibleTarget(world, player, mob, radius)) continue;
+            if (DecoyRules.canLure(world, player, this, mob)) continue;
             mob.setTarget(null);
             if (mob.getTarget() != this) redirected.remove(id);
         }
@@ -276,7 +296,7 @@ public final class Rac1Decoy extends PathfinderMob {
             boolean ownerTarget = previous == null || previous == player;
             boolean nearer = previous instanceof Rac1Decoy other && other != this && owner.equals(other.owner)
                     && (distanceToSqr(mob) < other.distanceToSqr(mob) || !other.isAlive());
-            if (!(ownerTarget || nearer) || !eligibleTarget(world, player, mob, radius)) continue;
+            if (!(ownerTarget || nearer) || !DecoyRules.canLure(world, player, this, mob)) continue;
             // Dispatches NeoForge's target event; a veto or substituted target stays authoritative.
             mob.setTarget(this);
             if (mob.getTarget() == this) {
@@ -284,14 +304,6 @@ public final class Rac1Decoy extends PathfinderMob {
                 else redirected.add(mob.getUUID());
             }
         }
-    }
-
-    private boolean eligibleTarget(ServerLevel world, ServerPlayer player, Mob mob, double radius) {
-        return mob.isAlive() && !mob.isNoAi() && !mob.isAlliedTo(this) && !mob.isAlliedTo(player)
-                && mob.canAttackType(getType()) && mob.canAttack(this)
-                && mob.isWithinRestriction(blockPosition()) && distanceToSqr(mob) < radius * radius
-                && withinLoadedWorld(world, new AABB(mob.getEyePosition(), getEyePosition()))
-                && mob.getSensing().hasLineOfSight(this);
     }
 
     @Override public boolean hurt(DamageSource source, float amount) {
@@ -307,7 +319,7 @@ public final class Rac1Decoy extends PathfinderMob {
             if (!super.hurt(source, amount)) return false;
             lastAttacker = mob.getUUID();
             lastHit = world.getGameTime();
-            if (!isRemoved()) DecoySignal.world(world, position(), DecoySignal.Kind.HIT, null);
+            if (!isRemoved()) DecoySignal.world(world, position(), DecoySignal.Kind.HIT, null, isGold());
             return true;
         } finally {
             deliveringHit = false;
@@ -322,8 +334,19 @@ public final class Rac1Decoy extends PathfinderMob {
     }
 
     private void finish(ServerLevel world, DecoySignal.Kind kind) {
-        DecoySignal.world(world, position(), kind, null);
-        discard();
+        if (finished) return;
+        finished = true;
+        var point = position();
+        try {
+            var player = validOwner(world);
+            if (isGold() && kind == DecoySignal.Kind.BURST && player != null) {
+                Rac1ActorBurst.hurt(world, this, player, point.add(0, .35, 0), 3, 15,
+                        () -> !isRemoved() && validOwner(world) == player && position().equals(point));
+            }
+            if (!isRemoved()) DecoySignal.world(world, point, kind, isGold() ? player : null, isGold());
+        } finally {
+            discard();
+        }
     }
 
     private void releaseTargets() {
@@ -341,11 +364,7 @@ public final class Rac1Decoy extends PathfinderMob {
     }
 
     boolean withinLoadedWorld(ServerLevel world, AABB bounds) {
-        var min = BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ);
-        var max = BlockPos.containing(bounds.maxX, bounds.maxY, bounds.maxZ);
-        return !world.isOutsideBuildHeight(min) && !world.isOutsideBuildHeight(max)
-                && world.getWorldBorder().isWithinBounds(min) && world.getWorldBorder().isWithinBounds(max)
-                && world.hasChunksAt(min, max);
+        return DecoyRules.loaded(world, bounds);
     }
 
     private boolean touchesFluid(ServerLevel world, Vec3 from, Vec3 to) {

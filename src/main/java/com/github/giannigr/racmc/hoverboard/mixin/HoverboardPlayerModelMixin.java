@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.hoverboard.mixin;
 
+import com.github.giannigr.racmc.client.hoverboard.HoverboardVisuals;
 import com.github.giannigr.racmc.hoverboard.Rac1Hoverboard;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.util.Mth;
@@ -20,14 +21,10 @@ abstract class HoverboardPlayerModelMixin {
         float partial = Mth.clamp(age - player.tickCount, 0, 1);
         float yaw = Mth.rotLerp(partial, player.yHeadRotO, player.yHeadRot);
         float heading = Mth.rotLerp(partial, board.yRotO, board.getYRot());
-        model.head.yRot = Mth.clamp(Mth.wrapDegrees(yaw - heading - 75), -120, 120) * Mth.DEG_TO_RAD;
+        model.head.yRot = Mth.clamp(Mth.wrapDegrees(yaw - heading - HoverboardVisuals.PLAYER_STANCE_YAW),
+                -120, 120) * Mth.DEG_TO_RAD;
         model.hat.copyFrom(model.head);
-        model.leftLeg.xRot = 0.04F;
-        model.rightLeg.xRot = -0.07F;
-        model.leftLeg.zRot = -0.23F;
-        model.rightLeg.zRot = 0.23F;
-        model.leftLeg.yRot = -0.13F;
-        model.rightLeg.yRot = 0.18F;
+        HoverboardVisuals.posePlayerLegs(model.leftLeg, model.rightLeg);
         model.body.xRot = board.isBoosting() ? 0.30F : 0.14F;
         if (!player.isUsingItem() && model.attackTime == 0) {
             model.leftArm.xRot = -0.33F;

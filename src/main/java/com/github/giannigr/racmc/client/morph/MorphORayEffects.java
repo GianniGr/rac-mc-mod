@@ -32,7 +32,7 @@ final class MorphORayEffects {
     }
 
     static void beam(RenderLevelStageEvent event, MorphORayMedia media, Vec3[] points, float ticks,
-                     int charge, boolean nearHand) {
+                      int charge, boolean nearHand, boolean gold) {
         Vec3 camera = event.getCamera().getPosition();
         Vec3[] centers = new Vec3[points.length];
         for (int i = 0; i < points.length; i++) centers[i] = points[i].subtract(camera);
@@ -47,7 +47,7 @@ final class MorphORayEffects {
         var muzzle = type(media, MUZZLE);
         var spark = type(media, SPARK);
         var movingSpark = type(media, TRAVEL_SPARK);
-        tube(buffers.getBuffer(tube), centers, side, rise, ticks);
+        tube(buffers.getBuffer(tube), centers, side, rise, ticks, gold);
         buffers.endBatch(tube);
 
         for (int strand = 0; strand < 2; strand++) {
@@ -74,7 +74,7 @@ final class MorphORayEffects {
             float fade = 1 - age / 20;
             var at = sample(centers, distance / length);
             billboard(event, buffers.getBuffer(pulse), at, .055 + .31 * distance / 8,
-                    color((int) (125 * fade), 255, 91, 255));
+                    gold ? color((int) (125 * fade), 0, 254, 0) : color((int) (125 * fade), 255, 91, 255));
             var sparkAt = sample(centers, Math.max(0, distance - .38) / length);
             billboard(event, buffers.getBuffer(movingSpark), sparkAt.add(rise.scale(.10)), .058, 0xcaff88ee);
         }
@@ -92,11 +92,14 @@ final class MorphORayEffects {
         buffers.endBatch(muzzle);
     }
 
-    static void flash(RenderLevelStageEvent event, MorphORayMedia media, Vec3 position, float ticks) {
+    static void flash(RenderLevelStageEvent event, MorphORayMedia media, Vec3 position, float ticks, boolean burst) {
         var type = type(media, FLASH);
         var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
+        float progress = Math.clamp(ticks / (burst ? 10 : 5), 0, 1);
+        int alpha = (int) ((burst ? 96 : 235) * (1 - progress));
         billboard(event, buffers.getBuffer(type), position.subtract(event.getCamera().getPosition()),
-                .25 + ticks * .09, color((int) (235 * Math.max(0, 1 - ticks / 5)), 255, 255, 255));
+                burst ? .25 + progress * 3.75 : .25 + ticks * .09,
+                burst ? color(alpha, 120, 254, 0) : color(alpha, 255, 255, 255));
         buffers.endBatch(type);
     }
 
@@ -111,12 +114,13 @@ final class MorphORayEffects {
         return gpu.type(media.effects().get(role).ref(), EffectMaterial.ADDITIVE);
     }
 
-    private static void tube(VertexConsumer out, Vec3[] centers, Vec3 side, Vec3 up, float ticks) {
+    private static void tube(VertexConsumer out, Vec3[] centers, Vec3 side, Vec3 up, float ticks, boolean gold) {
         for (int i = 1; i < centers.length; i++) {
             double t = i / (double) (centers.length - 1);
             double prev = (i - 1) / (double) (centers.length - 1);
-            int inner = color((int) (72 * (1 - prev)), 255, 61, 255);
-            int outer = color((int) (72 * (1 - t)), 255, 61, 255);
+            int alpha = gold ? 108 : 72; // original alpha 0x60 vs 0x40
+            int inner = tubeColor((int) (alpha * (1 - prev)), gold);
+            int outer = tubeColor((int) (alpha * (1 - t)), gold);
             for (int k = 0; k < RING_SIDES; k++) {
                 float v0 = k / (float) RING_SIDES, v1 = (k + 1) / (float) RING_SIDES;
                 Vec3 a = ring(side, up, v0), b = ring(side, up, v1);
@@ -133,6 +137,11 @@ final class MorphORayEffects {
                 }
             }
         }
+    }
+
+    private static int tubeColor(int alpha, boolean gold) {
+        // The beam strands remain red/blue. Retail changes the tube and pulse RGB to 0x007f00.
+        return gold ? color(alpha, 0, 254, 0) : color(alpha, 255, 61, 255);
     }
 
     private static Vec3 ring(Vec3 side, Vec3 up, float turn) {

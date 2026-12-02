@@ -13,6 +13,14 @@ import org.junit.jupiter.api.Test;
  * <p>The rule holds no Minecraft types, so it is checked on a plain virtual machine.
  */
 class Rac1ArrowLifetimeTest {
+    @Test
+    void goldLifetimeExtendsTheSameFlightClock() {
+        long birth = 1000;
+        assertTrue(Rac1ArrowLifetime.expired(birth, birth + 12, false));
+        assertFalse(Rac1ArrowLifetime.expired(birth, birth + 14, true));
+        assertTrue(Rac1ArrowLifetime.expired(birth, birth + 15, true));
+    }
+
 
     @Test
     @DisplayName("The arrow of the Blaster flies for twelve ticks")

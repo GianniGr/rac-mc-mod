@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.item.weapon.decoy;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.github.giannigr.racmc.item.weapon.FireService;
 import com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy;
 import com.github.giannigr.racmc.item.weapon.bomb.BombGlovePose;
@@ -119,11 +121,12 @@ public final class DecoyGloveItem extends Item {
         var palm = BombGlovePose.palm(player);
         var root = BombGlovePose.palmRoot(player);
         var launch = DecoyRules.launch(player.getYRot(), player.getXRot());
+        boolean gold = Rac1GoldWeaponVariants.isGoldForUse(player, Rac1GoldWeapon.DECOY_GLOVE, stack);
         FireService.fire(() -> windup.valid(player) ? reserve(player) : null,
                 new FireService.ProjectileFactory<Rac1Decoy>() {
             @Override public Rac1Decoy prepare() {
                 var decoy = new Rac1Decoy(decoyType.get(), world);
-                decoy.release(player, palm, launch);
+                decoy.release(player, palm, launch, gold);
                 if (!decoy.withinLoadedWorld(world, decoy.getBoundingBox()
                         .minmax(decoy.getBoundingBox().move(root.subtract(palm))))) return null;
                 decoy.probeRelease(player);

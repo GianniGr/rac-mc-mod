@@ -99,7 +99,11 @@ public final class DoomRules {
     }
 
     static boolean withinBlast(Vec3 origin, AABB bounds) {
-        return nearest(bounds, origin).distanceToSqr(origin) <= BLAST_RADIUS * BLAST_RADIUS;
+        return withinBlast(origin, bounds, BLAST_RADIUS);
+    }
+
+    static boolean withinBlast(Vec3 origin, AABB bounds, double radius) {
+        return nearest(bounds, origin).distanceToSqr(origin) <= radius * radius;
     }
 
     static boolean crossesContact(Vec3 from, Vec3 to, AABB target, double margin) {

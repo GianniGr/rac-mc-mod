@@ -25,6 +25,7 @@ import net.minecraft.world.phys.Vec3;
 /** One server contact sample. The muzzle, terminal collision and contacts share this sample. */
 final class PyrocitorFlame {
     static final double RANGE = 6;
+    static final double GOLD_RANGE = RANGE * 16 / 12;
     private static final double RADIUS = .32;
     private static final double WALL_CLEARANCE = .25;
     static final float DAMAGE = 1f * 5f * 1.5f;
@@ -54,14 +55,14 @@ final class PyrocitorFlame {
 
     private PyrocitorFlame() {}
 
-    static Sample prepare(ServerPlayer owner, ServerLevel level) {
+    static Sample prepare(ServerPlayer owner, ServerLevel level, boolean gold) {
         Vec3 eye = owner.getEyePosition();
         Vec3 forward = owner.getLookAngle();
         double yaw = Math.toRadians(owner.getYRot());
         double side = owner.getMainArm() == HumanoidArm.RIGHT ? 1 : -1;
         Vec3 muzzle = eye.add(forward.scale(.65)).add(0, -.32, 0)
                 .add(-Math.cos(yaw) * .24 * side, 0, -Math.sin(yaw) * .24 * side);
-        Vec3 far = muzzle.add(forward.scale(RANGE));
+        Vec3 far = muzzle.add(forward.scale(gold ? GOLD_RANGE : RANGE));
         AABB bounds = new AABB(eye, far).minmax(new AABB(muzzle, muzzle)).inflate(RADIUS);
         if (!loaded(level, bounds)
                 || !level.getWorldBorder().isWithinBounds(BlockPos.containing(muzzle))
@@ -72,7 +73,7 @@ final class PyrocitorFlame {
         Vec3 end = blocked ? muzzle.add(forward.scale(Math.max(0, muzzle.distanceTo(cutoff) - WALL_CLEARANCE))) : far;
         var contacts = new ArrayList<Consumer<BooleanSupplier>>();
         if (blocked) captureGrounded(contacts, owner, level, muzzle, far, terminal.getBlockPos());
-        captureEntities(contacts, owner, level, muzzle, cutoff);
+        captureEntities(contacts, owner, level, muzzle, cutoff, gold ? 2 * DAMAGE : DAMAGE);
         return new Sample(eye, muzzle, end, forward, owner.getMainArm(), bounds, contacts);
     }
 
@@ -88,7 +89,7 @@ final class PyrocitorFlame {
     }
 
     private static void captureEntities(List<Consumer<BooleanSupplier>> contacts, ServerPlayer owner, ServerLevel level,
-                                        Vec3 muzzle, Vec3 cutoff) {
+                                        Vec3 muzzle, Vec3 cutoff, float damage) {
         var source = new DamageSource(level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE)
                 .getHolderOrThrow(DamageTypes.IN_FIRE), owner);
         var bounds = new AABB(muzzle, cutoff).inflate(RADIUS);
@@ -105,7 +106,7 @@ final class PyrocitorFlame {
                             () -> current.getAsBoolean() && stillInContact.getAsBoolean()));
                 }
             } else if (entity instanceof LivingEntity living && canHurt(owner, level, living)) {
-                contacts.add(current -> PyrocitorDamage.deliver(living, source, current,
+                contacts.add(current -> PyrocitorDamage.deliver(living, source, damage, current,
                         () -> stillInContact.getAsBoolean() && canHurt(owner, level, living)));
             }
         }

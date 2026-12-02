@@ -89,9 +89,9 @@ public final class EffectPlaybackSession {
         }
         switch (signal.semantic()) {
             case BOMB_GLOVE_DRY_BURST -> {
-                if (late || !bombFlashReady) return false;
-                BombGloveDryVisuals.emit(runtime, sha1, signal.lifecycle(),
-                        signal.anchor(), camera, signal.seed());
+                if (late || !bombFlashReady && !signal.gold()) return false;
+                if (bombFlashReady) BombGloveDryVisuals.emit(runtime, sha1, signal.lifecycle(),
+                        signal.anchor(), camera, signal.seed(), signal.gold());
             }
             case CRATE_TNT_BLAST -> {
                 if (late) return false;
@@ -120,6 +120,11 @@ public final class EffectPlaybackSession {
             case BLASTER_SHOT -> {
                 if (!terminal.containsKey(signal.lifecycle()) && births.size() < 4096)
                     births.putIfAbsent(signal.lifecycle(), new Launch(signal.serverTick(), signal.anchor()));
+            }
+            case BLASTER_RICOCHET -> {
+                if (late || terminal.containsKey(signal.lifecycle())) return false;
+                Rac1BlasterVisuals.ricochet(runtime, sha1, signal.lifecycle(), signal.anchor(),
+                        signal.impact().tangent(), signal.impact().normal(), signal.seed());
             }
             case BLASTER_IMPACT, BLASTER_END -> {
                 if (terminal.containsKey(signal.lifecycle())) return false;

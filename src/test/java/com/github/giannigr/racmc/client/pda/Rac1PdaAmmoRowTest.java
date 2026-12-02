@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.client.pda;
 
 import com.github.giannigr.racmc.client.Rac1BoltHudLayout;
+import com.github.giannigr.racmc.client.shop.Rac1CommerceScreenText;
+import com.github.giannigr.racmc.client.shop.Rac1ShopLayout;
 import com.github.giannigr.racmc.shop.Rac1PdaNetwork;
 import com.github.giannigr.racmc.shop.Rac1ShopDelivery;
 import com.github.giannigr.racmc.shop.Rac1ShopOffer;
@@ -41,14 +43,14 @@ class Rac1PdaAmmoRowTest {
         assertEquals(List.of(BLASTER, BOMB_AMMO), ui.row().offers());
         assertCell(ui.row(), 0, BLASTER, 12, 8, true);
         assertCell(ui.row(), 1, BOMB_AMMO, 68, 64, false);
-        assertTrue(Rac1PdaOfferFooter.text(ui, ui.row().selected()).getFirst().contains("10 bolts/round; cap 200"));
+        assertEquals("Ammo cap: 200 rounds.",Rac1CommerceScreenText.terms(ui.row().selected(),true,null));
         assertFalse(ui.move(-1));
 
         assertTrue(ui.move(1));
         assertEquals(BOMB_AMMO, ui.row().selected());
         assertCell(ui.row(), 0, BLASTER, 12, 8, false);
         assertCell(ui.row(), 1, BOMB_AMMO, 68, 64, true);
-        assertTrue(Rac1PdaOfferFooter.text(ui, ui.row().selected()).getFirst().contains("25 bolts/round; cap 40"));
+        assertEquals("Ammo cap: 40 rounds.",Rac1CommerceScreenText.terms(ui.row().selected(),true,null));
         assertFalse(ui.move(1));
         assertTrue(ui.move(-1));
         assertEquals(BLASTER, ui.row().selected());
@@ -98,7 +100,9 @@ class Rac1PdaAmmoRowTest {
         assertEquals(2, next.quantity());
         var accepted = quote(BOMB_AMMO, 2);
         assertTrue(ui.receive(reply(ui, next.sequence(), accepted)));
-        assertTrue(Rac1PdaOfferFooter.text(ui, ui.row().selected()).contains("TOTAL: 50 bolts; quantity: 2"));
+        assertEquals(50,ui.flow().quote().price());
+        assertEquals("Currently carried: 0 rounds. Ammo cap: 40 rounds.",
+                Rac1CommerceScreenText.terms(ui.row().selected(),true,accepted));
         owned.remove(BOMB_AMMO);
         assertFalse(ui.refresh());
         ui.flow().presented(accepted.id());
@@ -128,39 +132,45 @@ class Rac1PdaAmmoRowTest {
         assertEquals(offer,ui.adjust(1,1_000).intent().offer());
     }
 
-    @Test void allElevenOffersKeepFooterAndSceneFitStableAtBothVideoHeights() {
+    @Test void compactTermsDoNotReserveAFooterAndClippedTermsCannotBeReviewed() {
         var font=new Font(id -> fail("Synthetic wrap must not read font textures"),false) {
             @Override public List<FormattedCharSequence> split(FormattedText text,int width) {
                 return java.util.Collections.nCopies(Math.ceilDiv(text.getString().length()*6,width),
                         FormattedCharSequence.EMPTY);
             }
         };
-        for (int sourceHeight:new int[]{416,448}) for (int width:new int[]{78,180,320,854}) {
-            var ui=commerce(EnumSet.allOf(Rac1ShopOffer.class));
-            var request=ui.request().intent();
-            var quote=quote(BLASTER,1);
-            assertTrue(ui.receive(reply(ui,request.sequence(),quote)));
-            ui.flow().presented(quote.id());
-            var buy=ui.confirm().intent();
-            assertTrue(ui.receive(new Rac1PdaNetwork.Reply(ui.flow().token(),buy.sequence(),
-                    new Rac1ShopPurchases.Result(Rac1ShopPurchases.Status.PURCHASED,quote,false))));
-            assertTrue(Rac1PdaOfferFooter.text(ui,BLASTER).stream().anyMatch(line -> line.startsWith("Server receipt:")));
-            var initial=viewport(font,ui,width,sourceHeight);
-            for (int i=1;i<ui.row().offers().size();i++) {
-                assertTrue(ui.move(1));
-                assertEquals(initial,viewport(font,ui,width,sourceHeight));
-                assertFalse(Rac1PdaOfferFooter.text(ui,ui.row().selected()).stream()
-                        .anyMatch(line -> line.startsWith("Server receipt:")));
-            }
-        }
+        assertEquals(240,Rac1CommerceScreenText.layout(font,320,240,"").sceneBottom());
+        var terms=Rac1CommerceScreenText.terms(BLASTER,true,quote(BLASTER,1));
+        var review=Rac1CommerceScreenText.layout(font,400,240,terms);
+        assertTrue(review.fits());
+        assertEquals(240-font.lineHeight-4,review.sceneBottom());
+        assertFalse(Rac1CommerceScreenText.layout(font,32,25,terms).fits());
     }
 
-    private static Rac1BoltHudLayout.CommerceViewport viewport(Font font,Rac1PdaScreenCommerce ui,int width,int sourceHeight) {
-        int height=240;
-        var lines=Rac1PdaOfferFooter.lines(font,width,ui);
-        int footer=Math.min(Rac1PdaOfferFooter.height(font,width,ui,lines)+font.lineHeight+4,height/2);
-        int bottom=height-footer;
-        return Rac1BoltHudLayout.commerceViewport(width,Rac1BoltHudLayout.commerceTop(bottom,font.lineHeight),bottom,sourceHeight);
+    @Test void clickInCroppedScrolledMonitorSelectsItsExactStockAndCannotRetargetAPendingQuote() {
+        var owned=EnumSet.allOf(Rac1ShopOffer.class);
+        var ui=commerce(owned);
+        assertTrue(ui.select(Rac1ShopOffer.RYNO_AMMO));
+        var strip=new Rac1ShopLayout.Rectangle(100.2,153.4,176,58);
+        var displayed=ui.row().viewport(strip.width());
+        var next=ui.row().offers().get(ui.row().offers().size()-3);
+        assertNotEquals(ui.row().offers().getFirst(),next);
+        for (int sourceHeight:new int[]{416,448}) {
+            var viewport=Rac1BoltHudLayout.commerceViewport(335,37,235,sourceHeight);
+            var blit=Rac1ShopLayout.Blit.patch(viewport,sourceHeight,100,153,176,58);
+            double y=blit.sourceY(blit.y()+blit.height()/2,153,58);
+            assertNull(displayed.stockAt(strip,blit.sourceX(blit.x()-1,100,176),y));
+            assertEquals(next,displayed.stockAt(strip,blit.sourceX(blit.x()+blit.width()*36/176,100,176),y));
+        }
+        assertTrue(ui.select(next));
+        assertEquals(Rac1PdaClientFlow.Mode.BROWSE,ui.flow().mode());
+        assertNull(ui.flow().quote());
+        var request=ui.request().intent();
+        assertEquals(next,request.offer());
+        assertFalse(ui.select(Rac1ShopOffer.RYNO_AMMO));
+        assertTrue(ui.receive(reply(ui,request.sequence(),quote(next,1))));
+        assertFalse(ui.select(BLASTER));
+        assertNull(ui.confirm());
     }
 
     private static void assertCell(Rac1PdaAmmoRow row, int index, Rac1ShopOffer offer, int iconX, int frameX, boolean selected) {

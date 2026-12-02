@@ -2,10 +2,13 @@ package com.github.giannigr.racmc.hoverboard;
 
 import static com.github.giannigr.racmc.hoverboard.HoverboardInput.*;
 
+import com.github.giannigr.racmc.item.RacMcItems;
 import com.mojang.authlib.GameProfile;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -17,6 +20,7 @@ import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPassengersPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.network.protocol.game.ServerboundMoveVehiclePacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
 import net.minecraft.server.level.ClientInformation;
@@ -27,8 +31,14 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SnowLayerBlock;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -38,7 +48,7 @@ import net.neoforged.neoforge.network.bundle.PacketAndPayloadAcceptor;
 @PrefixGameTestTemplate(false)
 public final class HoverboardGameTests {
     @GameTest(template = "empty", timeoutTicks = 75)
-    public static void checkedSeatServerAuthorityAndCountdownCancel(GameTestHelper test) {
+    public static void raceShiftKeepsNativeSeatUntilExplicitCancel(GameTestHelper test) {
         var level = test.getLevel();
         BlockPos at = floor(test);
         Vec3 start = Vec3.atBottomCenterOf(at);
@@ -50,9 +60,13 @@ public final class HoverboardGameTests {
         test.assertTrue(board.isMountedBy(rider) && board.getControllingPassenger() == null
                 && rider.position().equals(start.add(0, Rac1Hoverboard.DECK_HEIGHT, 0)), "Native seat or rider position");
         test.assertFalse(board.shouldBeSaved() || board.saveAsPassenger(new CompoundTag()), "Transient board persisted");
+        other.setShiftKeyDown(true);
+        test.assertFalse(other.interactOn(board, InteractionHand.MAIN_HAND).consumesAction()
+                || !board.isMountedBy(rider), "Crouch-click reclaimed an event board");
         test.assertFalse(other.startRiding(board, true), "Forced mount bypassed the checked seat");
         test.assertFalse(new HoverboardPayload(board.inputEpoch(), 1, ACTIVE | FORWARD).apply(other), "Wrong rider admitted");
         test.assertFalse(new HoverboardPayload(board.inputEpoch(), 1, ACTIVE | FORWARD).apply(rider), "Countdown moved");
+        test.assertFalse(new HoverboardPayload(board.inputEpoch(), 1, EXIT).apply(rider), "Malformed Shift input admitted");
 
         var packets = new ArrayList<Packet<?>>();
         var tracker = new ServerEntity(level, board, 1, true, packets::add);
@@ -75,15 +89,167 @@ public final class HoverboardGameTests {
         test.assertTrue(new HoverboardPayload(board.inputEpoch(), 2, ACTIVE).apply(rider), "Could not arm exit");
         test.runAtTickTime(3, () -> {
             test.assertTrue(observation.samples == 0 && board.position().equals(start), "Countdown emitted progress");
-            test.assertTrue(new HoverboardPayload(board.inputEpoch(), 3, ACTIVE | EXIT).apply(rider), "Checked exit input blocked");
+            test.assertTrue(new HoverboardPayload(board.inputEpoch(), 3, ACTIVE | EXIT).apply(rider), "Shift lost heartbeat");
         });
         test.runAtTickTime(6, () -> {
-            test.assertTrue(board.isRemoved() && !rider.isPassenger() && observation.exits == 1, "Countdown exit leaked");
+            test.assertTrue(board.isMountedBy(rider) && observation.samples == 0, "Shift ended countdown or unseated rider");
+            test.assertTrue(board.setReleased(rider, true), "Could not release race mount");
+            test.assertTrue(new HoverboardPayload(board.inputEpoch(), 1, ACTIVE).apply(rider), "No released input");
+        });
+        test.runAtTickTime(9, () -> {
+            test.assertTrue(new HoverboardPayload(board.inputEpoch(), 2, ACTIVE | LEFT | EXIT).apply(rider),
+                    "Shift lost released steering input");
+        });
+        test.runAtTickTime(12, () -> {
+            test.assertTrue(board.isMountedBy(rider) && observation.samples > 0 && board.getYRot() < 0,
+                    "Shift unseated active rider or prevented motion");
+            test.assertTrue(board.setReleased(rider, false) && board.recover(rider, start, 0), "Could not park for recovery");
+            test.assertTrue(new HoverboardPayload(board.inputEpoch(), 1, ACTIVE).apply(rider), "No parked input");
+        });
+        test.runAtTickTime(15, () -> {
+            test.assertTrue(new HoverboardPayload(board.inputEpoch(), 2, ACTIVE | EXIT).apply(rider), "Shift lost parked input");
+        });
+        test.runAtTickTime(18, () -> {
+            test.assertTrue(board.isMountedBy(rider) && observation.exits == 0 && board.position().equals(start),
+                    "Shift unseated a parked recovery");
+            test.assertTrue(board.tryDismount(rider) && !rider.isPassenger() && observation.exits == 1,
+                    "Explicit race cancellation could not dismount");
             test.assertTrue(rider.getDeltaMovement().horizontalDistance() == 0 && !board.isBoosting(), "Thrust survived exit");
             level.removePlayerImmediately(rider, Entity.RemovalReason.DISCARDED);
             level.removePlayerImmediately(other, Entity.RemovalReason.DISCARDED);
             test.succeed();
         });
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 35)
+    public static void creativePlacementAndFreeRideExit(GameTestHelper test) {
+        var level = test.getLevel();
+        BlockPos at = floor(test);
+        Vec3 start = Vec3.atBottomCenterOf(at);
+        var rider = player(level, start.add(-1.6, 0, 0), "board-creative");
+        var occupant = player(level, start, "board-occupant");
+        rider.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(RacMcItems.HOVERBOARD.get()));
+        test.assertFalse(placeOn(rider, at.below(), Direction.UP), "Survival placed a Creative board");
+        rider.setGameMode(GameType.CREATIVE);
+        test.assertFalse(placeOn(rider, at.below(), Direction.UP), "Placed into a player");
+        level.removePlayerImmediately(occupant, Entity.RemovalReason.DISCARDED);
+        test.assertFalse(placeOn(rider, at.below(), Direction.EAST), "Placed from a side face");
+        level.setBlockAndUpdate(at.below(), Blocks.AIR.defaultBlockState());
+        test.assertFalse(placeOn(rider, at.below(), Direction.UP), "Placed without support");
+        level.setBlockAndUpdate(at.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(at.above(), Blocks.STONE.defaultBlockState());
+        test.assertFalse(placeOn(rider, at.below(), Direction.UP), "Placed with no standing rider clearance");
+        level.setBlockAndUpdate(at.above(), Blocks.AIR.defaultBlockState());
+        level.setBlockAndUpdate(at, Blocks.WATER.defaultBlockState());
+        test.assertFalse(placeOn(rider, at.below(), Direction.UP), "Placed in fluid");
+        level.setBlockAndUpdate(at, Blocks.AIR.defaultBlockState());
+        BlockPos far = at.offset(8000, -1, 0);
+        // Moving an added player would itself load the target chunk in NeoForge.
+        var untracked = new ServerPlayer(level.getServer(), level, new GameProfile(UUID.randomUUID(), "board-unloaded"),
+                ClientInformation.createDefault());
+        untracked.setPos(Vec3.atCenterOf(far).add(-1.6, 1, 0));
+        test.assertTrue(level.getChunkSource().getChunkNow(far.getX() >> 4, far.getZ() >> 4) == null,
+                "Unloaded placement fixture unexpectedly started loaded");
+        test.assertFalse(Rac1Hoverboard.placeForFreeRide(untracked, far)
+                || level.getChunkSource().getChunkNow(far.getX() >> 4, far.getZ() >> 4) != null,
+                "Placement loaded or used an unloaded chunk");
+        test.assertTrue(boardsAt(level, start).isEmpty(), "Rejected placement still created a board");
+        test.assertTrue(placeOn(rider, at.below(), Direction.UP), "Creative placement failed");
+        test.assertFalse(placeOn(rider, at.below(), Direction.UP), "Placed into an existing board");
+        test.assertTrue(boardsAt(level, start).size() == 1 && rider.getMainHandItem().getCount() == 1,
+                "Placement duplicated the entity or consumed the Creative stack");
+        var board = boardsAt(level, start).getFirst();
+        test.assertTrue(board.shouldBeSaved() && rider.interactOn(board, InteractionHand.MAIN_HAND).consumesAction()
+                && board.isMountedBy(rider) && board.isReleased(),
+                "Creative item did not create an ordinary persistent free-ride seat");
+        test.assertTrue(new HoverboardPayload(board.inputEpoch(), 1, ACTIVE).apply(rider), "No free-ride input");
+        test.runAtTickTime(3, () -> test.assertTrue(
+                new HoverboardPayload(board.inputEpoch(), 2, ACTIVE | EXIT).apply(rider), "No free-ride exit input"));
+        test.runAtTickTime(6, () -> {
+            test.assertTrue(!rider.isPassenger() && board.shouldBeSaved() && rider.getY() == start.y,
+                    "Shift did not safely dismount the free-ride board");
+            board.discard();
+            level.removePlayerImmediately(rider, Entity.RemovalReason.DISCARDED);
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 35)
+    public static void reclaimRequiresPlacementAndAnInventorySlotAndPaysOnce(GameTestHelper test) {
+        var level = test.getLevel();
+        BlockPos at = floor(test);
+        Vec3 start = Vec3.atBottomCenterOf(at);
+        var placer = player(level, start.add(-1.6, 0, 0), "board-placer");
+        var collector = player(level, start.add(1.6, 0, 0), "board-collector");
+        placer.setGameMode(GameType.CREATIVE);
+        placer.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(RacMcItems.HOVERBOARD.get()));
+        var unmarked = new Rac1Hoverboard(Hoverboards.TYPE.get(), level);
+        unmarked.setPos(start);
+        test.assertTrue(level.addFreshEntity(unmarked), "Could not spawn unmarked board");
+        unmarked = reloadBoard(test, unmarked);
+        collector.setShiftKeyDown(true);
+        test.assertFalse(collector.interactOn(unmarked, InteractionHand.MAIN_HAND).consumesAction()
+                || unmarked.isRemoved(), "A reloaded unmarked board was reclaimable");
+        unmarked.discard();
+        test.assertTrue(placeOn(placer, at.below(), Direction.UP), "Could not place reclaim fixture");
+        var board = reloadBoard(test, boardsAt(level, start).getFirst());
+        test.assertTrue(placer.interactOn(board, InteractionHand.MAIN_HAND).consumesAction()
+                && board.isMountedBy(placer), "Reloaded placed board lost its free-ride seat");
+        test.assertFalse(collector.interactOn(board, InteractionHand.MAIN_HAND).consumesAction()
+                || board.isRemoved(), "An occupied placed board was reclaimed");
+        test.assertTrue(board.tryDismount(placer), "Could not clear the placed board seat");
+
+        collector.setGameMode(GameType.CREATIVE);
+        var inventory = collector.getInventory();
+        for (int slot = 0; slot < inventory.items.size(); slot++) {
+            inventory.setItem(slot, new ItemStack(Items.STONE, 64));
+        }
+        test.assertFalse(collector.interactOn(board, InteractionHand.MAIN_HAND).consumesAction() || board.isRemoved(),
+                "A full Creative inventory consumed the board without delivery");
+        inventory.setItem(0, ItemStack.EMPTY);
+        collector.connection.handleInteract(ServerboundInteractPacket.createInteractionPacket(board, true, InteractionHand.OFF_HAND));
+        test.assertTrue(!board.isRemoved() && inventory.getItem(0).isEmpty(), "Off-hand interaction reclaimed a board");
+        collector.setGameMode(GameType.SURVIVAL);
+        var reclaim = ServerboundInteractPacket.createInteractionPacket(board, true, InteractionHand.MAIN_HAND);
+        collector.connection.handleInteract(reclaim);
+        test.assertTrue(board.isRemoved() && inventory.getItem(0).is(RacMcItems.HOVERBOARD.get())
+                && inventory.getItem(0).getCount() == 1,
+                "Reclaim retry did not deliver exactly one item to the open slot");
+        collector.connection.handleInteract(reclaim);
+        placer.connection.handleInteract(reclaim);
+        placer.setShiftKeyDown(true);
+        test.assertFalse(board.interact(placer, InteractionHand.MAIN_HAND).consumesAction()
+                || board.interact(collector, InteractionHand.MAIN_HAND).consumesAction()
+                || board.interact(collector, InteractionHand.OFF_HAND).consumesAction(),
+                "Same-tick repeated or second-player reclaim succeeded");
+        test.assertTrue(boardsAt(level, start).isEmpty()
+                && placer.getInventory().items.stream().filter(stack -> stack.is(RacMcItems.HOVERBOARD.get())).count() == 1
+                && inventory.items.stream().filter(stack -> stack.is(RacMcItems.HOVERBOARD.get())).count() == 1,
+                "Reclaim left a board or duplicated inventory delivery");
+        level.removePlayerImmediately(placer, Entity.RemovalReason.DISCARDED);
+        level.removePlayerImmediately(collector, Entity.RemovalReason.DISCARDED);
+        test.succeed();
+    }
+
+    private static boolean placeOn(ServerPlayer player, BlockPos support, Direction face) {
+        Vec3 hitPosition = Vec3.atCenterOf(support).add(Vec3.atLowerCornerOf(face.getNormal()).scale(.5));
+        var hit = new BlockHitResult(hitPosition, face, support, false);
+        return player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(),
+                InteractionHand.MAIN_HAND, hit).consumesAction();
+    }
+
+    private static List<Rac1Hoverboard> boardsAt(ServerLevel level, Vec3 feet) {
+        return level.getEntitiesOfClass(Rac1Hoverboard.class, new AABB(feet, feet).inflate(.5));
+    }
+
+    private static Rac1Hoverboard reloadBoard(GameTestHelper test, Rac1Hoverboard original) {
+        var saved = new CompoundTag();
+        test.assertTrue(original.save(saved), "Free-ride board did not save");
+        original.discard();
+        var loaded = EntityType.loadEntityRecursive(saved, test.getLevel(), entity -> entity);
+        test.assertTrue(loaded instanceof Rac1Hoverboard && test.getLevel().addFreshEntity(loaded),
+                "Free-ride board did not load");
+        return (Rac1Hoverboard) loaded;
     }
 
     @GameTest(template = "empty", timeoutTicks = 90)

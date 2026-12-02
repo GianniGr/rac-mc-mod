@@ -8,6 +8,8 @@ import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltBlockEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import java.util.UUID;
+import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
@@ -20,12 +22,13 @@ import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
-/** Idle block/item art and the collector's detached, depth-tested original joint track. */
+/** Idle block/item art and the detached, depth-tested original joint tracks. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
 public final class Rac1GoldBoltRendering implements BlockEntityRenderer<Rac1GoldBoltBlockEntity> {
     private static final ItemStack FALLBACK = new ItemStack(Items.GOLD_NUGGET);
@@ -62,7 +65,7 @@ public final class Rac1GoldBoltRendering implements BlockEntityRenderer<Rac1Gold
     private static void idle(PoseStack pose, MultiBufferSource buffers, int light, int overlay) {
         Rac1GoldBoltArt art = Rac1GoldBoltClient.art();
         if (art != null && textures(art)) {
-            draw(art, art.idle(), pose, buffers, light);
+            draw(art, art.idle(), pose, buffers, textures, light);
         } else {
             Minecraft mc = Minecraft.getInstance();
             mc.getItemRenderer().renderStatic(FALLBACK, ItemDisplayContext.FIXED, light, overlay,
@@ -85,7 +88,7 @@ public final class Rac1GoldBoltRendering implements BlockEntityRenderer<Rac1Gold
             pose.mulPose(Axis.XP.rotationDegrees(22));
             pose.mulPose(Axis.YP.rotationDegrees(38 + frame * 12));
             pose.translate(-bounds.x(), -bounds.y(), -bounds.z());
-            draw(art, art.idle(), pose, graphics.bufferSource(), Rac1MeshRenderer.FULL_LIGHT);
+            draw(art, art.idle(), pose, graphics.bufferSource(), textures, Rac1MeshRenderer.FULL_LIGHT);
         } finally {
             pose.popPose();
         }
@@ -98,32 +101,57 @@ public final class Rac1GoldBoltRendering implements BlockEntityRenderer<Rac1Gold
         var mc = Minecraft.getInstance();
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         var moment = Rac1GoldBoltClient.moment(mc.player, partial);
-        if (moment == null || !moment.boltInFlight()) return;
+        if (moment != null && drawDetached(event, mc, moment, mc.player.getScale())) {
+            Rac1GoldBoltPlayerRendering.firstPersonArms(event, moment);
+        }
+        Rac1GoldBoltClient.observedMoments(partial,
+                (remote, observed) -> drawDetached(event, mc, observed, remote.getScale()));
+    }
+
+    private static boolean drawDetached(RenderLevelStageEvent event, Minecraft mc,
+                                        Rac1GoldBoltClient.Moment moment, float scale) {
         var scene = moment.scene();
-        // If the reliable owner packet beats the native removal, let the old block draw until
-        // its update arrives. This check is draw-only: neither the clock nor ownership needs a BE.
-        if (mc.level.getBlockEntity(scene.site()) instanceof Rac1GoldBoltBlockEntity live
-                && (live.clientId() == null || live.clientId().equals(scene.placementId()))) return;
-        var bolt = scene.bolt(moment.sample(), mc.player.getScale());
-        if (!Rac1GoldBoltClient.loaded(BlockPos.containing(bolt.center()))) return;
-        var location = bolt.origin().subtract(event.getCamera().getPosition());
-        var pose = event.getPoseStack();
+        if (!Rac1GoldBoltClient.loaded(scene.site())) return false;
+        var source = mc.level.getBlockEntity(scene.site()) instanceof Rac1GoldBoltBlockEntity live ? live : null;
+        var bolt = detachedFrame(moment, scale, source != null, source == null ? null : source.clientId());
+        if (bolt == null || !Rac1GoldBoltClient.loaded(BlockPos.containing(bolt.center()))) return false;
+        drawDetachedMesh(moment, bolt, event.getCamera().getPosition(), event.getPoseStack(),
+                mc.renderBuffers().bufferSource(), textures);
+        return true;
+    }
+
+    @Nullable
+    static Rac1GoldBoltScene.BoltFrame detachedFrame(Rac1GoldBoltClient.Moment moment, float scale,
+                                                     boolean sourcePresent, @Nullable UUID sourceId) {
+        var scene = moment.scene();
+        // Let the old incarnation finish drawing if the stage packet beats native removal.
+        // Seeing a new incarnation in the cell cannot hold back the accepted scene.
+        if (!moment.boltInFlight() || sourcePresent && (sourceId == null || sourceId.equals(scene.placementId()))) {
+            return null;
+        }
+        return scene.bolt(moment.sample(), scale);
+    }
+
+    static void drawDetachedMesh(Rac1GoldBoltClient.Moment moment, Rac1GoldBoltScene.BoltFrame bolt,
+                                 Vec3 camera, PoseStack pose, MultiBufferSource buffers,
+                                 ResourceLocation[] localTextures) {
+        var scene = moment.scene();
+        var location = bolt.origin().subtract(camera);
         pose.pushPose();
         try {
             pose.translate(location.x, location.y, location.z);
             pose.mulPose(Axis.YP.rotation(scene.yaw()));
-            draw(scene.art(), scene.art().pickup(moment.sample().seconds()), pose,
-                    mc.renderBuffers().bufferSource(), Rac1MeshRenderer.FULL_LIGHT);
+            var art = scene.art();
+            draw(art, art.pickup(moment.sample().seconds()), pose, buffers, localTextures, Rac1MeshRenderer.FULL_LIGHT);
         } finally {
             pose.popPose();
         }
-        Rac1GoldBoltPlayerRendering.firstPersonArms(event, moment);
     }
 
     private static void draw(Rac1GoldBoltArt art, Rac1GoldBoltArt.Pose frame, PoseStack pose,
-                             MultiBufferSource buffers, int light) {
+                             MultiBufferSource buffers, ResourceLocation[] localTextures, int light) {
         Rac1MeshRenderer.render(pose, buffers, art.asset().mesh(), frame.positions(), frame.normals(),
-                textures, light, buffers instanceof MultiBufferSource.BufferSource);
+                localTextures, light, buffers instanceof MultiBufferSource.BufferSource);
     }
 
     static boolean textures(Rac1GoldBoltArt art) {

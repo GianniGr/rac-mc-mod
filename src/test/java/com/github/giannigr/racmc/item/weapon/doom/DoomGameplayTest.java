@@ -110,7 +110,7 @@ class DoomGameplayTest {
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             for (var kind : DoomCue.Kind.values()) {
-                var accepted = new DoomCue(3, owner, dimension, kind, new Vec3(-6, 62, 15));
+                var accepted = new DoomCue(3, owner, dimension, kind, new Vec3(-6, 62, 15), kind == DoomCue.Kind.BLAST);
                 DoomCue.CODEC.encode(buffer, accepted);
                 assertTrue(buffer.readableBytes() < 80);
                 assertEquals(accepted, DoomCue.CODEC.decode(buffer));

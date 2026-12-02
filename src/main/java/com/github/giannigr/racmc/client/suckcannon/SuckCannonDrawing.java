@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.client.suckcannon;
 
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponDrawing;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.suckcannon.SuckCannonMedia;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
@@ -141,7 +143,7 @@ public final class SuckCannonDrawing extends BlockEntityWithoutLevelRenderer {
         try {
             Rac1ImportedItemDrawing.restoreSocketOrigin(pose);
             if (display == ItemDisplayContext.GUI) {
-                drawGui(art, epoch, pose, buffers);
+                drawGui(art, epoch, pose, buffers, Rac1GoldWeaponDrawing.isGold(stack, display));
                 return;
             }
             Player player = display.firstPerson() ? Minecraft.getInstance().player
@@ -170,15 +172,20 @@ public final class SuckCannonDrawing extends BlockEntityWithoutLevelRenderer {
             var weapon = art.held();
             var textures = HELD.get(weapon, epoch, weapon.textures()).toArray(ResourceLocation[]::new);
             Rac1MeshRenderer.render(pose, buffers, weapon.mesh(), sample.vertices(), sample.normals(), textures, light, false);
+            Rac1GoldWeaponDrawing.overlay(Rac1GoldWeaponDrawing.isGold(stack, display), Rac1GoldWeapon.SUCK_CANNON,
+                    weapon, sample.skin(), pose, buffers, light);
         } finally {
             pose.popPose();
         }
     }
 
-    private static void drawGui(SuckCannonMedia art, long epoch, PoseStack pose, MultiBufferSource buffers) {
+    private static void drawGui(SuckCannonMedia art, long epoch, PoseStack pose, MultiBufferSource buffers,
+                                boolean gold) {
         var weapon = art.held();
         var sample = idle(art);
         var textures = HELD.get(weapon, epoch, weapon.textures()).toArray(ResourceLocation[]::new);
         Rac1ImportedItemDrawing.drawGui(pose, buffers, weapon.mesh(), sample.vertices(), sample.normals(), textures);
+        Rac1GoldWeaponDrawing.overlay(gold, Rac1GoldWeapon.SUCK_CANNON,
+                weapon, sample.skin(), pose, buffers, Rac1MeshRenderer.FULL_LIGHT);
     }
 }

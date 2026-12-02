@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.item.weapon.suckcannon;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonNetwork.Kind;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -39,6 +41,7 @@ public final class SuckCannonUse {
         Phase phase;
         boolean loadedPress;
         boolean released;
+        boolean goldSuction;
         Mob incoming;
         long expires;
 
@@ -101,9 +104,10 @@ public final class SuckCannonUse {
                     hand.phase = Phase.FIRING;
                     hand.transition = now + FLIGHT_KEY;
                 } else {
+                    hand.goldSuction = Rac1GoldWeaponVariants.isGoldForUse(player, Rac1GoldWeapon.SUCK_CANNON, hand.stack);
                     hand.phase = Phase.WINDUP;
                     hand.transition = now + WINDUP;
-                    SuckCannonNetwork.send(player, Kind.WINDUP, mouth.point());
+                    SuckCannonNetwork.send(player, Kind.WINDUP, mouth.point(), mouth.point(), hand.goldSuction);
                 }
             }
             case WINDUP -> {
@@ -124,7 +128,7 @@ public final class SuckCannonUse {
     private static void suck(ServerPlayer player, SuckCannonItem cannon, Hand hand, long now) {
         var magazine = cannon.magazine(hand.stack);
         var mouth = SuckCannonAim.mouth(player);
-        if (mouth == null || magazine.isFull() || hand.released && now >= hand.transition) {
+        if (mouth == null || !magazine.canCapture(hand.goldSuction) || hand.released && now >= hand.transition) {
             stop(player, hand);
             return;
         }
@@ -143,7 +147,7 @@ public final class SuckCannonUse {
             }
         }
         if (!current(player, hand) || hand.phase != Phase.SUCTION) return;
-        SuckCannonNetwork.send(player, Kind.SUCTION, mouth.point(), mouth.end());
+        SuckCannonNetwork.send(player, Kind.SUCTION, mouth.point(), mouth.end(), hand.goldSuction);
         if (target == null) return;
 
         Vec3 toward = mouth.point().subtract(SuckCannonAim.center(target));
@@ -165,10 +169,11 @@ public final class SuckCannonUse {
         // cannot credit this target twice; it has already been marked removed by Entity.
         target.discard();
         if (!target.isRemoved() || !current(player, hand) || cannon.magazine(hand.stack) != magazine) return;
-        cannon.magazine(hand.stack, magazine.capture(creature));
+        var captured = magazine.capture(creature, hand.goldSuction);
+        cannon.magazine(hand.stack, captured);
         player.getInventory().setChanged();
-        SuckCannonNetwork.send(player, Kind.SWALLOW, mouth.point());
-        if (magazine.size() + 1 == SuckCannonMagazine.CAPACITY) stop(player, hand);
+        SuckCannonNetwork.send(player, Kind.SWALLOW, mouth.point(), mouth.point(), hand.goldSuction);
+        if (!captured.canCapture(hand.goldSuction)) stop(player, hand);
     }
 
     private static boolean permits(ServerPlayer player, Hand hand, SuckCannonAim.Mouth mouth, Mob target,
@@ -199,10 +204,14 @@ public final class SuckCannonUse {
         if (mouth == null || magazine.isEmpty()) return;
         var shot = cannon.newShot(hand.level);
         if (shot == null) return;
-        shot.prepare(player, mouth, SuckCannonAim.homingTarget(player, mouth));
+        boolean gold = Rac1GoldWeaponVariants.isGoldForUse(player, Rac1GoldWeapon.SUCK_CANNON, hand.stack);
+        shot.prepare(player, mouth, SuckCannonAim.homingTarget(player, mouth), gold);
+        var velocity = shot.getDeltaMovement();
         // Add an inert projectile first. A veto or an intervening inventory mutation does not consume ammunition.
         if (!hand.level.addFreshEntity(shot) || shot.isRemoved()) return;
-        if (!current(player, hand) || cannon.magazine(hand.stack) != magazine) {
+        if (!current(player, hand) || cannon.magazine(hand.stack) != magazine || shot.getOwner() != player
+                || !mouth.point().equals(shot.position()) || !velocity.equals(shot.getDeltaMovement())
+                || !mouth.equals(SuckCannonAim.mouth(player))) {
             shot.discard();
             return;
         }
@@ -211,7 +220,7 @@ public final class SuckCannonUse {
         player.getInventory().setChanged();
         hand.cooldown = now + (remaining.isEmpty() ? EMPTY_COOLDOWN : SHOT_COOLDOWN);
         shot.arm(magazine.creatures().getFirst());
-        SuckCannonNetwork.send(player, Kind.SHOT, mouth.point(), mouth.point().add(mouth.forward()));
+        SuckCannonNetwork.send(player, Kind.SHOT, mouth.point(), mouth.point().add(mouth.forward()), gold);
     }
 
     private static boolean current(ServerPlayer player, Hand hand) {
@@ -223,7 +232,7 @@ public final class SuckCannonUse {
         hand.phase = Phase.SPENT;
         hand.incoming = null;
         if ((previous == Phase.WINDUP || previous == Phase.SUCTION) && player.level() == hand.level) {
-            SuckCannonNetwork.send(player, Kind.STOP, player.position());
+            SuckCannonNetwork.send(player, Kind.STOP, player.position(), player.position(), hand.goldSuction);
         }
     }
 

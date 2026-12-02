@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.doom;
 
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.github.giannigr.racmc.item.weapon.FireService;
 import com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy;
 import java.util.IdentityHashMap;
@@ -82,13 +84,15 @@ public final class GloveOfDoomItem extends Item {
 
     private void fire(ServerPlayer owner, Windup windup) {
         var level = windup.level();
+        boolean gold = Rac1GoldWeaponVariants.isGoldForUse(owner, Rac1GoldWeapon.GLOVE_OF_DOOM, windup.stack());
         FireService.fire(() -> windup.valid(owner) ? reserve(owner) : null,
                 new FireService.ProjectileFactory<DoomCanister>() {
                     @Override public DoomCanister prepare() {
                         var palm = DoomRules.palm(owner.position(), owner.getEyeHeight(), owner.getYRot(), owner.getMainArm());
                         var root = DoomRules.palmRoot(owner.position(), owner.getEyeHeight());
                         var capsule = new DoomCanister(canister.get(), level);
-                        if (!capsule.release(owner, root, palm, DoomRules.launch(owner.getYRot(), owner.getXRot()), bot)) {
+                        if (!capsule.release(owner, root, palm, DoomRules.launch(owner.getYRot(), owner.getXRot()), bot,
+                                gold)) {
                             capsule.discard();
                             return null;
                         }
@@ -111,7 +115,7 @@ public final class GloveOfDoomItem extends Item {
                 }, capsule -> {
                     capsule.committed(owner);
                     owner.getCooldowns().addCooldown(this, DoomRules.COOLDOWN);
-                    DoomCue.send(owner, DoomCue.Kind.RELEASE, capsule.position());
+                    DoomCue.send(owner, DoomCue.Kind.RELEASE, capsule.position(), capsule.isGold());
                 });
     }
 

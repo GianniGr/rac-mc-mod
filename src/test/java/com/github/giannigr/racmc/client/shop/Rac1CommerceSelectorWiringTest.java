@@ -21,8 +21,8 @@ class Rac1CommerceSelectorWiringTest {
             assertTrue(s.contains("private boolean switchable()"));
         }
         assertTrue(source("shop/Rac1ShopPreviewScreen").contains("catalog=commerce.catalog()"));
-        assertTrue(source("shop/Rac1ShopPreviewScreen").contains("Rac1CommerceCatalogDrawing.draw"));
-        assertTrue(source("pda/Rac1PdaOriginalScreen").contains("Rac1PdaOfferFooter.draw"));
+        assertTrue(source("shop/Rac1ShopPreviewScreen").contains("drawnCatalog.stockAt(scene.monitor(5),x,y)"));
+        assertTrue(source("pda/Rac1PdaOriginalScreen").contains("displayedRow.stockAt(monitor(Rac1PdaAmmoRow.MONITOR),x,y)"));
         assertTrue(source("shop/Rac1ShopClientPackets").contains("packet.token(),clicked"));
     }
     @Test void kioskComposesAllRowsInOneTargetAndPdaKeepsItsRemoteRoute() throws Exception {
@@ -108,10 +108,5 @@ class Rac1CommerceSelectorWiringTest {
                 screen.indexOf("private void releaseTexture")).contains("presenter.suspend()"));
         assertTrue(screen.contains("commerce.request()"));
         assertTrue(source("shop/Rac1ShopScreenCommerce").contains("flow.beginBuy(catalog.offer())"));
-        var ui=source("shop/Rac1CommerceCatalogDrawing");
-        assertTrue(ui.contains("return false;"));
-        assertTrue(ui.contains("availableHeight<panelHeight"));
-        assertFalse(ui.contains("g.fill(0,0"));
-        assertTrue(ui.contains("int y=top+4"));
     }
 }

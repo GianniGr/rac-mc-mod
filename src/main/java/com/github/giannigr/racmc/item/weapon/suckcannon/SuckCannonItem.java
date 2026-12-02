@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.suckcannon;
 
-import java.util.List;
+import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import java.util.function.Supplier;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.network.chat.Component;
@@ -12,9 +13,12 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.level.Level;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 
+@EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class SuckCannonItem extends Item {
     private final Supplier<DataComponentType<SuckCannonMagazine>> magazineType;
     private final Supplier<EntityType<SuckCannonShot>> shotType;
@@ -59,15 +63,18 @@ public final class SuckCannonItem extends Item {
         if (entity instanceof ServerPlayer server) SuckCannonUse.release(server, stack);
     }
 
-    @Override public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> lines,
-                                          TooltipFlag flags) {
-        lines.add(Component.translatable("item.racmc.suck_cannon.loaded", magazine(stack).size(),
-                SuckCannonMagazine.CAPACITY));
+    @SubscribeEvent public static void tooltip(ItemTooltipEvent event) {
+        var stack = event.getItemStack();
+        if (!(stack.getItem() instanceof SuckCannonItem cannon)) return;
+        int size = cannon.magazine(stack).size();
+        boolean gold = Rac1GoldWeaponVariants.isGoldForDisplay(event.getEntity(), stack);
+        int capacity = SuckCannonMagazine.capacity(gold || size > SuckCannonMagazine.CAPACITY);
+        event.getToolTip().add(Component.translatable("item.racmc.suck_cannon.loaded", size, capacity));
     }
 
     @Override public boolean isBarVisible(ItemStack stack) { return !magazine(stack).isEmpty(); }
     @Override public int getBarWidth(ItemStack stack) {
-        return Math.round(13f * magazine(stack).size() / SuckCannonMagazine.CAPACITY);
+        return Math.min(13, Math.round(13f * magazine(stack).size() / SuckCannonMagazine.CAPACITY));
     }
     @Override public int getBarColor(ItemStack stack) { return 0x009e82; }
 }

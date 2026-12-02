@@ -50,6 +50,11 @@ public record Rac1PdaAmmoRow(List<Rac1ShopOffer> offers, int selection) {
         return next == selection ? this : new Rac1PdaAmmoRow(offers, next);
     }
 
+    Rac1PdaAmmoRow select(Rac1ShopOffer stock) {
+        int next=offers.indexOf(stock);
+        return next<0 || next==selection ? this : new Rac1PdaAmmoRow(offers,next);
+    }
+
     public Rac1ShopOffer selected() {
         return selection < 0 ? null : offers.get(selection);
     }

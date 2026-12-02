@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.suckcannon;
 
+import com.github.giannigr.racmc.item.weapon.Rac1ActorBurst;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonNetwork.Kind;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -28,7 +29,10 @@ public final class SuckCannonShot extends Projectile {
     private static final double MAX_TURN = Math.toRadians(10);
     private static final EntityDataAccessor<Byte> CREATURE = SynchedEntityData.defineId(
             SuckCannonShot.class, EntityDataSerializers.BYTE);
+    private static final EntityDataAccessor<Boolean> GOLD = SynchedEntityData.defineId(
+            SuckCannonShot.class, EntityDataSerializers.BOOLEAN);
 
+    private boolean prepared;
     private boolean armed;
     private boolean terminal;
     private boolean rolling;
@@ -42,13 +46,19 @@ public final class SuckCannonShot extends Projectile {
 
     @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
         builder.define(CREATURE, (byte) -1);
+        builder.define(GOLD, false);
     }
 
     public SuckCannonMagazine.Creature creature() {
         return SuckCannonMagazine.Creature.byIndex(entityData.get(CREATURE));
     }
 
-    void prepare(ServerPlayer owner, SuckCannonAim.Mouth mouth, LivingEntity target) {
+    public boolean isGold() { return entityData.get(GOLD); }
+
+    void prepare(ServerPlayer owner, SuckCannonAim.Mouth mouth, LivingEntity target, boolean gold) {
+        if (prepared) throw new IllegalStateException("Creature shot was already prepared");
+        prepared = true;
+        entityData.set(GOLD, gold);
         setOwner(owner);
         setPos(mouth.point());
         var aim = mouth.forward();
@@ -175,22 +185,32 @@ public final class SuckCannonShot extends Projectile {
         var crate = RangedCrateHits.capture(level, hit);
         var from = position();
         var motion = getDeltaMovement();
-        if (hit != null && (EventHooks.onProjectileImpact(this, hit) || activeOwner() != owner || isRemoved())) {
-            discard();
-            return;
-        }
-        if (crate != null) {
-            crate.commit(owner, RangedCrateHits.Fuse.IMPACT, () -> activeOwner() == owner
-                    && from.equals(position()) && motion.equals(getDeltaMovement())
-                    && sameContact(level, owner, hit, from, end));
-        } else if (hit instanceof EntityHitResult direct && direct.getEntity().level() == level
-                && direct.getEntity().getBoundingBox().inflate(.081).contains(at)) {
-            if (direct.getEntity() instanceof LivingEntity target && SuckCannonAim.canDamage(owner, target)) {
+        try {
+            if (hit != null && (EventHooks.onProjectileImpact(this, hit) || activeOwner() != owner)) return;
+            java.util.function.BooleanSupplier current = () -> activeOwner() == owner
+                    && from.equals(position()) && motion.equals(getDeltaMovement());
+            if (isGold() && (!current.getAsBoolean() || hit != null && !sameContact(level, owner, hit, from, end))) {
+                return;
+            }
+            LivingEntity primary = null;
+            if (crate != null) {
+                crate.commit(owner, RangedCrateHits.Fuse.IMPACT,
+                        () -> current.getAsBoolean() && sameContact(level, owner, hit, from, end));
+            } else if (hit instanceof EntityHitResult direct && direct.getEntity() instanceof LivingEntity target
+                    && target.level() == level && target.getBoundingBox().inflate(.081).contains(at)
+                    && SuckCannonAim.canDamage(owner, target)) {
+                primary = target;
                 target.hurt(damageSources().thrown(this, owner), DAMAGE);
             }
+            if (isGold() && current.getAsBoolean()) {
+                var origin = hit instanceof BlockHitResult block
+                        ? at.add(Vec3.atLowerCornerOf(block.getDirection().getNormal()).scale(.01)) : at;
+                Rac1ActorBurst.hurt(level, this, owner, origin, 3, DAMAGE, primary, current);
+            }
+            if (activeOwner() == owner) SuckCannonNetwork.send(owner, Kind.IMPACT, at, at, isGold());
+        } finally {
+            discard();
         }
-        if (activeOwner() == owner) SuckCannonNetwork.send(owner, Kind.IMPACT, at);
-        discard();
     }
 
     private boolean sameContact(ServerLevel level, ServerPlayer owner, HitResult original, Vec3 from, Vec3 end) {

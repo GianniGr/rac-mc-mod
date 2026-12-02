@@ -16,7 +16,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 /** Accepted transient cues; native entity tracking owns all durable presentation state. */
 public record DoomCue(int ownerId, UUID owner, ResourceLocation dimension, Kind kind,
-                      Vec3 position) implements CustomPacketPayload {
+                      Vec3 position, boolean gold) implements CustomPacketPayload {
     public enum Kind { DRY, RELEASE, POP, BLAST, READY, EMPTY }
 
     private static final Type<DoomCue> TYPE =
@@ -25,11 +25,16 @@ public record DoomCue(int ownerId, UUID owner, ResourceLocation dimension, Kind 
             (out, cue) -> {
                 out.writeVarInt(cue.ownerId()).writeUUID(cue.owner()).writeResourceLocation(cue.dimension());
                 out.writeEnum(cue.kind());
-                out.writeDouble(cue.position().x).writeDouble(cue.position().y).writeDouble(cue.position().z);
+                out.writeDouble(cue.position().x).writeDouble(cue.position().y).writeDouble(cue.position().z)
+                        .writeBoolean(cue.gold());
             }, in -> new DoomCue(in.readVarInt(), in.readUUID(), in.readResourceLocation(), in.readEnum(Kind.class),
-                    new Vec3(in.readDouble(), in.readDouble(), in.readDouble())));
+                    new Vec3(in.readDouble(), in.readDouble(), in.readDouble()), in.readBoolean()));
 
     private static BiConsumer<Level, DoomCue> client;
+
+    public DoomCue(int ownerId, UUID owner, ResourceLocation dimension, Kind kind, Vec3 position) {
+        this(ownerId, owner, dimension, kind, position, false);
+    }
 
     public DoomCue {
         if (ownerId <= 0 || !coordinate(position.x) || !coordinate(position.y) || !coordinate(position.z))
@@ -41,7 +46,7 @@ public record DoomCue(int ownerId, UUID owner, ResourceLocation dimension, Kind 
     @Override public Type<DoomCue> type() { return TYPE; }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        event.registrar("1").optional().playToClient(TYPE, CODEC, (cue, context) -> {
+        event.registrar("2").optional().playToClient(TYPE, CODEC, (cue, context) -> {
             if (client != null) client.accept(context.player().level(), cue);
         });
     }
@@ -49,9 +54,13 @@ public record DoomCue(int ownerId, UUID owner, ResourceLocation dimension, Kind 
     public static void installClient(BiConsumer<Level, DoomCue> handler) { client = handler; }
 
     static void send(ServerPlayer owner, Kind kind, Vec3 origin) {
+        send(owner, kind, origin, false);
+    }
+
+    static void send(ServerPlayer owner, Kind kind, Vec3 origin, boolean gold) {
         var level = owner.serverLevel();
         if (!DoomRules.active(owner, level)) return;
-        var cue = new DoomCue(owner.getId(), owner.getUUID(), level.dimension().location(), kind, origin);
+        var cue = new DoomCue(owner.getId(), owner.getUUID(), level.dimension().location(), kind, origin, gold);
         try {
             if (kind == Kind.DRY) PacketDistributor.sendToPlayer(owner, cue);
             else if (kind == Kind.READY || kind == Kind.EMPTY)

@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.client.mine;
 import com.github.giannigr.racmc.asset.effect.EffectAssetRef;
 import com.github.giannigr.racmc.asset.mine.MineGloveArt;
 import com.github.giannigr.racmc.client.effect.EffectGpuCatalog;
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponClient;
 import com.github.giannigr.racmc.effect.EffectMaterial;
 import com.github.giannigr.racmc.item.weapon.mine.MineGloveAction;
 import com.github.giannigr.racmc.item.weapon.mine.MineGloveCast;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.Random;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
@@ -38,9 +40,10 @@ final class MineGloveFx {
         var point = action.point().add(0, .22, 0);
         switch (action.kind()) {
             case BLAST -> {
+                float spread = action.gold() ? 1.5f : 1;
                 for (int i = 0; i < 32; i++) {
                     int kind = i & 3;
-                    var move = drift(random, .065, .04, kind == 1 ? .24 : .13);
+                    var move = drift(random, .065, .04, kind == 1 ? .24 : .13).scale(spread);
                     float radius = kind == 2 ? .27f : .23f + .27f * random.nextFloat();
                     int tint = switch (kind) {
                         case 0 -> 0x85685445;
@@ -48,7 +51,8 @@ final class MineGloveFx {
                         case 2 -> 0xfafff7e8;
                         default -> 0x91453d37;
                     };
-                    add(DRY_SLOTS[kind], point, move, radius, tint, kind == 2 ? 8 : 32 + random.nextInt(20),
+                    if (action.gold()) tint = (tint & 0xff0000ff) | (tint & 0xff00) << 8 | (tint >>> 8 & 0xff00);
+                    add(DRY_SLOTS[kind], point, move, radius * spread, tint, kind == 2 ? 8 : 32 + random.nextInt(20),
                             tick, kind == 1 ? .012f : -.001f, kind == 1 || kind == 2);
                 }
             }
@@ -145,7 +149,8 @@ final class MineGloveFx {
     }
 
     private static net.minecraft.world.phys.BlockHitResult landing(net.minecraft.world.entity.player.Player player) {
-        var cast = MineGloveCast.resolve(player);
+        var cast = MineGloveCast.resolve(player,
+                Rac1GoldWeaponClient.isGold(player, InteractionHand.MAIN_HAND, player.getMainHandItem()));
         if (cast == null) return null;
         var level = player.level();
         var from = cast.origin();

@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.client.pyrocitor;
 
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponDrawing;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.pyrocitor.PyrocitorMedia;
@@ -150,6 +152,8 @@ public final class PyrocitorDrawing extends BlockEntityWithoutLevelRenderer {
                     weapon.textures()).toArray(ResourceLocation[]::new);
             Rac1MeshRenderer.render(pose, buffers, weapon.mesh(), model.vertices(), model.normals(),
                     textures, light, false);
+            Rac1GoldWeaponDrawing.overlay(Rac1GoldWeaponDrawing.isGold(stack, display), Rac1GoldWeapon.PYROCITOR,
+                    weapon, model.skin(), pose, buffers, light);
             if (display.firstPerson() || third) {
                 var pilot = media.pilot();
                 var nozzle = model.nozzle();

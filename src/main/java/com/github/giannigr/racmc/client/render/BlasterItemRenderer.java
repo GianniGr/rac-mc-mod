@@ -6,6 +6,8 @@ import com.github.giannigr.racmc.cache.Rac1CacheContent;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
 import com.github.giannigr.racmc.client.Rac1BlasterPose;
 import com.github.giannigr.racmc.client.RacMcClient;
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponDrawing;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.Optional;
 import net.minecraft.client.Minecraft;
@@ -89,7 +91,8 @@ public final class BlasterItemRenderer extends BlockEntityWithoutLevelRenderer {
                 return;
             }
             ResourceLocation[] locations = textures.get(cache, Rac1ImportedItemDrawing.epoch(),
-                    blaster.textures()).toArray(ResourceLocation[]::new);
+                     blaster.textures()).toArray(ResourceLocation[]::new);
+            boolean gold = Rac1GoldWeaponDrawing.isGold(stack, context);
 
             if (context == ItemDisplayContext.GUI) {
                 if (slotAsset != blaster) {
@@ -98,7 +101,9 @@ public final class BlasterItemRenderer extends BlockEntityWithoutLevelRenderer {
                 }
                 if (slotPose.positions().length != 0 && buffers instanceof MultiBufferSource.BufferSource source) {
                     Rac1ImportedItemDrawing.draw(poseStack, source, blaster, slotPose.positions(),
-                            slotPose.normals(), locations, context, light, true);
+                            slotPose.normals(), locations, context, light, true, ignored -> {},
+                            fitted -> Rac1GoldWeaponDrawing.overlay(gold, Rac1GoldWeapon.BLASTER, blaster,
+                                    gold ? slotPose.skin() : null, fitted, source, Rac1MeshRenderer.FULL_LIGHT));
                 }
                 return;
             }
@@ -132,7 +137,8 @@ public final class BlasterItemRenderer extends BlockEntityWithoutLevelRenderer {
                             var move = this.pose.muzzleCorrection();
                             adjusted.translate(move.x(), move.y(), move.z());
                         }
-                    });
+                     }, fitted -> Rac1GoldWeaponDrawing.overlay(gold, Rac1GoldWeapon.BLASTER, blaster,
+                             gold ? this.pose.skin() : null, fitted, source, light));
         } catch (RuntimeException | LinkageError exception) {
             this.failure = exception.toString();
             RacMcMod.LOGGER.error("The Blaster could not be drawn. The weapon is not drawn again.",

@@ -17,27 +17,38 @@ public record MineGloveCast(Vec3 origin, Vec3 velocity) {
     public static final double GRAVITY = 9.8 / (20 * 20);
 
     public static MineGloveCast resolve(Player player) {
+        return resolve(player, false);
+    }
+
+    public static MineGloveCast resolve(Player player, boolean gold) {
         Vec3 eye = player.getEyePosition();
         Vec3 palm = BombGlovePose.palm(player);
         Vec3 forward = Vec3.directionFromRotation(0, player.getYRot());
         Vec3 fallback = eye.add(forward.scale(.24)).add(0, -.18, 0);
         Vec3 origin = clear(player, eye, palm) ? palm : clear(player, eye, fallback) ? fallback : null;
         if (origin == null) return null;
-        var aim = eye.add(player.getLookAngle().scale(6));
+        // The native camera-directed cast corresponds to the retail strafe-aim route.
+        double reach = gold ? 12 : 6;
+        var aim = eye.add(player.getLookAngle().scale(reach));
         if (loaded(player.level(), new AABB(eye, aim))) {
             var contact = player.level().clip(new ClipContext(eye, aim, ClipContext.Block.COLLIDER,
                     ClipContext.Fluid.NONE, player));
             if (contact.getType() != HitResult.Type.MISS) aim = contact.getLocation();
         }
-        return new MineGloveCast(origin, velocity(origin, aim, forward));
+        return new MineGloveCast(origin, velocity(origin, aim, forward, reach));
     }
 
     static Vec3 velocity(Vec3 origin, Vec3 aim, Vec3 forward) {
+        return velocity(origin, aim, forward, 6);
+    }
+
+    private static Vec3 velocity(Vec3 origin, Vec3 aim, Vec3 forward, double reach) {
         Vec3 difference = aim.subtract(origin);
-        if (difference.lengthSqr() > 36) difference = difference.normalize().scale(5.99);
+        if (difference.lengthSqr() > reach * reach) difference = difference.normalize().scale(reach - .01);
         double horizontal = Math.max(1, difference.horizontalDistance());
         double rise = Math.min(difference.y, horizontal - .01);
-        double speed = Math.sqrt(Math.min(GRAVITY * 3, GRAVITY * horizontal * horizontal / (2 * (horizontal - rise))));
+        double speed = Math.sqrt(Math.min(GRAVITY * reach / 2,
+                GRAVITY * horizontal * horizontal / (2 * (horizontal - rise))));
         Vec3 direction = difference.horizontalDistanceSqr() < 1e-8
                 ? forward : difference.multiply(1, 0, 1).normalize();
         return direction.scale(speed).add(0, speed, 0);

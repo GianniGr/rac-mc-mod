@@ -1,0 +1,45 @@
+// Opt-in: use distinct private directories outside the worktree for write and read.
+// Run with -PgoldWeaponDirectory=<absolute directory> -PgoldWeaponStage=write|read.
+// After clean writer shutdown copy its runtime/world to the reader's runtime/world.
+allprojects {
+    def path = project.property('goldWeaponDirectory').toString()
+    def stage = project.property('goldWeaponStage').toString()
+    if (!new File(path).isAbsolute() || !(stage in ['write', 'read'])) {
+        throw new GradleException('Supply an absolute private goldWeaponDirectory and goldWeaponStage=write|read')
+    }
+    def root = file(path)
+    layout.buildDirectory.set(new File(root, 'build'))
+    afterEvaluate {
+        def resources = new File(root, 'resources')
+        def structure = new File(resources, 'data/racmc_gold_commerce/structure/empty.nbt')
+        sourceSets.main.resources.srcDir(resources)
+        tasks.named('generateModMetadata').configure { into(layout.buildDirectory.dir('generated/sources/modMetadata')) }
+        tasks.register('generateGoldWeaponFixture') {
+            outputs.file(structure)
+            doLast {
+                structure.parentFile.mkdirs()
+                new DataOutputStream(new java.util.zip.GZIPOutputStream(new FileOutputStream(structure))).withCloseable { out ->
+                    out.writeByte(10); out.writeUTF('')
+                    out.writeByte(3); out.writeUTF('DataVersion'); out.writeInt(3955)
+                    out.writeByte(9); out.writeUTF('size'); out.writeByte(3); out.writeInt(3)
+                    out.writeInt(5); out.writeInt(5); out.writeInt(5)
+                    out.writeByte(9); out.writeUTF('palette'); out.writeByte(10); out.writeInt(1)
+                    out.writeByte(8); out.writeUTF('Name'); out.writeUTF('minecraft:air'); out.writeByte(0)
+                    out.writeByte(9); out.writeUTF('blocks'); out.writeByte(10); out.writeInt(0)
+                    out.writeByte(9); out.writeUTF('entities'); out.writeByte(10); out.writeInt(0)
+                    out.writeByte(0)
+                }
+            }
+        }
+        tasks.named('processResources') { dependsOn('generateGoldWeaponFixture') }
+        neoForge.runs.gameTestServer.gameDirectory = new File(root, 'runtime')
+        neoForge.runs.gameTestServer.systemProperty('neoforge.enabledGameTestNamespaces', 'racmc_gold_commerce')
+        neoForge.runs.gameTestServer.systemProperty('racmc.goldWeaponStage', stage)
+    }
+}
+
+gradle.projectsEvaluated {
+    allprojects {
+        sourceSets.main.java.srcDir(project.file('src/test/fixtures/gold-weapon-commerce/java'))
+    }
+}

@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.shop;
 
+import com.github.giannigr.racmc.client.Rac1BoltHudLayout.CommerceViewport;
 import com.github.giannigr.racmc.asset.Rac1AnimatedAsset;
 /** Original §9.3 bone-triplet inset math; no invented fixed screen rectangles or camera. */
 public final class Rac1ShopLayout {
@@ -77,6 +78,33 @@ public final class Rac1ShopLayout {
                 throw new IllegalArgumentException("Invalid CRT power fraction");
             return new Rectangle(x + width * (1 - fraction) / 2,
                     y + height * (1 - fraction) / 2, width * fraction, height * fraction);
+        }
+        public boolean contains(double px,double py) {
+            return px>=x && py>=y && px<x+width && py<y+height;
+        }
+    }
+
+    /** The integer GUI rectangle submitted for a scene or a cropped monitor texture. */
+    public record Blit(int x,int y,int width,int height) {
+        public static Blit scene(CommerceViewport viewport) {
+            return new Blit(viewport.x(),viewport.y(),viewport.width(),viewport.height());
+        }
+        public static Blit patch(CommerceViewport viewport,int sourceHeight,int x,int y,int width,int height) {
+            double sx=viewport.width()/512.0,sy=viewport.height()/(double)sourceHeight;
+            int left=(int)Math.round(x*sx),top=(int)Math.round(y*sy);
+            return new Blit(viewport.x()+left,viewport.y()+top,
+                    (int)Math.round((x+width)*sx)-left,(int)Math.round((y+height)*sy)-top);
+        }
+        public double sourceX(double pointer,int origin,int pixels) {
+            return texel(pointer,x,width,origin,pixels);
+        }
+        public double sourceY(double pointer,int origin,int pixels) {
+            return texel(pointer,y,height,origin,pixels);
+        }
+        private static double texel(double pointer,int start,int extent,int origin,int pixels) {
+            if (pointer<start || pointer>=start+extent) return Double.NaN;
+            // Mouse coordinates can be fractional at a scaled GUI; quantize only in the source texture.
+            return origin+Math.floor((pointer-start)*pixels/extent)+.5;
         }
     }
     private static Point joint(float[] pose, int joint) {

@@ -1,5 +1,9 @@
 package com.github.giannigr.racmc.client.bomb;
 
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponClient;
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponDrawing;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import net.minecraft.world.InteractionHand;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.Rac1AnimatedAsset;
 import com.github.giannigr.racmc.asset.Rac1Mesh;
@@ -111,7 +115,7 @@ public final class BombGloveWornDrawing {
     public record Prepared(ModelPart part, ModelPart sleeve, BombGloveArmMask.UpperArm upper,
                            BombGloveArmMask.UpperArm outer, Rac1AnimatedAsset art, Bounds bounds,
                            BombGloveCuff.ArmFit fit, Snapshot socket, float cuff, float clearance,
-                           boolean nativeIdle, double toRelease) {}
+                           boolean nativeIdle, double toRelease, boolean gold) {}
 
     public static Prepared prepare(PlayerModel<?> model, AbstractClientPlayer player, float partial,
                                    PoseStack poses, Matrix4f entityFrame) {
@@ -128,7 +132,7 @@ public final class BombGloveWornDrawing {
             var socket = blendCarry(target, nativeArm, prepared.fit.centerX(), prepared.clearance, motion.stance());
             return new Prepared(prepared.part, prepared.sleeve, prepared.upper, prepared.outer,
                     prepared.art, prepared.bounds, prepared.fit, socket, prepared.cuff, prepared.clearance,
-                    false, prepared.toRelease);
+                     false, prepared.toRelease, prepared.gold);
         } finally {
             poses.popPose();
         }
@@ -172,7 +176,8 @@ public final class BombGloveWornDrawing {
             shellClearance = bomb == null ? 0 : BombGloveStevePose.shellClearance(bomb.mesh().positions());
         }
         return new Prepared(arm, sleeve, upper.get(), outer.get(), art, fitBounds, fit, socket, cuff,
-                shellClearance, motion.idle() && !firstPerson, motion.toRelease());
+                shellClearance, motion.idle() && !firstPerson, motion.toRelease(),
+                Rac1GoldWeaponClient.isGold(player, InteractionHand.MAIN_HAND, player.getMainHandItem()));
     }
 
     /** Draw inputs are entity-relative, not a camera-offset palm. */
@@ -210,6 +215,8 @@ public final class BombGloveWornDrawing {
             var textures = LEASES.glove.get(p.art, Rac1ImportedItemDrawing.epoch(), p.art.textures())
                     .toArray(ResourceLocation[]::new);
             Rac1MeshRenderer.render(poses, buffers, p.socket.right ? rightMesh : leftMesh, textures, light, false);
+            Rac1GoldWeaponDrawing.overlayBind(p.gold, Rac1GoldWeapon.BOMB_GLOVE, p.art, !p.socket.right,
+                    poses, buffers, light);
         } finally {
             poses.popPose();
         }

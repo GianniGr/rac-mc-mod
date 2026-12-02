@@ -5,6 +5,7 @@ import com.mojang.serialization.JsonOps;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -23,27 +24,43 @@ class SuckCannonGameplayTest {
         var bin = new SuckCannonMagazine(source);
         source.clear();
         assertEquals(List.of(CHICKEN, SMALL_SLIME), bin.creatures());
-        var loaded = bin.capture(BAT).capture(RABBIT).capture(SILVERFISH);
-        assertTrue(loaded.isFull());
-        assertThrows(IllegalArgumentException.class, () -> loaded.capture(ENDERMITE));
+        var loaded = bin.capture(BAT, false).capture(RABBIT, false).capture(SILVERFISH, false);
+        assertFalse(loaded.canCapture(false));
+        assertTrue(loaded.canCapture(true));
+        assertThrows(IllegalStateException.class, () -> loaded.capture(ENDERMITE, false));
+        var overNormalCapacity = loaded.capture(ENDERMITE, true).capture(RABBIT, true);
+        assertFalse(overNormalCapacity.canCapture(false));
+        assertThrows(IllegalStateException.class, () -> overNormalCapacity.capture(ENDERMITE, false));
+        assertEquals(List.of(SMALL_SLIME, BAT, RABBIT, SILVERFISH, ENDERMITE, RABBIT),
+                overNormalCapacity.spendFirst().creatures());
         assertEquals(List.of(SMALL_SLIME, BAT, RABBIT, SILVERFISH), loaded.spendFirst().creatures());
         assertEquals(2, bin.size());
     }
 
     @Test void persistentAndWireCodecsRejectOverCapacityAndUnknownTypes() {
-        var magazine = new SuckCannonMagazine(List.of(CHICKEN, ENDERMITE, CHICKEN, SMALL_SLIME, SILVERFISH));
-        var json = SuckCannonMagazine.CODEC.encodeStart(JsonOps.INSTANCE, magazine).getOrThrow();
-        assertEquals(magazine, SuckCannonMagazine.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow());
-        for (String invalid : List.of("[\"player\"]", "[\"chicken\",\"bat\",\"bat\",\"bat\",\"bat\",\"bat\"]",
+        var legacy = new SuckCannonMagazine(List.of(CHICKEN, ENDERMITE, CHICKEN, SMALL_SLIME, SILVERFISH));
+        var gold = legacy.capture(BAT, true).capture(CHICKEN, true).capture(RABBIT, true)
+                .capture(SMALL_SLIME, true).capture(BAT, true);
+        assertFalse(gold.canCapture(true));
+        assertThrows(IllegalStateException.class, () -> gold.capture(CHICKEN, true));
+        for (var magazine : List.of(legacy, gold)) {
+            var json = SuckCannonMagazine.CODEC.encodeStart(JsonOps.INSTANCE, magazine).getOrThrow();
+            assertEquals(magazine, SuckCannonMagazine.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow());
+        }
+        String overflow = "[" + String.join(",", Collections.nCopies(11, "\"bat\"")) + "]";
+        for (String invalid : List.of("[\"player\"]", overflow,
                 "[{\"type\":\"chicken\",\"UUID\":\"invented\"}]")) {
             assertTrue(SuckCannonMagazine.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(invalid)).error().isPresent());
         }
         var bytebuf = Unpooled.buffer();
         try {
-            SuckCannonMagazine.STREAM_CODEC.encode(bytebuf, magazine);
-            assertEquals(6, bytebuf.readableBytes());
-            assertEquals(magazine, SuckCannonMagazine.STREAM_CODEC.decode(bytebuf));
-            bytebuf.clear().writeByte(6);
+            for (var magazine : List.of(legacy, gold)) {
+                bytebuf.clear();
+                SuckCannonMagazine.STREAM_CODEC.encode(bytebuf, magazine);
+                assertEquals(1 + magazine.size(), bytebuf.readableBytes());
+                assertEquals(magazine, SuckCannonMagazine.STREAM_CODEC.decode(bytebuf));
+            }
+            bytebuf.clear().writeByte(11);
             assertThrows(DecoderException.class, () -> SuckCannonMagazine.STREAM_CODEC.decode(bytebuf));
             bytebuf.clear().writeByte(1).writeByte(255);
             assertThrows(DecoderException.class, () -> SuckCannonMagazine.STREAM_CODEC.decode(bytebuf));
@@ -57,7 +74,7 @@ class SuckCannonGameplayTest {
         var player = UUID.fromString("65aaebfc-17e5-4afe-b62c-d4724878d231");
         var start = new Vec3(12, 72, -40);
         var end = start.add(0, 0, 17);
-        var packet = new SuckCannonNetwork.Frame(4, player, dim, SuckCannonNetwork.Kind.SUCTION, start, end);
+        var packet = new SuckCannonNetwork.Frame(4, player, dim, SuckCannonNetwork.Kind.SUCTION, start, end, true);
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             SuckCannonNetwork.CODEC.encode(buffer, packet);

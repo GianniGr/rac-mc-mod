@@ -112,7 +112,10 @@ public final class Rac1GoldBoltBlockEntity extends BlockEntity {
                                 var stage = bolt.stage(blocks, player, anchor, here);
                                 if (Rac1GoldBoltStage.present(player, server)) {
                                     Rac1GoldBoltNetwork.pickup(player, count, dimension, stage);
-                                    if (stage != null) Rac1GoldBoltStage.cancelHeldActions(player, stage);
+                                    if (stage != null) {
+                                        Rac1GoldBoltStage.cancelHeldActions(player, stage);
+                                        Rac1GoldBoltStage.publish(player, stage);
+                                    }
                                 }
                             }
                         }

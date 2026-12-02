@@ -46,12 +46,12 @@ class RilgarCourseRetailFitTest {
     @TempDir Path temp;
 
     @Test
-    void ntscRaceDistrict() throws Exception {
+    void ntscFullLevel() throws Exception {
         verify("RACMC_RILGAR_NTSC", Rac1DiscRevision.NTSC_U_V1_00);
     }
 
     @Test
-    void palRaceDistrict() throws Exception {
+    void palFullLevel() throws Exception {
         verify("RACMC_RILGAR_PAL", Rac1DiscRevision.PAL_V2_00);
     }
 
@@ -84,38 +84,33 @@ class RilgarCourseRetailFitTest {
                     && i.key().id() == 1140).count());
             assertEquals(3731, raw.visibility().maskCount());
             assertEquals(15929, raw.visibility().cellCount());
-            var district = profile.hooks().selectArt(raw);
-            assertSame(raw.visibility(), district.visibility());
-            assertEquals(raw.generation(), district.generation());
-            assertEquals(raw.revision(), district.revision());
-            assertTrue(district.terrain().size() < raw.terrain().size());
-            assertTrue(district.instances().size() < raw.instances().size());
-            for (var fragment : district.terrain()) {
-                assertSame(raw.terrain().get(fragment.id()), fragment);
+            assertSame(raw, profile.hooks().selectArt(raw));
+            assertTrue(raw.instances().stream().allMatch(profile.hooks()::includes));
+            var boost = raw.instances().stream().filter(i -> i.key().id() == 1139).findFirst().orElseThrow();
+            for (int id : new int[] {439, 717, 877, 918, 998}) {
+                var scoped = new Rac1LevelArt.Instance(boost.id(),
+                        new Rac1LevelArt.ClassKey(Rac1LevelArt.SceneryKind.MOBY, id), boost.visibilityBit(),
+                        boost.drawDistance(), boost.transform(), boost.bounds(), boost.lightArgb());
+                assertFalse(profile.hooks().includes(scoped), "Dynamic actor submitted to the static city: " + id);
             }
-            for (var instance : district.instances()) {
-                assertSame(raw.scenery().get(instance.key()), district.scenery().get(instance.key()));
-            }
-            assertEquals(22, district.instances().stream().filter(i -> i.key().kind() == Rac1LevelArt.SceneryKind.MOBY)
-                    .count(), "Both source boost visual classes remain at all original sites");
             assertSame(raw, NovalisLevelDisplay.PRESENTATION.hooks().selectArt(raw));
             assertSame(raw, KerwanLevelPresentation.PROFILE.hooks().selectArt(raw));
 
-            verifyFit(district);
+            verifyFit(raw);
             var scene = Rac1LevelDisplay.prepare(profile, media, selected, generation);
-            assertSameShape(scene, district);
-            verifyViews(scene, district);
+            assertSameShape(scene, raw);
+            verifyViews(scene, raw);
             media.invalidateLeases();
             assertThrows(IOException.class, () -> Rac1LevelDisplay.prepare(profile, media, selected, generation));
-            System.out.printf("P117 %s COURSE ART PASS: %,d terrain, %,d scenery, %,d pages, %,d textures, %d water strips%n",
-                    revision, district.terrain().size(), district.instances().size(), scene.pages().size(),
+            System.out.printf("P124 %s LEVEL ART PASS: %,d terrain, %,d scenery, %,d pages, %,d textures, %d water strips%n",
+                    revision, raw.terrain().size(), raw.instances().size(), scene.pages().size(),
                     scene.textures().size(), scene.waterSurfaces().size());
         }
     }
 
-    private static void assertSameShape(NovalisLevelScene scene, Rac1LevelArt district) {
-        assertEquals(district.terrain().size() + district.instances().size(), scene.parts().size());
-        assertEquals(district.waters().size(), scene.waterSurfaces().size());
+    private static void assertSameShape(NovalisLevelScene scene, Rac1LevelArt art) {
+        assertEquals(art.terrain().size() + art.instances().size(), scene.parts().size());
+        assertEquals(art.waters().size(), scene.waterSurfaces().size());
         assertTrue(scene.pages().stream().allMatch(page -> page.bytes() <= NovalisLevelScene.PAGE_BYTES));
     }
 
@@ -223,12 +218,25 @@ class RilgarCourseRetailFitTest {
         assertVisible(scene, fragments, 469, sourceToWorld(99.02, 418.15, 70.2), 2026);
         assertVisible(scene, fragments, 240, sourceToWorld(97.82, 418.11, 78.2), 2987);
         assertVisible(scene, fragments, 625, sourceToWorld(310.29, 455.83, 72.38), 2155);
+        assertAnchorView(scene, sourceToWorld(338.320007, 110.800003, 62.700001),
+                sourceToWorld(332.5, 116.5, 62.0));
+        assertAnchorView(scene, sourceToWorld(305.5, 208.5, 99.843),
+                sourceToWorld(294.543213, 225.427826, 100.083786));
+        assertAnchorView(scene, sourceToWorld(171.780, 296.250, 13.25),
+                sourceToWorld(176, 296, 13.25));
         var coast = sourceToWorld(239.5, 270.5, 18);
         var belowDeck = sourceToWorld(310.29, 455.83, 67.25);
         var toward = view(scene, belowDeck, coast.subtract(belowDeck).normalize());
         assertEquals(-1, toward.mask(), "A missing L05 eye cell keeps the shared conservative viewport");
         assertTrue(fragments.stream().anyMatch(fragment -> fragment.id() == 312),
                 "The staging coast's lower foreground survives the scenery selection");
+    }
+
+    private static void assertAnchorView(NovalisLevelScene scene, Vec3 feet, Vec3 toward) {
+        var eye = feet.add(0, 1.62, 0);
+        var view = view(scene, eye, toward.subtract(eye).normalize());
+        assertTrue(scene.parts().stream().anyMatch(part -> part.bounds().distanceToSqr(feet) < 9 && view.sees(part)),
+                "No nearby original geometry submitted at " + feet);
     }
 
     private static void assertVisible(NovalisLevelScene scene, List<Fragment> terrain,

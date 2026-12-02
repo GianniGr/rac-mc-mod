@@ -23,6 +23,8 @@ interface RaceBoard {
     }
 
     Vec3 feet();
+    int entityId();
+    float yaw();
     int mountSession();
     boolean mountedBy(ServerPlayer rider);
     boolean release(ServerPlayer rider, boolean released);

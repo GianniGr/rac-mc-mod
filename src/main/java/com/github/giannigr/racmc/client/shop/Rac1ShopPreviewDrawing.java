@@ -226,7 +226,9 @@ public final class Rac1ShopPreviewDrawing {
                 if (((catalog || empty || shell) && (s==1 || s==5)) || (empty && s==3)) {
                     // Keep the original monitors active while the remote inventory offers nothing.
                 } else if (s==1) {
-                    int kioskPrice=stock==null ? offer.displayedPrice(source.facts()):stock.selected().price();
+                    long kioskPrice=stock==null ? offer.displayedPrice(source.facts()):stock.selected().price();
+                    if (stock!=null && !remote && !offer.ammo() && (ui.mode()==Rac1ShopClientFlow.Mode.CONFIRM
+                            || ui.mode()==Rac1ShopClientFlow.Mode.WAIT_BUY) && ui.total()>0) kioskPrice=ui.total();
                     drawProduct(gpu,text,source,atlas,offer.ammo(),remote,selection,kioskPrice);
                 } else if (s==5) {
                     if (stock==null) {
@@ -290,7 +292,7 @@ public final class Rac1ShopPreviewDrawing {
     }
     private static void drawProduct(Rac1ShopOrderedGpu gpu,Rac1ShopOrderedGpu.Surface text,Rac1ShopPreviewSource source,
                                     Rac1ShopOrderedGpu.Image atlas,boolean ammo,boolean remote,
-                                    Rac1ShopOffer selection,int kioskPrice) {
+                                    Rac1ShopOffer selection,long kioskPrice) {
         var panel=panel(source,selection);
         var placement=panel.placement();
         var origin=source.presentation().panelBase();

@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.item.weapon.devastator;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.item.weapon.FireService;
@@ -100,10 +102,11 @@ public final class DevastatorLauncher {
                         ? DevastatorAmmo.reserve(player.getInventory(), creative) : null,
                 new FireService.ProjectileFactory<Rac1DevastatorMissile>() {
                     @Override public @Nullable Rac1DevastatorMissile prepare() {
-                        var launch = DevastatorFlight.prepare(level, player);
+                        boolean gold = Rac1GoldWeaponVariants.isGoldForUse(player, Rac1GoldWeapon.DEVASTATOR, equip.stack);
+                        var launch = DevastatorFlight.prepare(level, player, gold);
                         if (launch == null) return null;
                         var missile = new Rac1DevastatorMissile(RacMcEntities.DEVASTATOR_MISSILE.get(), level);
-                        missile.prepare(player, equip.identity, launch);
+                        missile.prepare(player, equip.identity, launch, gold);
                         return missile;
                     }
 

@@ -17,7 +17,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 /** Cosmetic facts only. Mine lifetime and movement use native tracked entities. */
 public record MineGloveAction(Kind kind, ResourceLocation dimension, UUID actor, Vec3 point, UUID projectile,
-                              boolean palmOrigin)
+                              boolean palmOrigin, boolean gold)
         implements CustomPacketPayload {
     public enum Kind { DRY, RELEASE, SEEK, WATER_ENTRY, WATER_BURST, BLAST, RETIRE, READY, EMPTY, PICKUP, AIR_BLAST }
 
@@ -26,16 +26,25 @@ public record MineGloveAction(Kind kind, ResourceLocation dimension, UUID actor,
     public static final StreamCodec<RegistryFriendlyByteBuf, MineGloveAction> CODEC = StreamCodec.of(
             (buffer, action) -> {
                 buffer.writeEnum(action.kind()).writeResourceLocation(action.dimension()).writeUUID(action.actor())
-                        .writeDouble(action.point().x).writeDouble(action.point().y).writeDouble(action.point().z);
+                        .writeDouble(action.point().x).writeDouble(action.point().y).writeDouble(action.point().z)
+                        .writeBoolean(action.gold());
                 if (action.kind() == Kind.RELEASE) buffer.writeUUID(action.projectile()).writeBoolean(action.palmOrigin());
             },
             buffer -> {
                 var kind = buffer.readEnum(Kind.class);
-                return new MineGloveAction(kind, buffer.readResourceLocation(), buffer.readUUID(),
-                        new Vec3(buffer.readDouble(), buffer.readDouble(), buffer.readDouble()),
-                        kind == Kind.RELEASE ? buffer.readUUID() : null, kind == Kind.RELEASE && buffer.readBoolean());
+                var dimension = buffer.readResourceLocation();
+                var actor = buffer.readUUID();
+                var point = new Vec3(buffer.readDouble(), buffer.readDouble(), buffer.readDouble());
+                boolean gold = buffer.readBoolean();
+                return new MineGloveAction(kind, dimension, actor, point, kind == Kind.RELEASE ? buffer.readUUID() : null,
+                        kind == Kind.RELEASE && buffer.readBoolean(), gold);
             });
     private static BiConsumer<Level, MineGloveAction> client;
+
+    public MineGloveAction(Kind kind, ResourceLocation dimension, UUID actor, Vec3 point, UUID projectile,
+                           boolean palmOrigin) {
+        this(kind, dimension, actor, point, projectile, palmOrigin, false);
+    }
 
     public MineGloveAction {
         if (!Double.isFinite(point.x) || !Double.isFinite(point.y) || !Double.isFinite(point.z))
@@ -47,7 +56,7 @@ public record MineGloveAction(Kind kind, ResourceLocation dimension, UUID actor,
     @Override public Type<MineGloveAction> type() { return TYPE; }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        event.registrar("1").optional().playToClient(TYPE, CODEC, (action, context) -> {
+        event.registrar("2").optional().playToClient(TYPE, CODEC, (action, context) -> {
             var level = context.player().level();
             if (client != null && level.dimension().location().equals(action.dimension())) client.accept(level, action);
         });
@@ -68,14 +77,11 @@ public record MineGloveAction(Kind kind, ResourceLocation dimension, UUID actor,
         }
     }
 
-    static void near(ServerLevel level, Kind kind, UUID actor, Vec3 point) {
-        near(level, kind, actor, point, null, false);
-    }
-
-    static void near(ServerLevel level, Kind kind, UUID actor, Vec3 point, UUID projectile, boolean palmOrigin) {
+    static void near(ServerLevel level, Kind kind, UUID actor, Vec3 point, UUID projectile, boolean palmOrigin,
+                     boolean gold) {
         try {
             PacketDistributor.sendToPlayersNear(level, null, point.x, point.y, point.z, 48,
-                    new MineGloveAction(kind, level.dimension().location(), actor, point, projectile, palmOrigin));
+                    new MineGloveAction(kind, level.dimension().location(), actor, point, projectile, palmOrigin, gold));
         } catch (RuntimeException unavailable) {
             RacMcMod.LOGGER.debug("Optional Mine Glove action unavailable: {}", unavailable.toString());
         }

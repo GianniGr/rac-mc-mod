@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.shop;
 
+import com.github.giannigr.racmc.client.Rac1BoltHudLayout;
 import com.github.giannigr.racmc.shop.*;
 import java.util.EnumSet;
 import java.util.List;
@@ -14,6 +15,31 @@ import static org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT;
 import static org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT;
 
 class Rac1ShopCatalogFrameTest {
+    @Test void everyProjectedCellSelectsStockWithoutRequestingAQuote() {
+        var offers=List.of(BLASTER,BOMB_AMMO,DEVASTATOR,PYROCITOR,TESLA_CLAW);
+        var shop=new Rac1ShopScreenCommerce(UUID.randomUUID(),offers);
+        var frame=shop.frame(stock -> stock==TESLA_CLAW,1);
+        var strip=new Rac1ShopLayout.Rectangle(88.25,145.75,166,45);
+        var viewport=Rac1BoltHudLayout.commerceViewport(717,37,431,448);
+        var blit=Rac1ShopLayout.Blit.scene(viewport);
+        int y=blit.y()+(int)((strip.y()+25)*blit.height()/448);
+        assertNull(frame.stockAt(strip,blit.sourceX(blit.x(),0,512),blit.sourceY(y,0,448)));
+        for (int i=offers.size()-1;i>=0;i--) {
+            double center=strip.x()+(Rac1ShopCatalogFrame.frameX(i)+28)*frame.cellScale(strip);
+            int x=blit.x()+(int)(center*blit.width()/512);
+            var stock=frame.stockAt(strip,blit.sourceX(x,0,512),blit.sourceY(y,0,448));
+            assertEquals(offers.get(i),stock);
+            assertTrue(shop.select(stock));
+            assertEquals(stock,shop.catalog().offer());
+            assertEquals(Rac1ShopClientFlow.Mode.BROWSE,shop.flow().mode());
+            assertNull(shop.flow().quote());
+        }
+        assertFalse(shop.select(BLASTER));
+        var request=shop.request();
+        assertEquals(BLASTER,request.offer());
+        assertFalse(shop.select(TESLA_CLAW));
+    }
+
     @Test void stableShortListStartsOnBlasterStopsAtBothEndsAndShowsEachSlotsKind() {
         var shop=new Rac1ShopScreenCommerce(UUID.randomUUID(),true);
         var before=shop.frame(key -> key==BOMB_AMMO,0);

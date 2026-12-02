@@ -348,9 +348,13 @@ public final class RangedCrateHits {
         }
 
         public boolean arm() {
-            if (!authorized()) return false;
+            return arm(() -> true);
+        }
+
+        public boolean arm(BooleanSupplier current) {
+            if (!authorized() || !current.getAsBoolean()) return false;
             if (NeoForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, player)).isCanceled()) return false;
-            return authorized() && target.arm(level, player);
+            return authorized() && current.getAsBoolean() && target.arm(level, player);
         }
 
         private boolean authorized() {

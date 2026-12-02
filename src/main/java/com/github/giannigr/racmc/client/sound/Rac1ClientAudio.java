@@ -99,12 +99,22 @@ public final class Rac1ClientAudio {
     /** Optional feature-local source, using the existing streaming budget and cleanup. */
     public static Runnable playVerifiedOneShot(ResourceLocation key, long seed, Vec3 point,
                                                Rac1AudioCatalog.Clip clip) {
+        return playVerifiedOneShot(key, seed, point, clip, 0);
+    }
+
+    public static Runnable playVerifiedOneShot(ResourceLocation key, long seed, Vec3 point,
+                                               Rac1AudioCatalog.OneShot oneShot) {
+        return playVerifiedOneShot(key, seed, point, oneShot.clip(), oneShot.pitchBendPercent());
+    }
+
+    private static Runnable playVerifiedOneShot(ResourceLocation key, long seed, Vec3 point,
+                                                Rac1AudioCatalog.Clip clip, int pitchBendPercent) {
         var mc = Minecraft.getInstance();
         if (clip == null || clip.repeat() || clip.loopStart() >= 0 || mc.level == null || mc.player == null
                 || !RacMcClient.media().isReady() || !hasRoom(false)
                 || mc.player.distanceToSqr(point) > 32 * 32) return null;
         var sound = new Rac1PcmSound(key, seed, point.x, point.y, point.z, clip, false, 32,
-                SoundSource.BLOCKS, false);
+                SoundSource.BLOCKS, false, pitchBendPercent);
         var manager = mc.getSoundManager();
         manager.play(sound);
         if (!manager.isActive(sound)) {
@@ -118,6 +128,16 @@ public final class Rac1ClientAudio {
                 sound.close();
             }
         };
+    }
+
+    public static void playGoldBomb(long seed, Vec3 point, Rac1AudioCatalog.OneShot gold) {
+        var key = ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "gold_bomb_glove");
+        if (gold != null) {
+            playVerifiedOneShot(key, seed, point, gold);
+            return;
+        }
+        var catalog = IMPORT.current();
+        if (catalog != null) playVerifiedOneShot(key, seed, point, catalog.clip(Rac1AudioEvent.BOMB_GLOVE_DRY_BURST));
     }
 
     private static void receive(Rac1AudioSignal signal) {

@@ -9,7 +9,7 @@ import com.github.giannigr.racmc.disc.DiscFormatException;
 import java.util.*;
 
 /**
- * In-memory shop13/1143 metal adapter. No renderer, UV/color fabrication, model-wire or cache section.
+ * In-memory class-local metal geometry, shared by shop and held gadget materials.
  * Palettes are class-local SKIN F=P*S, not pose-only attachments. Java float evaluation is not a VU emulator.
  */
 public final class Rac1ShopMetalGeometry {
@@ -45,9 +45,25 @@ public final class Rac1ShopMetalGeometry {
     }
 
     public Rac1ShopMetalGeometry(int classNumber, int jointCount, float classScale, List<MetalPacket> packets) {
-        if ((classNumber != 13 && classNumber != 1143) || jointCount < 1 || jointCount > 111
-                || !Float.isFinite(classScale) || classScale <= 0 || classScale > 1000 || packets.size() > 255)
+        this(packets, shopClass(classNumber), jointCount, classScale);
+    }
+
+    private static int shopClass(int classNumber) {
+        if (classNumber != 13 && classNumber != 1143)
             throw new IllegalArgumentException("Unsupported original shop metal source");
+        return classNumber;
+    }
+
+    /** Uses the same checked decoder and packed pose path, with local material bindings intact. */
+    public static Rac1ShopMetalGeometry fromGadget(int classNumber, MobyClassReader reader,
+                                                  List<MetalPacket> packets) {
+        return new Rac1ShopMetalGeometry(packets, classNumber, reader.jointCount(), reader.scale());
+    }
+
+    private Rac1ShopMetalGeometry(List<MetalPacket> packets, int classNumber, int jointCount, float classScale) {
+        if (classNumber <= 0 || jointCount < 1 || jointCount > 111
+                || !Float.isFinite(classScale) || classScale <= 0 || classScale > 1000 || packets.size() > 255)
+            throw new IllegalArgumentException("Unsupported original metal source");
         this.classNumber=classNumber; this.jointCount=jointCount; this.classScale=classScale;
         this.packets=List.copyOf(packets);
         Set<Integer> indices=new HashSet<>();
@@ -106,6 +122,15 @@ public final class Rac1ShopMetalGeometry {
     public List<Packet> poseConverted(int paletteClass, float[] convertedSkin) {
         if (paletteClass != classNumber) throw new IllegalArgumentException("Metal palette belongs to a different actor");
         return pose(paletteClass,originalPalette(convertedSkin));
+    }
+
+    public List<Packet> poseBind() {
+        float[] identity = new float[jointCount * 16];
+        for (int j = 0; j < jointCount; j++) {
+            int at = j * 16;
+            identity[at] = identity[at + 5] = identity[at + 10] = identity[at + 15] = 1;
+        }
+        return pose(classNumber, identity);
     }
 
     /** Position truncation happens in original packed units BEFORE class scale/1024 and axis/unit map. */

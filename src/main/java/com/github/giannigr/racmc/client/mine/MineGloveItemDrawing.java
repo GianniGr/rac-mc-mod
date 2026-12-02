@@ -2,6 +2,8 @@ package com.github.giannigr.racmc.client.mine;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponDrawing;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.asset.mine.MineGloveArt;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
 import com.github.giannigr.racmc.client.bomb.GloveSkinCuff;
@@ -41,7 +43,7 @@ public final class MineGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
     private static final float[] PARTIAL = new float[2];
     private final boolean ammo;
 
-    record Sample(float[] vertices, float[] normals, MineGloveView.Grip grip) {}
+    record Sample(float[] vertices, float[] normals, float[] skin, MineGloveView.Grip grip) {}
 
     public static GloveSkinCuff.Profile skinCuff(boolean slim) {
         return MineGloveMedia.get() == null ? null : cuffProfile(slim);
@@ -109,7 +111,7 @@ public final class MineGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
                 return;
             }
             if (display == ItemDisplayContext.GUI) {
-                drawGui(media, epoch, poses, buffers);
+                drawGui(media, epoch, poses, buffers, Rac1GoldWeaponDrawing.isGold(stack, display));
                 return;
             }
             var sample = sample(media);
@@ -143,6 +145,8 @@ public final class MineGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
             var art = media.glove();
             var textures = GLOVE.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
             Rac1MeshRenderer.render(poses, buffers, art.mesh(), sample.vertices(), sample.normals(), textures, light, false);
+            Rac1GoldWeaponDrawing.overlay(Rac1GoldWeaponDrawing.isGold(stack, display), Rac1GoldWeapon.MINE_GLOVE,
+                    art, sample.skin(), poses, buffers, light);
         } finally {
             poses.popPose();
         }
@@ -162,18 +166,21 @@ public final class MineGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
             var art = media.glove();
             var vertices = new float[art.mesh().positions().length];
             var normals = new float[vertices.length];
-            Rac1AnimationEvaluator.pose(art.mesh(), Rac1AnimationEvaluator.evaluate(art.skeleton(),
-                    art.animations()[1], 0, 1), vertices, normals);
-            neutral = new Sample(vertices, normals, MineGloveView.grip(art));
+            var skin = Rac1AnimationEvaluator.evaluate(art.skeleton(), art.animations()[1], 0, 1);
+            Rac1AnimationEvaluator.pose(art.mesh(), skin, vertices, normals);
+            neutral = new Sample(vertices, normals, skin, MineGloveView.grip(art));
             sampled = media;
         }
         return neutral;
     }
 
-    private static void drawGui(MineGloveArt.Media media, long epoch, PoseStack poses, MultiBufferSource buffers) {
+    private static void drawGui(MineGloveArt.Media media, long epoch, PoseStack poses, MultiBufferSource buffers,
+                                boolean gold) {
         var art = media.glove();
         var sample = sample(media);
         var textures = GLOVE.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
         Rac1ImportedItemDrawing.drawGui(poses, buffers, art.mesh(), sample.vertices(), sample.normals(), textures);
+        Rac1GoldWeaponDrawing.overlay(gold, Rac1GoldWeapon.MINE_GLOVE,
+                art, sample.skin(), poses, buffers, Rac1MeshRenderer.FULL_LIGHT);
     }
 }

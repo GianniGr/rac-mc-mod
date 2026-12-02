@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.client.decoy;
 
 import com.github.giannigr.racmc.asset.decoy.DecoyGloveArt;
+import com.github.giannigr.racmc.asset.Rac1AnimatedAsset;
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
 import com.github.giannigr.racmc.item.weapon.decoy.Rac1Decoy;
@@ -48,7 +50,7 @@ public final class DecoyRenderer extends EntityRenderer<Rac1Decoy> {
         // The retail inflatable is taller than neutral Ratchet. Increase its
         // standing stature while retaining the existing horizontal footprint.
         float height = deployedHeight(size, heightBlend);
-        var art = media.decoy();
+        var art = actor(media, entity.isGold());
         var pose = switch (phase) {
             case FLIGHT -> DecoyGloveView.sample(art, 0, 0, false);
             case WALL, INFLATED -> {
@@ -71,7 +73,7 @@ public final class DecoyRenderer extends EntityRenderer<Rac1Decoy> {
             }
             poses.mulPose(Axis.YP.rotationDegrees(-yaw));
             if (onFloor) poses.translate(0, -sole(pose.vertices()) * height, 0);
-            renderPose(media, pose, size, height, poses, hitFlash(entity, partial, buffers), light);
+            renderPose(art, pose, size, height, poses, hitFlash(entity, partial, buffers), light);
         } finally {
             poses.popPose();
         }
@@ -80,9 +82,15 @@ public final class DecoyRenderer extends EntityRenderer<Rac1Decoy> {
     private static final com.github.giannigr.racmc.client.render.Rac1ItemTextureLease<ResourceLocation> TEXTURES =
             Rac1ImportedItemDrawing.textures("decoy_inflatable");
 
-    static void draw(DecoyGloveArt.Media media, int sequence, float seconds, float size, PoseStack poses,
-                     MultiBufferSource buffers, int light) {
-        renderPose(media, DecoyGloveView.sample(media.decoy(), sequence, seconds, false), size, size, poses, buffers, light);
+    static void draw(DecoyGloveArt.Media media, boolean gold, int sequence, float seconds, float size, PoseStack poses,
+                      MultiBufferSource buffers, int light) {
+        var art = actor(media, gold);
+        renderPose(art, DecoyGloveView.sample(art, sequence, seconds, false), size, size, poses, buffers, light);
+    }
+
+    private static Rac1AnimatedAsset actor(DecoyGloveArt.Media media, boolean gold) {
+        var imported = gold ? Rac1GoldWeaponDrawing.decoy() : null;
+        return imported != null ? imported : media.decoy();
     }
 
     static float deployedHeight(float size, float blend) {
@@ -95,11 +103,11 @@ public final class DecoyRenderer extends EntityRenderer<Rac1Decoy> {
         return base;
     }
 
-    private static void renderPose(DecoyGloveArt.Media media, DecoyGloveView.Sample pose, float width, float height, PoseStack poses,
+    private static void renderPose(Rac1AnimatedAsset art, DecoyGloveView.Sample pose, float width, float height, PoseStack poses,
                                    MultiBufferSource buffers, int light) {
-        var art = media.decoy();
-        var textures = TEXTURES.get(media, Rac1ImportedItemDrawing.epoch(), art.textures())
-                .toArray(ResourceLocation[]::new);
+        var textures = art.classNumber() == DecoyGloveArt.DECOY_CLASS
+                ? TEXTURES.get(art, Rac1ImportedItemDrawing.epoch(), art.textures()).toArray(ResourceLocation[]::new)
+                : Rac1GoldWeaponDrawing.decoyTextures(art);
         poses.scale(width, height, width);
         Rac1MeshRenderer.render(poses, buffers, art.mesh(), pose.vertices(), pose.normals(), textures, light, false);
     }

@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.asset.shop;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
+import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.hud.Rac1HudBankDecoder;
 import com.github.giannigr.racmc.disc.Rac1LevelAssets;
 import java.util.*;
@@ -52,22 +53,10 @@ public record Rac1ShopEnvironmentMaps(String discSha1, int sourceLevel, Map<Role
 
     /** Bounded source-data seam for independent synthetic descriptor/texture tests. */
     public static Rac1ShopEnvironmentMaps read(byte[] index,byte[] gs,String sha1,int level) throws AssetFormatException {
-        if (level != 1 || gs.length > 4*1024*1024)
-            throw new AssetFormatException("Unsupported shop environment source");
-        int count=word(index,0), table=word(index,4);
-        if (count < 1 || count > 4096 || table < 0 || (long)table+count*16L > index.length)
-            throw new AssetFormatException("Invalid GS upload descriptor table");
         Map<Role,Image> images=new EnumMap<>(Role.class);
         for (var role:Role.values()) {
             int pixelAddress=word(index,role.field), paletteAddress=word(index,role.field+4);
-            int pixels=descriptor(index,table,count,pixelAddress,0x13,role.side,role.side);
-            int palette=descriptor(index,table,count,paletteAddress,0,0,0);
-            Rac1HudBankDecoder.range(gs,pixels,role.side*role.side);
-            Rac1HudBankDecoder.range(gs,palette,1024);
-            // The compatible common decoder expands alpha. Check its invertible domain first.
-            for (int i=3;i<1024;i+=4)
-                if ((gs[palette+i]&255)>128) throw new AssetFormatException("Environment palette alpha cannot be losslessly decoded");
-            byte[] argb=Rac1HudBankDecoder.indexed(gs,pixels,role.side,role.side,gs,palette).pixels();
+            byte[] argb=readTexture(index,gs,level,role.field,role.side).pixels();
             byte[] rgba=new byte[argb.length];
             for (int i=0;i<argb.length;i+=4) {
                 rgba[i]=argb[i+1]; rgba[i+1]=argb[i+2]; rgba[i+2]=argb[i+3];
@@ -79,6 +68,28 @@ public record Rac1ShopEnvironmentMaps(String discSha1, int sourceLevel, Map<Role
         }
         try { return new Rac1ShopEnvironmentMaps(sha1,level,images); }
         catch (IllegalArgumentException failure) { throw new AssetFormatException("Invalid environment identity",failure); }
+    }
+
+    /** Gold handheld environment, independent of the shop's two material selectors. */
+    public static Rac1Texture readGold(Rac1LevelAssets level) throws AssetFormatException {
+        return readTexture(level.coreIndex().bytes(), level.gsRam(), level.level(), 0xc0, 128);
+    }
+
+    private static Rac1Texture readTexture(byte[] index, byte[] gs, int level, int field, int side)
+            throws AssetFormatException {
+        if (level != 1 || gs.length > 4*1024*1024)
+            throw new AssetFormatException("Unsupported Novalis environment source");
+        int count=word(index,0), table=word(index,4);
+        if (count < 1 || count > 4096 || table < 0 || (long)table+count*16L > index.length)
+            throw new AssetFormatException("Invalid GS upload descriptor table");
+        int pixels=descriptor(index,table,count,word(index,field),0x13,side,side);
+        int palette=descriptor(index,table,count,word(index,field+4),0,0,0);
+        Rac1HudBankDecoder.range(gs,pixels,side*side);
+        Rac1HudBankDecoder.range(gs,palette,1024);
+        // The common decoder expands GS alpha; reject input outside its invertible domain.
+        for (int i=3;i<1024;i+=4)
+            if ((gs[palette+i]&255)>128) throw new AssetFormatException("Environment palette alpha cannot be losslessly decoded");
+        return Rac1HudBankDecoder.indexed(gs,pixels,side,side,gs,palette);
     }
     private static int descriptor(byte[] index,int table,int count,int address,int psm,int width,int height)
             throws AssetFormatException {

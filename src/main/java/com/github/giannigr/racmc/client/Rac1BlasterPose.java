@@ -46,6 +46,8 @@ public final class Rac1BlasterPose {
 
     /** The normals of the vertices of the weapon. */
     private float[] normals = new float[0];
+    private float[] heldSkin, fireSkin;
+    private float fireWeight;
 
     /** The box around the weapon while it is held, measured over the keys of its sequences. */
     private float[] bounds;
@@ -62,6 +64,7 @@ public final class Rac1BlasterPose {
      * @param fireTime the moment of the sequence of the shot in seconds
      */
     public void update(Rac1AnimatedAsset blaster, float weight, float fireTime) {
+        this.heldSkin = this.fireSkin = null;
         if (blaster == null) {
             this.positions = new float[0];
             this.normals = new float[0];
@@ -90,8 +93,9 @@ public final class Rac1BlasterPose {
         float[] heldNormals = new float[blaster.mesh().normals().length];
         float[] firePositions = new float[vertices];
         float[] fireNormals = new float[blaster.mesh().normals().length];
-        evaluate(blaster, held, 0.0f, heldPositions, heldNormals);
-        evaluate(blaster, fire, fireTime, firePositions, fireNormals);
+        this.heldSkin = evaluate(blaster, held, 0.0f, heldPositions, heldNormals);
+        this.fireSkin = evaluate(blaster, fire, fireTime, firePositions, fireNormals);
+        this.fireWeight = Math.clamp(weight, 0, 1);
         this.positions = new float[vertices];
         this.normals = new float[heldNormals.length];
         if (weight <= 0.0f) {
@@ -122,6 +126,17 @@ public final class Rac1BlasterPose {
      */
     public float[] normals() {
         return this.normals;
+    }
+
+    /** Skin from the same clips and blend weight as the normal posed Blaster draw. */
+    public float[] skin() {
+        if (heldSkin == null || fireWeight <= 0) return heldSkin;
+        if (fireWeight >= 1) return fireSkin;
+        float[] blended = new float[heldSkin.length];
+        for (int i = 0; i < blended.length; i++) {
+            blended[i] = heldSkin[i] * (1 - fireWeight) + fireSkin[i] * fireWeight;
+        }
+        return blended;
     }
 
     /** Only held contexts apply this correction. GUI/demo retain the original socket animation. */
@@ -198,11 +213,12 @@ public final class Rac1BlasterPose {
      * @param positions the place the moved places are written to
      * @param normals the place the moved normals are written to
      */
-    private static void evaluate(Rac1AnimatedAsset blaster, Rac1Animation animation, float time,
-                                 float[] positions, float[] normals) {
+    private static float[] evaluate(Rac1AnimatedAsset blaster, Rac1Animation animation, float time,
+                                    float[] positions, float[] normals) {
         float[] matrices = Rac1AnimationEvaluator.evaluate(blaster.skeleton(), animation, time,
                 1.0f);
         Rac1AnimationEvaluator.pose(blaster.mesh(), matrices, positions, normals);
+        return matrices;
     }
 
     /**

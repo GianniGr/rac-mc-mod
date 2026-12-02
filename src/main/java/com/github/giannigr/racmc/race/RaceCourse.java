@@ -17,6 +17,7 @@ interface RaceCourse {
     ResourceKey<Level> level();
     Pose entry();
     Pose start();
+    List<Pose> grid();
     Pose exit();
     RaceRoute route();
     List<RaceRival.Lane> rivals();

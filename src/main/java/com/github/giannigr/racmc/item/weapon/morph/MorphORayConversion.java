@@ -39,6 +39,7 @@ final class MorphORayConversion {
         ServerLevel level;
         boolean joining;
         boolean firstJoin;
+        boolean accepted;
     }
 
     private MorphORayConversion() {}
@@ -55,16 +56,17 @@ final class MorphORayConversion {
         return true;
     }
 
-    static int contactTicks(Mob target) {
-        return QUICK.contains(target.getType()) ? 1 : Math.clamp((int) Math.ceil(target.getHealth() / .75), 1, 60);
+    static int contactTicks(Mob target, boolean gold) {
+        double drain = .75 * (gold ? 1.33 : 1);
+        return QUICK.contains(target.getType()) ? 1 : Math.clamp((int) Math.ceil(target.getHealth() / drain), 1, 60);
     }
 
     static boolean staged(ServerLevel level, Entity entity) {
         var attempt = ACTIVE.get(level.getServer());
-        return attempt != null && entity == attempt.replacement;
+        return attempt != null && entity == attempt.replacement && !attempt.accepted;
     }
 
-    static boolean replace(ServerPlayer owner, Mob source, BooleanSupplier stillInContact) {
+    static boolean replace(ServerPlayer owner, Mob source, boolean gold, BooleanSupplier stillInContact) {
         ServerLevel level = owner.serverLevel();
         MinecraftServer server = level.getServer();
         if (!server.isSameThread() || ACTIVE.containsKey(server)) return false;
@@ -72,7 +74,6 @@ final class MorphORayConversion {
         var attempt = new Attempt();
         attempt.level = level;
         ACTIVE.put(server, attempt);
-        boolean committed = false;
         try {
             if (!sourceCurrent(owner, level, source, position, stillInContact)) return false;
             if (level.getEntitiesOfClass(MorphORayChicken.class, source.getBoundingBox().inflate(16),
@@ -85,6 +86,7 @@ final class MorphORayConversion {
             var chicken = type.create(level);
             if (chicken == null) return false;
             attempt.replacement = chicken;
+            if (gold) chicken.prepareGold(owner.getUUID());
             Vec3 away = position.subtract(owner.position());
             float yaw = (float) Math.toDegrees(Math.atan2(-away.x, away.z));
             chicken.moveTo(position.x, position.y, position.z, yaw, 0);
@@ -100,11 +102,11 @@ final class MorphORayConversion {
                     || !replacementCurrent(level, chicken, position)
                     || !sourceCurrent(owner, level, source, position, stillInContact)) return false;
             source.discard();
-            committed = true;
+            attempt.accepted = true;
             EventHooks.onLivingConvert(source, chicken);
             return true;
         } finally {
-            if (!committed && attempt.replacement != null) attempt.replacement.discard();
+            if (!attempt.accepted && attempt.replacement != null) attempt.replacement.discard();
             ACTIVE.remove(server);
         }
     }

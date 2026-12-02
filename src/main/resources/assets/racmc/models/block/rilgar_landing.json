@@ -1,0 +1,20 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "tile": "minecraft:block/yellow_terracotta",
+    "particle": "#tile"
+  },
+  "elements": [
+    {
+      "from": [0, 0, 0],
+      "to": [16, 0.400016, 16],
+      "faces": {
+        "up": { "texture": "#tile" },
+        "north": { "texture": "#tile" },
+        "east": { "texture": "#tile" },
+        "south": { "texture": "#tile" },
+        "west": { "texture": "#tile" }
+      }
+    }
+  ]
+}

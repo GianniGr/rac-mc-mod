@@ -16,6 +16,7 @@ import com.github.giannigr.racmc.item.weapon.taunter.TaunterFrame;
 import com.github.giannigr.racmc.item.weapon.tesla.TeslaClawNetwork;
 import com.github.giannigr.racmc.item.weapon.visibomb.VisibombNetwork;
 import com.github.giannigr.racmc.item.weapon.walloper.WalloperSignal;
+import com.github.giannigr.racmc.rilgar.RilgarCityUpgrade;
 import com.github.giannigr.racmc.worldgen.StructureSupplies;
 import com.mojang.logging.LogUtils;
 import net.neoforged.bus.api.IEventBus;
@@ -80,6 +81,7 @@ public class RacMcMod {
         // The tab of the creative mode of the mod is registered with the same bus.
         RacMcCreativeTabs.register(modEventBus);
         StructureSupplies.register(modEventBus);
+        RilgarCityUpgrade.register(modEventBus);
         com.github.giannigr.racmc.sound.Rac1Sounds.register(modEventBus);
         com.github.giannigr.racmc.item.Rac1WrenchCrateHits.install((player, pos, state) -> {
             com.github.giannigr.racmc.loot.Rac1CrateRewards.destroy(

@@ -13,6 +13,7 @@ public final class Rac1ArrowLifetime {
 
     /** The number of ticks an arrow of the Blaster flies before it is removed. */
     public static final int LIFETIME_TICKS = 12;
+    public static final int GOLD_LIFETIME_TICKS = 15; // 45 source updates at 60 Hz
 
     private Rac1ArrowLifetime() {
         throw new UnsupportedOperationException("Utility class");
@@ -26,6 +27,10 @@ public final class Rac1ArrowLifetime {
      * @return {@code true} when the arrow has to be removed
      */
     public static boolean expired(long birthTick, long currentTick) {
-        return currentTick - birthTick >= LIFETIME_TICKS;
+        return expired(birthTick, currentTick, false);
+    }
+
+    public static boolean expired(long birthTick, long currentTick, boolean gold) {
+        return currentTick - birthTick >= (gold ? GOLD_LIFETIME_TICKS : LIFETIME_TICKS);
     }
 }

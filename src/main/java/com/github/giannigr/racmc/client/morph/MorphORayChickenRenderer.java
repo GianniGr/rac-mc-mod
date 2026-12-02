@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
+import com.github.giannigr.racmc.item.weapon.morph.MorphORayChicken;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -45,7 +46,9 @@ final class MorphORayChickenRenderer extends ChickenRenderer {
         poses.pushPose();
         try {
             poses.mulPose(Axis.YP.rotationDegrees(-90 - Mth.rotLerp(partial, chicken.yBodyRotO, chicken.yBodyRot)));
-            poses.scale(.95f, .95f, .95f);
+            float scale = chicken instanceof MorphORayChicken converted && converted.isGold()
+                    ? .95f * converted.getScale() : .95f;
+            poses.scale(scale, scale, scale);
             Rac1MeshRenderer.render(poses, buffers, art.mesh(), vertices, normals, textures, light, false);
         } finally {
             poses.popPose();

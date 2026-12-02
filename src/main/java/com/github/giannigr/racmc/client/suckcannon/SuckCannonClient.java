@@ -82,11 +82,15 @@ public final class SuckCannonClient {
             if (old != null && old.frame.entityId() == frame.entityId()) stop(old);
             return;
         }
-        Player player = actor(frame, frame.kind() != Kind.IMPACT);
-        if (player == null || media == null) return;
-        if (frame.kind() == Kind.IMPACT || frame.kind() == Kind.SHOT) {
+        if (frame.kind() == Kind.IMPACT) {
+            if (mc.player != null && frame.start().distanceToSqr(mc.player.position()) <= 64 * 64
+                    && FLASHES.size() < 32) FLASHES.add(new Flash(frame, tick));
+            return;
+        }
+        Player player = actor(frame, true);
+        if (player == null) return;
+        if (frame.kind() == Kind.SHOT) {
             if (FLASHES.size() < 32) FLASHES.add(new Flash(frame, tick));
-            if (frame.kind() == Kind.IMPACT) return;
         }
         if (!ACTIONS.containsKey(frame.owner()) && ACTIONS.size() >= MAX_ACTORS) return;
         var action = ACTIONS.computeIfAbsent(frame.owner(), ignored -> new Action());
@@ -213,7 +217,7 @@ public final class SuckCannonClient {
                     ? socket(mc, event, player, frame.start()) : null;
             if (point != null && !SuckCannonView.clear(player, point, frame.start())) point = null;
             SuckCannonEffects.flash(event, media, point == null ? frame.start() : point, tick - flash.since(),
-                    frame.kind() == Kind.IMPACT);
+                    frame.kind() == Kind.IMPACT, frame.gold());
         }
         SuckCannonEffects.trails(event, media, TRAILS);
     }
@@ -237,7 +241,16 @@ public final class SuckCannonClient {
         }
         var art = world == null || !mediaRequested ? null : SuckCannonResources.prepare();
         if (media != art) {
-            clear();
+            ACTIONS.values().forEach(action -> {
+                if (action.loop != null) {
+                    stopSound(action.loop);
+                    action.loop = null;
+                }
+            });
+            ONE_SHOTS.forEach(voice -> stopSound(voice.sound()));
+            ONE_SHOTS.clear();
+            SuckCannonDrawing.clear();
+            SuckCannonEffects.clear();
             media = art;
         }
     }

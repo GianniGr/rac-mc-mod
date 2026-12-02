@@ -15,7 +15,7 @@ public final class BombGloveDryEffects {
     public static void action(BombGloveActionEvent event) {
         var bomb = event.bomb();
         if (accepts(event.kind(), bomb.enteredWater()) && bomb.level() instanceof ServerLevel level) {
-            Rac1EffectTriggers.bombGloveDryBurst(level, bomb.getUUID(), bomb.position());
+            Rac1EffectTriggers.bombGloveDryBurst(level, bomb.getUUID(), bomb.position(), bomb.isGold());
         }
     }
 

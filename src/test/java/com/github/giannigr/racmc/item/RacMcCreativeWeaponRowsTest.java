@@ -13,6 +13,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.registries.DeferredItem;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -74,9 +75,9 @@ class RacMcCreativeWeaponRowsTest {
         expected.addAll(List.of("pda", "gadgetron_vendor", "shifty_salesman_placement", "gold_bolt"));
         expected.addAll(RacMcItems.BOLTS.keySet());
         expected.addAll(List.of("omniwrench", "clank_heli_pack", "clank_thruster_pack", "swingshot", "bolt_grabber",
-                "decorative_crashed_pod", "travel_ship_fixture"));
+                 "decorative_crashed_pod", "travel_ship_fixture", "hoverboard"));
         expected.addAll(RacMcItems.crates().keySet());
-        expected.addAll(List.of("swingshot_pull_target", "swingshot_swing_target", "big_al_spawn_egg"));
+        expected.addAll(List.of("swingshot_pull_target", "swingshot_swing_target", "big_al_spawn_egg", "helga_spawn_egg"));
         var ids = expected.stream().map(id -> "racmc:" + id).toList();
         assertEquals(ids, tab.getDisplayItems().stream().map(stack ->
                 BuiltInRegistries.ITEM.getKey(stack.getItem()).toString()).toList());
@@ -84,5 +85,6 @@ class RacMcCreativeWeaponRowsTest {
                 BuiltInRegistries.ITEM.getKey(stack.getItem()).toString()).toList();
         assertEquals(ids.size(), searchable.size());
         assertEquals(java.util.Set.copyOf(ids), java.util.Set.copyOf(searchable));
+        assertEquals(1, new ItemStack(RacMcItems.HOVERBOARD.get()).getMaxStackSize());
     }
 }

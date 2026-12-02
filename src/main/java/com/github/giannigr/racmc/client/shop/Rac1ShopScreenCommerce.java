@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.shop.*;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.UUID;
@@ -22,12 +23,12 @@ public final class Rac1ShopScreenCommerce {
         this(token,offer -> offer==Rac1ShopOffer.BLASTER || bombRegistered && offer==Rac1ShopOffer.BOMB_AMMO);
     }
     Rac1ShopScreenCommerce(UUID token,Predicate<Rac1ShopOffer> available) {
-        this(token,new Rac1CommerceSelection(false,available).rows());
+        this(token,Arrays.stream(Rac1ShopOffer.values()).filter(offer -> offer.permitted(false)).filter(available).toList());
     }
     Rac1ShopScreenCommerce(UUID token,List<Rac1ShopOffer> stock) {
         flow=new Rac1ShopClientFlow(token);
         this.stock=List.copyOf(stock);
-        catalog=new Rac1CommerceSelection(false,visibleStock(offer -> false));
+        catalog=new Rac1CommerceSelection(visibleStock(offer -> false));
     }
     List<Rac1ShopOffer> stock() { return stock; }
     private List<Rac1ShopOffer> visibleStock(Predicate<Rac1ShopOffer> owns) {
@@ -48,6 +49,10 @@ public final class Rac1ShopScreenCommerce {
     public Rac1ShopQuantity quantity() { return quantity; }
     public boolean move(int direction) {
         if (flow.mode()!=Rac1ShopClientFlow.Mode.BROWSE || !catalog.move(direction)) return false;
+        quantity.clear(); return true;
+    }
+    boolean select(Rac1ShopOffer stock) {
+        if (stock==null || flow.mode()!=Rac1ShopClientFlow.Mode.BROWSE || !catalog.select(stock)) return false;
         quantity.clear(); return true;
     }
     public Rac1ShopNetwork.Command request() {
@@ -72,7 +77,7 @@ public final class Rac1ShopScreenCommerce {
         } else quantity.clear();
         if (Rac1ShopPresenter.purchased(previous,flow.mode(),flow.outcome())) {
             var receipt=packet.result().quote();
-            if (receipt.offer()==catalog.offer()) catalog.purchased(receipt);
+            catalog.purchased(receipt);
             if (receipt.kind()==Rac1ShopDelivery.Kind.WEAPON)
                 awaitingInventory.put(receipt.offer(),tick+INVENTORY_SYNC_TICKS);
             if (!packet.result().replay()) purchaseCue.run();

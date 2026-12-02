@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.item;
 
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.github.giannigr.racmc.item.weapon.BlasterAmmo;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.BlockPos;
@@ -259,17 +261,19 @@ public final class Rac1BlasterServer {
             stopInvalidOwner(player);
             return false;
         }
+        ItemStack heldWeapon = player.getMainHandItem();
         boolean fired = com.github.giannigr.racmc.item.weapon.FireService.fire(
                 () -> validOwner(level, player) ? reserveAmmo(player, withAmmo) : null,
                 new com.github.giannigr.racmc.item.weapon.FireService.ProjectileFactory<Rac1BlasterArrow>() {
                     public Rac1BlasterArrow prepare() {
-                        return validOwner(level, player) ? spawnArrow(level, player) : null;
+                        return validOwner(level, player) ? spawnArrow(level, (ServerPlayer) player) : null;
                     }
                     public boolean admit(Rac1BlasterArrow arrow) {
                         // EntityJoinLevelEvent may synchronously kill/remove/transfer the owner.
                         // Reject before transaction commit/feedback and refund only its reservation.
                         return validOwner(level, player) && level.addFreshEntity(arrow)
-                                && validOwner(level, player);
+                                && validOwner(level, player)
+                                && (!arrow.isGold() || !arrow.isRemoved() && player.getMainHandItem() == heldWeapon);
                     }
                     public void discard(Rac1BlasterArrow arrow) { arrow.discard(); }
                 }, arrow -> {
@@ -340,7 +344,7 @@ public final class Rac1BlasterServer {
      * @param player the player that fires
      * @return the arrow, or {@code null} when the shot is blocked
      */
-    private static Rac1BlasterArrow spawnArrow(Level level, Player player) {
+    private static Rac1BlasterArrow spawnArrow(Level level, ServerPlayer player) {
         // The weapon the shot was fired from is the stack of the Blaster in the main hand. The
         // arrow of the game of blocks refuses an empty weapon, so a shot is only made when the
         // main hand really holds the Blaster: no weapon is ever made up.
@@ -364,7 +368,7 @@ public final class Rac1BlasterServer {
         Rac1BlasterGrip.Direction direction = Rac1BlasterGrip.direction(spawn.x, spawn.y, spawn.z,
                 target.x, target.y, target.z);
         Rac1BlasterArrow arrow = new Rac1BlasterArrow(RacMcEntities.BLASTER_ARROW.get(), level,
-                player);
+                player, Rac1GoldWeaponVariants.isGoldForUse(player, Rac1GoldWeapon.BLASTER, weapon));
         arrow.pickup = AbstractArrow.Pickup.DISALLOWED;
         arrow.setPos(spawn.x, spawn.y, spawn.z);
         if (direction.x() != 0.0 || direction.y() != 0.0 || direction.z() != 0.0) {
@@ -516,7 +520,8 @@ public final class Rac1BlasterServer {
         if (!data.getBoolean(MARKER)) {
             return;
         }
-        if (Rac1ArrowLifetime.expired(data.getLong(BIRTH), entity.level().getGameTime())) {
+        boolean gold = arrow instanceof Rac1BlasterArrow blaster && blaster.isGold();
+        if (Rac1ArrowLifetime.expired(data.getLong(BIRTH), entity.level().getGameTime(), gold)) {
             if (arrow instanceof Rac1BlasterArrow blaster) blaster.visualEnd();
             arrow.discard();
         }

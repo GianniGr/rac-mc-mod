@@ -40,6 +40,8 @@ public final class Rac1Bomb extends Projectile {
             Rac1Bomb.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<CompoundTag> COMMITTED_THROW = SynchedEntityData.defineId(
             Rac1Bomb.class, EntityDataSerializers.COMPOUND_TAG);
+    private static final EntityDataAccessor<Boolean> GOLD = SynchedEntityData.defineId(
+            Rac1Bomb.class, EntityDataSerializers.BOOLEAN);
     private static final float DIRECT_DAMAGE = 8;
     private static final float SPLASH_DAMAGE = 3;
     private final Set<UUID> hit = new HashSet<>();
@@ -57,9 +59,14 @@ public final class Rac1Bomb extends Projectile {
         builder.define(PHASE, (byte) Phase.FLIGHT.ordinal());
         builder.define(WAVE_STEP, 0);
         builder.define(COMMITTED_THROW, new CompoundTag());
+        builder.define(GOLD, false);
     }
 
     public @Nullable BombGloveTracking.Commit committedThrow() { return committedThrow; }
+
+    public boolean isGold() { return entityData.get(GOLD); }
+
+    void captureVariant(boolean gold) { entityData.set(GOLD, gold); }
 
     void commitThrow(BombGloveTracking.Commit identity) {
         if (committedThrow == null) entityData.set(COMMITTED_THROW, identity.encode());
@@ -79,7 +86,7 @@ public final class Rac1Bomb extends Projectile {
     /** Read-only presentation fact, including a shallow-water finish that has BLAST phase. */
     public boolean enteredWater() { return waterTicks > 0; }
     public double blastRadius() {
-        return phase() == Phase.BLAST ? BombBallistics.radius(blastStep()) : 0;
+        return phase() == Phase.BLAST ? BombBallistics.radius(blastStep(), isGold()) : 0;
     }
 
     private void phase(Phase next) { entityData.set(PHASE, (byte) next.ordinal()); }
@@ -292,6 +299,7 @@ public final class Rac1Bomb extends Projectile {
         super.addAdditionalSaveData(tag);
         tag.putInt("FlightTicks", flightTicks);
         tag.putInt("WaterTicks", waterTicks);
+        tag.putBoolean("RacGoldBomb", isGold());
         tag.putByte("BombPhase", expiredOnLoad ? (byte) Phase.DEEP_BURST.ordinal() : entityData.get(PHASE));
         if (committedThrow != null) tag.put("CommittedThrow", committedThrow.encode());
     }
@@ -300,6 +308,7 @@ public final class Rac1Bomb extends Projectile {
         super.readAdditionalSaveData(tag);
         flightTicks = Mth.clamp(tag.getInt("FlightTicks"), 0, BombBallistics.FLIGHT_TICKS);
         waterTicks = Mth.clamp(tag.getInt("WaterTicks"), 0, BombBallistics.FLIGHT_TICKS);
+        captureVariant(tag.getBoolean("RacGoldBomb"));
         int savedPhase = tag.getByte("BombPhase");
         expiredOnLoad = savedPhase < 0 || savedPhase > Phase.SINKING.ordinal()
                 || flightTicks >= BombBallistics.FLIGHT_TICKS;

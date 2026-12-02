@@ -2,6 +2,8 @@ package com.github.giannigr.racmc.client.doom;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.doom.DoomMedia;
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponMedia;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.item.weapon.doom.DoomCanister;
 import com.github.giannigr.racmc.item.weapon.doom.DoomCue;
 import com.github.giannigr.racmc.item.weapon.doom.DoomRules;
@@ -183,10 +185,12 @@ public final class DoomClient {
     private static void present(Minecraft client, DoomCue cue, long now) {
         if (cue.kind() == DoomCue.Kind.POP || cue.kind() == DoomCue.Kind.BLAST)
             DoomVisuals.burst(media, cue, now, client.gameRenderer.getMainCamera().getPosition());
+        var gold = cue.kind() == DoomCue.Kind.BLAST && cue.gold()
+                ? Rac1GoldWeaponMedia.sound(Rac1GoldWeapon.GLOVE_OF_DOOM) : null;
         var clip = switch (cue.kind()) {
             case DRY -> media.dry();
             case RELEASE -> media.release();
-            case BLAST -> media.blast();
+            case BLAST -> gold == null ? media.blast() : gold.clip();
             default -> null;
         };
         if (clip == null) return;
@@ -195,7 +199,7 @@ public final class DoomClient {
             client.getSoundManager().stop(oldest.sound);
             oldest.sound.close();
         }
-        var voice = new DoomSound(clip, cue.position());
+        var voice = new DoomSound(clip, cue.position(), gold == null ? 0 : gold.pitchBendPercent());
         client.getSoundManager().play(voice);
         VOICES.addLast(new Voice(voice, now));
     }

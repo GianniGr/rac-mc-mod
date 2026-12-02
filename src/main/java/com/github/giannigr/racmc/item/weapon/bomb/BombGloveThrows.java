@@ -2,6 +2,8 @@ package com.github.giannigr.racmc.item.weapon.bomb;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.item.weapon.FireService;
@@ -79,9 +81,12 @@ public final class BombGloveThrows {
                         Vec3 palm = BombGlovePose.palm(player);
                         if (!clearPalm(level, player, root, palm)) return null;
                         var bomb = new Rac1Bomb(RacMcEntities.BOMB.get(), level);
+                        boolean gold = Rac1GoldWeaponVariants.isGoldForUse(player, Rac1GoldWeapon.BOMB_GLOVE, stack);
+                        bomb.captureVariant(gold);
                         bomb.setOwner(player);
                         bomb.setPos(palm);
-                        bomb.setDeltaMovement(BombBallistics.launch(player.getYRot(), player.getXRot()));
+                        bomb.setDeltaMovement(gold ? BombBallistics.goldLaunch(player, palm)
+                                : BombBallistics.launch(player.getYRot(), player.getXRot()));
                         return bomb;
                     }
                     @Override public boolean admit(Rac1Bomb bomb) {
@@ -89,7 +94,8 @@ public final class BombGloveThrows {
                         return level.addFreshEntity(bomb) && !bomb.isRemoved() && windup.valid(player)
                                 && bomb.getOwner() == player && bomb.getDeltaMovement().equals(velocity)
                                 && bomb.position().equals(BombGlovePose.palm(player))
-                                && clearPalm(level, player, BombGlovePose.palmRoot(player), bomb.position());
+                                && clearPalm(level, player, BombGlovePose.palmRoot(player), bomb.position())
+                                && (!bomb.isGold() || velocity.equals(BombBallistics.goldLaunch(player, bomb.position())));
                     }
                     @Override public void discard(Rac1Bomb bomb) { bomb.discard(); }
                 }, bomb -> {

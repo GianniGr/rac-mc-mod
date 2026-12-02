@@ -2,10 +2,12 @@ package com.github.giannigr.racmc.client.bomb;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.client.effect.Rac1EffectClient;
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponDrawing;
 import com.github.giannigr.racmc.client.render.Rac1AmmoDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
@@ -71,7 +73,7 @@ public final class BombGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
         pose.pushPose();
         try {
             Rac1ImportedItemDrawing.restoreSocketOrigin(pose);
-            drawGlove(pose, buffers, drawLight);
+            drawGlove(pose, buffers, drawLight, Rac1GoldWeaponDrawing.isGold(stack, display));
         } finally {
             pose.popPose();
         }
@@ -82,7 +84,7 @@ public final class BombGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
                 || display == ItemDisplayContext.FIXED;
     }
 
-    private void drawGlove(PoseStack pose, MultiBufferSource buffers, int light) {
+    private void drawGlove(PoseStack pose, MultiBufferSource buffers, int light, boolean gold) {
         var art = Rac1EffectClient.bombGlove();
         if (art == null) return;
         var mesh = art.mesh();
@@ -90,5 +92,6 @@ public final class BombGloveItemDrawing extends BlockEntityWithoutLevelRenderer 
                 .toArray(ResourceLocation[]::new);
         Rac1ImportedItemDrawing.fitGui(pose, mesh.positions());
         Rac1MeshRenderer.render(pose, buffers, mesh, mesh.positions(), mesh.normals(), textures, light, false);
+        Rac1GoldWeaponDrawing.overlayBind(gold, Rac1GoldWeapon.BOMB_GLOVE, art, false, pose, buffers, light);
     }
 }

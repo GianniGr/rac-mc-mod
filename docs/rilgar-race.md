@@ -2,15 +2,17 @@
 
 Park a travel ship in the Overworld and press **M** to open the Galactic Map.
 Select **Rilgar** (original destination 5) and choose **Blast Off**. The ship
-stays at its Overworld parking spot; the flight lands on foot at the race
-course entry. Rilgar uses the verified neutral flight presentation followed by
-the course's own original art when it is ready.
+stays at its Overworld parking spot; the flight lands on foot at the city's
+waterfront landing. Follow the quay to the race plaza taxi. Rilgar uses
+the verified neutral flight presentation followed by original Level 05 scenery
+from the client's verified local disc when it is ready.
 
-To fly home, walk to the exit near the starting grid and use
-`/racmc_rilgar return` on dry ground. The arrival message gives the exit
-coordinates. The return goes to the exact saved Overworld ship berth, including
-after a restart. If the berth is blocked, clear it and try again. No operator
-permission is needed to race or to return from a ship visit.
+To fly home, stand at the marked waterfront landing and use
+`/racmc_rilgar return` on dry ground. The old exit near the starting grid also
+works for ship visitors, including players who saved there in earlier versions.
+The return goes to the exact saved Overworld ship berth, including after a
+restart. Stand still while it prepares. If the berth is blocked, clear it
+and try again. No operator permission is needed to return from a ship visit.
 
 | Command | Who can use it | Effect |
 |---|---|---|
@@ -19,12 +21,20 @@ permission is needed to race or to return from a ship visit.
 | `/racmc_rilgar retry` | Player back at the course start | Starts a new attempt with a fresh board, countdown and result. |
 | `/racmc_rilgar cancel` | Active racer | Ends the attempt and dismounts at a checked loaded place. |
 | `/racmc_rilgar leave` | Operator, on foot on safe course ground | Returns to the saved Overworld stance. An obstructed or occupied return can be retried after it clears. |
-| `/racmc_rilgar return` | Ship visitor, on foot at the course exit | Prepares the saved ship berth and returns there if it is clear. |
+| `/racmc_rilgar return` | Ship visitor, on foot at the marked landing or the old course exit | Prepares the saved ship berth and returns there if it is clear. |
 
-Travel checks the current player and destination again before committing. Stand still while
-it prepares. The only race tickets are temporary requests for the exact destination's
+Travel checks the current player and destination again before committing.
+Its tickets are temporary requests for the exact destination's
 standing collision neighborhood (at most four chunks); arrival, denial, timeout, dimension
 change and disconnect all release them. The race itself follows ordinary chunk loading.
+
+The waterfront, upper plaza, lower roads and sewer use native Minecraft terrain.
+The upper docks and rooftops are separate from the roads and water below.
+Fixed ladders and ledges provide a route from the plaza into the sewer.
+Old saves keep the existing dimension and track. An old chunk's city features are
+added once if their authored cells are empty and clear. A temporary occupant
+delays installation until the cells clear. A conflicting saved block leaves
+that chunk's features untouched, so an edited area may have gaps in the routes.
 
 The board is parked for a server-owned three-second countdown. After **GO**, pass the
 line in the correct direction to begin the first lap. The HUD shows lap, running place,
@@ -96,3 +106,13 @@ collision. It observes the resolved samples to steer and uses temporary
 entity-ticking tickets for the isolated GameTest rider. The gate replay and
 native control drive are separate checks. GUI fit, rendering, audio and real
 multiplayer synchronization require independent connected checks.
+
+The opt-in `src/test/fixtures/novalis-travel.init.gradle` fixture exercises
+the Galactic Map route with synthetic player connections. Run `rilgarCheck`
+then `rilgarRead` in the same private `-PnovalisTravelDirectory` to check a
+cold landing, competing arrivals, restart and return to the saved berth.
+The `rilgarLegacyRead` and `rilgarUpgradeRead` stages use an isolated beta
+save prepared with a legacy grid visitor, pre-generated void at the city
+landing and edits in the old city and course chunks. Run `rilgarOccupiedRead`
+against a separate copy of the pre-upgrade save to check that an occupied
+landing can unload, reload and become ready after the occupant moves.

@@ -84,6 +84,7 @@ public final class RacMcCreativeTabs {
                         output.accept(RacMcItems.BOLT_GRABBER.get());
                         output.accept(Rac1PodRegistration.DECORATIVE.get());
                         output.accept(Rac1Ships.PLACEMENT_ITEM.get());
+                        output.accept(RacMcItems.HOVERBOARD.get());
                         // Every crate of the game is in the tab, in the order of the table of
                         // the crates.
                         for (Rac1CrateDefinition definition : Rac1Crates.definitions()) {
@@ -92,6 +93,7 @@ public final class RacMcCreativeTabs {
                         output.accept(RacMcItems.SWINGSHOT_PULL_TARGET.get());
                         output.accept(RacMcItems.SWINGSHOT_SWING_TARGET.get());
                         output.accept(RacMcItems.BIG_AL_SPAWN_EGG.get());
+                        output.accept(RacMcItems.HELGA_SPAWN_EGG.get());
                     })
                     .build());
 
@@ -112,6 +114,7 @@ public final class RacMcCreativeTabs {
     private static void addSpawnEggs(BuildCreativeModeTabContentsEvent event) {
         if (event.getTabKey().equals(CreativeModeTabs.SPAWN_EGGS)) {
             event.accept(RacMcItems.SHIFTY_SALESMAN_PLACEMENT.get());
+            event.accept(RacMcItems.HELGA_SPAWN_EGG.get());
         }
     }
 }

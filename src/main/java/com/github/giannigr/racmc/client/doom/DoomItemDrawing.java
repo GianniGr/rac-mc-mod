@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.client.doom;
 
+import com.github.giannigr.racmc.client.gold.Rac1GoldWeaponDrawing;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.doom.DoomMedia;
 import com.github.giannigr.racmc.client.Rac1BlasterClient;
@@ -109,15 +111,16 @@ public final class DoomItemDrawing extends BlockEntityWithoutLevelRenderer {
                 idle = Rac1ImportedItemPose.sample(media.glove(), 1, 0);
                 idleSocket = DoomGloveView.socket(media.glove(), 1, 0);
             }
-            if (display == ItemDisplayContext.GUI) drawGui(media, epoch, poses, buffers);
-            else drawGlove(media, display, poses, buffers, light, epoch);
+            boolean gold = Rac1GoldWeaponDrawing.isGold(stack, display);
+            if (display == ItemDisplayContext.GUI) drawGui(media, epoch, poses, buffers, gold);
+            else drawGlove(media, display, poses, buffers, light, epoch, gold);
         } finally {
             poses.popPose();
         }
     }
 
     private static void drawGlove(DoomMedia media, ItemDisplayContext display, PoseStack poses,
-                                  MultiBufferSource buffers, int light, long epoch) {
+                                   MultiBufferSource buffers, int light, long epoch, boolean gold) {
         boolean third = display == ItemDisplayContext.THIRD_PERSON_LEFT_HAND
                 || display == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND;
         boolean first = display.firstPerson();
@@ -149,6 +152,7 @@ public final class DoomItemDrawing extends BlockEntityWithoutLevelRenderer {
         var art = media.glove();
         Rac1MeshRenderer.render(poses, buffers, art.mesh(), sample.positions(), sample.normals(),
                 GLOVE.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new), light, false);
+        Rac1GoldWeaponDrawing.overlay(gold, Rac1GoldWeapon.GLOVE_OF_DOOM, art, sample.skin(), poses, buffers, light);
         if (activeHand && DoomClient.showsCanister(wearer, partial)) {
             poses.translate(socket.x, socket.y, socket.z);
             if (first) DoomClient.captureHand(wearer, poses.last().pose(), RenderSystem.getProjectionMatrix());
@@ -156,9 +160,11 @@ public final class DoomItemDrawing extends BlockEntityWithoutLevelRenderer {
         }
     }
 
-    private static void drawGui(DoomMedia media, long epoch, PoseStack poses, MultiBufferSource buffers) {
+    private static void drawGui(DoomMedia media, long epoch, PoseStack poses, MultiBufferSource buffers, boolean gold) {
         var art = media.glove();
         var textures = GLOVE.get(media, epoch, art.textures()).toArray(ResourceLocation[]::new);
         Rac1ImportedItemDrawing.drawGui(poses, buffers, art.mesh(), idle.positions(), idle.normals(), textures);
+        Rac1GoldWeaponDrawing.overlay(gold, Rac1GoldWeapon.GLOVE_OF_DOOM,
+                art, idle.skin(), poses, buffers, Rac1MeshRenderer.FULL_LIGHT);
     }
 }

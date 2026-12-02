@@ -25,6 +25,8 @@ final class DevastatorFlight {
     private static final double ACCELERATION = 1 - .9 * .9 * .9;
     private static final double TURN = Math.toRadians(18);
     private static final double LOCK_COS = Math.cos(Math.toRadians(10));
+    private static final double GOLD_LOCK_COS = Math.cos(Math.toRadians(50));
+    private static final double RETARGET_RANGE = 40;
     private static final double HALF_WIDTH = .12;
 
     record Launch(Vec3 muzzle, Vec3 heading, @Nullable LivingEntity target) {}
@@ -32,14 +34,14 @@ final class DevastatorFlight {
 
     private DevastatorFlight() {}
 
-    static @Nullable Launch prepare(ServerLevel level, ServerPlayer shooter) {
+    static @Nullable Launch prepare(ServerLevel level, ServerPlayer shooter, boolean gold) {
         Vec3 eyes = shooter.getEyePosition();
         Vec3 muzzle = muzzle(shooter);
         if (!clearMuzzle(level, shooter, eyes, muzzle)) return null;
 
         Vec3 look = shooter.getLookAngle();
         Vec3 eyeEnd = sightEnd(level, shooter, eyes, look);
-        var aim = acquire(level, shooter, eyes, muzzle, look, eyeEnd);
+        var aim = acquire(level, shooter, eyes, muzzle, look, eyeEnd, gold ? GOLD_LOCK_COS : LOCK_COS);
         Vec3 convergence = aim != null && aim.onCrosshair() ? aim.point() : eyeEnd;
         Vec3 heading = convergence.subtract(muzzle).normalize();
         if (heading.dot(look) <= 0) heading = look;
@@ -81,12 +83,12 @@ final class DevastatorFlight {
     }
 
     private static @Nullable Aim acquire(ServerLevel level, ServerPlayer shooter, Vec3 eyes, Vec3 muzzle,
-                                         Vec3 look, Vec3 eyeEnd) {
-        var area = new AABB(eyes, eyeEnd).inflate(RANGE * Math.sqrt(1 - LOCK_COS * LOCK_COS));
+                                         Vec3 look, Vec3 eyeEnd, double lockCos) {
+        var area = new AABB(eyes, eyeEnd).inflate(RANGE * Math.sqrt(1 - lockCos * lockCos));
         var candidates = level.getEntitiesOfClass(LivingEntity.class, area,
                 target -> target instanceof Enemy && mayDamage(shooter, target));
         return candidates.stream()
-                .map(target -> aim(target, eyes, look, eyeEnd))
+                .map(target -> aim(target, eyes, look, eyeEnd, lockCos))
                 .filter(aim -> aim != null
                         && visible(level, shooter, eyes, aim.point())
                         && visible(level, shooter, muzzle, aim.point()))
@@ -95,7 +97,7 @@ final class DevastatorFlight {
                 .orElse(null);
     }
 
-    private static @Nullable Aim aim(LivingEntity target, Vec3 eyes, Vec3 look, Vec3 eyeEnd) {
+    private static @Nullable Aim aim(LivingEntity target, Vec3 eyes, Vec3 look, Vec3 eyeEnd, double lockCos) {
         var box = target.getBoundingBox();
         var crosshair = box.clip(eyes, eyeEnd);
         if (crosshair.isPresent()) {
@@ -106,8 +108,24 @@ final class DevastatorFlight {
         }
         Vec3 point = box.getCenter();
         Vec3 delta = point.subtract(eyes);
-        if (delta.lengthSqr() > RANGE * RANGE || delta.normalize().dot(look) < LOCK_COS) return null;
+        if (delta.lengthSqr() > RANGE * RANGE || delta.normalize().dot(look) < lockCos) return null;
         return new Aim(target, point, false, delta.lengthSqr());
+    }
+
+    static @Nullable LivingEntity retarget(ServerLevel level, Rac1DevastatorMissile missile, ServerPlayer shooter,
+                                            @Nullable Entity skip) {
+        Vec3 from = missile.position();
+        return level.getEntitiesOfClass(LivingEntity.class, new AABB(from, from).inflate(RETARGET_RANGE),
+                        target -> target != skip && target instanceof Enemy && mayDamage(shooter, target)).stream()
+                .filter(target -> {
+                    Vec3 point = target.getBoundingBox().getCenter();
+                    return point.distanceToSqr(from) <= RETARGET_RANGE * RETARGET_RANGE
+                            && visible(level, missile, from, point)
+                            && visible(level, shooter, shooter.getEyePosition(), point);
+                })
+                .min(Comparator.<LivingEntity>comparingDouble(target -> target.getBoundingBox().getCenter().distanceToSqr(from))
+                        .thenComparingInt(Entity::getId))
+                .orElse(null);
     }
 
     static boolean mayDamage(ServerPlayer shooter, LivingEntity target) {

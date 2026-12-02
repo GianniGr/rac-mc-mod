@@ -13,7 +13,8 @@ import org.jetbrains.annotations.Nullable;
 /** Clientbound accepted facts only; the projectile's movement stays on vanilla entity tracking. */
 public record DevastatorPresentationSignal(Kind kind, ResourceLocation dimension, UUID owner, UUID equip,
         long equipTick, long serverTick, @Nullable UUID missile, Vec3 point,
-        @Nullable Vec3 direction, @Nullable Vec3 normal) implements CustomPacketPayload {
+        @Nullable Vec3 direction, @Nullable Vec3 normal, boolean gold, int blastIndex, boolean continuing)
+        implements CustomPacketPayload {
     public static final Type<DevastatorPresentationSignal> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "devastator_presentation"));
 
@@ -33,6 +34,13 @@ public record DevastatorPresentationSignal(Kind kind, ResourceLocation dimension
         }
     }
 
+    public DevastatorPresentationSignal(Kind kind, ResourceLocation dimension, UUID owner, UUID equip,
+            long equipTick, long serverTick, @Nullable UUID missile, Vec3 point,
+            @Nullable Vec3 direction, @Nullable Vec3 normal) {
+        this(kind, dimension, owner, equip, equipTick, serverTick, missile, point, direction, normal,
+                false, kind == Kind.BLAST ? 1 : 0, false);
+    }
+
     public DevastatorPresentationSignal {
         Objects.requireNonNull(kind);
         Objects.requireNonNull(owner);
@@ -40,7 +48,10 @@ public record DevastatorPresentationSignal(Kind kind, ResourceLocation dimension
         if (dimension == null || dimension.toString().length() > 128 || equipTick < 0 || serverTick < equipTick
                 || !validPoint(point) || kind.hasMissile() != (missile != null)
                 || (kind.hasMissile() ? !unit(direction) : direction != null)
-                || normal != null && (kind != Kind.BLAST || !unit(normal)))
+                || normal != null && (kind != Kind.BLAST || !unit(normal))
+                || gold && !kind.hasMissile()
+                || (kind == Kind.BLAST ? blastIndex < 1 || blastIndex > (gold ? 3 : 1) : blastIndex != 0)
+                || continuing && (!gold || kind != Kind.BLAST || blastIndex >= 3))
             throw new IllegalArgumentException("Invalid Devastator presentation");
         long age = serverTick - equipTick;
         if ((kind == Kind.EQUIP_START && age != 0) || (kind == Kind.EQUIP_FIRST && age != 1)
@@ -70,9 +81,12 @@ public record DevastatorPresentationSignal(Kind kind, ResourceLocation dimension
                     var missile = kind.hasMissile() ? buffer.readUUID() : null;
                     var direction = kind.hasMissile() ? readVec(buffer) : null;
                     var normal = kind == Kind.BLAST && buffer.readBoolean() ? readVec(buffer) : null;
+                    boolean gold = kind.hasMissile() && buffer.readBoolean();
+                    int blastIndex = kind == Kind.BLAST ? buffer.readUnsignedByte() : 0;
+                    boolean continuing = kind == Kind.BLAST && buffer.readBoolean();
                     if (buffer.isReadable()) throw new IllegalArgumentException("Trailing Devastator presentation data");
                     return new DevastatorPresentationSignal(kind, dim, owner, equip, equipTick, serverTick,
-                            missile, point, direction, normal);
+                            missile, point, direction, normal, gold, blastIndex, continuing);
                 }
 
                 @Override public void encode(RegistryFriendlyByteBuf buffer, DevastatorPresentationSignal signal) {
@@ -90,6 +104,11 @@ public record DevastatorPresentationSignal(Kind kind, ResourceLocation dimension
                     if (signal.kind == Kind.BLAST) {
                         buffer.writeBoolean(signal.normal != null);
                         if (signal.normal != null) writeVec(buffer, signal.normal);
+                    }
+                    if (signal.kind.hasMissile()) buffer.writeBoolean(signal.gold);
+                    if (signal.kind == Kind.BLAST) {
+                        buffer.writeByte(signal.blastIndex);
+                        buffer.writeBoolean(signal.continuing);
                     }
                 }
             };

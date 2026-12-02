@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.item;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.bigal.BigAl;
+import com.github.giannigr.racmc.helga.Helga;
 import com.github.giannigr.racmc.item.weapon.bomb.Rac1Bomb;
 import com.github.giannigr.racmc.item.weapon.decoy.Rac1Decoy;
 import com.github.giannigr.racmc.item.weapon.devastator.Rac1DevastatorMissile;
@@ -119,6 +120,11 @@ public final class RacMcEntities {
             ENTITIES.register("big_al", () -> EntityType.Builder.<BigAl>of(BigAl::new, MobCategory.MISC)
                     .sized(2.0F, 2.15F).eyeHeight(1.0F).clientTrackingRange(8).updateInterval(1)
                     .fireImmune().noSummon().build("big_al"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<Helga>> HELGA =
+            ENTITIES.register("helga", () -> EntityType.Builder.<Helga>of(Helga::new, MobCategory.MISC)
+                    .sized(2.8F, 2.0F).eyeHeight(1.6F).clientTrackingRange(8).updateInterval(1)
+                    .fireImmune().noSummon().build("helga"));
 
     private RacMcEntities() {
         throw new UnsupportedOperationException("Utility class");

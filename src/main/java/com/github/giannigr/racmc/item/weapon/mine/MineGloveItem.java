@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.mine;
 
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.github.giannigr.racmc.item.weapon.FireService;
 import com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy;
 import java.util.WeakHashMap;
@@ -64,15 +66,14 @@ public final class MineGloveItem extends Item {
                 || !valid(owner, level, stack, windup.slot())) return;
         int slot = windup.slot();
         var server = owner.serverLevel();
+        boolean gold = Rac1GoldWeaponVariants.isGoldForUse(owner, Rac1GoldWeapon.MINE_GLOVE, stack);
         FireService.fire(() -> valid(owner, server, stack, slot) ? reserve(owner, ammo.get()) : null,
                 new FireService.ProjectileFactory<MineGloveMine>() {
                     @Override public MineGloveMine prepare() {
-                        var cast = MineGloveCast.resolve(owner);
+                        var cast = MineGloveCast.resolve(owner, gold);
                         if (cast == null) return null;
                         var mine = new MineGloveMine(mineType.get(), server);
-                        mine.setOwner(owner);
-                        mine.setPos(cast.origin());
-                        mine.setDeltaMovement(cast.velocity());
+                        mine.prepare(owner, cast, gold);
                         return mine;
                     }
 
@@ -82,7 +83,7 @@ public final class MineGloveItem extends Item {
                         return server.addFreshEntity(mine) && !mine.isRemoved() && mine.level() == server
                                 && valid(owner, server, stack, slot) && mine.getOwner() == owner
                                 && at.equals(mine.position()) && velocity.equals(mine.getDeltaMovement())
-                                && new MineGloveCast(at, velocity).equals(MineGloveCast.resolve(owner));
+                                && new MineGloveCast(at, velocity).equals(MineGloveCast.resolve(owner, gold));
                     }
 
                     @Override public void discard(MineGloveMine mine) { mine.discard(); }

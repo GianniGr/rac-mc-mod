@@ -1,8 +1,13 @@
 package com.github.giannigr.racmc.ship.travel;
 
+import com.github.giannigr.racmc.gold.GoldCaseFixtureFunds;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltProgress;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
-import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.github.giannigr.racmc.loot.Rac1BoltLedger;
+import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork;
+import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork.Decision;
+import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork.Offer;
 import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.NovalisRoomVisit;
@@ -13,6 +18,10 @@ import com.github.giannigr.racmc.novalis.platform.PlatformMovement;
 import com.github.giannigr.racmc.novalis.platform.PlatformRoute;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainBlock;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.rilgar.RilgarCity;
+import com.github.giannigr.racmc.rilgar.RilgarCityUpgrade;
+import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
+import com.github.giannigr.racmc.rilgar.RilgarTrackBlock;
 import com.github.giannigr.racmc.ship.Rac1Ships;
 import com.github.giannigr.racmc.ship.Rac1TravelShip;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.BlastOff;
@@ -23,8 +32,11 @@ import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Seat;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Stage;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Status;
 import com.mojang.authlib.GameProfile;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.util.ReferenceCountUtil;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -33,8 +45,10 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -51,6 +65,7 @@ import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.DistanceManager;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -63,12 +78,14 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
@@ -76,6 +93,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityMountEvent;
 import net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
@@ -100,13 +118,22 @@ public final class NovalisTravelGameTests {
     private static final Vec3 LOWER_DECK = PlatformRoute.CRATER.stops().getLast();
     private static final Vec3 EXTERIOR_PAD = NovalisLevel.sourceToWorld(158.973312, 139.313293, 60).add(0, .1875, 0);
     private static final Vec3 GOLD_PAD = NovalisGoldRoom.PAD_POSITION.add(0, .125, 0);
+    // Both-region R48 survey: case placements 298 through 307, in native room coordinates.
+    private static final List<Rac1GoldWeapon> GOLD_CASE_ORDER = List.of(
+            Rac1GoldWeapon.SUCK_CANNON, Rac1GoldWeapon.DECOY_GLOVE, Rac1GoldWeapon.GLOVE_OF_DOOM,
+            Rac1GoldWeapon.MORPH_O_RAY, Rac1GoldWeapon.BLASTER, Rac1GoldWeapon.MINE_GLOVE,
+            Rac1GoldWeapon.PYROCITOR, Rac1GoldWeapon.DEVASTATOR, Rac1GoldWeapon.BOMB_GLOVE, Rac1GoldWeapon.TESLA_CLAW);
+    private static final List<Vec3> GOLD_CASE_CENTERS = List.of(new Vec3(12.4375, 65.75, 5.375),
+            new Vec3(12, 65.75, 2.6875), new Vec3(10.375, 65.75, .5), new Vec3(7.8125, 65.75, -.0625),
+            new Vec3(5.0625, 65.75, .03125), new Vec3(2.8125, 65.75, .75), new Vec3(1.34375, 65.75, 3.0625),
+            new Vec3(1.125, 65.75, 5.78125), new Vec3(2.1875, 65.75, 8.3125), new Vec3(4.28125, 65.75, 10.03125));
     private static final Vec3 DEPARTURE_FLOOR = new Vec3(2, 65, 2);
     private static final TicketType<ChunkPos> FIXTURE_TICKET =
             TicketType.create("racmc_novalis_travel_fixture", Comparator.comparingLong(ChunkPos::toLong), 360);
 
     private NovalisTravelGameTests() {}
 
-    @GameTest(template = "empty", timeoutTicks = 340)
+    @GameTest(template = "empty", timeoutTicks = 560)
     public static void routeLifecycle(GameTestHelper h) {
         String stage = System.getProperty("racmc.novalisTravelStage", "check");
         if (stage.startsWith("kerwan") || stage.startsWith("rilgar")) {
@@ -123,6 +150,7 @@ public final class NovalisTravelGameTests {
             ServerPlayer saved = login(overworld, SAVED);
             assertLinkedRoom(h, saved);
             Vec3 berth = berth(saved);
+            assertRestartedGoldOffer(h, saved);
             use(h, saved, GOLD_PAD);
             h.assertTrue(saved.serverLevel().dimension().equals(NovalisLevel.LEVEL), "Restart lost pad partner");
             depart(h, saved);
@@ -157,6 +185,7 @@ public final class NovalisTravelGameTests {
                     Status result = latest(pilot);
                     h.assertTrue(result != null && result.stage() == Stage.ARRIVED, "Restart writer did not arrive");
                     checkPad(h, pilot);
+                    writePendingGoldOffer(h, pilot);
                     logout(pilot); // Writes native Dimension and ForgeData to playerdata.
                     logout(other);
                     h.succeed();
@@ -189,6 +218,7 @@ public final class NovalisTravelGameTests {
 
                 Vec3 berth = berth(visitor);
                 checkPad(h, visitor);
+                var expiryBuyer = verifyGoldCases(h, overworld, visitor, first.offset(19, 0, 0));
                 GameProfile profile = visitor.getGameProfile();
                 logout(visitor);
                 visitor = login(overworld, profile);
@@ -211,9 +241,16 @@ public final class NovalisTravelGameTests {
                 ServerPlayer respawned = denied.server.getPlayerList().respawn(denied, false, Entity.RemovalReason.KILLED);
                 h.assertTrue(respawned.serverLevel() == overworld && !respawned.getPersistentData().contains(ANCHOR),
                         "Death carried a ship expedition into the respawn");
-                logout(respawned);
-                legacyAndDeath(h, overworld, first.offset(19, 0, 0));
-                h.succeed();
+                 logout(respawned);
+                 legacyAndDeath(h, overworld, first.offset(19, 0, 0));
+                var pending = openGoldCase(h, expiryBuyer, Rac1GoldWeapon.BLASTER, 2.1, 0);
+                h.runAfterDelay(201, () -> {
+                    expectGoldResult(h, expiryBuyer, pending, NovalisGoldCaseNetwork.Status.STALE);
+                    use(h, expiryBuyer, GOLD_PAD);
+                    assertOverworld(h, expiryBuyer, Vec3.atBottomCenterOf(first.offset(19, 0, 0)));
+                    logout(expiryBuyer);
+                    h.succeed();
+                });
             });
         });
     }
@@ -228,14 +265,26 @@ public final class NovalisTravelGameTests {
         var overworld = h.getLevel();
         var course = overworld.getServer().getLevel(RilgarRaceCourse.LEVEL);
         h.assertTrue(course != null, "Missing production race-course dimension");
-        if (stage.equals("rilgarRead")) {
+        if (stage.equals("rilgarUpgradeRead")) {
+            verifyRilgarUpgrade(h, course, true, h::succeed);
+            return;
+        }
+        if (stage.equals("rilgarOccupiedRead")) {
+            verifyOccupiedLegacyLanding(h, overworld, course);
+            return;
+        }
+        if (stage.equals("rilgarRead") || stage.equals("rilgarLegacyRead")) {
             var firstPilot = login(overworld, RILGAR_VISITOR);
             if (firstPilot.serverLevel() != course) logout(firstPilot);
             var visitor = firstPilot.serverLevel() == course ? firstPilot : login(overworld, RILGAR_OTHER);
             h.assertTrue(visitor.serverLevel() == course && "rilgar_landing".equals(context(visitor).getString("route"))
                     && !visitor.isPassenger(), "Native restart did not load the Rilgar visit on foot");
-            h.startSequence().thenWaitUntil(() -> awaitTicketsClosed(h, course))
+            Vec3 expected = stage.equals("rilgarLegacyRead") ? RilgarRaceCourse.exit().position() : RilgarCity.LANDING;
+            h.assertTrue(visitor.position().equals(expected), "Restart moved the saved Rilgar visitor");
+            Runnable returnHome = () -> h.startSequence().thenWaitUntil(() -> awaitTicketsClosed(h, course))
                     .thenExecute(() -> tryRilgarReturn(h, visitor));
+            if (stage.equals("rilgarLegacyRead")) verifyRilgarUpgrade(h, course, false, returnHome);
+            else returnHome.run();
             return;
         }
 
@@ -253,8 +302,8 @@ public final class NovalisTravelGameTests {
         var ship = board(h, pilot, firstPort);
         var secondShip = board(h, other, secondPort);
         h.assertTrue(ship.hasRefitCockpit() && secondShip.hasRefitCockpit(), "Rilgar must use the production cockpit");
-        var entry = RilgarRaceCourse.entry();
-        var halo = travelHalo(pilot, entry.position());
+        var landing = RilgarCity.LANDING;
+        var halo = travelHalo(pilot, landing);
         var offered = new Status[2];
         var requests = new Probe[2];
         h.startSequence().thenWaitUntil(() -> {
@@ -278,15 +327,27 @@ public final class NovalisTravelGameTests {
             if (offered[1] == null) offered[1] = latest(other);
             if (offered[0] == null || offered[1] == null) {
                 // The fixture uses turbo server ticks; budget the normal wall time for real cold generation.
-                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(75));
             }
             h.assertTrue(offered[0] != null && offered[0].stage() == Stage.AVAILABLE
-                    && offered[1] != null && offered[1].stage() == Stage.AVAILABLE,
-                    "Rilgar did not publish both offers: " + java.util.Arrays.toString(offered));
+                            && offered[1] != null && offered[1].stage() == Stage.AVAILABLE,
+                    "Rilgar did not publish both offers: " + java.util.Arrays.toString(offered)
+                            + "; halo " + halo.stream().map(pos -> {
+                                var chunk = course.getChunkSource().getChunkNow(pos.x, pos.z);
+                                return pos + "=" + (chunk == null ? "missing" : chunk.getFullStatus()
+                                        + "/entities=" + course.areEntitiesLoaded(pos.toLong())
+                                        + "/city=" + RilgarCityUpgrade.settled(course, chunk));
+                            }).toList());
         }).thenExecute(() -> {
             h.assertTrue(halo.stream().allMatch(pos -> course.areEntitiesLoaded(pos.toLong()))
-                            && RilgarRaceCourse.isReady(course, entry),
-                    "Rilgar offer preceded entity or exact support readiness");
+                            && NovalisRoomVisit.checkShipArrival(pilot, ShipTravelNetwork.RILGAR) == NovalisRoomVisit.Result.OK,
+                     "Rilgar offer preceded entity or exact support readiness");
+            var landingBody = BlockPos.containing(landing).above();
+            course.setBlockAndUpdate(landingBody, Blocks.GLASS.defaultBlockState());
+            h.assertTrue(NovalisRoomVisit.checkShipArrival(pilot, ShipTravelNetwork.RILGAR)
+                            == NovalisRoomVisit.Result.BLOCKED_LANDING,
+                    "The city arrival accepted a live obstruction");
+            course.setBlockAndUpdate(landingBody, Blocks.AIR.defaultBlockState());
             new ServerboundCustomPayloadPacket(new BlastOff(offered[0].seat(), ShipTravelNetwork.KERWAN,
                     requests[0].requestId(), offered[0].offerId())).handle(pilot.connection);
             h.assertTrue(latest(pilot).failure() == Failure.STALE, "Cross-route Blast Off changed the Rilgar offer");
@@ -305,26 +366,31 @@ public final class NovalisTravelGameTests {
             h.assertTrue(arrived.serverTick() == denied.serverTick() && denied.stage() == Stage.CANCELLED
                     && denied.failure() == Failure.ARRIVAL_BLOCKED && waiting.isPassenger()
                     && !waiting.getPersistentData().contains(ANCHOR), "Same-tick loser was not retained at its ship");
-            h.assertTrue(visitor.serverLevel() == course && visitor.position().equals(entry.position())
-                    && visitor.getYRot() == entry.yaw() && !visitor.isPassenger()
+            h.assertTrue(visitor.serverLevel() == course && visitor.position().equals(landing)
+                    && visitor.getYRot() == RilgarCity.LANDING_YAW && !visitor.isPassenger()
                     && "rilgar_landing".equals(context(visitor).getString("route"))
                     && !visitor.getPersistentData().contains("racmc:rilgar_test_return"),
                     "Wrong Rilgar arrival: level=" + visitor.serverLevel().dimension().location()
                             + ", feet=" + visitor.position() + ", yaw=" + visitor.getYRot()
-                            + ", expected=" + entry + ", mounted=" + visitor.isPassenger()
+                             + ", expected=" + landing + ", mounted=" + visitor.isPassenger()
                             + ", ship anchor=" + context(visitor) + ", admin anchor="
                             + visitor.getPersistentData().contains("racmc:rilgar_test_return"));
             assertTickets(h, course, Set.of());
-            var exit = RilgarRaceCourse.exit();
-            for (var pos : travelHalo(visitor, exit.position())) course.getChunk(pos.x, pos.z);
+             var entry = RilgarRaceCourse.entry();
+             for (var pos : travelHalo(visitor, entry.position())) course.getChunk(pos.x, pos.z);
             for (var pos : travelHalo(visitor, RilgarRaceCourse.startGrid().getFirst().position())) course.getChunk(pos.x, pos.z);
             acknowledgeTeleport(visitor, (PacketSink) connection(visitor));
             visitor.setOnGround(true);
-            h.assertTrue(!visitor.hasPermissions(2) && command(visitor, "leave") == 0
-                    && command(visitor, "return") == 0, "Arrival location or operator path granted departure");
-            h.assertTrue(command(visitor, "start") == 1 && command(visitor, "return") == 0
-                    && command(visitor, "cancel") == 1, "Ship arrival broke race start/cancel or mounted return");
-            place(visitor, exit.position(), 0);
+             h.assertTrue(!visitor.hasPermissions(2) && command(visitor, "leave") == 0
+                     && command(visitor, "start") == 0, "City landing was treated as the operator exit or race grid");
+             place(visitor, entry.position(), 0);
+             visitor.setYRot(entry.yaw());
+             acknowledgeTeleport(visitor, (PacketSink) connection(visitor));
+             visitor.setOnGround(true);
+             h.assertTrue(command(visitor, "start") == 1 && command(visitor, "return") == 0
+                     && command(visitor, "cancel") == 1, "Legacy grid broke race start/cancel or mounted return");
+             place(visitor, landing, 0);
+             visitor.setYRot(RilgarCity.LANDING_YAW);
             course.getChunkSource().move(visitor);
             overworld.setBlockAndUpdate(BlockPos.containing(berth(visitor)), Blocks.GLASS.defaultBlockState());
             System.out.println("RILGAR SHIP WRITE: cold ready arrival, canceled selection, same-tick occupancy; writer="
@@ -332,6 +398,114 @@ public final class NovalisTravelGameTests {
             logout(visitor);
             logout(waiting);
         }).thenSucceed();
+    }
+
+    private static void verifyOccupiedLegacyLanding(GameTestHelper h, ServerLevel overworld, ServerLevel course) {
+        var pos = BlockPos.containing(RilgarCity.LANDING);
+        var column = new ChunkPos(pos);
+        course.getChunkSource().addRegionTicket(FIXTURE_TICKET, column, 0, column);
+        var oldChunk = course.getChunk(column.x, column.z);
+        h.assertTrue(!RilgarCityUpgrade.settled(course, oldChunk) && oldChunk.getBlockState(pos).isAir(),
+                "The occupant fixture needs an untouched FULL beta landing chunk");
+        var stand = new ArmorStand(course, RilgarCity.LANDING.x, 54.25, RilgarCity.LANDING.z);
+        stand.setNoGravity(true);
+        h.assertTrue(course.addFreshEntity(stand), "Could not insert an occupant before the retrofit tick");
+        var viewer = new ServerPlayer(overworld.getServer(), overworld, RILGAR_OTHER, ClientInformation.createDefault());
+        var lease = new NovalisRoomVisit.ArrivalLease[1];
+        h.startSequence().thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(course.areEntitiesLoaded(column.toLong()), "Old landing entities are still loading");
+        }).thenExecuteAfter(25, () -> {
+            h.assertTrue(!RilgarCityUpgrade.settled(course, oldChunk) && oldChunk.getBlockState(pos).isAir(),
+                    "A temporary occupant permanently settled or partially filled the empty feature");
+            h.assertTrue(NovalisRoomVisit.checkShipArrival(viewer, ShipTravelNetwork.RILGAR)
+                            == NovalisRoomVisit.Result.ROOM_UNAVAILABLE,
+                    "Arrival was admitted before occupied feature cells could be installed");
+            assertTickets(h, course, Set.of());
+            course.getChunkSource().removeRegionTicket(FIXTURE_TICKET, column, 0, column);
+        }).thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(course.getChunkSource().getChunkNow(column.x, column.z) == null
+                            && course.getEntity(stand.getUUID()) == null,
+                    "An occupied retrofit retained its chunk or saved occupant after its fixture ticket closed");
+        }).thenExecute(() -> {
+            h.assertTrue(ticketChunks(course, FIXTURE_TICKET.toString()).isEmpty(), "Fixture kept its old chunk ticket");
+            lease[0] = NovalisRoomVisit.reserveShipArrival(viewer, ShipTravelNetwork.RILGAR, UUID.randomUUID());
+            h.assertTrue(lease[0] != null, "Could not prepare the native city pose again");
+            assertTickets(h, course, Set.of(column));
+        }).thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(course.getChunkSource().getChunkNow(column.x, column.z) != null
+                            && course.areEntitiesLoaded(column.toLong())
+                            && course.getEntity(stand.getUUID()) != null,
+                    "The saved occupant and old void have not reloaded");
+        }).thenExecute(() -> {
+            var reloaded = course.getChunkSource().getChunkNow(column.x, column.z);
+            var occupant = course.getEntity(stand.getUUID());
+            h.assertTrue(reloaded != oldChunk && !lease[0].ready() && reloaded.getBlockState(pos).isAir(),
+                    "The occupied chunk failed to unload or unexpectedly settled upon reload");
+            occupant.setPos(76.5, 65, 138.5);
+        }).thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(lease[0].ready(), "The city arrival did not become ready after the occupant moved");
+        }).thenExecute(() -> {
+            try (var arrival = lease[0]) {
+                h.assertTrue(NovalisRoomVisit.checkShipArrival(viewer, ShipTravelNetwork.RILGAR)
+                                == NovalisRoomVisit.Result.OK && course.getEntity(stand.getUUID()).isAlive(),
+                        "A moved occupant or the settled city support blocked the exact arrival");
+                course.getEntity(stand.getUUID()).discard();
+            }
+            assertTickets(h, course, Set.of());
+            System.out.println("RILGAR OCCUPIED LEGACY: deferred without a ticket, unloaded, reloaded and became safe after movement");
+        }).thenSucceed();
+    }
+
+    private static void verifyRilgarUpgrade(GameTestHelper h, ServerLevel course, boolean restart, Runnable complete) {
+        var oldLanding = BlockPos.containing(RilgarCity.LANDING);
+        var editedDockCell = new BlockPos(100, 54, 60);
+        var untouchedNeighbor = editedDockCell.north();
+        var removableCityTile = new BlockPos(66, 54, 133);
+        var raceEdit = new BlockPos(4, 67, 0);
+        var originalDeck = new BlockPos(0, 64, 0);
+        var chunks = List.of(new ChunkPos(oldLanding), new ChunkPos(editedDockCell), new ChunkPos(raceEdit));
+        for (var chunk : chunks) {
+            course.getChunkSource().addRegionTicket(FIXTURE_TICKET, chunk, 0, chunk);
+            course.getChunk(chunk.x, chunk.z);
+        }
+        if (!restart) {
+            h.assertTrue(!RilgarCityUpgrade.settled(course, course.getChunkAt(oldLanding))
+                            && !RilgarCityUpgrade.settled(course, course.getChunkAt(editedDockCell))
+                            && course.getBlockState(oldLanding).isAir()
+                            && course.getBlockState(editedDockCell).is(Blocks.DIAMOND_BLOCK)
+                            && course.getBlockState(raceEdit).is(Blocks.EMERALD_BLOCK),
+                    "Expected a pre-extension beta save with void at the landing and both edit sentinels");
+        }
+        h.startSequence().thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(chunks.stream().allMatch(pos -> {
+                var chunk = course.getChunkSource().getChunkNow(pos.x, pos.z);
+                return chunk != null && RilgarCityUpgrade.settled(course, chunk);
+            }), "Old city chunk extension has not settled");
+        }).thenExecute(() -> {
+            h.assertTrue(!course.getBlockState(oldLanding).isAir()
+                            && course.getBlockState(editedDockCell).is(Blocks.DIAMOND_BLOCK)
+                            && course.getBlockState(untouchedNeighbor).isAir(),
+                    "Retrofit missed the empty landing or modified the edited feature chunk");
+            h.assertTrue(course.getBlockState(originalDeck).getBlock() instanceof RilgarTrackBlock
+                            && course.getBlockState(raceEdit).is(Blocks.EMERALD_BLOCK),
+                    "Retrofit changed the original track or a saved course edit");
+            if (restart) {
+                h.assertTrue(course.getBlockState(removableCityTile).isAir(), "Reload repaired a deliberate city edit");
+            } else {
+                h.assertTrue(!course.getBlockState(removableCityTile).isAir(), "The empty city chunk was only partly added");
+                course.setBlockAndUpdate(removableCityTile, Blocks.AIR.defaultBlockState());
+            }
+            chunks.forEach(pos -> course.getChunkSource().removeRegionTicket(FIXTURE_TICKET, pos, 0, pos));
+            h.assertTrue(ticketChunks(course, FIXTURE_TICKET.toString()).isEmpty(), "Upgrade fixture retained its tickets");
+            System.out.println("RILGAR " + (restart ? "UPGRADE RESTART" : "LEGACY UPGRADE")
+                    + ": old course/edit preserved, untouched landing installed, edited feature skipped");
+            complete.run();
+        });
     }
 
     private static Probe probeRilgar(ServerPlayer pilot, Rac1TravelShip ship) {
@@ -363,6 +537,8 @@ public final class NovalisTravelGameTests {
         h.assertTrue(halo.stream().anyMatch(pos -> overworld.getChunkSource().getChunkNow(pos.x, pos.z) == null),
                 "Reader did not test a cold return halo");
         var sink = (PacketSink) connection(pilot);
+        var departure = pilot.position();
+        boolean cityDeparture = RilgarCity.nearReturnMarker(departure);
         acknowledgeTeleport(pilot, sink);
         pilot.setOnGround(true);
         h.assertTrue(command(pilot, "return") == 1, "Restart visitor could not request their own return");
@@ -376,6 +552,17 @@ public final class NovalisTravelGameTests {
             pilot.setOnGround(true);
             h.assertTrue(command(pilot, "return") == 1, "Cleared berth could not be retried");
             assertTickets(h, overworld, halo);
+            if (cityDeparture) place(pilot, departure.add(.25, 0, 0), 0);
+        }).thenWaitUntil(() -> {
+            if (cityDeparture) awaitTicketsClosed(h, overworld);
+        }).thenExecute(() -> {
+            if (cityDeparture) {
+                h.assertTrue(pilot.serverLevel() == course && context(pilot).equals(saved)
+                                && sink.feedbackKey.equals("command.racmc.rilgar.ship.transfer_denied"),
+                        "A moving visitor consumed the saved Overworld berth");
+                place(pilot, departure, 0);
+                h.assertTrue(command(pilot, "return") == 1, "Still visitor could not retry the same berth");
+            }
         }).thenWaitUntil(() -> {
             if (pilot.serverLevel() != overworld) allowBackgroundChunkTime();
             h.assertTrue(pilot.serverLevel() == overworld, "Retry did not return: " + sink.feedback);
@@ -629,6 +816,14 @@ public final class NovalisTravelGameTests {
     }
 
     private static void assertTickets(GameTestHelper h, ServerLevel level, Set<ChunkPos> expected) {
+        Set<ChunkPos> actual = ticketChunks(level, "racmc_novalis_arrival");
+        // The GameTest structure itself force-loads its unrelated Overworld chunk.
+        h.assertTrue(actual.equals(expected)
+                        && expected.stream().noneMatch(pos -> level.getForcedChunks().contains(pos.toLong())),
+                "Travel lease coverage differs: expected " + expected + ", got " + actual);
+    }
+
+    private static Set<ChunkPos> ticketChunks(ServerLevel level, String type) {
         Set<ChunkPos> actual = new HashSet<>();
         try {
             // Fixture-only inspection of native tickets. No production inspection seam or forced chunks.
@@ -637,7 +832,7 @@ public final class NovalisTravelGameTests {
             var rows = (java.util.Map<?, ?>) field.get(level.getChunkSource().chunkMap.getDistanceManager());
             rows.forEach((key, tickets) -> {
                 for (Object value : (Iterable<?>) tickets) {
-                    if (value instanceof Ticket<?> ticket && ticket.getType().toString().equals("racmc_novalis_arrival")) {
+                    if (value instanceof Ticket<?> ticket && ticket.getType().toString().equals(type)) {
                         actual.add(new ChunkPos((Long) key));
                     }
                 }
@@ -645,10 +840,7 @@ public final class NovalisTravelGameTests {
         } catch (ReflectiveOperationException error) {
             throw new IllegalStateException("Could not inspect native travel tickets", error);
         }
-        // The GameTest structure itself force-loads its unrelated Overworld chunk.
-        h.assertTrue(actual.equals(expected)
-                        && expected.stream().noneMatch(pos -> level.getForcedChunks().contains(pos.toLong())),
-                "Travel lease coverage differs: expected " + expected + ", got " + actual);
+        return actual;
     }
 
     private static void platformLifecycle(GameTestHelper h, ServerLevel overworld, String stage) {
@@ -886,6 +1078,193 @@ public final class NovalisTravelGameTests {
         h.assertTrue(visitor.serverLevel() == exterior, "Old room use applied in the exterior dimension");
     }
 
+    private static ServerPlayer verifyGoldCases(GameTestHelper h, ServerLevel overworld, ServerPlayer pilot,
+                                               BlockPos stand) {
+        var savedRoute = context(pilot).copy();
+        var witness = login(overworld, fresh("NovalisGoldPeer"));
+        useAt(witness, GOLD_CASE_CENTERS.getFirst(), InteractionHand.MAIN_HAND);
+        h.assertTrue(sink(witness).goldOffer == null, "A room case opened outside the room dimension");
+        overworld.getChunk(stand);
+        overworld.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+        place(witness, Vec3.atBottomCenterOf(stand), 0);
+        witness.server.getPlayerList().getOps().add(new ServerOpListEntry(witness.getGameProfile(), 2, false));
+        h.assertTrue(NovalisRoomVisit.tryEnter(witness) == NovalisRoomVisit.Result.OK, "Could not open legacy visit");
+        place(witness, new Vec3(8, 65, 6), 0);
+
+        for (var weapon : GOLD_CASE_ORDER) {
+            var offer = openGoldCase(h, pilot, weapon, 1.8, .25);
+            h.assertTrue(offer.normalPrice() == weapon.normalBoltPrice() && offer.goldPrice() == 4
+                            && !offer.owned() && !offer.hasBase() && offer.blockingStatus() == NovalisGoldCaseNetwork.Status.MISSING_BASE
+                            && sink(witness).goldOffer == null,
+                    "Wrong private initial quote for " + weapon + ": " + offer);
+        }
+
+        var weapon = Rac1GoldWeapon.BLASTER;
+        fundGoldCase(pilot, weapon);
+        fundGoldCase(witness, weapon);
+        var hit = aimGoldCase(pilot, weapon, 2.2, -.65);
+        pilot.gameMode.useItemOn(pilot, pilot.serverLevel(), pilot.getOffhandItem(), InteractionHand.OFF_HAND, hit);
+        h.assertTrue(sink(pilot).goldOffer == null, "Offhand use opened a case");
+        var distant = aimGoldCase(pilot, weapon, pilot.blockInteractionRange() + 1.6, 0);
+        h.assertTrue(distant.getType() == HitResult.Type.MISS, "Fixture did not aim outside native reach");
+        pilot.gameMode.useItemOn(pilot, pilot.serverLevel(), pilot.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+        h.assertTrue(sink(pilot).goldOffer == null, "Forged distant hit opened a case");
+
+        var a = openGoldCase(h, pilot, weapon, 2.2, -.65);
+        var b = openGoldCase(h, witness, weapon, 2.2, .65);
+        h.assertTrue(!a.quoteId().equals(b.quoteId()) && sink(pilot).goldOffer == null && sink(witness).goldOffer == null,
+                "The same physical case did not issue independent private quotes");
+        expectGoldResult(h, witness, a, NovalisGoldCaseNetwork.Status.STALE);
+        goldDecision(witness, b, false);
+        expectGoldResult(h, witness, b, NovalisGoldCaseNetwork.Status.STALE);
+        goldDecision(pilot, new Decision(a.quoteId(), Rac1GoldWeapon.TESLA_CLAW, true));
+        h.assertTrue(sink(pilot).goldResult.status() == NovalisGoldCaseNetwork.Status.STALE,
+                "A different case accepted the live quote");
+
+        var level = pilot.serverLevel();
+        var obstruction = new BlockPos(6, 66, 3);
+        var previous = level.getBlockState(obstruction);
+        level.setBlockAndUpdate(obstruction, Blocks.STONE.defaultBlockState());
+        expectGoldResult(h, pilot, a, NovalisGoldCaseNetwork.Status.BLOCKED);
+        level.setBlockAndUpdate(obstruction, previous);
+
+        var lostAim = openGoldCase(h, pilot, weapon, 2.2, -.65);
+        aimGoldCase(pilot, Rac1GoldWeapon.MORPH_O_RAY, 1.8, 0);
+        expectGoldResult(h, pilot, lostAim, NovalisGoldCaseNetwork.Status.BLOCKED);
+
+        var vetoed = openGoldCase(h, pilot, weapon, 2.2, -.65);
+        Consumer<PlayerInteractEvent.RightClickBlock> veto = event -> {
+            if (event.getEntity() == pilot) event.setCanceled(true);
+        };
+        NeoForge.EVENT_BUS.addListener(veto);
+        try {
+            expectGoldResult(h, pilot, vetoed, NovalisGoldCaseNetwork.Status.BLOCKED);
+            var aimed = aimGoldCase(pilot, weapon, 2.2, -.65);
+            pilot.gameMode.useItemOn(pilot, level, pilot.getMainHandItem(), InteractionHand.MAIN_HAND, aimed);
+            h.assertTrue(sink(pilot).goldOffer == null, "Native use opened a case after a permission veto");
+        } finally {
+            NeoForge.EVENT_BUS.unregister(veto);
+        }
+        assertGoldState(h, pilot, weapon, false, weapon.normalBoltPrice(), 4);
+        var noLongerCarried = openGoldCase(h, pilot, weapon, 2.2, -.65);
+        var base = pilot.getInventory().removeItemNoUpdate(9 + weapon.index());
+        expectGoldResult(h, pilot, noLongerCarried, NovalisGoldCaseNetwork.Status.MISSING_BASE);
+        pilot.getInventory().setItem(9 + weapon.index(), base);
+        var successful = openGoldCase(h, pilot, weapon, 2.2, -.65);
+        expectGoldResult(h, pilot, successful, NovalisGoldCaseNetwork.Status.PURCHASED);
+        h.assertTrue(sink(witness).goldResult == null, "A private purchase was sent to the other player");
+        expectGoldResult(h, pilot, successful, NovalisGoldCaseNetwork.Status.STALE);
+        assertGoldState(h, pilot, weapon, true, 0, 0);
+        assertGoldState(h, witness, weapon, false, weapon.normalBoltPrice(), 4);
+        h.assertTrue(openGoldCase(h, pilot, weapon, 2.2, -.65).owned()
+                        && !openGoldCase(h, witness, weapon, 2.2, .65).owned() && savedRoute.equals(context(pilot)),
+                "Purchased status leaked to another player or modified the travel record");
+        place(pilot, new Vec3(6.7, 65, 4.65), 0);
+        place(witness, new Vec3(7.5, 65, 3.8), 0);
+        System.out.println("NOVALIS TEN NATIVE GOLD CASES PASS (ISO-FREE)");
+        return witness;
+    }
+
+    private static void writePendingGoldOffer(GameTestHelper h, ServerPlayer player) {
+        var weapon = Rac1GoldWeapon.BLASTER;
+        var next = Rac1GoldWeapon.SUCK_CANNON;
+        fundGoldCase(player, weapon);
+        fundGoldCase(player, next);
+        var purchase = openGoldCase(h, player, weapon, 2.1, 0.3);
+        expectGoldResult(h, player, purchase, NovalisGoldCaseNetwork.Status.PURCHASED);
+        var pending = openGoldCase(h, player, next, 2.1, .2);
+        h.assertTrue(pending.blockingStatus() == null, "Restart writer must leave an eligible quote open");
+        try {
+            Files.writeString(player.server.getWorldPath(LevelResource.ROOT).resolve("p134-pending-quote.txt"),
+                    pending.quoteId().toString());
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not save fixture quote ID", failure);
+        }
+        place(player, new Vec3(6.7, 65, 4.65), 0);
+    }
+
+    private static void assertRestartedGoldOffer(GameTestHelper h, ServerPlayer player) {
+        var pendingWeapon = Rac1GoldWeapon.SUCK_CANNON;
+        UUID quoteId;
+        try {
+            quoteId = UUID.fromString(Files.readString(
+                    player.server.getWorldPath(LevelResource.ROOT).resolve("p134-pending-quote.txt")));
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not read fixture quote ID", failure);
+        }
+        aimGoldCase(player, pendingWeapon, 2.1, .2);
+        goldDecision(player, new Decision(quoteId, pendingWeapon, true));
+        h.assertTrue(sink(player).goldResult != null
+                        && sink(player).goldResult.status() == NovalisGoldCaseNetwork.Status.STALE,
+                "Restart restored a stale case confirmation");
+        assertGoldState(h, player, Rac1GoldWeapon.BLASTER, true, pendingWeapon.normalBoltPrice(), 4);
+        h.assertTrue(!openGoldCase(h, player, pendingWeapon, 2.1, .2).owned(), "Restart purchased the pending weapon");
+    }
+
+    private static void fundGoldCase(ServerPlayer player, Rac1GoldWeapon weapon) {
+        var item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(weapon.baseItemId()));
+        player.getInventory().setItem(9 + weapon.index(), new ItemStack(item));
+        player.server.getCommands().performPrefixedCommand(player.createCommandSourceStack().withPermission(2),
+                "bolts " + weapon.normalBoltPrice());
+        GoldCaseFixtureFunds.collect(player, 4);
+    }
+
+    private static void assertGoldState(GameTestHelper h, ServerPlayer player, Rac1GoldWeapon weapon,
+                                        boolean owned, long normal, int gold) {
+        var level = player.serverLevel();
+        var ledger = Rac1BoltLedger.get(level);
+        var id = player.getUUID();
+        var item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(weapon.baseItemId()));
+        h.assertTrue(ledger.ownsGoldWeapon(id, weapon) == owned && ledger.balance(id) == normal
+                        && ledger.availableGoldBolts(id, Rac1GoldBoltProgress.collected(level, id)) == gold
+                        && player.getInventory().countItem(item) == 1,
+                "Gold result changed the wrong entitlement, balances, or base stack of " + player.getScoreboardName());
+    }
+
+    private static Offer openGoldCase(GameTestHelper h, ServerPlayer player, Rac1GoldWeapon weapon,
+                                      double distance, double offset) {
+        var hit = aimGoldCase(player, weapon, distance, offset);
+        h.assertTrue(hit.getType() == HitResult.Type.BLOCK, "No native case outline for " + weapon);
+        player.gameMode.useItemOn(player, player.serverLevel(), player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+        var packet = sink(player).goldOffer;
+        sink(player).goldOffer = null;
+        h.assertTrue(packet != null && packet.weapon() == weapon && packet.pos().equals(hit.getBlockPos()),
+                "Expected case " + weapon + " at " + hit + ", got " + packet);
+        return packet;
+    }
+
+    private static BlockHitResult aimGoldCase(ServerPlayer player, Rac1GoldWeapon weapon, double distance, double offset) {
+        Vec3 center = GOLD_CASE_CENTERS.get(GOLD_CASE_ORDER.indexOf(weapon));
+        Vec3 inward = new Vec3(6.78 - center.x, 0, 4.875 - center.z).normalize();
+        Vec3 feet = center.add(inward.scale(distance)).add(new Vec3(-inward.z, 0, inward.x).scale(offset)).add(0, -.75, 0);
+        place(player, feet, 0);
+        player.lookAt(EntityAnchorArgument.Anchor.EYES, center);
+        Vec3 eye = player.getEyePosition();
+        return player.serverLevel().clip(new ClipContext(eye, eye.add(player.getLookAngle().scale(player.blockInteractionRange())),
+                ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+    }
+
+    private static void expectGoldResult(GameTestHelper h, ServerPlayer player, Offer offer,
+                                         NovalisGoldCaseNetwork.Status status) {
+        goldDecision(player, offer, true);
+        var result = sink(player).goldResult;
+        sink(player).goldResult = null;
+        h.assertTrue(result != null && result.quoteId().equals(offer.quoteId()) && result.status() == status,
+                "Expected " + status + " for " + offer.weapon() + ", got " + result);
+    }
+
+    private static void goldDecision(ServerPlayer player, Offer offer, boolean confirm) {
+        goldDecision(player, new Decision(offer.quoteId(), offer.weapon(), confirm));
+    }
+
+    private static void goldDecision(ServerPlayer player, Decision decision) {
+        NetworkRegistry.handleModdedPayload(player.connection, new ServerboundCustomPayloadPacket(decision));
+    }
+
+    private static PacketSink sink(ServerPlayer player) {
+        return (PacketSink) connection(player);
+    }
+
     private static void legacyAndDeath(GameTestHelper h, ServerLevel overworld, BlockPos stand) {
         overworld.getChunk(stand);
         overworld.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
@@ -900,6 +1279,7 @@ public final class NovalisTravelGameTests {
         h.assertTrue(entry == NovalisRoomVisit.Result.OK
                         && context(legacy).getInt("version") == 1,
                 "Legacy operator route did not save its original format: " + entry);
+        openGoldCase(h, legacy, Rac1GoldWeapon.BOMB_GLOVE, 2, 0);
         use(h, legacy, GOLD_PAD);
         assertOverworld(h, legacy, feet);
         place(legacy, feet, 0);
@@ -909,6 +1289,7 @@ public final class NovalisTravelGameTests {
         logout(legacy);
         legacy = login(overworld, profile);
         h.assertTrue(legacy.serverLevel().dimension().equals(NovalisGoldRoom.LEVEL), "Beta save did not rejoin in room");
+        openGoldCase(h, legacy, Rac1GoldWeapon.TESLA_CLAW, 2, 0);
         use(h, legacy, GOLD_PAD);
         assertOverworld(h, legacy, feet);
         place(legacy, feet, 0);
@@ -1097,6 +1478,8 @@ public final class NovalisTravelGameTests {
 
     private static final class PacketSink extends Connection {
         private Status latest;
+        private Offer goldOffer;
+        private NovalisGoldCaseNetwork.Result goldResult;
         private String feedback = "";
         private String feedbackKey = "";
         private int teleportId;
@@ -1117,6 +1500,10 @@ public final class NovalisTravelGameTests {
             if (packet instanceof ClientboundCustomPayloadPacket payload && payload.payload() instanceof Carry step) {
                 carry = step;
                 carried++;
+            }
+            if (packet instanceof ClientboundCustomPayloadPacket payload) {
+                if (payload.payload() instanceof Offer offer) goldOffer = offer;
+                if (payload.payload() instanceof NovalisGoldCaseNetwork.Result result) goldResult = result;
             }
             if (packet instanceof ClientboundPlayerPositionPacket position) teleportId = position.getId();
             if (packet instanceof ClientboundSystemChatPacket chat) {

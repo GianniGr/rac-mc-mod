@@ -91,6 +91,19 @@ class DevastatorPresentationTest {
         assertFalse(gate.accept(missile(LAUNCH, 119, null), WORLD, VIEWER, 130));
     }
 
+    @Test void distinctGoldBlastsContinueFlightUntilTheTerminalBlast() {
+        var gate = new DevastatorPresentationGate();
+        for (int blast = 1; blast <= 3; blast++) {
+            long tick = 108 + blast;
+            var signal = new DevastatorPresentationSignal(BLAST, WORLD, OWNER, EQUIP, 100, tick,
+                    MISSILE, ORIGIN, HEADING, NORMAL, true, blast, blast < 3);
+            assertTrue(gate.accept(signal, WORLD, VIEWER, tick));
+            assertFalse(gate.accept(signal, WORLD, VIEWER, tick));
+            assertEquals(blast == 3, gate.ended(MISSILE));
+        }
+        assertFalse(gate.accept(missile(LAUNCH, 110, null), WORLD, VIEWER, 111));
+    }
+
     @Test void missileRetainsItsSourceXAxisForEveryTrackedHeading() {
         for (var direction : new Vec3[]{HEADING, NORMAL, new Vec3(-1, 0, 0), new Vec3(2, 1, 3).normalize()}) {
             var nose = new Vector3f(1, 0, 0).rotate(DevastatorMissileRenderer.orientation(direction));

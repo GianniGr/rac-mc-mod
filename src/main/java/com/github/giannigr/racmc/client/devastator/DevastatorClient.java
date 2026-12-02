@@ -55,6 +55,7 @@ public final class DevastatorClient {
     private static final DevastatorPresentationGate GATE = new DevastatorPresentationGate();
     private static final Map<UUID, Held> HELD = new HashMap<>();
     private static final Map<UUID, Launch> LAUNCHES = new HashMap<>();
+    private static final List<DevastatorPresentationSignal> PENDING_BLASTS = new ArrayList<>();
     private static final Map<UUID, DevastatorMuzzleView.Socket> SOCKETS = new HashMap<>();
     private static final List<MissileDraw> LAUNCH_DRAWS = new ArrayList<>();
     private static final Map<UUID, DevastatorLaunchVisual.Flight> JOINED_FLIGHTS = new HashMap<>();
@@ -120,6 +121,11 @@ public final class DevastatorClient {
             return now - Math.max(pose.equipTick(), pose.launchTick()) > 22;
         });
         LAUNCHES.values().removeIf(launch -> now - launch.signal.serverTick() >= DevastatorLaunchVisual.TICKS);
+        PENDING_BLASTS.removeIf(blast -> now - blast.serverTick() > 5);
+        if (!PENDING_BLASTS.isEmpty() && prepareFx()) {
+            for (var blast : PENDING_BLASTS) drawBlast(mc, blast);
+            PENDING_BLASTS.clear();
+        }
         VOICES.removeIf(voice -> voice.expiry() <= now);
         prepare(mc);
     }
@@ -137,6 +143,7 @@ public final class DevastatorClient {
         }
         HELD.clear();
         LAUNCHES.clear();
+        PENDING_BLASTS.clear();
         clearFrame();
         GATE.reset(fence);
         for (var voice : VOICES) voice.stop().run();
@@ -201,15 +208,14 @@ public final class DevastatorClient {
                     HELD.put(signal.owner(), new Held(signal.equip(), signal.equipTick(), poseTick,
                             signal.serverTick(), moving));
                 }
-                if (!GATE.unequipped(signal.equip()) && media() != null && LAUNCHES.size() < MAX_TRACKED_FLIGHTS)
+                if (!GATE.unequipped(signal.equip()) && LAUNCHES.size() < MAX_TRACKED_FLIGHTS)
                     LAUNCHES.put(signal.missile(), new Launch(signal));
             }
             case BLAST -> {
-                LAUNCHES.remove(signal.missile());
+                if (!signal.continuing()) LAUNCHES.remove(signal.missile());
                 if (prepareFx()) {
-                    double cameraDistance = mc.gameRenderer.getMainCamera().getPosition().distanceTo(signal.point());
-                    fx.blast(signal.point(), signal.direction(), signal.normal(), cameraDistance, seed(signal));
-                }
+                    drawBlast(mc, signal);
+                } else if (PENDING_BLASTS.size() < 32) PENDING_BLASTS.add(signal);
             }
             case DRY -> {
                 if (old != null && old.equip().equals(signal.equip()) && old.readyPoseTick() < 0)
@@ -219,6 +225,11 @@ public final class DevastatorClient {
             case EQUIP_FIRST, EQUIP_SECOND -> { }
         }
         play(mc, signal);
+    }
+
+    private static void drawBlast(Minecraft mc, DevastatorPresentationSignal signal) {
+        double cameraDistance = mc.gameRenderer.getMainCamera().getPosition().distanceTo(signal.point());
+        fx.blast(signal.point(), signal.direction(), signal.normal(), cameraDistance, seed(signal), signal.gold());
     }
 
     static Cue cue(DevastatorPresentationSignal.Kind kind) {

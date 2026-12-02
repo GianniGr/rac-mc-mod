@@ -246,21 +246,23 @@ class Rac1ClankMotionTest {
         }
     }
     @Test void strictGlideReleaseChecksBothHeldViewsAndSourceProfileThreshold() {
-        for(Profile profile:Profile.values()) {
+        for(Profile profile:Profile.values()) for(Module module:List.of(Module.HELI,Module.THRUSTER)) {
+            var pack=equipment(module);
             var motion=new Rac1ClankMotion(profile);
             var obs=new Observation(false,10,false,true,false,3,new Vector(0,-5.0/profile.hz(),0));
             motion.input(new Rac1ClankInput(false,true,false,0,1,0));
-            var first=motion.step(equipment(Module.HELI),obs);
+            var first=motion.step(pack,obs);
             assertEquals(Action.GLIDE,first.action());
-            assertEquals(-2.16/profile.hz(),first.displacement().y(),2e-8);
+            double descentSpeed=module==Module.HELI ? -2.16 : -3.60;
+            assertEquals(descentSpeed/profile.hz(),first.displacement().y(),2e-8);
             motion.resolved(first.displacement(),false);
             motion.input(Rac1ClankInput.RELEASED);
             for(int i=1;i<=profile.ticks(30);i++) {
-                var step=motion.step(equipment(Module.HELI),obs);
+                var step=motion.step(pack,obs);
                 assertEquals(Action.GLIDE,step.action());
                 motion.resolved(step.displacement(),false);
             }
-            assertFalse(motion.step(equipment(Module.HELI),obs).controlled());
+            assertFalse(motion.step(pack,obs).controlled());
         }
     }
     @Test void cancellationAndEquipmentTogglesCannotCreateAirJumpOrRefillUnresolvedBudget() {

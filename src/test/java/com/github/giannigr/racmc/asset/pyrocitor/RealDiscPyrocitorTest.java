@@ -41,6 +41,10 @@ class RealDiscPyrocitorTest {
                     assets.flame().stream().map(PyrocitorMedia.Sprite::id).toList());
             assertTrue(assets.flame().stream()
                     .allMatch(frame -> frame.texture().width() == 32 && frame.texture().height() == 32));
+            assertEquals(List.of(20, 21, 22, 23, 24, 25, 26, 27),
+                    assets.goldFlame().stream().map(PyrocitorMedia.Sprite::id).toList());
+            assertNotNull(assets.spark());
+            assertEquals(33, assets.spark().id());
             assertEquals(32, assets.glow().id());
             assertEquals(32, assets.glow().texture().width());
             var nozzle = Rac1AttachmentSampler.sample(assets.weapon(), "sequence_1", 0, 0).orElseThrow();

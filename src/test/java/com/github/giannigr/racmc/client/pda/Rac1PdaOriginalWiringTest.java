@@ -12,7 +12,7 @@ class Rac1PdaOriginalWiringTest {
     }
     @Test void originalClaimsOnlyTheCurrentDrawAndSharedCounterCoversTheHandoff() throws Exception {
         var screen=source("client/pda/Rac1PdaOriginalScreen");
-        var status=screen.substring(screen.indexOf("String status="),screen.indexOf("public boolean ownsPinnedBolts"));
+        var status=screen.substring(screen.indexOf("private String screenText("),screen.indexOf("public boolean ownsPinnedBolts"));
         assertFalse(status.contains("racmcBolts"));
         int reset=screen.indexOf("pinnedBoltsFrame=null;");
         assertTrue(reset>=0 && reset<screen.indexOf("drawPinnedBolts(graphics,walletBottom);"));
@@ -41,9 +41,9 @@ class Rac1PdaOriginalWiringTest {
         assertTrue(screen.contains("source.graphics().voice()!=null"));
         assertTrue(screen.contains("remoteTarget.frame(row,ui)"));
         assertFalse(screen.contains("Rac1ShopPreviewDrawing.renderCatalog"));
-        assertTrue(screen.contains("Rac1PdaOfferFooter.draw"));
+        assertTrue(screen.contains("text.draw(graphics,font)"));
         assertTrue(screen.contains("remoteTarget.count()==row.offers().size()"));
-        assertTrue(screen.contains("Original PDA presentation unavailable"));
+        assertTrue(screen.contains("Gadgetron PDA unavailable. Esc: close."));
     }
     @Test void privateContextAndIndividualCancellationDoNotPauseOrHideTheWorld() throws Exception {
         var screen=source("client/pda/Rac1PdaOriginalScreen");
@@ -118,7 +118,8 @@ class Rac1PdaOriginalWiringTest {
         assertTrue(tick.contains("if (!browseWorkDue) return;"));
         assertTrue(tick.indexOf("browseWorkDue=false;")<tick.indexOf("remoteTarget.shell(row)"));
         assertTrue(screen.contains("if (remoteTarget!=null) { remoteTarget.close(); remoteTarget=null; }"));
-        assertTrue(screen.contains("catalogPresented=reviewed && !preparingOffer"));
+        assertTrue(screen.contains("catalogPresented=readable && !preparingOffer"));
+        assertTrue(screen.contains("displayedRow=new DisplayedRow(layers.row(),texture,blit)"));
     }
 
     @Test void transactionCueDispatchFollowsAcceptedNonClosingReceipt() throws Exception {

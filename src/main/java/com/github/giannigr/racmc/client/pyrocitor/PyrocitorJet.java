@@ -29,7 +29,11 @@ final class PyrocitorJet {
         }
 
         List<Cell> cells(double time, double age, long ownerSeed) {
-            float fade = (float) Math.clamp(1 - age / LIFE, 0, 1);
+            return cells(time, age, ownerSeed, false);
+        }
+
+        List<Cell> cells(double time, double age, long ownerSeed, boolean gold) {
+            float fade = (float) Math.clamp(1 - age / life(gold), 0, 1);
             if (fade == 0) return List.of();
             int count = (int) Math.ceil(length / CELL_LENGTH);
             double step = length / count;
@@ -48,6 +52,8 @@ final class PyrocitorJet {
     }
 
     private PyrocitorJet() {}
+
+    static double life(boolean gold) { return gold ? LIFE * 1.5 : LIFE; }
 
     /** A non-null trace result denotes the first collision point on that segment. */
     static Span fit(Vec3 from, Vec3 end, Socket socket, BiFunction<Vec3, Vec3, Vec3> trace) {

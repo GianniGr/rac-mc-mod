@@ -17,7 +17,7 @@ final class PyrocitorPose {
     private static final float LIP_SIDE = .41f, LIP_HEIGHT = -.44f;
     private static final float INNER_EDGE = .88f, OUTER_CROP = 1.10f, BOTTOM_CROP = 1.28f;
 
-    record Model(float[] vertices, float[] normals, Vector3f nozzle) {
+    record Model(float[] vertices, float[] normals, float[] skin, Vector3f nozzle) {
         Vector3f bore() { return new Vector3f(0, 0, 1); }
         Vector3f lip() { return new Vector3f(nozzle).fma(LIP_FROM_JOINT, bore()); }
     }
@@ -27,7 +27,7 @@ final class PyrocitorPose {
     static Model idle(Rac1AnimatedAsset weapon) {
         var idle = Rac1ImportedItemPose.sample(weapon, 1, 0);
         var joint = Rac1AttachmentSampler.sample(weapon, "sequence_1", 0, 0).orElseThrow();
-        return new Model(idle.positions(), idle.normals(), new Vector3f(joint[12], joint[13], joint[14]));
+        return new Model(idle.positions(), idle.normals(), idle.skin(), new Vector3f(joint[12], joint[13], joint[14]));
     }
 
     static Quaternionf aimedBasis(float yaw, float pitch) {

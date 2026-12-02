@@ -36,7 +36,7 @@ public class RynoShopPresentationTest {
         assertFalse(frame.rows().get(0).ammo());
         assertEquals(0, frame.rows().get(0).iconFrame());
         assertEquals(40_000, frame.rows().get(0).price());
-        assertFalse(screen.catalog().details(null).toString().contains("Unowned:"));
+        assertEquals("Ammo cap: 50 rounds.",Rac1CommerceScreenText.terms(offer,true,null));
 
         var request = screen.request();
         assertEquals(11, request.offer().wireId());

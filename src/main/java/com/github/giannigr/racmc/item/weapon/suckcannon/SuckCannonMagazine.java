@@ -15,9 +15,10 @@ import net.minecraft.world.entity.monster.Slime;
 /** No entity NBT or identity crosses into storage. These snapshots can only become projectiles. */
 public record SuckCannonMagazine(List<Creature> creatures) {
     public static final int CAPACITY = 5;
+    public static final int GOLD_CAPACITY = 10;
     public static final SuckCannonMagazine EMPTY = new SuckCannonMagazine(List.of());
     public static final Codec<SuckCannonMagazine> CODEC =
-            Creature.CODEC.listOf(0, CAPACITY).xmap(SuckCannonMagazine::new, SuckCannonMagazine::creatures);
+            Creature.CODEC.listOf(0, GOLD_CAPACITY).xmap(SuckCannonMagazine::new, SuckCannonMagazine::creatures);
     public static final StreamCodec<ByteBuf, SuckCannonMagazine> STREAM_CODEC = StreamCodec.of(
             (buffer, magazine) -> {
                 buffer.writeByte(magazine.size());
@@ -25,7 +26,7 @@ public record SuckCannonMagazine(List<Creature> creatures) {
             },
             buffer -> {
                 int count = buffer.readUnsignedByte();
-                if (count > CAPACITY) throw new DecoderException("Invalid Suck Cannon magazine count");
+                if (count > GOLD_CAPACITY) throw new DecoderException("Invalid Suck Cannon magazine count");
                 var creatures = new ArrayList<Creature>(count);
                 for (int i = 0; i < count; i++) {
                     var creature = Creature.byIndex(buffer.readUnsignedByte());
@@ -75,14 +76,16 @@ public record SuckCannonMagazine(List<Creature> creatures) {
 
     public SuckCannonMagazine {
         creatures = List.copyOf(creatures);
-        if (creatures.size() > CAPACITY) throw new IllegalArgumentException("Suck Cannon magazine is full");
+        if (creatures.size() > GOLD_CAPACITY) throw new IllegalArgumentException("Suck Cannon magazine is full");
     }
 
     public int size() { return creatures.size(); }
     public boolean isEmpty() { return creatures.isEmpty(); }
-    boolean isFull() { return size() == CAPACITY; }
+    static int capacity(boolean gold) { return gold ? GOLD_CAPACITY : CAPACITY; }
+    boolean canCapture(boolean gold) { return size() < capacity(gold); }
 
-    SuckCannonMagazine capture(Creature creature) {
+    SuckCannonMagazine capture(Creature creature, boolean gold) {
+        if (!canCapture(gold)) throw new IllegalStateException("Suck Cannon has reached its capture limit");
         var next = new ArrayList<>(creatures);
         next.add(creature);
         return new SuckCannonMagazine(next);

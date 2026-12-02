@@ -166,19 +166,21 @@ public final class WrenchActionRendering {
         var view = WrenchGroundViewmodel.prepare(draw, WrenchGroundRendering.mesh(player, event.getPartialTick()),
                 content == null ? null : content.wrench(), player.getViewYRot(event.getPartialTick()),
                 event.getEquipProgress(), RenderSystem.getProjectionMatrix());
-        var model = handModel(draw.slim());
-        groundArm(event, player, model, player.getMainArm(), view.main(), draw.weight());
-        if (freeOffhand) groundArm(event, player, model, player.getMainArm().getOpposite(),
-                view.support(), draw.weight());
         var poses = event.getPoseStack();
         poses.pushPose();
         try {
+            // Write the opaque wrench before translucent sleeves and fading skin.
+            // Their normal depth test still hides the part of the handle inside the palm.
             poses.mulPose(view.item());
             RacMcClientRegistration.wrenchRenderer().renderGrounded(poses, event.getMultiBufferSource(),
                     event.getPackedLight(), view.wrench().sample());
         } finally {
             poses.popPose();
         }
+        var model = handModel(draw.slim());
+        groundArm(event, player, model, player.getMainArm(), view.main(), draw.weight());
+        if (freeOffhand) groundArm(event, player, model, player.getMainArm().getOpposite(),
+                view.support(), draw.weight());
         return true;
     }
 

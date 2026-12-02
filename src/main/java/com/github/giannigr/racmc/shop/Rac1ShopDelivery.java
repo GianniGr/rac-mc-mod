@@ -89,6 +89,14 @@ public final class Rac1ShopDelivery {
         return stageDelivery(inventory, launcher, ammo, Kind.WEAPON, count, 1, Rac1ShiftySale.ROUNDS, Rac1ShiftySale.PRICE);
     }
 
+    static Staged stageHelgaSale(Inventory inventory, ItemStack cursor) {
+        var gadget = RacMcItems.SWINGSHOT.get();
+        if (cursor.is(gadget) || Rac1AmmoPolicy.owns(inventory, gadget)) {
+            return new Staged(null, Failure.STALE_OFFER);
+        }
+        return stageDelivery(inventory, gadget, null, Kind.WEAPON, 0, Rac1HelgaSale.QUANTITY, 0, Rac1HelgaSale.PRICE);
+    }
+
     private static Staged stageDelivery(Inventory inventory,Item weapon,Item ammo,Kind expected,
                                         int count,int quantity,int grant,long price) {
         var before=snapshot(inventory); var after=copy(before);

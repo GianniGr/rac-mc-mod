@@ -17,7 +17,7 @@ public final class SuckCannonPose {
     private static final float LIP_SIDE = .48f, LIP_Y = -.43f;
     private static final float OUTER_CROP = 1.16f, INNER_EDGE = .93f, BOTTOM_CROP = 1.34f;
 
-    record Sample(float[] vertices, float[] normals, Vector3f mouth, Vector3f bore) { }
+    record Sample(float[] vertices, float[] normals, float[] skin, Vector3f mouth, Vector3f bore) { }
 
     private SuckCannonPose() {}
 
@@ -29,7 +29,7 @@ public final class SuckCannonPose {
         float extension = LIP_FROM_JOINT * bore.length() / REST_BORE_SCALE;
         bore.normalize();
         mouth.fma(extension, bore);
-        return new Sample(mesh.positions(), mesh.normals(), mouth, bore);
+        return new Sample(mesh.positions(), mesh.normals(), mesh.skin(), mouth, bore);
     }
 
     static Quaternionf basis(float yaw, float pitch) {

@@ -15,7 +15,7 @@ final class TeslaClawView {
     static final float SIDE = .36f, HEIGHT = -.36f;
     private static final float INNER_LIMIT = .83f, OUTER_LIMIT = 1.03f, BOTTOM_LIMIT = 1.20f, TOP_LIMIT = .90f;
 
-    record Sample(float[] vertices, float[] normals, Vector3f emitter) {}
+    record Sample(float[] vertices, float[] normals, float[] skin, Vector3f emitter) {}
 
     private TeslaClawView() {}
 
@@ -27,7 +27,8 @@ final class TeslaClawView {
         int[] list = art.attachmentChain(0);
         int emitter = list[list.length - 1] * 16;
         var chain = Rac1AnimationEvaluator.evaluateChain(art.skeleton(), animation, time);
-        return new Sample(vertices, normals, new Vector3f(chain[emitter + 12], chain[emitter + 13], chain[emitter + 14]));
+        return new Sample(vertices, normals, skin,
+                new Vector3f(chain[emitter + 12], chain[emitter + 13], chain[emitter + 14]));
     }
 
     static Quaternionf aim(float yaw, float pitch) {

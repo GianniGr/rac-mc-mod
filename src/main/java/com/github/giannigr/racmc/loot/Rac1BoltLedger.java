@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.loot;
 
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponCommerce;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import java.util.*;
 import java.util.function.Predicate;
@@ -21,8 +23,16 @@ import com.github.giannigr.racmc.loot.Rac1BoltMotion.V;
 public final class Rac1BoltLedger extends SavedData {
     private final Map<UUID, Long> balances = new HashMap<>();
     private final Map<UUID, Long> revisions = new HashMap<>();
+    private final Map<UUID, Integer> goldBoltGrants = new HashMap<>();
+    private final Map<UUID, Integer> goldWeapons = new HashMap<>();
     private final Map<UUID, Pickup> pickups = new LinkedHashMap<>();
     private final Set<UUID> rewarded = new HashSet<>();
+    private final Map<RaceResult, RaceAward> raceAwards = new LinkedHashMap<>();
+
+    private record RaceResult(UUID race, UUID rider) {}
+    private record RaceAward(int amount, boolean paid) {}
+
+    public enum RaceCredit { PAID, ALREADY_PAID, PENDING, NONE }
 
     public record Pickup(UUID id, ResourceKey<Level> dimension, double x, double y, double z,
                          int value, State motion) {}
@@ -36,6 +46,30 @@ public final class Rac1BoltLedger extends SavedData {
     public long revision(UUID player) { return revisions.getOrDefault(player, 0L); }
     public Pickup pickup(UUID id) { return pickups.get(id); }
 
+    public boolean ownsGoldWeapon(UUID player, Rac1GoldWeapon weapon) {
+        return (goldWeaponMask(player) & (1 << weapon.index())) != 0;
+    }
+
+    public int goldWeaponMask(UUID player) {
+        return goldWeapons.getOrDefault(player, 0);
+    }
+
+    public int availableGoldBolts(UUID player, int collected) {
+        int spent = Rac1GoldWeapon.GOLD_BOLT_PRICE * Integer.bitCount(goldWeaponMask(player));
+        long total = (long) Math.max(0, collected) + goldBoltGrants.getOrDefault(player, 0);
+        return Math.clamp(total - spent, 0, Integer.MAX_VALUE);
+    }
+
+    /** Main server thread only. Grants are spendable but do not count as world pickups. */
+    boolean creditGoldBolts(UUID player, int amount, int collected) {
+        int before = goldBoltGrants.getOrDefault(player, 0);
+        if (amount <= 0 || collected < 0 || (long) before + collected + amount > Integer.MAX_VALUE) return false;
+        goldBoltGrants.put(player, before + amount);
+        balances.putIfAbsent(player, 0L);
+        setDirty();
+        return true;
+    }
+
     /** Main server thread only. Administrative credits use the same saved account as pickups. */
     boolean credit(UUID player, long amount) {
         long before = balance(player);
@@ -44,6 +78,45 @@ public final class Rac1BoltLedger extends SavedData {
         revisions.merge(player, 1L, Long::sum);
         setDirty();
         return true;
+    }
+
+    /** Called only for a server-confirmed race finish. Balance and receipt share one SavedData update. */
+    public static RaceCredit confirmRaceFinish(ServerPlayer rider, UUID race, int place) {
+        if (!rider.server.isSameThread()) throw new IllegalStateException("Race prize off the server thread");
+        var ledger = get(rider.serverLevel());
+        var result = ledger.confirmRaceFinish(new RaceResult(race, rider.getUUID()), place);
+        if (result == RaceCredit.PAID && rider.connection != null && rider.connection.isAcceptingMessages()
+                && rider.connection.hasChannel(Rac1BoltNetwork.Balance.TYPE)) {
+            Rac1BoltNetwork.send(rider, ledger, false);
+        }
+        return result;
+    }
+
+    RaceCredit confirmRaceFinish(UUID race, UUID rider, int place) {
+        return confirmRaceFinish(new RaceResult(race, rider), place);
+    }
+
+    private RaceCredit confirmRaceFinish(RaceResult result, int place) {
+        var award = raceAwards.get(result);
+        if (award != null && award.paid()) return RaceCredit.ALREADY_PAID;
+        int amount = award != null ? award.amount() : racePrize(place);
+        if (amount == 0) return RaceCredit.NONE;
+        boolean paid = credit(result.rider(), amount);
+        if (paid || award == null) {
+            // A full account keeps the confirmed award for replay or settlement after spending.
+            raceAwards.put(result, new RaceAward(amount, paid));
+            setDirty();
+        }
+        return paid ? RaceCredit.PAID : RaceCredit.PENDING;
+    }
+
+    public static int racePrize(int place) {
+        return switch (place) {
+            case 1 -> 2000;
+            case 2 -> 1000;
+            case 3 -> 500;
+            default -> 0;
+        };
     }
 
     public void reward(UUID incarnation, ServerLevel level, BlockPos pos, int total) {
@@ -88,8 +161,33 @@ public final class Rac1BoltLedger extends SavedData {
         balances.put(id, balance - amount);
         revisions.merge(id, 1L, Long::sum);
         setDirty();
+        for (var entry : raceAwards.entrySet()) {
+            var award = entry.getValue();
+            if (!award.paid() && entry.getKey().rider().equals(id) && credit(id, award.amount())) {
+                entry.setValue(new RaceAward(award.amount(), true));
+            }
+        }
         Rac1BoltNetwork.send(player, this, false);
         return true;
+    }
+
+    /**
+     * The authorized case service supplies a current collected count after validating the buyer and base weapon.
+     * Main server thread only. The debit and paid entitlement are serialized in the same SavedData account.
+     */
+    public Rac1GoldWeaponCommerce.Status commitGoldWeapon(UUID player, Rac1GoldWeapon weapon, int collected) {
+        long price = weapon.normalBoltPrice();
+        long before = balance(player);
+        if (ownsGoldWeapon(player, weapon)) return Rac1GoldWeaponCommerce.Status.ALREADY_OWNED;
+        if (before < price) return Rac1GoldWeaponCommerce.Status.SHORT_NORMAL;
+        if (availableGoldBolts(player, collected) < Rac1GoldWeapon.GOLD_BOLT_PRICE)
+            return Rac1GoldWeaponCommerce.Status.SHORT_GOLD;
+
+        goldWeapons.put(player, goldWeaponMask(player) | (1 << weapon.index()));
+        balances.put(player, before - price);
+        revisions.put(player, revision(player) + 1);
+        setDirty();
+        return Rac1GoldWeaponCommerce.Status.PURCHASED;
     }
 
     public void move(UUID id, double x, double y, double z) {
@@ -139,6 +237,10 @@ public final class Rac1BoltLedger extends SavedData {
             CompoundTag account = new CompoundTag();
             account.putUUID("id", id); account.putLong("balance", value);
             account.putLong("revision", revision(id));
+            int grant = goldBoltGrants.getOrDefault(id, 0);
+            if (grant != 0) account.putInt("goldBoltGrants", grant);
+            int paid = goldWeaponMask(id);
+            if (paid != 0) account.putInt("goldWeapons", paid);
             accounts.add(account);
         });
         tag.put("accounts", accounts);
@@ -155,6 +257,16 @@ public final class Rac1BoltLedger extends SavedData {
         ListTag consumed = new ListTag();
         rewarded.forEach(id -> { CompoundTag entry = new CompoundTag(); entry.putUUID("id", id); consumed.add(entry); });
         tag.put("rewarded", consumed);
+        ListTag awards = new ListTag();
+        raceAwards.forEach((result, award) -> {
+            CompoundTag entry = new CompoundTag();
+            entry.putUUID("race", result.race());
+            entry.putUUID("rider", result.rider());
+            entry.putInt("amount", award.amount());
+            entry.putBoolean("paid", award.paid());
+            awards.add(entry);
+        });
+        if (!awards.isEmpty()) tag.put("raceAwards", awards);
         return tag;
     }
 
@@ -165,6 +277,14 @@ public final class Rac1BoltLedger extends SavedData {
             UUID id = account.getUUID("id");
             ledger.balances.put(id, Math.max(0, account.getLong("balance")));
             ledger.revisions.put(id, account.getLong("revision"));
+            int grant = account.getInt("goldBoltGrants");
+            if (grant > 0) ledger.goldBoltGrants.put(id, grant);
+            int mask = account.getInt("goldWeapons");
+            int paid = 0;
+            for (Rac1GoldWeapon weapon : Rac1GoldWeapon.values()) {
+                paid |= mask & (1 << weapon.index());
+            }
+            if (paid != 0) ledger.goldWeapons.put(id, paid);
             // Legacy accounts may also contain shiftyPurchase. Sale eligibility now uses carried stock.
         }
         for (Tag entry : tag.getList("pickups", Tag.TAG_COMPOUND)) {
@@ -182,6 +302,15 @@ public final class Rac1BoltLedger extends SavedData {
         }
         for (Tag entry : tag.getList("rewarded", Tag.TAG_COMPOUND))
             ledger.rewarded.add(((CompoundTag) entry).getUUID("id"));
+        for (Tag tagEntry : tag.getList("raceAwards", Tag.TAG_COMPOUND)) {
+            CompoundTag entry = (CompoundTag) tagEntry;
+            int amount = entry.getInt("amount");
+            if (amount != 500 && amount != 1000 && amount != 2000) {
+                throw new IllegalArgumentException("Invalid saved race prize");
+            }
+            ledger.raceAwards.put(new RaceResult(entry.getUUID("race"), entry.getUUID("rider")),
+                    new RaceAward(amount, entry.getBoolean("paid")));
+        }
         return ledger;
     }
 }

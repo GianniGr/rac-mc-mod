@@ -203,7 +203,7 @@ public final class MorphORayGameTests {
         var owner = player(h);
         var source = creature(h, EntityType.ZOMBIE);
         var pos = source.position();
-        int ticks = MorphORayConversion.contactTicks(source);
+        int ticks = MorphORayConversion.contactTicks(source, false);
         h.assertTrue(ticks == 27, "Unexpected full-health zombie contact duration");
         fire(owner);
         h.runAfterDelay(1, () -> {

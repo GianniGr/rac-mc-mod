@@ -36,13 +36,20 @@ public final class Rac1PdaOriginalScreen extends Screen {
     private Rac1PdaOriginalSource source;
     private record MonitorTexture(ResourceLocation image,int x,int y,int width,int height) {}
     private record BrowseTextures(MonitorTexture product,MonitorTexture row) {}
-    private record FooterReservation(int width,List<Rac1ShopOffer> offers,Rac1ShopPurchases.Quote receipt,int pixels) {}
+    private record DisplayedRow(Rac1PdaAmmoRow row,MonitorTexture texture,Rac1ShopLayout.Blit blit) {
+        Rac1ShopOffer stockAt(Rac1ShopLayout.Rectangle strip,double x,double y) {
+            return row.viewport(strip.width()).stockAt(strip,
+                    blit.sourceX(x,texture.x(),texture.width()),blit.sourceY(y,texture.y(),texture.height()));
+        }
+    }
     private final Rac1PdaBrowseScenes<BrowseTextures> browseScenes=new Rac1PdaBrowseScenes<>();
+    private DisplayedRow displayedRow;
+    private Rac1ShopLayout.Blit displayedScene;
+    private Rac1PdaClientFlow.Mode displayedMode;
+    private int walletBottom;
     private Rac1ShopPreviewDrawing.RemoteTarget remoteTarget;
     private ResourceLocation shell,transactionScene,presenterImage,tickerImage;
-    private boolean preparingOffer;
     private boolean browseWorkDue=true;
-    private FooterReservation browseFooter;
     private Rac1PdaOriginalPanels panels;
     private final Rac1ShopMouseConfirmation consent=new Rac1ShopMouseConfirmation();
     private final List<Rac1PdaOriginalSound> sounds=new ArrayList<>();
@@ -65,7 +72,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
         long window=minecraft.getWindow().getWindow();
         for (int key:new int[]{GLFW.GLFW_KEY_LEFT,GLFW.GLFW_KEY_RIGHT})
             if (InputConstants.isKeyDown(window,key)) flow.activationDown(key);
-        catalogPresented=false; consent.clear(); browseFooter=null;
+        clearPresentation();
         if (loading==null && error==null) try { loading=Rac1PdaOriginalSource.request(); }
         catch (RuntimeException failure) { fail(failure); }
     }
@@ -91,16 +98,12 @@ public final class Rac1PdaOriginalScreen extends Screen {
         var previous=flow.mode();
         boolean awaitingBuy=flow.awaitingBuy();
         if (!commerce.receive(packet)) return;
-        org.slf4j.LoggerFactory.getLogger(Rac1PdaOriginalScreen.class).info(
-                "Original PDA receipt session={} seq={} selected={} result={} quotedOffer={}",
-                token(),packet.sequence(),commerce.row().selected(),flow.outcome(),
-                packet.result().quote()==null ? null:packet.result().quote().offer());
         if (flow.mode()==Rac1PdaClientFlow.Mode.CLOSED) { onClose(); return; }
         var cue=Rac1PdaOriginalCuePolicy.receipt(previous,awaitingBuy,packet.result().status(),
                 deliberateQuote,packet.result().replay());
         if (cue!=null) play(cue);
         if (flow.mode()!=Rac1PdaClientFlow.Mode.WAIT_QUOTE) deliberateQuote=false;
-        consent.clear(); catalogPresented=false; dirty=true;
+        clearPresentation(); dirty=true;
     }
     @Override public boolean isPauseScreen() { return false; }
     @Override public void renderBackground(GuiGraphics graphics,int x,int y,float partial) {}
@@ -109,8 +112,8 @@ public final class Rac1PdaOriginalScreen extends Screen {
         var before=flow.mode();
         Rac1PdaClientPackets.send(flow.tick());
         boolean stockChanged=commerce.refresh();
-        if (before!=flow.mode() || stockChanged) { dirty=true; catalogPresented=false; consent.clear(); }
-        if (!minecraft.isWindowActive()) { held=heldTicks=0; stopSounds(); consent.clear(); }
+        if (before!=flow.mode() || stockChanged) { dirty=true; clearPresentation(); }
+        if (!minecraft.isWindowActive()) { held=heldTicks=0; stopSounds(); clearPresentation(); consent.release(); }
         if (source==null && error==null && loading!=null && loading.isDone()) {
             try {
                 source=loading.join();
@@ -137,6 +140,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
         browseWorkDue=false;
         var row=commerce.row();
         if (remoteTarget==null || remoteTarget.count()!=row.offers().size()) {
+            clearPresentation();
             if (remoteTarget!=null) remoteTarget.close();
             remoteTarget=new Rac1ShopPreviewDrawing.RemoteTarget(source.graphics(),row.offers().size());
             shell=upload(shell,remoteTarget.shell(row),"pda_remote_shell");
@@ -168,7 +172,8 @@ public final class Rac1PdaOriginalScreen extends Screen {
     }
 
     private void fail(Throwable failure) {
-        error="Original PDA presentation unavailable; Esc closes. No fallback claimed.";
+        error="Gadgetron PDA unavailable. Esc: close.";
+        clearPresentation();
         org.slf4j.LoggerFactory.getLogger(Rac1PdaOriginalScreen.class).warn(error,failure);
         stopSounds();
     }
@@ -190,7 +195,8 @@ public final class Rac1PdaOriginalScreen extends Screen {
         pinnedBoltsFrame=null;
         browseWorkDue=true;
         catalogPresented=false;
-        preparingOffer=false;
+        displayedScene=null; displayedRow=null;
+        walletBottom=Rac1BoltHudLayout.commerceTop(height,font.lineHeight);
         if (!context()) return;
         if (shell!=null && error==null) try {
             var row=commerce.row();
@@ -198,7 +204,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
             boolean poseReady=remoteTarget.count()==row.offers().size();
             boolean browse=ui.mode()==Rac1ShopClientFlow.Mode.BROWSE;
             var layers=browse && poseReady ? browseScenes.visible(row):null;
-            preparingOffer=!poseReady || browse && row.selected()!=null && (layers==null || !layers.row().equals(row));
+            boolean preparingOffer=!poseReady || browse && row.selected()!=null && (layers==null || !layers.row().equals(row));
             if (!browse && poseReady && (dirty || transactionScene==null)) {
                 graphics.flush(); // raw offscreen GL must not overtake queued GUI work
                 transactionScene=upload(transactionScene,remoteTarget.frame(row,ui),
@@ -206,9 +212,15 @@ public final class Rac1PdaOriginalScreen extends Screen {
                 dirty=false;
             }
             int sh=source.graphics().pal() ? 448:416;
-            int bottom=height-footerHeight();
-            int walletBottom=walletBottom(bottom);
-            var viewport=Rac1BoltHudLayout.commerceViewport(width,walletBottom,bottom,sh);
+            var shown=layers!=null ? layers.row().selected():preparingOffer ? null:row.selected();
+            var text=Rac1CommerceScreenText.layout(font,width,height,screenText(shown,preparingOffer));
+            var viewport=viewport(sh,text.sceneBottom());
+            boolean readable=text.fits() && viewport.width()>=80;
+            if (text.fits() && !readable && shown!=null && (switchable() || flow.mode()==Rac1PdaClientFlow.Mode.CONFIRM)) {
+                text=Rac1CommerceScreenText.layout(font,width,height,Rac1CommerceScreenText.RESIZE);
+                viewport=viewport(sh,text.sceneBottom());
+            }
+            walletBottom=Rac1BoltHudLayout.commerceTop(text.sceneBottom(),font.lineHeight);
             double scale=viewport.scale();
             int w=viewport.width(),h=viewport.height(),x=viewport.x(),y=viewport.y();
             com.mojang.blaze3d.systems.RenderSystem.enableBlend();
@@ -216,7 +228,9 @@ public final class Rac1PdaOriginalScreen extends Screen {
             graphics.blit(browse || !poseReady ? shell:transactionScene,x,y,w,h,0,0,512,sh,512,sh);
             if (layers!=null) {
                 blitMonitor(graphics,viewport,sh,layers.layers().product());
-                blitMonitor(graphics,viewport,sh,layers.layers().row());
+                var texture=layers.layers().row();
+                var blit=blitMonitor(graphics,viewport,sh,texture);
+                if (switchable()) displayedRow=new DisplayedRow(layers.row(),texture,blit);
             }
             for (int screen:new int[]{0,2}) {
                 var rect=monitor(screen);
@@ -226,32 +240,47 @@ public final class Rac1PdaOriginalScreen extends Screen {
             }
             com.mojang.blaze3d.systems.RenderSystem.disableBlend();
             drawPinnedBolts(graphics,walletBottom);
-            graphics.fill(0,bottom,width,height,0xa0181818);
-            var shown=layers!=null ? layers.row().selected():preparingOffer ? null:row.selected();
-            var footer=preparingOffer && shown==null
-                    ? font.split(Component.literal("Preparing selected PDA offer | Esc: close"),Math.max(1,width-12))
-                    : Rac1PdaOfferFooter.lines(font,width,commerce,shown);
-            boolean reviewed=Rac1PdaOfferFooter.draw(graphics,font,footer,bottom,height-bottom-font.lineHeight-4);
-            catalogPresented=reviewed && !preparingOffer;
-            if (catalogPresented && flow.quote()!=null && flow.quote().offer()==row.selected()) {
-                flow.presented(flow.quote().id()); consent.presented(flow.quote().id(),net.minecraft.Util.getMillis());
+            text.draw(graphics,font);
+            if (poseReady) {
+                displayedScene=Rac1ShopLayout.Blit.scene(viewport);
+                displayedMode=flow.mode();
             }
+            catalogPresented=readable && !preparingOffer && (flow.mode()!=Rac1PdaClientFlow.Mode.CONFIRM
+                    || ui.mode()==Rac1ShopClientFlow.Mode.CONFIRM && flow.quote().offer()==row.selected());
+            if (catalogPresented && flow.mode()==Rac1PdaClientFlow.Mode.CONFIRM) {
+                flow.presented(flow.quote().id()); consent.presented(flow.quote().id(),net.minecraft.Util.getMillis());
+            } else consent.clear();
+            return;
         } catch (RuntimeException failure) { fail(failure); }
-        String status=error!=null ? error:shell==null ? "Loading verified original PDA; Esc closes"
-                :preparingOffer ? "MC: preparing selected offer | Esc: close"
-                :"MC: live world / private confirmation | "+flow.mode()
-                +(flow.outcome()==null ? "":" / "+flow.outcome())
-                +(flow.outcome()==Rac1ShopPurchases.Status.STALE_OFFER ? " | Requires selected weapon; or inventory changed. Backspace: browse":"");
-        graphics.drawString(font,status,4,height-font.lineHeight-2,0xffffff);
+        Rac1CommerceScreenText.layout(font,width,height,error!=null ? error : "Opening Gadgetron PDA. Esc: close.")
+                .draw(graphics,font);
     }
-    private static void blitMonitor(GuiGraphics graphics,Rac1BoltHudLayout.CommerceViewport viewport,int sourceHeight,
+
+    private String screenText(Rac1ShopOffer shown,boolean preparingOffer) {
+        return switch (flow.mode()) {
+            case WAIT_QUOTE -> "Waiting for a quote. Esc: close.";
+            case WAIT_BUY -> "Waiting for purchase confirmation. Esc: close.";
+            case UNCERTAIN -> flow.awaitingBuy()
+                    ? "Purchase result unknown. Check your inventory and balance before buying again. Esc: close."
+                    : "No quote received. Esc: close.";
+            case FAILURE -> Rac1CommerceScreenText.failure(flow.outcome());
+            case BROWSE, CONFIRM -> {
+                if (preparingOffer) yield "Preparing the selected offer. Esc: close.";
+                if (shown==null) yield "No owned weapons with PDA ammo. Esc: close.";
+                var terms=Rac1CommerceScreenText.terms(shown,true,flow.quote());
+                var receipt=flow.lastPurchase();
+                yield receipt!=null && receipt.offer()==shown ? Rac1CommerceScreenText.purchased(terms) : terms;
+            }
+            default -> "";
+        };
+    }
+
+    private static Rac1ShopLayout.Blit blitMonitor(GuiGraphics graphics,Rac1BoltHudLayout.CommerceViewport viewport,int sourceHeight,
                                     MonitorTexture texture) {
-        double sx=viewport.width()/512.0,sy=viewport.height()/(double)sourceHeight;
-        int x=(int)Math.round(texture.x()*sx),y=(int)Math.round(texture.y()*sy);
-        int w=(int)Math.round((texture.x()+texture.width())*sx)-x;
-        int h=(int)Math.round((texture.y()+texture.height())*sy)-y;
-        graphics.blit(texture.image(),viewport.x()+x,viewport.y()+y,w,h,
+        var blit=Rac1ShopLayout.Blit.patch(viewport,sourceHeight,texture.x(),texture.y(),texture.width(),texture.height());
+        graphics.blit(texture.image(),blit.x(),blit.y(),blit.width(),blit.height(),
                 0,0,texture.width(),texture.height(),texture.width(),texture.height());
+        return blit;
     }
     public boolean ownsPinnedBolts(GuiGraphics graphics) { return pinnedBoltsFrame==graphics; }
     private void drawPinnedBolts(GuiGraphics graphics,int walletBottom) {
@@ -300,7 +329,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
         } catch (RuntimeException failure) { if (texture!=null) texture.close(); else image.close(); throw failure; }
     }
     private void activate(boolean mouse) {
-        if (source==null || error!=null || !context() || !catalogPresented) return;
+        if (!catalogPresented || !currentScene()) return;
         if (flow.mode()==Rac1PdaClientFlow.Mode.FAILURE) { cancelQuote(); return; }
         if (flow.editable()) {
             var command=commerce.request();
@@ -316,7 +345,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
         if (flow.mode()==Rac1PdaClientFlow.Mode.CONFIRM || flow.mode()==Rac1PdaClientFlow.Mode.FAILURE) {
             held=heldTicks=0;
             play(Role.SELECT); flow.cancelQuote(); commerce.refresh();
-            consent.clear(); catalogPresented=false; dirty=true;
+            clearPresentation(); dirty=true;
         }
     }
     private void adjust(int delta) {
@@ -330,36 +359,32 @@ public final class Rac1PdaOriginalScreen extends Screen {
     private boolean switchable() {
         return flow.mode()==Rac1PdaClientFlow.Mode.BROWSE;
     }
-    private int footerHeight() {
-        int pixels;
-        if (switchable()) {
-            var offers=commerce.row().offers();
-            var receipt=flow.lastPurchase();
-            if (browseFooter==null || browseFooter.width()!=width || !browseFooter.offers().equals(offers)
-                    || !Objects.equals(browseFooter.receipt(),receipt)) {
-                browseFooter=new FooterReservation(width,offers,receipt,measureFooter());
-            }
-            pixels=browseFooter.pixels();
-        } else pixels=measureFooter();
-        return Math.min(pixels+font.lineHeight+4,Math.max(1,height/2));
+    private void clearPresentation() {
+        catalogPresented=false;
+        displayedScene=null; displayedRow=null;
+        consent.clear();
     }
 
-    private int measureFooter() {
-        var lines=Rac1PdaOfferFooter.lines(font,width,commerce);
-        return Rac1PdaOfferFooter.height(font,width,commerce,lines);
-    }
-    public int walletBottom() { return walletBottom(height-footerHeight()); }
+    public int walletBottom() { return walletBottom; }
 
-    private int walletBottom(int sceneBottom) {
-        return Rac1BoltHudLayout.commerceTop(sceneBottom,font.lineHeight);
+    private Rac1BoltHudLayout.CommerceViewport viewport(int sourceHeight,int bottom) {
+        return Rac1BoltHudLayout.commerceViewport(width,Rac1BoltHudLayout.commerceTop(bottom,font.lineHeight),bottom,sourceHeight);
     }
 
-    private Rac1BoltHudLayout.CommerceViewport viewport(int sourceHeight) {
-        int bottom=height-footerHeight();
-        return Rac1BoltHudLayout.commerceViewport(width,walletBottom(bottom),bottom,sourceHeight);
+    private boolean currentScene() {
+        if (displayedScene==null || displayedMode!=flow.mode() || error!=null || !context()
+                || minecraft.screen!=this || !minecraft.isWindowActive()) return false;
+        if (!commerce.refresh()) return true;
+        clearPresentation();
+        dirty=true;
+        return false;
     }
+
     private void moveCatalog(int direction) {
         if (!switchable() || source==null || error!=null || !commerce.move(direction)) return;
+        selectionChanged();
+    }
+    private void selectionChanged() {
         held=heldTicks=0;
         consent.clear(); catalogPresented=false; deliberateQuote=false;
         play(Role.CURSOR);
@@ -388,12 +413,9 @@ public final class Rac1PdaOriginalScreen extends Screen {
         return super.keyReleased(key,scan,modifiers);
     }
     private boolean inside(int monitor,double mx,double my) {
-        if (shell==null) return false;
+        if (displayedScene==null) return false;
         int sh=source.graphics().pal() ? 448:416;
-        var viewport=viewport(sh);
-        var r=monitor(monitor);
-        double x=viewport.sourceX(mx),y=viewport.sourceY(my);
-        return x>=r.x() && y>=r.y() && x<r.x()+r.width() && y<r.y()+r.height();
+        return monitor(monitor).contains(displayedScene.sourceX(mx,0,512),displayedScene.sourceY(my,0,sh));
     }
     private Rac1ShopLayout.Rectangle monitor(int screen) {
         return remoteTarget.monitor(screen);
@@ -403,6 +425,14 @@ public final class Rac1PdaOriginalScreen extends Screen {
     }
     @Override public boolean mouseClicked(double x,double y,int button) {
         if (button!=0 || !consent.press()) return super.mouseClicked(x,y,button);
+        if (!currentScene()) return super.mouseClicked(x,y,button);
+        if (switchable() && displayedRow!=null && displayedRow.row().offers().equals(commerce.row().offers())) {
+            var stock=displayedRow.stockAt(monitor(Rac1PdaAmmoRow.MONITOR),x,y);
+            if (stock!=null) {
+                if (commerce.select(stock)) selectionChanged();
+                return true;
+            }
+        }
         if (inside(3,x,y)) { activate(true); return true; }
         if (inside(4,x,y)) {
             if (flow.mode()==Rac1PdaClientFlow.Mode.CONFIRM || flow.mode()==Rac1PdaClientFlow.Mode.FAILURE) cancelQuote();
@@ -430,6 +460,7 @@ public final class Rac1PdaOriginalScreen extends Screen {
     @Override public void onClose() { removed(); super.onClose(); }
     @Override public void removed() {
         if (removed) return;
+        clearPresentation();
         removed=true; Rac1PdaClientPackets.send(flow.close()); stopSounds();
         if (panels!=null) { panels.close(); panels=null; }
         if (remoteTarget!=null) { remoteTarget.close(); remoteTarget=null; }

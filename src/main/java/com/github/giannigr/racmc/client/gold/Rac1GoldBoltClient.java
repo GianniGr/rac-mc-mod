@@ -9,6 +9,7 @@ import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.disc.Rac1LevelAssets;
 import com.github.giannigr.racmc.gold.GoldBoltClientSync;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltObserverNetwork;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
@@ -16,6 +17,7 @@ import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.function.BiConsumer;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
@@ -24,6 +26,7 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.player.Input;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -39,11 +42,13 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
 public final class Rac1GoldBoltClient {
     private static final Rac1GoldBoltPlayback PLAYBACK = new Rac1GoldBoltPlayback();
+    private static final Rac1GoldBoltObservers<RemotePlayer> OBSERVERS = new Rac1GoldBoltObservers<>();
     // At most one import in flight, with no pending queue. Retired results cannot publish.
     private static final Executor WORKER = task -> {
         var thread = new Thread(task, "racmc-gold-bolt-art");
@@ -111,6 +116,7 @@ public final class Rac1GoldBoltClient {
     public static void install() {
         GoldBoltClientSync.install(() -> Minecraft.getInstance().player,
                 Rac1GoldBoltClient::acquired, Rac1GoldBoltClient::ended);
+        Rac1GoldBoltObserverNetwork.install(Rac1GoldBoltClient::observerStart, Rac1GoldBoltClient::observerEnd);
     }
 
     private static void acquired(Player receiver, Rac1GoldBoltNetwork.PickupFeedback packet) {
@@ -132,6 +138,27 @@ public final class Rac1GoldBoltClient {
         if (stage != null && stage.accepted.token() == packet.token()) {
             retireStage(true, System.nanoTime());
         }
+    }
+
+    private static void observerStart(Player receiver, Rac1GoldBoltObserverNetwork.Start packet) {
+        updateContext(Minecraft.getInstance());
+        if (receiver != actor || connection == null || world == null || receiver.level() != world) return;
+        if (world.getEntity(packet.key().entityId()) instanceof RemotePlayer remote && liveRemote(remote)) {
+            OBSERVERS.start(remote, world.dimension().location(), remote.getId(), remote.getUUID(),
+                    packet, world.getGameTime());
+        }
+    }
+
+    private static void observerEnd(Player receiver, Rac1GoldBoltObserverNetwork.End packet) {
+        updateContext(Minecraft.getInstance());
+        if (receiver == actor && connection != null && world != null && receiver.level() == world) {
+            OBSERVERS.end(packet.key());
+        }
+    }
+
+    private static boolean liveRemote(RemotePlayer player) {
+        return world != null && player.level() == world && world.getEntity(player.getId()) == player
+                && !player.isRemoved() && player.isAlive() && !player.isSpectator();
     }
 
     /** Absolute trusted Gold count for the current client actor, or empty before confirmation. */
@@ -222,6 +249,31 @@ public final class Rac1GoldBoltClient {
         float entry = stage.receiptAge == 0 ? 1 : Math.clamp((age - stage.receiptAge) / 3, 0, 1);
         float weight = sample.weight() * entry * entry * (3 - 2 * entry);
         return new Moment(visual, sample, weight, partial, age < finish * 20);
+    }
+
+    static Moment worldMoment(LivingEntity receiver, float partial) {
+        if (!(receiver instanceof RemotePlayer remote)) return moment(receiver, partial);
+        updateContext(Minecraft.getInstance());
+        var view = OBSERVERS.get(remote.getId(), remote);
+        return view == null || !liveRemote(remote) ? null : observerMoment(view, partial);
+    }
+
+    static void observedMoments(float partial, BiConsumer<RemotePlayer, Moment> draw) {
+        updateContext(Minecraft.getInstance());
+        if (actor == null) return;
+        for (var view : OBSERVERS.views()) {
+            if (!liveRemote(view.actor) || view.actor.isInvisibleTo(actor)) continue;
+            var moment = observerMoment(view, partial);
+            if (moment != null) draw.accept(view.actor, moment);
+        }
+    }
+
+    private static Moment observerMoment(Rac1GoldBoltObservers.View<RemotePlayer> view, float partial) {
+        var art = ready;
+        if (art == null || art.hero == null || !Objects.equals(requested, artRequest())
+                || !Rac1GoldBoltRendering.textures(art.bolt)) return null;
+        return view.moment(world.getGameTime(), partial, Rac1GoldBoltPlayerRendering.slim(view.actor),
+                art.bolt, art.hero);
     }
 
     private static void beginStage(Rac1GoldBoltNetwork.StagedPickup accepted, long now) {
@@ -362,11 +414,13 @@ public final class Rac1GoldBoltClient {
         if (liveConnection != connection) {
             retireStage(false, 0);
             PLAYBACK.disconnect();
+            OBSERVERS.clear();
             connection = liveConnection;
         }
         if (world != mc.level || actor != mc.player) {
             retireStage(false, 0);
             PLAYBACK.clearBanner();
+            OBSERVERS.clear();
             world = mc.level;
             actor = mc.player;
         }
@@ -416,6 +470,10 @@ public final class Rac1GoldBoltClient {
         var mc = Minecraft.getInstance();
         updateContext(mc);
         if (mc.level != null) pollArt();
+        if (world != null) {
+            OBSERVERS.tick(Rac1GoldBoltClient::liveRemote, world.getGameTime(),
+                    !mc.isPaused() && world.tickRateManager().runsNormally());
+        }
         if (stage != null && !mc.isPaused() && world.tickRateManager().runsNormally()) stage.clock.tick();
         advance(System.nanoTime());
         if (stage != null) updateCamera(mc, stage);
@@ -426,6 +484,7 @@ public final class Rac1GoldBoltClient {
         retireStage(false, 0);
         PLAYBACK.disconnect();
         GoldBoltClientSync.clear();
+        OBSERVERS.clear();
         actor = null;
         world = null;
         connection = null;
@@ -435,7 +494,15 @@ public final class Rac1GoldBoltClient {
     @SubscribeEvent
     public static void shutdown(GameShuttingDownEvent event) {
         retireStage(false, 0);
+        OBSERVERS.clear();
         reload();
+    }
+
+    @SubscribeEvent
+    public static void leave(EntityLeaveLevelEvent event) {
+        if (event.getLevel() == world && event.getEntity() instanceof RemotePlayer remote) {
+            OBSERVERS.remove(remote.getId(), remote);
+        }
     }
 
     @SubscribeEvent

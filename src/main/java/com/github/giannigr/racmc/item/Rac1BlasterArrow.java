@@ -1,9 +1,21 @@
 package com.github.giannigr.racmc.item;
 
+import com.github.giannigr.racmc.effect.Rac1EffectTriggers;
+import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.Arrow;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.AmethystBlock;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * An arrow that the Blaster fired.
@@ -23,7 +35,13 @@ import net.minecraft.world.level.Level;
  * concept.
  */
 public class Rac1BlasterArrow extends Arrow {
+    static final int MAX_GOLD_RICOCHETS = 6;
+    private static final EntityDataAccessor<Boolean> GOLD =
+            SynchedEntityData.defineId(Rac1BlasterArrow.class, EntityDataSerializers.BOOLEAN);
     private boolean terminalVisual;
+    private int ricochets;
+    private @Nullable Vec3 reflectedMotion;
+    private @Nullable BlockHitResult pendingBlock;
     private java.util.function.BooleanSupplier collisionCurrent = () -> true;
 
     /** Snapshot before protection listeners can replace a collision target. Late callbacks may
@@ -32,6 +50,7 @@ public class Rac1BlasterArrow extends Arrow {
     public void captureCollision(net.minecraft.world.phys.HitResult hit) {
         collisionCurrent = () -> true;
         if (hit instanceof net.minecraft.world.phys.BlockHitResult block) {
+            if (isGold()) pendingBlock = block;
             var pos = block.getBlockPos().immutable();
             var state = level().getBlockState(pos);
             var lifecycle = level().getBlockEntity(pos);
@@ -57,9 +76,11 @@ public class Rac1BlasterArrow extends Arrow {
         }
     }
     @Override protected void onHitBlock(net.minecraft.world.phys.BlockHitResult hit) {
+        pendingBlock = null;
         var tangent = getDeltaMovement();
         boolean current = collisionCurrent.getAsBoolean();
         collisionCurrent = () -> true;
+        if (current && !level().isClientSide() && isGold() && ricochet(hit, tangent)) return;
         boolean removedCrate = current && !level().isClientSide()
                 && com.github.giannigr.racmc.item.weapon.RangedCrateHits.grounded(this, hit.getBlockPos());
         if (removedCrate || !current) discard();
@@ -70,6 +91,61 @@ public class Rac1BlasterArrow extends Arrow {
             com.github.giannigr.racmc.effect.Rac1EffectTriggers.impact(this, hit.getLocation(), tangent,
                     new net.minecraft.world.phys.Vec3(face.getStepX(), face.getStepY(), face.getStepZ()));
         }
+    }
+
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(GOLD, false);
+    }
+
+    public boolean isGold() { return entityData.get(GOLD); }
+
+    public int nextVisualSequence() { return ricochets + 1; }
+
+    @Override public void tick() {
+        pendingBlock = null;
+        super.tick();
+        if (pendingBlock != null && !isRemoved()) {
+            // A vetoed native wall impact may not leave a Gold shot behind that wall.
+            setPos(pendingBlock.getLocation());
+            visualEnd();
+            discard();
+        }
+        // AbstractArrow advances again after onHitBlock. Resume reflection next tick so
+        // the outgoing segment is also swept by the native collision/permission dispatcher.
+        if (reflectedMotion != null) {
+            if (!isRemoved()) {
+                setDeltaMovement(reflectedMotion);
+                updateRotation();
+                hasImpulse = true;
+            }
+            reflectedMotion = null;
+        }
+    }
+
+    private boolean ricochet(BlockHitResult hit, Vec3 incoming) {
+        var pos = hit.getBlockPos();
+        if (ricochets >= MAX_GOLD_RICOCHETS || hit.isInside() || !level().hasChunkAt(pos)) return false;
+        var state = level().getBlockState(pos);
+        if (!state.getFluidState().isEmpty() || RangedCrateHits.eligible(state) || state.hasBlockEntity()
+                || state.is(Blocks.TARGET) || state.is(Blocks.TNT) || state.getBlock() instanceof AmethystBlock
+                || !state.isFaceSturdy(level(), pos, hit.getDirection())) return false;
+        Vec3 normal = Vec3.atLowerCornerOf(hit.getDirection().getNormal());
+        double approach = incoming.dot(normal);
+        if (approach >= -1.0e-8 || !RangedCrateHits.sameHit(hit, level().clip(new ClipContext(
+                position(), position().add(incoming), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this)))) {
+            return false;
+        }
+        Vec3 next = hit.getLocation().add(normal.scale(.05));
+        if (!level().hasChunkAt(BlockPos.containing(next))
+                || level().clip(new ClipContext(next, next.add(normal.scale(.01)),
+                        ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this)).isInside()) return false;
+        reflectedMotion = incoming.subtract(normal.scale(2 * approach));
+        setPos(next);
+        setDeltaMovement(Vec3.ZERO);
+        ricochets++;
+        Rac1EffectTriggers.ricochet(this, ricochets, hit.getLocation(), incoming, normal);
+        return true;
     }
     @Override protected void onHitEntity(net.minecraft.world.phys.EntityHitResult hit) {
         var tangent = getDeltaMovement();
@@ -112,6 +188,8 @@ public class Rac1BlasterArrow extends Arrow {
     @Override public void readAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) {
         super.readAdditionalSaveData(tag);
         terminalVisual = tag.getBoolean("RacBlasterTerminalVisual");
+        entityData.set(GOLD, tag.getBoolean("RacGoldBlaster"));
+        ricochets = isGold() ? Math.clamp(tag.getInt("RacBlasterRicochets"), 0, MAX_GOLD_RICOCHETS) : 0;
         pickup = Pickup.DISALLOWED;
         setNoGravity(true);
     }
@@ -119,6 +197,8 @@ public class Rac1BlasterArrow extends Arrow {
     @Override public void addAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) {
         super.addAdditionalSaveData(tag);
         tag.putBoolean("RacBlasterTerminalVisual", terminalVisual);
+        tag.putBoolean("RacGoldBlaster", isGold());
+        tag.putInt("RacBlasterRicochets", ricochets);
     }
 
     /**
@@ -187,7 +267,12 @@ public class Rac1BlasterArrow extends Arrow {
      */
     public Rac1BlasterArrow(EntityType<? extends Rac1BlasterArrow> type, Level level,
             LivingEntity owner) {
+        this(type, level, owner, false);
+    }
+
+    Rac1BlasterArrow(EntityType<? extends Rac1BlasterArrow> type, Level level, LivingEntity owner, boolean gold) {
         super(type, level);
+        entityData.set(GOLD, gold);
         this.setOwner(owner);
         this.setNoGravity(true);
         pickup = Pickup.DISALLOWED;

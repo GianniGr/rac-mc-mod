@@ -23,7 +23,7 @@ public final class DevastatorPresentationNetwork {
         private Registration() {}
 
         @SubscribeEvent public static void register(RegisterPayloadHandlersEvent event) {
-            event.registrar("1").optional().playToClient(DevastatorPresentationSignal.TYPE,
+            event.registrar("2").optional().playToClient(DevastatorPresentationSignal.TYPE,
                     DevastatorPresentationSignal.CODEC, (packet, context) ->
                             context.enqueueWork(() -> receiver.accept(packet)));
         }
@@ -42,7 +42,7 @@ public final class DevastatorPresentationNetwork {
         var level = event.level();
         var packet = new DevastatorPresentationSignal(kind, level.dimension().location(), event.ownerId(),
                 event.equipId(), event.equipTick(), event.serverTick(), event.missileId(),
-                event.position(), event.direction(), event.normal());
+                event.position(), event.direction(), event.normal(), event.gold(), event.blastIndex(), event.continuing());
         for (var player : level.players()) {
             if (kind.ownerOnly() ? !player.getUUID().equals(packet.owner())
                     : player.distanceToSqr(packet.point()) > 64 * 64) continue;

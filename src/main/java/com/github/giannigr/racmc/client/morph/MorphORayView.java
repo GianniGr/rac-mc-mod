@@ -18,7 +18,7 @@ final class MorphORayView {
     // Center of the rear trigger grip, below the bore rather than the class origin.
     static final float GRIP_X = -.185f, GRIP_Y = -.045f, GRIP_Z = .202f;
 
-    record Sample(float[] vertices, float[] normals, Vector3f emitter) {}
+    record Sample(float[] vertices, float[] normals, float[] skin, Vector3f emitter) {}
     record Emitter(Vec3 position, Vec3 bore) {}
 
     private MorphORayView() {}
@@ -37,7 +37,7 @@ final class MorphORayView {
         var pose = Rac1AnimationEvaluator.evaluateChain(art.skeleton(), animation, time);
         // Joint 22 is the source emitter. Place the visible start on its bore just
         // ahead of the center plate that Minecraft's depth-tested model would hide.
-        return new Sample(vertices, normals,
+        return new Sample(vertices, normals, skin,
                 new Vector3f(pose[tip + 12], pose[tip + 13], pose[tip + 14] + BORE_FACE_OFFSET));
     }
 

@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.clank.Rac1ClankEquipment;
 import com.github.giannigr.racmc.clank.Rac1ClankEquipment.Module;
 import com.github.giannigr.racmc.clank.Rac1ClankServer;
+import com.github.giannigr.racmc.gear.Rac1GearState.ReturnOutcome;
 import com.github.giannigr.racmc.item.Rac1ClankItem;
 import com.github.giannigr.racmc.item.Rac1ClankItem.Stamp;
 import java.nio.ByteBuffer;
@@ -11,6 +12,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Predicate;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -31,12 +33,21 @@ public final class Rac1GearServer {
     private static final class Scope {
         final ServerPlayer player;
         final long epoch;
+        final boolean detailed;
         Rac1GearState last;
         int returnCooldown;
+        ReturnOutcome returnOutcome = ReturnOutcome.NONE;
+        Stamp droppedReturn;
 
         Scope(ServerPlayer player, long epoch) {
             this.player = player;
             this.epoch = epoch;
+            detailed = player.connection != null && player.connection.hasChannel(Rac1GearNetwork.DetailedSnapshot.TYPE);
+        }
+
+        void clearReturnReceipt() {
+            returnOutcome = ReturnOutcome.NONE;
+            droppedReturn = null;
         }
     }
     private static final Map<UUID, Scope> SCOPES = new HashMap<>();
@@ -84,12 +95,13 @@ public final class Rac1GearServer {
             return;
         }
         if (request.worn()) {
-            int slot = looseSlot(player.getInventory(), ledger);
-            if (slot < 0 || takeIntoEscrow(player.getInventory(), player.getUUID(), ledger, slot, false)
+            int slot = equippableSlot(player, ledger, scope.detailed);
+            if (slot < 0 || takeIntoEscrow(player.getInventory(), player.getUUID(), ledger, slot, scope.detailed)
                     != Rac1GearLedger.EquipResult.EQUIPPED) return;
         } else {
             if (!ledger.beginReturn(player.getUUID())) return;
         }
+        scope.clearReturnReceipt();
         Rac1ClankServer.applyGearBack(player);
         if (!request.worn()) deliverReturn(scope, ledger);
         player.containerMenu.broadcastChanges();
@@ -104,8 +116,12 @@ public final class Rac1GearServer {
         int slot = hand == InteractionHand.MAIN_HAND ? inventory.selected : Inventory.SLOT_OFFHAND;
         var result = takeIntoEscrow(inventory, player.getUUID(), ledger, slot, true);
         if (result == Rac1GearLedger.EquipResult.DENIED) return false;
-        if (result == Rac1GearLedger.EquipResult.EQUIPPED) Rac1ClankServer.applyGearBack(player);
-        publish(scope(player), ledger);
+        var scope = scope(player);
+        if (result == Rac1GearLedger.EquipResult.EQUIPPED) {
+            scope.clearReturnReceipt();
+            Rac1ClankServer.applyGearBack(player);
+        }
+        publish(scope, ledger);
         return true;
     }
 
@@ -121,9 +137,17 @@ public final class Rac1GearServer {
     }
 
     static int looseSlot(Inventory inventory, Rac1GearLedger ledger) {
+        return findSlot(inventory, ledger::looseAuthentic);
+    }
+
+    private static int equippableSlot(ServerPlayer player, Rac1GearLedger ledger, boolean giftUse) {
+        return findSlot(player.getInventory(), stamp -> ledger.canEquip(player.getUUID(), stamp, giftUse));
+    }
+
+    private static int findSlot(Inventory inventory, Predicate<Stamp> matches) {
         for (int i = 0; i < inventory.items.size(); i++)
-            if (ledger.looseAuthentic(Rac1ClankItem.rewardId(inventory.getItem(i)))) return i;
-        return ledger.looseAuthentic(Rac1ClankItem.rewardId(inventory.getItem(Inventory.SLOT_OFFHAND)))
+            if (matches.test(Rac1ClankItem.rewardId(inventory.getItem(i)))) return i;
+        return matches.test(Rac1ClankItem.rewardId(inventory.getItem(Inventory.SLOT_OFFHAND)))
                 ? Inventory.SLOT_OFFHAND : -1;
     }
 
@@ -154,16 +178,21 @@ public final class Rac1GearServer {
         boolean place(Stamp stamp);
     }
 
-    static boolean deliverReturn(Inventory inventory, UUID player, Rac1GearLedger ledger, Drop drop) {
+    static ReturnOutcome deliverReturn(Inventory inventory, UUID player, Rac1GearLedger ledger, Drop drop) {
         var stamp = ledger.pendingReturn(player);
-        if (stamp == null) return true;
-        if (!insert(inventory, stamp) && !drop.place(stamp)) return false;
-        return ledger.finishReturn(player, stamp);
+        if (stamp == null) return ReturnOutcome.NONE;
+        boolean inserted = insert(inventory, stamp);
+        if ((!inserted && !drop.place(stamp)) || !ledger.finishReturn(player, stamp)) return ReturnOutcome.NONE;
+        return inserted ? ReturnOutcome.INVENTORY : ReturnOutcome.DROPPED;
     }
 
     private static void deliverReturn(Scope scope, Rac1GearLedger ledger) {
-        if (!deliverReturn(scope.player.getInventory(), scope.player.getUUID(), ledger,
-                stamp -> spawnReturn(scope.player, stamp))) scope.returnCooldown = 20;
+        var player = scope.player;
+        var pending = ledger.pendingReturn(player.getUUID());
+        scope.returnOutcome = deliverReturn(player.getInventory(), player.getUUID(), ledger,
+                stamp -> spawnReturn(player, stamp));
+        scope.droppedReturn = scope.returnOutcome == ReturnOutcome.DROPPED ? pending : null;
+        if (scope.returnOutcome == ReturnOutcome.NONE) scope.returnCooldown = 20;
     }
 
     private static boolean spawnReturn(ServerPlayer player, Stamp stamp) {
@@ -212,14 +241,30 @@ public final class Rac1GearServer {
         boolean carried = looseSlot(player.getInventory(), ledger) >= 0;
         boolean rescue = ledger.pendingRescue(player.getUUID()) != null;
         boolean returning = ledger.pendingReturn(player.getUUID()) != null;
+        boolean canEquip = carried && !record.back().worn() && !returning
+                && equippableSlot(player, ledger, scope.detailed) >= 0;
+        boolean cursorOccupied = !player.containerMenu.getCarried().isEmpty();
         Module fixture = Rac1ClankServer.fixture(player);
         var previous = scope.last;
+        // Publish the disposition before later inventory observations can clear its receipt.
+        if (previous != null && previous.returnOutcome() == scope.returnOutcome) {
+            boolean expired = switch (scope.returnOutcome) {
+                case NONE -> false;
+                case INVENTORY -> previous.clankInInventory() != carried;
+                case DROPPED -> ledger.looseAuthentic(scope.droppedReturn)
+                        && hasStamp(player.getInventory(), scope.droppedReturn);
+            };
+            if (expired) scope.clearReturnReceipt();
+        }
         if (previous != null && previous.back().equals(record.back()) && previous.clankInInventory() == carried
                 && previous.rewardPending() == rescue && previous.returnPending() == returning
-                && previous.fixture() == fixture) return;
+                && previous.fixture() == fixture && previous.canEquipClank() == canEquip
+                && previous.menuCursorOccupied() == cursorOccupied
+                && previous.returnOutcome() == scope.returnOutcome) return;
         scope.last = new Rac1GearState(scope.epoch, nextRevision = Math.incrementExact(nextRevision),
-                record.back(), carried, rescue, returning, fixture);
-        PacketDistributor.sendToPlayer(player, new Rac1GearNetwork.Snapshot(scope.last));
+                record.back(), carried, rescue, returning, fixture, canEquip, cursorOccupied, scope.returnOutcome);
+        if (scope.detailed) PacketDistributor.sendToPlayer(player, new Rac1GearNetwork.DetailedSnapshot(scope.last));
+        else PacketDistributor.sendToPlayer(player, new Rac1GearNetwork.Snapshot(scope.last));
     }
 
     /** Publish native fixture changes using the same revision guard as physical Back changes. */

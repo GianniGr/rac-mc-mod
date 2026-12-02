@@ -131,7 +131,13 @@ public final class Rac1WrenchItemRenderer extends BlockEntityWithoutLevelRendere
     /** Fit in the unscaled local mesh frame (the draw socket supplies the scale once). */
     public static GroundedGeometry fitGrounded(Rac1AnimatedAsset asset, WrenchGroundRendering.Mesh mesh,
             Vector3f head, float weight) {
-        return WrenchGroundMesh.fit(asset, mesh, head, weight);
+        return WrenchGroundMesh.fit(asset, mesh, head, null, weight);
+    }
+
+    /** First person adds a camera-facing head direction without changing the imported clip sample. */
+    public static GroundedGeometry fitGroundedViewmodel(Rac1AnimatedAsset asset, WrenchGroundRendering.Mesh mesh,
+            Vector3f head, Vector3f across, float weight) {
+        return WrenchGroundMesh.fit(asset, mesh, head, across, weight);
     }
 
     public record GroundedGeometry(Rac1ImportedItemPose.Sample sample, Vector3f head) {}

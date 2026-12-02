@@ -38,4 +38,12 @@ class BombBallisticsTest {
         assertTrue(BombGloveThrows.clipsPalm(obstacle, start, end));
         assertFalse(BombGloveThrows.clipsPalm(obstacle.move(.2, 0, 0), start, end));
     }
+
+    @Test void goldImpactAndWavePreserveTheTwoSeparateSourceRadiusRules() {
+        assertEquals(1, BombBallistics.radius(0, true));
+        assertEquals(1.5, BombBallistics.radius(1, true));
+        assertEquals(5.5, BombBallistics.radius(BombBallistics.WAVE_STEPS, true));
+        assertEquals(5.5, BombBallistics.radius(BombBallistics.WAVE_STEPS + 1, true));
+        assertEquals(2.5, BombBallistics.radius(BombBallistics.WAVE_STEPS, false));
+    }
 }

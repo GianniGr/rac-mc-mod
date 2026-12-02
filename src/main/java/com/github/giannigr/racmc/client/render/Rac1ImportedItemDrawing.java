@@ -59,6 +59,15 @@ public final class Rac1ImportedItemDrawing {
                             Rac1AnimatedAsset asset, float[] positions, float[] normals,
                             ResourceLocation[] textures, ItemDisplayContext context, int light,
                             boolean fitGui, java.util.function.Consumer<PoseStack> socketAdjustment) {
+        draw(poses, buffers, asset, positions, normals, textures, context, light, fitGui, socketAdjustment,
+                ignored -> { });
+    }
+
+    public static void draw(PoseStack poses, MultiBufferSource.BufferSource buffers,
+                            Rac1AnimatedAsset asset, float[] positions, float[] normals,
+                            ResourceLocation[] textures, ItemDisplayContext context, int light,
+                            boolean fitGui, java.util.function.Consumer<PoseStack> socketAdjustment,
+                            java.util.function.Consumer<PoseStack> fittedOverlay) {
         poses.pushPose();
         try {
             restoreSocketOrigin(poses);
@@ -68,6 +77,7 @@ public final class Rac1ImportedItemDrawing {
             }
             Rac1MeshRenderer.render(poses, buffers, asset.mesh(), positions, normals, textures,
                     context == ItemDisplayContext.GUI ? Rac1MeshRenderer.FULL_LIGHT : light);
+            fittedOverlay.accept(poses);
         } finally {
             poses.popPose();
         }

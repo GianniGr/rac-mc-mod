@@ -15,7 +15,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.saveddata.SavedData;
 
 /** Personal counts held in the existing Owners sets; their union retires placements globally. */
-final class Rac1GoldBoltProgress extends SavedData {
+public final class Rac1GoldBoltProgress extends SavedData {
     private final Map<UUID, Set<UUID>> owned = new HashMap<>();
     private final Set<UUID> consumed = new HashSet<>();
     private final Set<UUID> reserved = new HashSet<>();
@@ -29,6 +29,11 @@ final class Rac1GoldBoltProgress extends SavedData {
 
     int count(UUID player) {
         return owned.getOrDefault(player, Set.of()).size();
+    }
+
+    /** Read-only lifetime collection for spending policies. Purchases never change pickup progress. */
+    public static int collected(ServerLevel level, UUID player) {
+        return get(level).count(player);
     }
 
     boolean consumed(UUID placement) {

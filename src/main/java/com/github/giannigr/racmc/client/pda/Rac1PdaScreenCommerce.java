@@ -33,6 +33,9 @@ public final class Rac1PdaScreenCommerce {
     public boolean move(int direction) {
         return flow.mode()==Rac1PdaClientFlow.Mode.BROWSE && replaceRow(row.move(direction));
     }
+    boolean select(Rac1ShopOffer stock) {
+        return stock!=null && flow.mode()==Rac1PdaClientFlow.Mode.BROWSE && replaceRow(row.select(stock));
+    }
     private boolean replaceRow(Rac1PdaAmmoRow next) {
         if (row==next) return false;
         row=next;

@@ -6,6 +6,9 @@ import com.github.giannigr.racmc.actions.WrenchActions;
 import com.github.giannigr.racmc.clank.Rac1ClankConnectionAccess;
 import com.github.giannigr.racmc.clank.Rac1ClankRuntime;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.StagedPickup;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltObserverNetwork.End;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltObserverNetwork.Key;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltObserverNetwork.Start;
 import com.github.giannigr.racmc.item.Rac1BlasterServer;
 import com.github.giannigr.racmc.item.weapon.RangedFireSessions;
 import com.github.giannigr.racmc.item.weapon.bomb.BombGloveThrows;
@@ -26,6 +29,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
@@ -64,12 +68,23 @@ public final class Rac1GoldBoltStage {
             return present(player, level) && player.connection == connection
                     && canStand(player) && atAnchor(player.position(), event.feet()) && hasSupport(player);
         }
+
+        @Nullable Start observerStart() {
+            long tick = level.getGameTime();
+            return tick < event.startTick() || tick >= event.endTick() ? null
+                    : new Start(observerKey(), event.pos(), event.feet(), event.yaw(), tick);
+        }
+
+        Key observerKey() {
+            return new Key(event.dimension(), player.getId(), player.getUUID(), event.incarnation(), event.startTick());
+        }
     }
 
     private static final class Slot {
         final MinecraftServer server;
         final Window window;
         @Nullable Active active;
+        boolean published;
 
         Slot(MinecraftServer server, int now, Active active) {
             this.server = server;
@@ -127,6 +142,17 @@ public final class Rac1GoldBoltStage {
             end(slot, true);
             RacMcMod.LOGGER.error("Gold Bolt stage could not start for {}", player.getUUID(), failure);
         }
+    }
+
+    static void publish(ServerPlayer player, StagedPickup event) {
+        var slot = SLOTS.get(player.getUUID());
+        var active = slot == null ? null : slot.active;
+        // cancelHeldActions has already retired any stage it invalidated.
+        if (active == null || active.player != player || active.event != event || slot.published) return;
+        var start = active.observerStart();
+        if (start == null) return;
+        slot.published = true;
+        Rac1GoldBoltObserverNetwork.tracking(active.level, player, start);
     }
 
     private static boolean onFoot(ServerPlayer player) {
@@ -194,7 +220,12 @@ public final class Rac1GoldBoltStage {
     private static void end(Slot slot, boolean notify) {
         var active = slot.active;
         slot.active = null;
-        if (notify && active != null && present(active.player, active.level)
+        if (active == null) return;
+        if (slot.published) {
+            slot.published = false;
+            Rac1GoldBoltObserverNetwork.tracking(active.level, active.player, new End(active.observerKey()));
+        }
+        if (notify && present(active.player, active.level)
                 && active.player.connection == active.connection) {
             Rac1GoldBoltNetwork.ended(active.player, active.event);
         }
@@ -207,6 +238,24 @@ public final class Rac1GoldBoltStage {
     private static void invalidate(ServerPlayer player, boolean notify) {
         var slot = SLOTS.get(player.getUUID());
         if (slot != null && slot.active != null && slot.active.player == player) end(slot, notify);
+    }
+
+    @SubscribeEvent
+    public static void tracking(PlayerEvent.StartTracking event) {
+        if (!(event.getEntity() instanceof ServerPlayer watcher)
+                || !(event.getTarget() instanceof ServerPlayer player)) return;
+        var slot = SLOTS.get(player.getUUID());
+        var active = slot == null ? null : slot.active;
+        if (active == null || active.player != player || !slot.published
+                || !slot.window.active(player.server.getTickCount()) || !active.valid()) return;
+        // NeoForge emits this after the native spawn bundle on the same connection.
+        var start = active.observerStart();
+        if (start != null) Rac1GoldBoltObserverNetwork.send(active.level, player, watcher, start);
+    }
+
+    @SubscribeEvent
+    public static void leave(EntityLeaveLevelEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) invalidate(player, false);
     }
 
     @SubscribeEvent

@@ -46,6 +46,8 @@ public final class MineGloveMine extends Projectile {
             MineGloveMine.class, EntityDataSerializers.BYTE);
     private static final EntityDataAccessor<Long> PHASE_START = SynchedEntityData.defineId(
             MineGloveMine.class, EntityDataSerializers.LONG);
+    private static final EntityDataAccessor<Boolean> GOLD = SynchedEntityData.defineId(
+            MineGloveMine.class, EntityDataSerializers.BOOLEAN);
     private UUID ownerId;
     private UUID targetId;
     private int airTicks;
@@ -57,9 +59,13 @@ public final class MineGloveMine extends Projectile {
     @Override protected void defineSynchedData(SynchedEntityData.Builder data) {
         data.define(PHASE, (byte) Phase.FLIGHT.ordinal());
         data.define(PHASE_START, 0L);
+        data.define(GOLD, false);
     }
 
     public Phase phase() { return Phase.values()[entityData.get(PHASE)]; }
+    public boolean isGold() { return entityData.get(GOLD); }
+    double blastRange() { return isGold() ? 3 : BLAST_RANGE; }
+    double seekRange() { return isGold() ? 8 : SEEK_RANGE; }
     public long phaseAge() { return Math.max(0, level().getGameTime() - entityData.get(PHASE_START)); }
     private void phase(Phase next) {
         entityData.set(PHASE, (byte) next.ordinal());
@@ -76,13 +82,22 @@ public final class MineGloveMine extends Projectile {
         super.remove(reason);
     }
 
+    void prepare(ServerPlayer owner, MineGloveCast cast, boolean gold) {
+        if (getOwner() != null || ownerId != null) throw new IllegalStateException("Mine was already prepared");
+        setOwner(owner);
+        setPos(cast.origin());
+        setDeltaMovement(cast.velocity());
+        entityData.set(GOLD, gold);
+    }
+
     void commit(ServerLevel level, ServerPlayer owner) {
         ownerId = owner.getUUID();
         phase(Phase.FLIGHT);
         UUID oldest = MineGloveRoster.get(level).add(ownerId, getUUID());
         if (oldest != null && level.getEntity(oldest) instanceof MineGloveMine mine) mine.retire(level);
         MineGloveHeld.cast(owner);
-        MineGloveAction.near(level, Kind.RELEASE, ownerId, position(), getUUID(), BombGlovePose.palm(owner).equals(position()));
+        MineGloveAction.near(level, Kind.RELEASE, ownerId, position(), getUUID(),
+                BombGlovePose.palm(owner).equals(position()), isGold());
     }
 
     @Override public void tick() {
@@ -176,7 +191,8 @@ public final class MineGloveMine extends Projectile {
             if (offset.lengthSqr() > 0) step(level, offset);
             return;
         }
-        var area = getBoundingBox().inflate(SEEK_RANGE + 1, 2, SEEK_RANGE + 1);
+        double seekRange = seekRange();
+        var area = getBoundingBox().inflate(seekRange + 1, 2, seekRange + 1);
         var targets = level.getEntities(this, area, e -> proximityCandidate(level, owner, e));
         targets.sort(Comparator.comparingDouble(this::horizontalDistanceSqr).thenComparingInt(Entity::getId));
         for (var target : targets) {
@@ -187,7 +203,7 @@ public final class MineGloveMine extends Projectile {
         }
         for (var target : targets) {
             if (!(target instanceof LivingEntity) || Math.abs(target.getY() - getY()) >= 2) continue;
-            double radius = SEEK_RANGE + target.getBbWidth() / 16;
+            double radius = seekRange + target.getBbWidth() / 16;
             if (horizontalDistanceSqr(target) >= radius * radius) continue;
             targetId = target.getUUID();
             seekTicks = 0;
@@ -318,7 +334,7 @@ public final class MineGloveMine extends Projectile {
                        @org.jetbrains.annotations.Nullable RangedCrateHits.Contact directCrate) {
         var owner = activeOwner(level);
         if (owner == null) return;
-        var area = new AABB(position(), position()).inflate(BLAST_RANGE);
+        var area = new AABB(position(), position()).inflate(blastRange());
         var targets = level.getEntities(this, area, e -> (e == direct || inBlast(e.getBoundingBox()))
                 && (crate(e) || e instanceof LivingEntity living && mayHit(living, owner))
                 && (e == direct || visible(level, nearest(e.getBoundingBox()), null)));
@@ -368,10 +384,13 @@ public final class MineGloveMine extends Projectile {
     }
 
     private void emit(ServerLevel level, Kind kind) {
-        MineGloveAction.near(level, kind, getUUID(), position());
+        MineGloveAction.near(level, kind, getUUID(), position(), null, false, isGold());
     }
 
-    private boolean inBlast(AABB box) { return nearest(box).distanceToSqr(position()) <= BLAST_RANGE * BLAST_RANGE; }
+    private boolean inBlast(AABB box) {
+        double radius = blastRange();
+        return nearest(box).distanceToSqr(position()) <= radius * radius;
+    }
     private double horizontalDistanceSqr(Entity entity) { return entity.position().subtract(position()).horizontalDistanceSqr(); }
     private Vec3 nearest(AABB box) {
         return new Vec3(Mth.clamp(getX(), box.minX, box.maxX), Mth.clamp(getY(), box.minY, box.maxY),
@@ -400,11 +419,13 @@ public final class MineGloveMine extends Projectile {
         tag.putInt("AirTicks", airTicks);
         tag.putInt("SeekTicks", seekTicks);
         tag.putDouble("SeekSpeed", seekSpeed);
+        tag.putBoolean("Gold", isGold());
     }
 
     @Override protected void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
         ownerId = tag.hasUUID("MineOwner") ? tag.getUUID("MineOwner") : null;
+        entityData.set(GOLD, tag.getBoolean("Gold"));
         targetId = tag.hasUUID("MineTarget") ? tag.getUUID("MineTarget") : null;
         int state = tag.getInt("MinePhase");
         phase(state >= 0 && state < Phase.values().length ? Phase.values()[state] : Phase.TERMINAL);

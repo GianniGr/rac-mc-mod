@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonObject;
 import com.mojang.serialization.JsonOps;
@@ -152,6 +153,49 @@ class NovalisRoomTest {
         var skirtRay = new ClipContext(skirt.add(0, 1, 0), skirt, ClipContext.Block.OUTLINE,
                 ClipContext.Fluid.NONE, CollisionContext.empty());
         assertEquals(HitResult.Type.MISS, room.clip(skirtRay).getType());
+    }
+
+    @Test
+    void caseSurfacesMatchTheTenAuthoredNativeCollidersAndNeverTakeThePad() {
+        var room = new RoomFixture();
+        var weapons = List.of(Rac1GoldWeapon.SUCK_CANNON, Rac1GoldWeapon.DECOY_GLOVE, Rac1GoldWeapon.GLOVE_OF_DOOM,
+                Rac1GoldWeapon.MORPH_O_RAY, Rac1GoldWeapon.BLASTER, Rac1GoldWeapon.MINE_GLOVE,
+                Rac1GoldWeapon.PYROCITOR, Rac1GoldWeapon.DEVASTATOR, Rac1GoldWeapon.BOMB_GLOVE, Rac1GoldWeapon.TESLA_CLAW);
+        for (int i = 0; i < weapons.size(); i++) {
+            var display = NovalisRoomProfile.CASES.get(i);
+            Vec3 center = new Vec3(display.x(), FLOOR + 0.75, display.z());
+            Vec3 inward = new Vec3(6.78 - center.x, 0, 4.875 - center.z).normalize();
+            Vec3 sideways = new Vec3(-inward.z, 0, inward.x);
+            for (double offset : new double[]{-0.4, 0.4}) {
+                for (double distance : new double[]{1.6, 2.4}) {
+                    Vec3 eye = center.add(inward.scale(distance)).add(sideways.scale(offset)).add(0, .87, 0);
+                    var target = NovalisGoldCaseGeometry.firstHit(room, solidRay(eye, center));
+                    assertNotNull(target, weapons.get(i) + " at " + eye);
+                    assertEquals(weapons.get(i), target.weapon());
+                    var pos = target.hit().getBlockPos();
+                    var state = room.getBlockState(pos);
+                    var shape = NovalisGoldCaseGeometry.outline(pos, state, Shapes.empty());
+                    assertTrue(Shapes.joinIsNotEmpty(shape, state.getCollisionShape(room, pos), BooleanOp.AND));
+                    assertFalse(Shapes.joinIsNotEmpty(shape, state.getCollisionShape(room, pos), BooleanOp.ONLY_FIRST));
+                }
+            }
+        }
+
+        var tesla = NovalisRoomProfile.CASES.getLast();
+        Vec3 beyondPad = new Vec3(9.5, FLOOR + .08, PAD.z);
+        Vec3 lowCase = new Vec3(tesla.x(), beyondPad.y, tesla.z());
+        var throughPad = solidRay(beyondPad, lowCase);
+        assertEquals(new BlockPos(9, 65, 8), room.clip(throughPad).getBlockPos());
+        assertNull(NovalisGoldCaseGeometry.firstHit(room, throughPad));
+        assertEquals(Rac1GoldWeapon.TESLA_CLAW,
+                NovalisGoldCaseGeometry.firstHit(room, solidRay(PAD.add(0, .18, 0), lowCase)).weapon());
+        assertNull(NovalisGoldCaseGeometry.firstHit(room, solidRay(PAD.add(0, 1, 0), PAD)));
+        assertNull(NovalisGoldCaseGeometry.firstHit(room,
+                solidRay(new Vec3(7, FLOOR + 1.6, 5), new Vec3(7, FLOOR - 1, 5))));
+    }
+
+    private static ClipContext solidRay(Vec3 from, Vec3 to) {
+        return new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty());
     }
 
     @Test
