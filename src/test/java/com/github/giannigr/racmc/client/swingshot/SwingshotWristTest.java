@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.swingshot;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,6 +15,7 @@ import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.client.resources.model.BlockModelRotation;
 import net.minecraft.client.resources.model.ModelBakery;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.neoforged.neoforge.client.ClientHooks;
 import org.joml.Matrix4f;
@@ -46,15 +48,14 @@ class SwingshotWristTest {
     }
 
     @Test void heldFitKeepsTheOriginalWristUnderAnIndependentlyRotatedNativeArm() {
-        for (boolean left : new boolean[] {false, true}) {
-            for (boolean slim : new boolean[] {false, true}) {
-                float side = left ? -1 : 1;
-                var animatedArm = new Matrix4f().translation(3, 5, 6).rotateXYZ(-.8f, .52f, .18f);
-                var itemInHandLayer = new Matrix4f(animatedArm).translate(slim ? side / 32 : 0, 0, 0)
-                        .rotateX(-(float) Math.PI / 2).rotateY((float) Math.PI)
-                        .translate(side / 16, .125f, -.625f);
-                var held = itemInHandLayer.mul(SwingshotWrist.inThirdPerson(left, slim));
-                var local = new Matrix4f(animatedArm).invert().mul(held);
+        for (boolean slim : new boolean[] {false, true}) {
+            var model = rotatedPlayerModel(slim);
+            for (boolean left : new boolean[] {false, true}) {
+                var arm = left ? model.leftArm : model.rightArm;
+                var rawArm = new PoseStack();
+                arm.translateAndRotate(rawArm);
+                var held = nativeGrip(model, left).mul(SwingshotWrist.inThirdPerson(left, slim, slim ? arm : null));
+                var local = new Matrix4f(rawArm.last().pose()).invert().mul(held);
                 var origin = local.transformPosition(new Vector3f());
                 assertVector(new Vector3f(SwingshotWrist.armCenter(left, slim), SwingshotWrist.WRIST_Y, 0), origin);
                 assertVector(new Vector3f(0, 1, 0), local.transformDirection(new Vector3f(0, 0, 1)).normalize());
@@ -64,6 +65,27 @@ class SwingshotWristTest {
                         SwingshotWrist.inFirstPerson(left, slim).transformPosition(new Vector3f()));
             }
         }
+    }
+
+    static PlayerModel<?> rotatedPlayerModel(boolean slim) {
+        var root = LayerDefinition.create(PlayerModel.createMesh(CubeDeformation.NONE, slim), 64, 64).bakeRoot();
+        var model = new PlayerModel<>(root, slim);
+        for (var arm : new net.minecraft.client.model.geom.ModelPart[] {model.leftArm, model.rightArm}) {
+            // Same arm Euler angles as the T52 independent reproduction.
+            arm.xRot = -.72f;
+            arm.yRot = .36f;
+            arm.zRot = .20f;
+        }
+        return model;
+    }
+
+    static Matrix4f nativeGrip(PlayerModel<?> model, boolean left) {
+        var pose = new PoseStack();
+        model.translateToHand(left ? HumanoidArm.LEFT : HumanoidArm.RIGHT, pose);
+        pose.mulPose(Axis.XP.rotationDegrees(-90));
+        pose.mulPose(Axis.YP.rotationDegrees(180));
+        pose.translate((left ? -1 : 1) / 16f, .125f, -.625f);
+        return pose.last().pose();
     }
 
     @Test void nativeGuiModelRoutesUseOriginalOnlyWhenTheCurrentRoleIsReady() throws Exception {

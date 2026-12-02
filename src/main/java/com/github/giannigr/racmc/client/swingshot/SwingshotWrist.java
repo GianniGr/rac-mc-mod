@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.client.swingshot;
 
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.world.entity.player.Player;
@@ -82,11 +84,17 @@ final class SwingshotWrist {
         return new SwingshotPose.Sample(points, normals, fitPoint(joint.x, joint.y, joint.z, slim, new Vector3f()));
     }
 
-    static Matrix4f inThirdPerson(boolean left, boolean slim) {
+    static Matrix4f inThirdPerson(boolean left, boolean slim, ModelPart arm) {
         float side = left ? -1 : 1;
-        // Remove the native item grip suffix, including PlayerModel's temporary
-        // slim half-pixel translation. The actual animated arm matrix stays in place.
-        return new Matrix4f().translation(slim ? side / 32 : 0, 0, 0)
+        var slimShift = new Vector3f(slim ? side / 32 : 0, 0, 0);
+        if (slim && arm != null) {
+            // PlayerModel adds the half pixel to the pivot before arm rotation and scale.
+            // Express that parent-space displacement in arm space before undoing the grip.
+            var armPose = new PoseStack();
+            arm.translateAndRotate(armPose);
+            armPose.last().pose().invert().transformDirection(slimShift);
+        }
+        return new Matrix4f().translation(slimShift)
                 .rotateX(-HALF_PI).rotateY(2 * HALF_PI).translate(side / 16, .125f, -.625f)
                 .invert().mul(inArm(left, slim));
     }
