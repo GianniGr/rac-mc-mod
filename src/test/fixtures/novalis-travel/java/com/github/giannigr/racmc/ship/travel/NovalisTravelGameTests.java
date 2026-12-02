@@ -85,7 +85,9 @@ public final class NovalisTravelGameTests {
             return;
         }
 
-        BlockPos first = h.absolutePos(new BlockPos(2, 6, 2));
+        // GameTest places its structure at a randomized remote location, which is not guaranteed
+        // to be entity-ticking. Keep the synthetic ships near the scratch world's spawn chunks.
+        BlockPos first = new BlockPos(34, 65, 34);
         BlockPos second = first.offset(0, 0, 13);
         for (BlockPos stand : new BlockPos[]{first, second, first.offset(19, 0, 0)}) {
             var chunk = new ChunkPos(stand);
@@ -95,7 +97,7 @@ public final class NovalisTravelGameTests {
         ServerPlayer other = login(overworld, fresh("NovalisOther"));
         Rac1TravelShip ship = board(h, pilot, first);
         Rac1TravelShip secondShip = board(h, other, second);
-        h.runAfterDelay(16, () -> {
+        h.runAfterDelay(40, () -> {
             rejectCanceledDismount(h, pilot, ship);
             denyBrowseRoute(h, pilot, ship);
             Status firstOffer = start(h, pilot, ship);
@@ -286,7 +288,9 @@ public final class NovalisTravelGameTests {
         var pose = ship.routePose(pilot);
         var berth = ship.findRouteBerth(pilot, feet -> NovalisRoomVisit.checkShipBerth(pilot, feet));
         try (var lease = NovalisRoomVisit.reserveShipArrival(pilot, UUID.randomUUID())) {
-            h.assertTrue(pose != null && berth != null && lease != null && lease.prepare(), "No ready native arrival");
+            h.assertTrue(pose != null && berth != null && lease != null && lease.prepare(),
+                    "No ready native arrival: access=" + ship.accessPhase() + ", mounted=" + (pilot.getVehicle() == ship)
+                            + ", pose=" + pose + ", berth=" + berth);
             return NovalisRoomVisit.enterFromShip(pilot, ship, berth, pose.yaw(),
                     () -> pose.equals(ship.routePose(pilot)) && ship.isRouteBerth(pilot, berth)
                             ? NovalisRoomVisit.Result.OK : NovalisRoomVisit.Result.ENTRY_DENIED);
