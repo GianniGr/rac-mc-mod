@@ -1,7 +1,7 @@
 package com.github.giannigr.racmc.asset.novalis;
 
+import static com.github.giannigr.racmc.asset.novalis.NovalisLevelDecode.require;
 import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.fits;
-import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.require;
 import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.u16;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
