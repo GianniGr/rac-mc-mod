@@ -53,6 +53,9 @@ config="racmc.clank-escrow.mixins.json"
 config="racmc.travel-ship.mixins.json"
 
 [[mixins]]
+config="racmc.novalis-platform.mixins.json"
+
+[[mixins]]
 config="racmc.bolt-hud.mixins.json"
 
 [[mixins]]

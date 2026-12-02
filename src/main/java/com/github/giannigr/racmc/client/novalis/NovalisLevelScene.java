@@ -32,7 +32,8 @@ import org.joml.Vector3d;
 /** CPU-side packing. Each material can draw its visible ranges without resubmitting vertices. */
 record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerUnit, NovalisLevelVisibility visibility,
                          NovalisRoomFog fog, List<Part> parts, List<Page> pages, List<Texture> textures,
-                         List<Surface> waterSurfaces, double sourceFramesPerTick, AABB originalPadBounds) {
+                         List<Surface> waterSurfaces, double sourceFramesPerTick, AABB originalPadBounds,
+                         Map<Integer, NovalisPlatformRenderPose.Anchor> movingAnchors) {
     static final int VERTEX_BYTES = 28;
     static final int MAX_VERTICES_PER_PAGE = 32760;
     static final int MAX_INDICES_PER_PAGE = 65532;
@@ -59,6 +60,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         var origin = new Vec3(translation.x, translation.y, translation.z);
         var parts = new ArrayList<Part>();
         var packing = new HashMap<Material, PageBuilder>();
+        var movingAnchors = new HashMap<Integer, NovalisPlatformRenderPose.Anchor>();
         long bytes = 0;
         AABB originalPadBounds = null;
         var terrain = art.terrain().stream().sorted(Comparator.comparingInt(NovalisLevelArt.Fragment::id)).toList();
@@ -79,6 +81,12 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
                 originalPadBounds = part.bounds();
             }
             var m = instance.transform();
+            var platform = NovalisPlatformRenderPose.matches(instance);
+            if (platform != null) {
+                var pivot = sourceToWorld.transformPosition(new Vector3d(m.x(), m.y(), m.z()));
+                movingAnchors.put(part.ordinal(),
+                        new NovalisPlatformRenderPose.Anchor(platform.placement(), new Vec3(pivot.x, pivot.y, pivot.z)));
+            }
             var localToWorld = new Matrix4d(sourceToWorld).mul(new Matrix4d(
                     m.xx(), m.yx(), m.zx(), 0, m.xy(), m.yy(), m.zy(), 0, m.xz(), m.yz(), m.zz(), 0,
                     m.x(), m.y(), m.z(), 1));
@@ -116,7 +124,8 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         }
         double framesPerTick = art.revision() == Rac1DiscRevision.PAL_V2_00 ? 2.5 : 3;
         return new NovalisLevelScene(new Matrix4d(sourceToWorld).invert(), origin, blocksPerUnit, art.visibility(), art.fog(),
-                List.copyOf(parts), List.copyOf(pages), List.copyOf(textures), water, framesPerTick, originalPadBounds);
+                List.copyOf(parts), List.copyOf(pages), List.copyOf(textures), water, framesPerTick, originalPadBounds,
+                Map.copyOf(movingAnchors));
     }
 
     static List<Instance> exteriorInstances(NovalisLevelArt art) {
