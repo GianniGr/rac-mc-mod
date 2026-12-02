@@ -8,6 +8,28 @@ approach; a Swing target lets you move on its rope. Hold movement keys to pump t
 swing, release Use during the forward rise to carry that motion, then aim and
 hold again to chain. See the [standalone test course](swingshot-test-course.md).
 
+## Reproduce the checked course route
+
+Coordinates here are offsets from the course install origin. Begin in Survival
+at `(0.5, 0, 0.5)`, aim east at the Pull target, and hold Use through the brake.
+The native headless route landed on the cyan ledge at about `(9.608, 2, 0.5)`.
+Release Use and walk to the east edge, roughly `(15.1, 2, 0.5)`, where the
+player hitbox still overlaps the ledge. Aim at Swing A and hold Use and forward.
+
+The two checked handoffs used these approximate feet positions. Release A
+while rising, immediately aim at B and start a fresh Use hold. Release B on
+the forward rise just before the front of the lime platform.
+
+| Swing A release | Swing B release | Native landing |
+|---|---|---|
+| `(24.656, 3.765, 0.5)` | `(31.684, 1.906, 0.5)` | `(35.230, 2, 0.5)` |
+| `(24.974, 4.137, 0.5)` | `(31.696, 1.885, 0.5)` | `(35.755, 2, 0.5)` |
+
+These are timing landmarks for producer verification, not required exact
+coordinates. An earlier release near `(21.007, 1.651, 0.5)` reattached to B but
+missed the lime platform and reached the hay instead. No course geometry was
+changed to obtain the successful routes.
+
 ## Retail rules and the Minecraft host
 
 - One source unit maps to one block on this course. The anchor is the exact
@@ -69,3 +91,22 @@ world hook and fallback hand points. Only original launch, contact and powered
 Pull edges can carry `cue=true`. A late tracker gets the current presentation
 without an edge. `RESET` clears the view. Retraction has no cue or movement
 authority. The server requires no original media.
+
+## Focused checks
+
+With Java 21, run the focused unit checks:
+
+```powershell
+.\gradlew.bat --offline --max-workers=1 -x downloadAssets test --tests '*Swingshot*Test' --tests '*RacMcCreativeWeaponRowsTest' --tests '*Rac1ClankHookContractTest'
+```
+
+In an authorized, isolated headless slot, `$privateDirectory` must be a fresh
+absolute path outside Git. The synthetic runtime uses native `ServerPlayer`
+objects with packet sinks; it covers the course paths, native movement packet
+authority, lost held input, blocked aim, replaced anchors and actual body
+contact. It does not exercise a real client or renderer.
+
+```powershell
+$fixtures = 'src/test/fixtures'
+.\gradlew.bat --offline --max-workers=1 --no-configuration-cache --init-script "$fixtures/integration.init.gradle" --init-script "$fixtures/swingshot-motion.init.gradle" "-PintegrationDirectory=$privateDirectory" -PintegrationNamespace=racmc_swingshot_motion runGameTestServer
+```
