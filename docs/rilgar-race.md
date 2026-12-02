@@ -32,8 +32,9 @@ The waterfront, upper plaza, lower roads and sewer use native Minecraft terrain.
 The upper docks and rooftops are separate from the roads and water below.
 Fixed ladders and ledges provide a route from the plaza into the sewer.
 Old saves keep the existing dimension and track. An old chunk's city features are
-added once if their authored cells are empty and clear; a conflict leaves that
-chunk's features untouched, so an edited area may have gaps in the new routes.
+added once if their authored cells are empty and clear. A temporary occupant
+delays installation until the cells clear. A conflicting saved block leaves
+that chunk's features untouched, so an edited area may have gaps in the routes.
 
 The board is parked for a server-owned three-second countdown. After **GO**, pass the
 line in the correct direction to begin the first lap. The HUD shows lap, running place,
@@ -112,4 +113,6 @@ then `rilgarRead` in the same private `-PnovalisTravelDirectory` to check a
 cold landing, competing arrivals, restart and return to the saved berth.
 The `rilgarLegacyRead` and `rilgarUpgradeRead` stages use an isolated beta
 save prepared with a legacy grid visitor, pre-generated void at the city
-landing and edits in the old city and course chunks.
+landing and edits in the old city and course chunks. Run `rilgarOccupiedRead`
+against a separate copy of the pre-upgrade save to check that an occupied
+landing can unload, reload and become ready after the occupant moves.

@@ -54,6 +54,7 @@ import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.DistanceManager;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -66,6 +67,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
@@ -235,6 +237,10 @@ public final class NovalisTravelGameTests {
             verifyRilgarUpgrade(h, course, true, h::succeed);
             return;
         }
+        if (stage.equals("rilgarOccupiedRead")) {
+            verifyOccupiedLegacyLanding(h, overworld, course);
+            return;
+        }
         if (stage.equals("rilgarRead") || stage.equals("rilgarLegacyRead")) {
             var firstPilot = login(overworld, RILGAR_VISITOR);
             if (firstPilot.serverLevel() != course) logout(firstPilot);
@@ -362,6 +368,66 @@ public final class NovalisTravelGameTests {
         }).thenSucceed();
     }
 
+    private static void verifyOccupiedLegacyLanding(GameTestHelper h, ServerLevel overworld, ServerLevel course) {
+        var pos = BlockPos.containing(RilgarCity.LANDING);
+        var column = new ChunkPos(pos);
+        course.getChunkSource().addRegionTicket(FIXTURE_TICKET, column, 0, column);
+        var oldChunk = course.getChunk(column.x, column.z);
+        h.assertTrue(!RilgarCityUpgrade.settled(course, oldChunk) && oldChunk.getBlockState(pos).isAir(),
+                "The occupant fixture needs an untouched FULL beta landing chunk");
+        var stand = new ArmorStand(course, RilgarCity.LANDING.x, 54.25, RilgarCity.LANDING.z);
+        stand.setNoGravity(true);
+        h.assertTrue(course.addFreshEntity(stand), "Could not insert an occupant before the retrofit tick");
+        var viewer = new ServerPlayer(overworld.getServer(), overworld, RILGAR_OTHER, ClientInformation.createDefault());
+        var lease = new NovalisRoomVisit.ArrivalLease[1];
+        h.startSequence().thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(course.areEntitiesLoaded(column.toLong()), "Old landing entities are still loading");
+        }).thenExecuteAfter(25, () -> {
+            h.assertTrue(!RilgarCityUpgrade.settled(course, oldChunk) && oldChunk.getBlockState(pos).isAir(),
+                    "A temporary occupant permanently settled or partially filled the empty feature");
+            h.assertTrue(NovalisRoomVisit.checkShipArrival(viewer, ShipTravelNetwork.RILGAR)
+                            == NovalisRoomVisit.Result.ROOM_UNAVAILABLE,
+                    "Arrival was admitted before occupied feature cells could be installed");
+            assertTickets(h, course, Set.of());
+            course.getChunkSource().removeRegionTicket(FIXTURE_TICKET, column, 0, column);
+        }).thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(course.getChunkSource().getChunkNow(column.x, column.z) == null
+                            && course.getEntity(stand.getUUID()) == null,
+                    "An occupied retrofit retained its chunk or saved occupant after its fixture ticket closed");
+        }).thenExecute(() -> {
+            h.assertTrue(ticketChunks(course, FIXTURE_TICKET.toString()).isEmpty(), "Fixture kept its old chunk ticket");
+            lease[0] = NovalisRoomVisit.reserveShipArrival(viewer, ShipTravelNetwork.RILGAR, UUID.randomUUID());
+            h.assertTrue(lease[0] != null, "Could not prepare the native city pose again");
+            assertTickets(h, course, Set.of(column));
+        }).thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(course.getChunkSource().getChunkNow(column.x, column.z) != null
+                            && course.areEntitiesLoaded(column.toLong())
+                            && course.getEntity(stand.getUUID()) != null,
+                    "The saved occupant and old void have not reloaded");
+        }).thenExecute(() -> {
+            var reloaded = course.getChunkSource().getChunkNow(column.x, column.z);
+            var occupant = course.getEntity(stand.getUUID());
+            h.assertTrue(reloaded != oldChunk && !lease[0].ready() && reloaded.getBlockState(pos).isAir(),
+                    "The occupied chunk failed to unload or unexpectedly settled upon reload");
+            occupant.setPos(76.5, 65, 138.5);
+        }).thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(lease[0].ready(), "The city arrival did not become ready after the occupant moved");
+        }).thenExecute(() -> {
+            try (var arrival = lease[0]) {
+                h.assertTrue(NovalisRoomVisit.checkShipArrival(viewer, ShipTravelNetwork.RILGAR)
+                                == NovalisRoomVisit.Result.OK && course.getEntity(stand.getUUID()).isAlive(),
+                        "A moved occupant or the settled city support blocked the exact arrival");
+                course.getEntity(stand.getUUID()).discard();
+            }
+            assertTickets(h, course, Set.of());
+            System.out.println("RILGAR OCCUPIED LEGACY: deferred without a ticket, unloaded, reloaded and became safe after movement");
+        }).thenSucceed();
+    }
+
     private static void verifyRilgarUpgrade(GameTestHelper h, ServerLevel course, boolean restart, Runnable complete) {
         var oldLanding = BlockPos.containing(RilgarCity.LANDING);
         var editedDockCell = new BlockPos(100, 54, 60);
@@ -403,6 +469,7 @@ public final class NovalisTravelGameTests {
                 course.setBlockAndUpdate(removableCityTile, Blocks.AIR.defaultBlockState());
             }
             chunks.forEach(pos -> course.getChunkSource().removeRegionTicket(FIXTURE_TICKET, pos, 0, pos));
+            h.assertTrue(ticketChunks(course, FIXTURE_TICKET.toString()).isEmpty(), "Upgrade fixture retained its tickets");
             System.out.println("RILGAR " + (restart ? "UPGRADE RESTART" : "LEGACY UPGRADE")
                     + ": old course/edit preserved, untouched landing installed, edited feature skipped");
             complete.run();
@@ -717,6 +784,14 @@ public final class NovalisTravelGameTests {
     }
 
     private static void assertTickets(GameTestHelper h, ServerLevel level, Set<ChunkPos> expected) {
+        Set<ChunkPos> actual = ticketChunks(level, "racmc_novalis_arrival");
+        // The GameTest structure itself force-loads its unrelated Overworld chunk.
+        h.assertTrue(actual.equals(expected)
+                        && expected.stream().noneMatch(pos -> level.getForcedChunks().contains(pos.toLong())),
+                "Travel lease coverage differs: expected " + expected + ", got " + actual);
+    }
+
+    private static Set<ChunkPos> ticketChunks(ServerLevel level, String type) {
         Set<ChunkPos> actual = new HashSet<>();
         try {
             // Fixture-only inspection of native tickets. No production inspection seam or forced chunks.
@@ -725,7 +800,7 @@ public final class NovalisTravelGameTests {
             var rows = (java.util.Map<?, ?>) field.get(level.getChunkSource().chunkMap.getDistanceManager());
             rows.forEach((key, tickets) -> {
                 for (Object value : (Iterable<?>) tickets) {
-                    if (value instanceof Ticket<?> ticket && ticket.getType().toString().equals("racmc_novalis_arrival")) {
+                    if (value instanceof Ticket<?> ticket && ticket.getType().toString().equals(type)) {
                         actual.add(new ChunkPos((Long) key));
                     }
                 }
@@ -733,10 +808,7 @@ public final class NovalisTravelGameTests {
         } catch (ReflectiveOperationException error) {
             throw new IllegalStateException("Could not inspect native travel tickets", error);
         }
-        // The GameTest structure itself force-loads its unrelated Overworld chunk.
-        h.assertTrue(actual.equals(expected)
-                        && expected.stream().noneMatch(pos -> level.getForcedChunks().contains(pos.toLong())),
-                "Travel lease coverage differs: expected " + expected + ", got " + actual);
+        return actual;
     }
 
     private static void platformLifecycle(GameTestHelper h, ServerLevel overworld, String stage) {
