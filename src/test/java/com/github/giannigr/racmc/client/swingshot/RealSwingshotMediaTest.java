@@ -83,6 +83,9 @@ class RealSwingshotMediaTest {
                 float[] joint = Rac1AttachmentSampler.sample(art.item(), "sequence_1", 0, 0).orElseThrow();
                 for (float channel : joint) assertTrue(Float.isFinite(channel));
                 assertTrue(joint[12] * joint[12] + joint[13] * joint[13] + joint[14] * joint[14] < 1);
+                // The original dock is above the cuff (+Y), past the wrist toward the palm (+Z).
+                assertEquals(.20672f, joint[13], .00003f);
+                assertEquals(.24881f, joint[14], .00003f);
                 verifyPoses(art);
                 System.out.printf("%s held chain joint0=%s at [%.5f %.5f %.5f], cable %dx%d%n",
                         revision.label(), Arrays.toString(art.item().attachmentChain(0)),
@@ -105,6 +108,19 @@ class RealSwingshotMediaTest {
         Vec3 forward = new Vec3(0, 0, -1);
         Vec3 serverOrigin = camera.add(.2, -.2, -.4);
         for (boolean slim : new boolean[] {false, true}) {
+            var idle = SwingshotWrist.worn(SwingshotPose.item(item, false, Float.POSITIVE_INFINITY), slim);
+            for (boolean left : new boolean[] {false, true}) {
+                var first = SwingshotWrist.inFirstPerson(left, slim);
+                var wrist = first.getTranslation(new Vector3f());
+                var dock = new Matrix4f(first).translate(idle.joint()).getTranslation(new Vector3f());
+                var barrel = first.transformDirection(new Vector3f(0, 0, 1)).normalize();
+                var aboveWrist = new Vector3f(dock).sub(wrist);
+                aboveWrist.fma(-aboveWrist.dot(barrel), barrel);
+                System.out.printf("First-person %s %s dock height across forearm: %.6f%n",
+                        slim ? "Alex" : "Steve", left ? "left" : "right", aboveWrist.y);
+                assertTrue(aboveWrist.y > 0, "Docked hook is below the first-person wrist");
+                assertEquals(first.transformPosition(new Vector3f(idle.joint())), dock);
+            }
             for (int seq : new int[] {0, 1, 3, 4}) {
                 var source = SwingshotPose.sample(item, seq, .08f, true);
                 var worn = SwingshotWrist.worn(source, slim);

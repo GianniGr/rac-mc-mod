@@ -105,6 +105,8 @@ final class SwingshotWrist {
         return new Matrix4f().translation(.50f * side, -.49f, -1.02f)
                 .rotateY((float) Math.toRadians(23 * side))
                 .rotateX((float) Math.toRadians(-76))
+                // Match the native first-person arm's roll about the fitted reach.
+                .rotateY((float) Math.toRadians(116 * side))
                 .translate(-armCenter(left, slim), -WRIST_Y, 0);
     }
 
