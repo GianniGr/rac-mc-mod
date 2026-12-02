@@ -12,10 +12,33 @@ public final class Rac1GoldBoltArt {
     public static final int CLASS = 1134;
 
     public record Pose(float[] positions, float[] normals) {}
+    public record IdleBounds(float x, float y, float z, float diameter) {
+        static IdleBounds of(float[] positions) {
+            float[] low = {Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY};
+            float[] high = {Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY};
+            for (int i = 0; i < positions.length; i++) {
+                int axis = i % 3;
+                low[axis] = Math.min(low[axis], positions[i]);
+                high[axis] = Math.max(high[axis], positions[i]);
+            }
+            float x = (low[0] + high[0]) * .5F;
+            float y = (low[1] + high[1]) * .5F;
+            float z = (low[2] + high[2]) * .5F;
+            float radiusSquared = 0;
+            for (int i = 0; i < positions.length; i += 3) {
+                float dx = positions[i] - x, dy = positions[i + 1] - y, dz = positions[i + 2] - z;
+                radiusSquared = Math.max(radiusSquared, dx * dx + dy * dy + dz * dz);
+            }
+            return new IdleBounds(x, y, z, 2 * (float) Math.sqrt(radiusSquared));
+        }
+
+        public boolean usable() { return Float.isFinite(diameter) && diameter > 0; }
+    }
 
     private final Rac1AnimatedAsset asset;
     private final Rac1Animation pickup;
     private final Pose idle;
+    private final IdleBounds idleBounds;
     private final float endSeconds;
     private final float[] firstJoint;
 
@@ -24,6 +47,7 @@ public final class Rac1GoldBoltArt {
         this.asset = asset;
         this.pickup = pickup;
         this.idle = sample(idle, 0);
+        this.idleBounds = IdleBounds.of(this.idle.positions());
         float[] times = pickup.times();
         int[] sourceKeys = pickup.sourceTiming().sampledSourceKeys();
         if (sourceKeys.length < 2) throw new AssetFormatException("Missing Gold Bolt pickup keys.");
@@ -56,6 +80,7 @@ public final class Rac1GoldBoltArt {
 
     public Rac1AnimatedAsset asset() { return asset; }
     public Pose idle() { return idle; }
+    public IdleBounds idleBounds() { return idleBounds; }
     public float endSeconds() { return endSeconds; }
     public float firstX() { return firstJoint[0]; }
     public float firstY() { return firstJoint[1]; }

@@ -1,0 +1,6 @@
+// Add these probes only to an isolated build with integration.init.gradle.
+allprojects {
+    afterEvaluate {
+        sourceSets.main.java.srcDir('src/test/fixtures/swingshot-targets/java')
+    }
+}

@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.item;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.Rac1CrateDefinition;
 import com.github.giannigr.racmc.asset.Rac1Crates;
+import com.github.giannigr.racmc.bigal.BigAlSpawnEgg;
 import com.github.giannigr.racmc.block.RacMcBlocks;
 import com.github.giannigr.racmc.item.weapon.decoy.DecoyGloveItem;
 import com.github.giannigr.racmc.item.weapon.doom.GloveOfDoomItem;
@@ -16,6 +17,8 @@ import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonMagazine;
 import com.github.giannigr.racmc.item.weapon.taunter.TaunterItem;
 import com.github.giannigr.racmc.item.weapon.visibomb.VisibombGunItem;
 import com.github.giannigr.racmc.item.weapon.walloper.WalloperItem;
+import com.github.giannigr.racmc.shifty.ShiftyPlacementItem;
+import com.github.giannigr.racmc.swingshot.SwingshotItem;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -131,6 +134,9 @@ public final class RacMcItems {
     public static final DeferredItem<MorphORayItem> MORPH_O_RAY =
             ITEMS.registerItem("morph_o_ray", MorphORayItem::new, new Item.Properties().stacksTo(1));
 
+    public static final DeferredItem<BigAlSpawnEgg> BIG_AL_SPAWN_EGG =
+            ITEMS.registerItem("big_al_spawn_egg", BigAlSpawnEgg::new, new Item.Properties().stacksTo(1));
+
     public static final DeferredItem<Rac1WrenchItem> OMNIWRENCH =
             ITEMS.registerItem("omniwrench", Rac1WrenchItem::new, new Item.Properties());
     public static final DeferredItem<Rac1ClankItem> CLANK =
@@ -143,6 +149,8 @@ public final class RacMcItems {
     public static final DeferredItem<Rac1ClankPackItem> CLANK_THRUSTER_PACK =
             ITEMS.registerItem("clank_thruster_pack", properties -> new Rac1ClankPackItem(properties,
                     com.github.giannigr.racmc.clank.Rac1ClankEquipment.Module.THRUSTER));
+    public static final DeferredItem<SwingshotItem> SWINGSHOT =
+            ITEMS.registerItem("swingshot", SwingshotItem::new, new Item.Properties().stacksTo(1));
 
     /**
      * The picture of the tab of the creative mode of the mod.
@@ -165,8 +173,16 @@ public final class RacMcItems {
     public static final DeferredItem<BlockItem> VENDOR =
             ITEMS.registerSimpleBlockItem("gadgetron_vendor", RacMcBlocks.VENDOR);
 
+    public static final DeferredItem<ShiftyPlacementItem> SHIFTY_SALESMAN_PLACEMENT =
+            ITEMS.registerItem("shifty_salesman_placement", ShiftyPlacementItem::new, new Item.Properties().stacksTo(1));
+
     public static final DeferredItem<BlockItem> GOLD_BOLT =
             ITEMS.registerSimpleBlockItem("gold_bolt", RacMcBlocks.GOLD_BOLT);
+
+    public static final DeferredItem<BlockItem> SWINGSHOT_PULL_TARGET =
+            ITEMS.registerSimpleBlockItem("swingshot_pull_target", RacMcBlocks.SWINGSHOT_PULL_TARGET);
+    public static final DeferredItem<BlockItem> SWINGSHOT_SWING_TARGET =
+            ITEMS.registerSimpleBlockItem("swingshot_swing_target", RacMcBlocks.SWINGSHOT_SWING_TARGET);
 
     /** The items of the crates of the game, by the key of the crate. */
     private static final Map<String, DeferredItem<BlockItem>> CRATES = new LinkedHashMap<>();

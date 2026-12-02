@@ -9,6 +9,7 @@ import com.github.giannigr.racmc.gold.Rac1GoldBoltBlockEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
@@ -67,6 +68,28 @@ public final class Rac1GoldBoltRendering implements BlockEntityRenderer<Rac1Gold
             mc.getItemRenderer().renderStatic(FALLBACK, ItemDisplayContext.FIXED, light, overlay,
                     pose, buffers, mc.level, 0);
         }
+    }
+
+    /** Draw only the ready, current leased idle mesh, without polling the scene or item renderer. */
+    public static boolean drawHudIcon(GuiGraphics graphics, float centerX, float centerY, float size, int frame) {
+        var art = Rac1GoldBoltClient.readyHudArt();
+        if (art == null || !art.idleBounds().usable() || !textures(art)) return false;
+        var bounds = art.idleBounds();
+        var pose = graphics.pose();
+        graphics.flush();
+        pose.pushPose();
+        try {
+            pose.translate(centerX, centerY, 150);
+            float scale = size / bounds.diameter();
+            pose.scale(scale, -scale, scale);
+            pose.mulPose(Axis.XP.rotationDegrees(22));
+            pose.mulPose(Axis.YP.rotationDegrees(38 + frame * 12));
+            pose.translate(-bounds.x(), -bounds.y(), -bounds.z());
+            draw(art, art.idle(), pose, graphics.bufferSource(), Rac1MeshRenderer.FULL_LIGHT);
+        } finally {
+            pose.popPose();
+        }
+        return true;
     }
 
     @SubscribeEvent

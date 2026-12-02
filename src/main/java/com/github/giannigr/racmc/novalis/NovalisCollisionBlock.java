@@ -94,7 +94,7 @@ public final class NovalisCollisionBlock extends Block {
             return InteractionResult.PASS;
         }
         if (player instanceof ServerPlayer serverPlayer) {
-            NovalisRoomVisit.Result result = NovalisRoomVisit.tryReturn(serverPlayer);
+            NovalisRoomVisit.Result result = NovalisRoomVisit.useGoldRoomPad(serverPlayer, pos, state);
             if (result != NovalisRoomVisit.Result.OK) {
                 serverPlayer.displayClientMessage(Component.literal(result.message), true);
             }

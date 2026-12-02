@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "piece=full": { "model": "minecraft:block/smooth_sandstone" },
+    "piece=bottom_1": { "model": "racmc:block/novalis_terrain/bottom_1" },
+    "piece=bottom_2": { "model": "minecraft:block/smooth_sandstone_slab" },
+    "piece=bottom_3": { "model": "racmc:block/novalis_terrain/bottom_3" },
+    "piece=bottom_eighth": { "model": "racmc:block/novalis_terrain/bottom_eighth" },
+    "piece=bottom_five_eighths": { "model": "racmc:block/novalis_terrain/bottom_five_eighths" },
+    "piece=top_1": { "model": "racmc:block/novalis_terrain/top_1" },
+    "piece=top_2": { "model": "minecraft:block/smooth_sandstone_slab_top" },
+    "piece=top_3": { "model": "racmc:block/novalis_terrain/top_3" },
+    "piece=mid_1": { "model": "racmc:block/novalis_terrain/mid_1" },
+    "piece=mid_2": { "model": "racmc:block/novalis_terrain/mid_2" },
+    "piece=mid_3": { "model": "racmc:block/novalis_terrain/mid_3" }
+  }
+}

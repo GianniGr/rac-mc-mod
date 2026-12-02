@@ -1,0 +1,177 @@
+package com.github.giannigr.racmc.asset.level;
+
+import static com.github.giannigr.racmc.asset.level.Rac1LevelArt.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.*;
+import static com.github.giannigr.racmc.asset.level.Rac1LevelDecode.*;
+
+import com.github.giannigr.racmc.asset.AssetFormatException;
+import com.github.giannigr.racmc.asset.MobyClassReader;
+import com.github.giannigr.racmc.asset.Rac1Animation;
+import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
+import com.github.giannigr.racmc.asset.Rac1Skeleton;
+import com.github.giannigr.racmc.asset.Rac1SkinnedMesh;
+import com.github.giannigr.racmc.disc.Rac1ClassEntry;
+import com.github.giannigr.racmc.iso.Rac1MediaLease;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+
+/** Mesh-backed, inert gameplay placements. */
+final class Rac1LevelMobys {
+    static final int STRIDE = 0x78;
+    private Rac1LevelMobys() {}
+
+    static ByteBuffer read(Rac1LevelMedia source, Rac1MediaLease lease, ByteBuffer mapping, Rac1LevelScenery scenery)
+            throws AssetFormatException, IOException {
+        var profile = source.profile();
+        var placements = table(source.gameplay(), 0x44, profile.mobys(), STRIDE);
+        var bits = new HashMap<Integer, Integer>();
+        for (int at = (profile.terrain() + profile.ties()) * 8;
+             at < mapping.limit(); at += 8) {
+            bits.putIfAbsent(mapping.getInt(at + 4), mapping.getInt(at));
+        }
+        for (int id = 0; id < profile.mobys(); id++) {
+            int at = id * STRIDE;
+            require(placements.getInt(at) == STRIDE, "invalid moby placement record size");
+            int clazz = placements.getInt(at + 0x18);
+            if (!profile.staticMobys().contains(clazz)) continue;
+            checkpoint(lease);
+            try {
+                var key = new ClassKey(SceneryKind.MOBY, clazz);
+                var transform = transform(placements, at);
+                var mesh = scenery.meshes().get(key);
+                if (mesh == null) {
+                    var entry = source.coreIndex().mobyClass(clazz);
+                    var tint = new Tint(placements.getInt(at + 0x64), placements.getInt(at + 0x68),
+                            placements.getInt(at + 0x6c), u8(placements, at + 0x70));
+                    mesh = mesh(scenery.blob(entry), entry, scenery, tint, -1);
+                    scenery.meshes().put(key, mesh);
+                }
+                float distance = placements.getInt(at + 0x20);
+                require(distance >= 0 && distance <= 4096, "invalid moby draw distance");
+                int bit = placements.getInt(at + 0x5c) == 0
+                        ? bits.getOrDefault(placements.getInt(at + 0x0c), Rac1LevelVisibility.ALWAYS_VISIBLE)
+                        : Rac1LevelVisibility.ALWAYS_VISIBLE;
+                scenery.addInstance(id, key, bit, distance, transform, mesh, List.of());
+            } catch (AssetFormatException malformed) {
+                throw new AssetFormatException("Moby " + id + " (class " + clazz + "): "
+                        + malformed.getMessage(), malformed);
+            }
+        }
+        checkpoint(lease);
+        return placements;
+    }
+
+    static Mesh mesh(ByteBuffer blob, Rac1ClassEntry entry, Rac1LevelScenery scenery,
+                     Tint tint, int poseSequence) throws AssetFormatException {
+        require(fits(blob, 0, MobyClassReader.HEADER_SIZE), "missing moby class header");
+        byte[] raw = new byte[blob.limit()];
+        blob.get(0, raw);
+        var reader = MobyClassReader.of(raw);
+        var geometry = reader.readMesh();
+        var metadata = reader.readMaterialMetadata();
+        require(geometry.vertexCount() > 0 && geometry.triangleCount() > 0, "missing moby draw mesh");
+        float[] positions = geometry.positions();
+        float[] normals = geometry.normals();
+        if (poseSequence >= 0) {
+            positions = new float[positions.length];
+            normals = new float[normals.length];
+            pose(reader, geometry, poseSequence, positions, normals);
+        }
+        var vertices = new ArrayList<Vertex>(geometry.vertexCount());
+        var materials = new HashMap<Integer, Material>();
+        require(((tint.r() | tint.g() | tint.b()) & ~255) == 0 && tint.set() <= 15,
+                "invalid moby ambient or light set");
+        var faces = new ArrayList<Face>(geometry.triangleCount());
+        int triangle = 0;
+        for (var packet : metadata.packets()) {
+            if (packet.metal()) continue;
+            for (var state : packet.materials()) {
+                int selector = state.textureSelector();
+                require(selector >= -1 && selector < entry.textureSlots().length, "invalid moby texture selector");
+                var texture = selector < 0 ? null
+                        : new TextureKey(TextureTable.MOBY, Byte.toUnsignedInt(entry.textureSlots()[selector]));
+                int s = (int) state.clamp();
+                int t = (int) (state.clamp() >>> 32);
+                require((s == 0 || s == 1) && (t == 0 || t == 1), "unsupported moby sampler");
+                materials.put(selector, scenery.textures().material(texture, s == 1, t == 1,
+                        (short) state.tex1(), false));
+            }
+            byte[] factors = packet.normalMultipliers();
+            int end = vertices.size() + packet.vertexCount();
+            require(end <= geometry.vertexCount(), "moby multiplier stream exceeds vertices");
+            for (int i = 0; i < packet.vertexCount(); i++) {
+                int v = vertices.size();
+                float nx = normals[3 * v], ny = normals[3 * v + 1], nz = normals[3 * v + 2];
+                int lit = scenery.lights().scenery(tint.set(), tint.r(), tint.g(), tint.b(), 255,
+                        new float[] {nx, ny, nz});
+                vertices.add(new Vertex(positions[3 * v], positions[3 * v + 1], positions[3 * v + 2],
+                        geometry.uvs()[2 * v], geometry.uvs()[2 * v + 1],
+                        multiply(lit, factors, i * 4), nx, ny, nz, -1));
+            }
+            // MobyClassReader appends faces in packet order, including packets which carry GS state.
+            while (triangle < geometry.triangleCount() && geometry.indices()[3 * triangle] < end
+                    && geometry.indices()[3 * triangle + 1] < end && geometry.indices()[3 * triangle + 2] < end) {
+                Material material = materials.get(geometry.materials()[triangle]);
+                require(material != null, "missing moby packet material");
+                faces.add(new Face(geometry.indices()[3 * triangle], geometry.indices()[3 * triangle + 1],
+                        geometry.indices()[3 * triangle + 2], material));
+                triangle++;
+            }
+        }
+        require(vertices.size() == geometry.vertexCount() && faces.size() == geometry.triangleCount(),
+                "moby mesh output totals disagree");
+        return new Mesh(vertices, faces, bounds(vertices));
+    }
+
+    private static void pose(MobyClassReader reader, MobyClassReader.Mesh geometry, int poseSequence,
+                             float[] positions, float[] normals) throws AssetFormatException {
+        int sequence = reader.sequenceOffset(poseSequence);
+        require(sequence > 0, "missing scenery pose");
+        var keys = reader.readSequence(sequence);
+        require(keys.times().length == 1, "scenery pose must have one key");
+        var rig = reader.readSkeleton();
+        var skeleton = new Rac1Skeleton(rig.inverseBind(), rig.parents(), rig.restTranslations());
+        var animation = new Rac1Animation("scenery_pose", keys.times(), false, keys.rotations(),
+                keys.translationKeys(), keys.translationJoints(), keys.translationValues(),
+                keys.scaleKeys(), keys.scaleJoints(), keys.scaleValues(), keys.scaleInherited());
+        var skin = new Rac1SkinnedMesh(geometry.positions(), geometry.normals(), geometry.uvs(), geometry.indices(),
+                geometry.materials(), geometry.joints(), geometry.weights());
+        float[] matrices = Rac1AnimationEvaluator.evaluate(skeleton, animation, 0, reader.scale());
+        Rac1AnimationEvaluator.pose(skin, matrices, positions, normals);
+    }
+
+    private static int multiply(int color, byte[] factors, int at) {
+        int result = Math.min(255, (color >>> 24) * Byte.toUnsignedInt(factors[at + 3]) / 128) << 24;
+        for (int c = 0; c < 3; c++) {
+            int shift = 16 - 8 * c;
+            result |= Math.min(255, (color >>> shift & 255) * Byte.toUnsignedInt(factors[at + c]) / 128) << shift;
+        }
+        return result;
+    }
+
+    private static Transform transform(ByteBuffer data, int at) throws AssetFormatException {
+        double scale = data.getFloat(at + 0x1c);
+        double x = data.getFloat(at + 0x30), y = data.getFloat(at + 0x34), z = data.getFloat(at + 0x38);
+        double ax = data.getFloat(at + 0x3c), ay = data.getFloat(at + 0x40), az = data.getFloat(at + 0x44);
+        int flags = data.getInt(at + 0x60);
+        require(scale > 0 && scale <= 16 && Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z)
+                && Double.isFinite(ax) && Double.isFinite(ay) && Double.isFinite(az) && (flags & 0x100) == 0,
+                "unsupported moby placement transform");
+        double rowY = (flags & 0x8000) == 0 ? scale : -scale;
+        return affine(x, y, z, ax, ay, az, scale, rowY);
+    }
+
+    static Transform affine(double x, double y, double z, double ax, double ay, double az,
+                            double scale, double rowY) {
+        double cx = Math.cos(ax), sx = Math.sin(ax), cy = Math.cos(ay), sy = Math.sin(ay);
+        double cz = Math.cos(az), sz = Math.sin(az);
+        return new Transform(scale * cz * cy, scale * (cz * sy * sx - sz * cx),
+                scale * (cz * sy * cx + sz * sx), x, rowY * sz * cy, rowY * (sz * sy * sx + cz * cx),
+                rowY * (sz * sy * cx - cz * sx), y, -scale * sy, scale * cy * sx, scale * cy * cx, z);
+    }
+
+    record Tint(int r, int g, int b, int set) {}
+}

@@ -68,11 +68,29 @@ public final class Rac1LevelAssets {
         return load(image, level, container, indexBytes, false);
     }
 
+    /**
+     * Reads the artwork from an already bounded level container and index. The caller validates
+     * the container fields against its level profile before calling this overload.
+     */
+    public static Rac1LevelAssets loadGraphics(Rac1DiscImage image, int level,
+            Rac1LevelData container, byte[] indexBytes, int expectedCoreBytes)
+            throws IOException, DiscFormatException, WadFormatException {
+        var coreIndex = Rac1CoreIndex.parse(indexBytes);
+        if (coreIndex.decompressedSize() != expectedCoreBytes) {
+            throw new DiscFormatException("Unexpected decompressed core size for level " + level + ".");
+        }
+        return load(image, level, container, coreIndex, true);
+    }
+
     private static Rac1LevelAssets load(Rac1DiscImage image, int level,
             Rac1LevelData container, byte[] indexBytes, boolean graphics)
             throws IOException, DiscFormatException, WadFormatException {
-        Rac1CoreIndex coreIndex = Rac1CoreIndex.parse(indexBytes);
+        return load(image, level, container, Rac1CoreIndex.parse(indexBytes), graphics);
+    }
 
+    private static Rac1LevelAssets load(Rac1DiscImage image, int level,
+            Rac1LevelData container, Rac1CoreIndex coreIndex, boolean graphics)
+            throws IOException, WadFormatException {
         byte[] compressed = image.readBytes(container.base() + container.coreDataOffset(),
                 container.coreDataSize());
         byte[] coreData = WadDecoder.decode(compressed, coreIndex.decompressedSize());

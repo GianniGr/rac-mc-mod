@@ -1,0 +1,185 @@
+package com.github.giannigr.racmc.client.novalis;
+
+import static com.github.giannigr.racmc.asset.level.Rac1LevelArt.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.github.giannigr.racmc.asset.Rac1Texture;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
+import com.github.giannigr.racmc.asset.level.Rac1LevelFog;
+import com.github.giannigr.racmc.iso.Rac1DiscRevision;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4d;
+import org.joml.Matrix4f;
+import org.junit.jupiter.api.Test;
+
+class NovalisLevelSceneTest {
+    private static final Material OPAQUE = new Material(null, false, false, 0, Alpha.OPAQUE, false);
+    private static final Bounds BOUNDS = new Bounds(0, 0, 0, 1, 1, 1);
+    private static final Rac1LevelFog FOG = new Rac1LevelFog(0x697fb4, 0, 240, 255, 102);
+
+    @Test
+    void positionsAreComposedOnceAndPaletteAndNormalsSurvivePacking() throws Exception {
+        var transform = new Matrix4d(.75, 0, 0, 0, 0, 0, -.75, 0, 0, .75, 0, 0, 2, 3, 4, 1);
+        var mesh = mesh(OPAQUE, 0);
+        var key = new ClassKey(SceneryKind.MOBY, 8);
+        var instance = new Instance(17, key, 1023, 20,
+                new Transform(0, -1, 0, 8, 2, 0, 0, 12, 0, 0, .5, 16),
+                new Bounds(7, 12, 16, 8, 14, 16.5), List.of(0x7f102030));
+        var packed = NovalisLevelScene.prepare(art(List.of(), Map.of(key, mesh), List.of(instance)), transform, .75);
+
+        assertEquals(new Vec3(2, 3, 4), packed.origin());
+        var part = packed.parts().getFirst();
+        assertEquals(15, part.drawDistance());
+        assertEquals(7.25, part.bounds().minX, .0011);
+        assertEquals(15, part.bounds().minY, .0011);
+        assertEquals(-6.5, part.bounds().minZ, .0011);
+        var page = packed.pages().getFirst();
+        assertEquals(3, page.spans().getFirst().count());
+        assertEquals(0, page.spans().getFirst().first());
+        var bytes = ByteBuffer.wrap(page.vertices()).order(ByteOrder.nativeOrder());
+        assertEquals(6, bytes.getFloat());
+        assertEquals(12, bytes.getFloat());
+        assertEquals(-10.5, bytes.getFloat());
+        assertEquals(-0.25f, bytes.getFloat());
+        assertEquals(1.75f, bytes.getFloat());
+        byte[] attributes = new byte[8];
+        bytes.get(attributes);
+        assertArrayEquals(new byte[] {16, 32, 48, 127, -114, 0, -57, 0}, attributes);
+        assertEquals(NovalisLevelScene.VERTEX_BYTES, DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL.getVertexSize());
+        assertEquals(List.of("Position", "UV0", "Color", "Normal"),
+                DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL.getElementAttributeNames());
+    }
+
+    @Test
+    void pagesKeepWholeTrianglesAndStableSourcePartOrder() throws Exception {
+        var simple = mesh(OPAQUE, -1);
+        int facesPerPage = NovalisLevelScene.MAX_INDICES_PER_PAGE / 3;
+        var large = new Mesh(simple.vertices(), Collections.nCopies(facesPerPage, simple.faces().getFirst()), BOUNDS);
+        var packed = NovalisLevelScene.prepare(art(List.of(new Fragment(8, 12, simple), new Fragment(2, 7, large)),
+                Map.of(), List.of()), new Matrix4d(), 1);
+        assertEquals(List.of(7, 12), packed.parts().stream().map(NovalisLevelScene.Part::visibilityBit).toList());
+        assertEquals(2, packed.pages().size());
+        assertEquals(3 * NovalisLevelScene.VERTEX_BYTES, packed.pages().getFirst().vertices().length);
+        assertEquals(facesPerPage * 3 * Short.BYTES, packed.pages().getFirst().indices().length);
+        assertEquals(facesPerPage * 3, packed.pages().getFirst().spans().getFirst().count());
+        assertEquals(0, packed.pages().getLast().spans().getFirst().first());
+        assertEquals(3, packed.pages().getLast().spans().getFirst().count());
+        assertEquals(1, packed.textures().size(), "All untextured ranges share the resident white texel");
+    }
+
+    @Test
+    void sceneryRemainsDrawableAboveMinecraftBuildHeight() throws Exception {
+        var transform = new Matrix4d(.75, 0, 0, 0, 0, 0, -.75, 0, 0, .75, 0, 0, 0, 65, 0, 1);
+        var key = new ClassKey(SceneryKind.TIE, 5);
+        var instance = new Instance(0, key, 1023, 0,
+                new Transform(1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 107),
+                new Bounds(2, 0, 107, 3, 1, 108), List.of());
+        var packed = NovalisLevelScene.prepare(art(List.of(), Map.of(key, mesh(OPAQUE, -1)), List.of(instance)),
+                transform, .75);
+        var part = packed.parts().getFirst();
+        assertTrue(part.bounds().minY > 143);
+        var view = NovalisLevelView.from(new Vec3(0, 65, 0), new Vec3(0, 1, 0),
+                6, packed.worldToSource(), null, box -> box.maxY < 147);
+        assertTrue(view.sees(part));
+        assertEquals(3, packed.pages().getFirst().spans().getFirst().count());
+    }
+
+    @Test
+    void cullingUsesTheNearestExtentAndTheUnmodifiedRenderDistance() {
+        var view = NovalisLevelView.from(Vec3.ZERO, new Vec3(1, 0, 0), 2,
+                new Matrix4d(), null, box -> box.minY <= 10);
+        assertTrue(view.sees(part(new AABB(31, 0, -1, 33, 1, 1), 32)));
+        assertFalse(view.sees(part(new AABB(33, 0, -1, 35, 1, 1), 0)));
+        assertFalse(view.sees(part(new AABB(16, 0, -1, 22, 1, 1), 15)));
+        assertFalse(view.sees(part(new AABB(5, 15, 0, 6, 20, 1), 0)));
+        assertEquals(20, view.depth(new AABB(18, 30, 8, 22, 40, 16)),
+                "Sort depth is along the camera direction, not radial distance");
+    }
+
+    @Test
+    void projectionEffectsAndViewportUseTheDrawnFrustumAtTheActualEye() {
+        var eye = new Vec3(100, 65, -40);
+        var side = part(new AABB(12.48, -.002, -10.002, 12.49, .002, -9.998).move(eye), 0);
+        var near = part(new AABB(-.005, -.005, -.04, .005, .005, -.01).move(eye), 0);
+        var modelView = new Matrix4f();
+        float fov = (float) Math.toRadians(70);
+        var wide = new Matrix4f().perspective(fov, 16f / 9, .05f, 512);
+        var bobbed = new Matrix4f(wide).translate(-.05f, 0, 0);
+        var narrow = new Matrix4f().perspective(fov, 4f / 3, .05f, 512).translate(-.05f, 0, 0);
+        var worldToSource = new Matrix4d();
+
+        assertFalse(NovalisLevelView.from(eye, 8, worldToSource, null, modelView, wide).sees(side));
+        var actual = NovalisLevelView.from(eye, 8, worldToSource, null, modelView, bobbed);
+        assertTrue(actual.sees(side), "The translated projection moves this part into the viewport");
+        assertFalse(actual.sees(near), "Geometry wholly between the eye and near plane is clipped");
+        assertFalse(NovalisLevelView.from(eye, 8, worldToSource, null, modelView, narrow).sees(side));
+        assertFalse(NovalisLevelView.from(eye.add(-4, 0, 0), 8, worldToSource, null, modelView, bobbed).sees(side));
+    }
+
+    @Test
+    void malformedMipChainsAndUnresolvedTexturesAreRejectedBeforeUpload() {
+        assertEquals(80, NovalisLevelTexture.byteSize(List.of(texture(4, 4), texture(2, 2))));
+        assertThrows(IllegalArgumentException.class, () -> NovalisLevelTexture.byteSize(List.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> NovalisLevelTexture.byteSize(List.of(texture(4, 4), texture(2, 1))));
+        var material = new Material(new TextureKey(TextureTable.TERRAIN, 99), false, false, 0, Alpha.CUTOUT, false);
+        assertThrows(IllegalArgumentException.class, () -> NovalisLevelScene.prepare(
+                art(List.of(new Fragment(3, 7, mesh(material, -1))), Map.of(), List.of()), new Matrix4d(), 1));
+    }
+
+    @Test
+    void nativeQBiasKeepsItsRelativeDetailWithoutCoarseningNeutralMaterials() {
+        assertEquals(0, NovalisLevelTexture.desktopMipBias(0));
+        assertEquals(0, NovalisLevelTexture.desktopMipBias(-128));
+        assertEquals(-.5625f, NovalisLevelTexture.desktopMipBias(-137));
+        assertEquals(1, NovalisLevelTexture.desktopMipBias(16));
+    }
+
+    @Test
+    void onlyPresentDepartureTilesHideTheCoplanarArtwork() {
+        assertEquals(new BlockPos(1, 64, 1), NovalisLevelDepartureAppearance.FIRST_TILE);
+        assertEquals(0, NovalisLevelDepartureAppearance.tiles(pos -> false));
+        assertEquals(15, NovalisLevelDepartureAppearance.tiles(pos -> true));
+        var damaged = Set.of(new BlockPos(1, 64, 1), new BlockPos(2, 64, 2), new BlockPos(3, 64, 2));
+        assertEquals(0b1001, NovalisLevelDepartureAppearance.tiles(damaged::contains));
+        var terrain = new Material(new TextureKey(TextureTable.TERRAIN, 1),
+                false, false, 0, Alpha.OPAQUE, false);
+        assertEquals(0b1001, NovalisLevelDepartureAppearance.terrainTiles(terrain, 0b1001));
+        assertEquals(0, NovalisLevelDepartureAppearance.terrainTiles(terrain, 0));
+        for (var table : List.of(TextureTable.MOBY, TextureTable.TIE, TextureTable.SHRUB, TextureTable.FX)) {
+            var other = new Material(new TextureKey(table, 1), false, false, 0, Alpha.BLEND, false);
+            assertEquals(0, NovalisLevelDepartureAppearance.terrainTiles(other, 15));
+        }
+    }
+
+    private static Rac1Texture texture(int width, int height) {
+        return new Rac1Texture(width, height, new byte[width * height * 4]);
+    }
+
+    private static NovalisLevelScene.Part part(AABB bounds, double drawDistance) {
+        return new NovalisLevelScene.Part(0, bounds, 1023, drawDistance);
+    }
+
+    private static Mesh mesh(Material material, int firstLightSlot) {
+        var vertices = List.of(
+                new Vertex(1, 0, 0, -.25f, 1.75f, 0, 1, 1, 0, firstLightSlot),
+                new Vertex(0, 1, 0, 0, 0, 0xff808080, 0, 0, 1, -1),
+                new Vertex(0, 0, 1, 0, 1, 0xff808080, 0, 0, 1, -1));
+        return new Mesh(vertices, List.of(new Face(0, 1, 2, material)), BOUNDS);
+    }
+
+    private static Rac1LevelArt art(List<Fragment> terrain, Map<ClassKey, Mesh> scenery, List<Instance> instances) {
+        return new Rac1LevelArt(Rac1ArtLevel.NOVALIS, 7, Rac1DiscRevision.NTSC_U_V1_00, BOUNDS, terrain, scenery, instances,
+                Map.of(), null, FOG, List.of());
+    }
+}

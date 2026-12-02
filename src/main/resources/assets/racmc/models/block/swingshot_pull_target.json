@@ -1,0 +1,34 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "minecraft:block/gold_block",
+    "shell": "minecraft:block/gold_block",
+    "core": "minecraft:block/sea_lantern"
+  },
+  "elements": [
+    {
+      "from": [4, 4, 4],
+      "to": [12, 12, 12],
+      "faces": {
+        "north": { "texture": "#shell" },
+        "south": { "texture": "#shell" },
+        "west": { "texture": "#shell" },
+        "east": { "texture": "#shell" },
+        "up": { "texture": "#shell" },
+        "down": { "texture": "#shell" }
+      }
+    },
+    {
+      "from": [6, 3, 6],
+      "to": [10, 13, 10],
+      "faces": {
+        "north": { "texture": "#core" },
+        "south": { "texture": "#core" },
+        "west": { "texture": "#core" },
+        "east": { "texture": "#core" },
+        "up": { "texture": "#core" },
+        "down": { "texture": "#core" }
+      }
+    }
+  ]
+}

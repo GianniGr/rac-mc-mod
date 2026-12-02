@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.github.giannigr.racmc.client.swingshot.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "SwingshotAcceptedFrameMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

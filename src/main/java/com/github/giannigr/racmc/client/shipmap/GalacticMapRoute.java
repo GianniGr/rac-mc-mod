@@ -3,17 +3,22 @@ package com.github.giannigr.racmc.client.shipmap;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.BlastOff;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
+import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Presentation;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Probe;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Seat;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Stage;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Status;
+import java.util.Objects;
 import java.util.UUID;
+import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
 /** Availability and one deliberate confirmation for the current map/pilot. */
 final class GalacticMapRoute {
     private static final int RESPONSE_TICKS = 100;
     private static final int DENIED_RETRY_TICKS = 40;
     private final Seat seat;
+    private @Nullable ResourceLocation destination;
     private UUID request;
     private Status availability;
     private long nextProbe;
@@ -23,11 +28,29 @@ final class GalacticMapRoute {
         this.seat = seat;
     }
 
+    static @Nullable ResourceLocation destination(int mapId) {
+        return switch (mapId) {
+            case 1 -> ShipTravelNetwork.NOVALIS;
+            case 3 -> ShipTravelNetwork.KERWAN;
+            case 5 -> ShipTravelNetwork.RILGAR;
+            default -> null;
+        };
+    }
+
+    void view(@Nullable ResourceLocation selected) {
+        if (Objects.equals(selected, destination)) return;
+        forget();
+        destination = selected;
+        nextProbe = 0;
+    }
+
     Probe probe(long clientTick, long serverTimeEstimate) {
-        if (awaitingAcceptance || clientTick < nextProbe || available(serverTimeEstimate)) return null;
+        if (destination == null || awaitingAcceptance || clientTick < nextProbe || available(serverTimeEstimate)) {
+            return null;
+        }
         request = UUID.randomUUID();
         nextProbe = clientTick + RESPONSE_TICKS;
-        return new Probe(seat, ShipTravelNetwork.NOVALIS, request);
+        return new Probe(seat, destination, request);
     }
 
     boolean available(long serverTimeEstimate) {
@@ -43,11 +66,18 @@ final class GalacticMapRoute {
         if (awaitingAcceptance || !available(serverTimeEstimate)) return null;
         awaitingAcceptance = true;
         nextProbe = clientTick + RESPONSE_TICKS;
-        return new BlastOff(seat, ShipTravelNetwork.NOVALIS, request, availability.offerId());
+        return new BlastOff(seat, destination, request, availability.offerId());
     }
 
     Status pendingOffer() {
         return awaitingAcceptance ? availability : null;
+    }
+
+    @Nullable Presentation abandon() {
+        if (!ShipTravelNetwork.usesAsyncArrival(destination) || request == null
+                || (currentOffer() && availability.stage() != Stage.AVAILABLE)) return null;
+        UUID offer = currentOffer() ? availability.offerId() : ShipTravelNetwork.NO_OFFER;
+        return new Presentation(seat, destination, request, offer, false);
     }
 
     boolean responseTimedOut(long clientTick) {
@@ -56,7 +86,7 @@ final class GalacticMapRoute {
 
     boolean receive(Status status, long clientTick) {
         if (!status.requestId().equals(request) || !seat.equals(status.seat())
-                || !status.route().equals(ShipTravelNetwork.NOVALIS)) return false;
+                || !status.route().equals(destination)) return false;
         if (awaitingAcceptance) {
             if (!status.offerId().equals(availability.offerId()) || status.serverTick() < availability.serverTick()
                     || (status.stage() != Stage.ACCEPTED && status.stage() != Stage.DENIED)) return false;

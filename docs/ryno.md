@@ -4,8 +4,28 @@ The base launcher is `racmc:ryno` (**R.Y.N.O.**, stack 1); a round of
 `racmc:ryno_ammo` (**R.Y.N.O. Ammo**, stack 64) buys a seven-missile salvo.
 Both are named Creative entries. In the original game the **Shifty Salesman**
 on Rilgar (Blackwater City) sold item **23** for **150,000 bolts**, including
-the original first fill of **25** rounds. Minecraft does not add that merchant,
-an automatic launcher grant, or an acquisition gate.
+the original first fill of **25** rounds.
+
+## Acquisition and ammo
+
+The Rilgar visit covers the [hoverboard course](rilgar-race.md); Shifty is placed
+using **Shifty Salesman Spawn Egg** from the Creative Spawn Eggs or RaC tab. Use
+it on the top of a solid block with clear, dry space above it. The seller remains
+in the world across sales and saves;
+a Creative attack removes him. In Survival or Creative, use the seller with
+your main hand and explicitly confirm his server quote. The complete sale costs
+**150,000 bolts** and delivers **one launcher and 25 additional rounds** in
+either mode. A launcher in your main inventory, hotbar or offhand blocks the
+offer. Past purchases do not block another sale once you stop carrying a
+launcher, including in worlds saved before this change. If either item won't
+fit or the 25 rounds would exceed the 50-round cap, the sale is unavailable.
+
+Quotes reserve nothing. They expire after up to 200 server game ticks or when
+the conversation ends, and can be canceled before confirmation. The server
+rechecks the same live seller, player and level, reach, line of sight,
+balance revision and inventory fit before committing. Delivery and debit are
+one server-thread transaction under normal play and save/restart; Minecraft's
+separate player and world files do not provide crash-atomic saving.
 
 Gadgetron and the PDA never sell the launcher or grant its original initial
 fill. Both storefronts list the **ammo-only** refill when the player owns a
@@ -93,6 +113,39 @@ first-person marker is unreachable in base retail play; the mod keeps the
 ordinary Minecraft reticle. The optional `ryno_event_v1` channel is
 clientbound and carries accepted presentation edges only, with native
 tracking for ongoing missiles and late observers.
+
+## Dedicated Shifty sale fixture
+
+The opt-in GameTest fixture uses the registered placement item, native actor,
+server commerce payload dispatcher, vanilla inventory and normal world/player
+saves. It needs no RaC disc or media cache. The test connection declares its
+channels on an embedded transport; it does not negotiate a live client.
+
+Use separate fresh private paths `$writer` and `$reader`. Put
+`server-ip=127.0.0.1` and a distinct unused `server-port` in each
+`runtime/server.properties`. For an offline run, copy this project's generated
+`build/moddev/minecraft_assets.properties` to each private
+`build/moddev/minecraft_assets.properties` before launching:
+
+```powershell
+$fixture = 'src/test/fixtures'
+$scripts = @('--init-script', "$fixture/integration.init.gradle",
+             '--init-script', "$fixture/shop/shop.init.gradle",
+             '--init-script', "$fixture/shifty/shifty.init.gradle")
+.\gradlew.bat --offline --no-daemon --no-configuration-cache -x downloadAssets @scripts "-PintegrationDirectory=$writer" -PintegrationNamespace=p104shifty -PshiftyStage=write runGameTestServer
+# Require all six GameTests, P104 SHIFTY RESTART write PASS, and P104 SHIFTY LEGACY MARKER WRITTEN after normal shutdown.
+Copy-Item -LiteralPath "$writer/runtime/world" -Destination "$reader/runtime/world" -Recurse
+.\gradlew.bat --offline --no-daemon --no-configuration-cache -x downloadAssets @scripts "-PintegrationDirectory=$reader" -PintegrationNamespace=p104shifty -PshiftyStage=read runGameTestServer
+# Require all six GameTests and P104 SHIFTY RESTART read PASS.
+```
+
+The writer saves a buyer who has set aside the launcher, then adds a legacy
+`shiftyPurchase` flag to that synthetic world after shutdown. The reader checks
+the saved seller and buyer's balance, ammo and account revision, rejects the
+old token, and verifies a fresh purchase. Other cases cover both Creative tabs,
+native Creative use and debit, live launcher ownership, replay and rebuy,
+independent buyers, shared pose, full-bundle capacity and cap, cancellation,
+lost reach or line of sight, and expiry.
 
 ## Held fit and socket alignment
 

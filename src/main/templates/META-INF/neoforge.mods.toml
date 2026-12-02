@@ -53,6 +53,12 @@ config="racmc.clank-escrow.mixins.json"
 config="racmc.travel-ship.mixins.json"
 
 [[mixins]]
+config="racmc.hoverboard.mixins.json"
+
+[[mixins]]
+config="racmc.novalis-platform.mixins.json"
+
+[[mixins]]
 config="racmc.bolt-hud.mixins.json"
 
 [[mixins]]
@@ -69,6 +75,12 @@ config="racmc.visibomb-camera.mixins.json"
 
 [[mixins]]
 config="racmc.worn-gloves.mixins.json"
+
+[[mixins]]
+config="racmc.original-music.mixins.json"
+
+[[mixins]]
+config="racmc.swingshot-presentation.mixins.json"
 
 # A list of mods - how many allowed here is determined by the individual mod loader.
 [[mods]] #mandatory

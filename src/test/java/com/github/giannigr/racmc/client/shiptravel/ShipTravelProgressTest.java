@@ -1,5 +1,9 @@
 package com.github.giannigr.racmc.client.shiptravel;
 
+import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay;
+import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
+import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Seat;
@@ -8,6 +12,7 @@ import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Status;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import net.minecraft.world.level.Level;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -72,6 +77,29 @@ class ShipTravelProgressTest {
         assertTrue(trip.arrived());
         assertNull(trip.abort());
         assertFalse(trip.receive(status(Stage.CANCELLED, Failure.CLIENT_ABORT, earliest + 1, offer)));
+    }
+
+    @Test
+    void revealTargetsOnlyTheExteriorAndWaitsForTerrainAndAnOpaqueFrame() {
+        assertTrue(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, NovalisLevel.LEVEL));
+        assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, NovalisGoldRoom.LEVEL));
+        assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, Level.OVERWORLD));
+        assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.KERWAN, NovalisLevel.LEVEL));
+        assertTrue(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.KERWAN,
+                com.github.giannigr.racmc.kerwan.KerwanLevel.LEVEL));
+        assertTrue(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.RILGAR, RilgarRaceCourse.LEVEL));
+        assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.RILGAR, NovalisLevel.LEVEL));
+        assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.KERWAN, RilgarRaceCourse.LEVEL));
+        var rilgarUnavailable = (net.minecraft.network.chat.contents.TranslatableContents)
+                ShipTravelScreen.flightMessage(ShipTravelNetwork.RILGAR, "unavailable").getContents();
+        assertEquals("screen.racmc.ship_travel.rilgar_unavailable", rilgarUnavailable.getKey());
+        var ready = NovalisLevelDisplay.Status.READY;
+        assertFalse(ShipTravelScreen.canReveal(false, true, true, ready));
+        assertFalse(ShipTravelScreen.canReveal(true, false, true, ready));
+        assertFalse(ShipTravelScreen.canReveal(true, true, false, ready));
+        for (var status : NovalisLevelDisplay.Status.values()) {
+            assertEquals(status == ready, ShipTravelScreen.canReveal(true, true, true, status));
+        }
     }
 
     @Test

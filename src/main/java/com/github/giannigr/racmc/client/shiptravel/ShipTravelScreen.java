@@ -3,9 +3,11 @@ package com.github.giannigr.racmc.client.shiptravel;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia;
 import com.github.giannigr.racmc.client.RacMcClient;
-import com.github.giannigr.racmc.client.novalis.NovalisRoomDisplay;
+import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay;
+import com.github.giannigr.racmc.client.novalis.Rac1LevelDisplay;
 import com.github.giannigr.racmc.client.shipmap.media.GalacticMapSound;
-import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
+import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
+import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Presentation;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Stage;
@@ -30,6 +32,9 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -85,7 +90,7 @@ public final class ShipTravelScreen extends Screen {
                              ShipTravelPreview.Mode mode, int shipClass, Status accepted,
                              BooleanSupplier ownsPilot) {
         super(accepted == null ? Component.literal("Novalis flight preview")
-                : Component.translatable(TRAVEL + "to_novalis"));
+                : Component.translatable(TRAVEL + "to_" + accepted.route().getPath()));
         this.client = client;
         this.level = client.level;
         this.connection = client.getConnection();
@@ -101,7 +106,8 @@ public final class ShipTravelScreen extends Screen {
 
     public static boolean openAccepted(Minecraft client, Status accepted, ShipTravelPreparation preparation,
                                        Rac1AudioCatalog.Clip confirmation, BooleanSupplier ownsPilot) {
-        if (accepted.stage() != Stage.ACCEPTED || accepted.failure() != Failure.NONE || confirmation == null
+        if (accepted.stage() != Stage.ACCEPTED || !ShipTravelNetwork.supportsRoute(accepted.route())
+                || accepted.failure() != Failure.NONE || confirmation == null
                 || !RacMcClient.allowsWorldEntry() || !ownsPilot.getAsBoolean()) return false;
         var prepared = preparation.take();
         if (prepared == null) return false;
@@ -189,9 +195,14 @@ public final class ShipTravelScreen extends Screen {
     private boolean observeTarget() {
         if (!connected()) return false;
         var levelOnWire = connection.getLevel();
-        if (levelOnWire == null || !levelOnWire.dimension().equals(NovalisGoldRoom.LEVEL)) return false;
+        if (levelOnWire == null || !isArrivalDimension(trip.route(), levelOnWire.dimension())) return false;
         if (target == null) target = levelOnWire;
         return target == levelOnWire;
+    }
+
+    static boolean isArrivalDimension(ResourceLocation route, ResourceKey<Level> dimension) {
+        if (ShipTravelNetwork.RILGAR.equals(route)) return RilgarRaceCourse.LEVEL.equals(dimension);
+        return ShipTravelNetwork.supportsRoute(route) && route.equals(dimension.location());
     }
 
     private boolean inTarget() {
@@ -219,10 +230,11 @@ public final class ShipTravelScreen extends Screen {
     @Override public void tick() {
         if (!ownsPresentation()) onClose();
         else if (trip != null) {
-            if (System.nanoTime() - acceptedAt >= HANDOFF_TIMEOUT
-                    || (trip.arrived() && NovalisRoomDisplay.status() == NovalisRoomDisplay.Status.UNAVAILABLE)) {
+            if (System.nanoTime() - acceptedAt >= HANDOFF_TIMEOUT) {
                 notifyFlight("unavailable");
                 onClose();
+            } else if (trip.arrived()) {
+                closeIfUnavailable(arrivalStatus());
             }
         } else if (loading != null && System.nanoTime() - loadStarted >= LOAD_TIMEOUT) {
             failed("The verified flight media did not finish loading.", null);
@@ -299,7 +311,8 @@ public final class ShipTravelScreen extends Screen {
         int[] lengths = new int[5];
         for (int i = 0; i < lengths.length; i++) lengths[i] = result.variant(i).endTickExclusive();
         var timeline = new ShipTravelClock(result.ticksPerSecond(), lengths, order);
-        var prepared = new ShipTravelScene(result, shipClass);
+        var prepared = new ShipTravelScene(result, shipClass,
+                trip == null || ShipTravelNetwork.NOVALIS.equals(trip.route()));
         if (!ownsPresentation()) {
             prepared.close();
             onClose();
@@ -312,9 +325,15 @@ public final class ShipTravelScreen extends Screen {
 
     private void renderHandoff(GuiGraphics gui) {
         long now = System.nanoTime();
-        if (trip.arrived() && inTarget() && client.player != null && client.player.level() == target
-                && client.levelRenderer.isSectionCompiled(client.player.blockPosition())
-                && NovalisRoomDisplay.status() == NovalisRoomDisplay.Status.READY && revealStarted == 0) {
+        var status = trip.arrived() ? arrivalStatus() : NovalisLevelDisplay.Status.PREPARING;
+        if (closeIfUnavailable(status)) {
+            return;
+        }
+        boolean exactTarget = inTarget() && client.player != null && client.player.level() == target;
+        boolean compiled = exactTarget && client.levelRenderer.isSectionCompiled(client.player.blockPosition());
+        if (!canReveal(trip.arrived(), exactTarget, compiled, status)) {
+            revealStarted = 0;
+        } else if (revealStarted == 0) {
             revealStarted = now;
         }
         int opacity = revealStarted == 0 ? 255
@@ -324,6 +343,23 @@ public final class ShipTravelScreen extends Screen {
         } else {
             gui.fill(0, 0, width, height, opacity << 24);
         }
+    }
+
+    private NovalisLevelDisplay.Status arrivalStatus() {
+        return Rac1LevelDisplay.status(target, selection.generation());
+    }
+
+    static boolean canReveal(boolean arrived, boolean exactTarget, boolean compiled, NovalisLevelDisplay.Status status) {
+        return arrived && exactTarget && compiled && status == NovalisLevelDisplay.Status.READY;
+    }
+
+    private boolean closeIfUnavailable(NovalisLevelDisplay.Status status) {
+        if (status != NovalisLevelDisplay.Status.UNAVAILABLE && status != NovalisLevelDisplay.Status.STALE) {
+            return false;
+        }
+        notifyFlight("unavailable");
+        onClose();
+        return true;
     }
 
     private void enterTick(int variant, int rawTick) {
@@ -384,8 +420,13 @@ public final class ShipTravelScreen extends Screen {
 
     private void notifyFlight(String message) {
         if (connected() && client.player != null) {
-            client.player.displayClientMessage(Component.translatable(TRAVEL + message), true);
+            client.player.displayClientMessage(flightMessage(trip.route(), message), true);
         }
+    }
+
+    public static Component flightMessage(ResourceLocation route, String message) {
+        String key = ShipTravelNetwork.NOVALIS.equals(route) ? message : route.getPath() + "_" + message;
+        return Component.translatable(TRAVEL + key);
     }
 
     private void shutdown(GameShuttingDownEvent event) {

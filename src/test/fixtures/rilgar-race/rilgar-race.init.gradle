@@ -1,0 +1,8 @@
+allprojects {
+    afterEvaluate {
+        sourceSets.main.java.srcDir('src/test/fixtures/rilgar-race/java')
+        if (project.findProperty('p119NativeRace') == 'true') {
+            sourceSets.main.java.srcDir('src/test/fixtures/rilgar-race/composed')
+        }
+    }
+}

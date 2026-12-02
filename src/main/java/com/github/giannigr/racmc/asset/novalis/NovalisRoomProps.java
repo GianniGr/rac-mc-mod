@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Authored inert placements, in the bind pose. ReRAC ae1e343 gameplay.rs and moby_skinning_lighting.md. */
-final class NovalisRoomProps {
+public final class NovalisRoomProps {
     private static final int PLACEMENTS = 983;
     private static final int PLACEMENT_BYTES = 0x78;
     private static final int PAD_CLASS = 1135;
@@ -23,6 +23,11 @@ final class NovalisRoomProps {
             true, true, 0, true, true);
 
     private NovalisRoomProps() {}
+
+    /** The exterior and isolated Gold room both rely on the same pair of source pads. */
+    public static void verifyPads(ByteBuffer gameplay, ByteBuffer placements) throws AssetFormatException {
+        pad(gameplay, placements);
+    }
 
     static ByteBuffer placements(ByteBuffer gameplay) throws AssetFormatException {
         int section = gameplay.getInt(0x44);

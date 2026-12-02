@@ -5,6 +5,6 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": ["ShipSneakMixin", "ShipPlayerSaveMixin", "ShipPlayerHullCollisionMixin",
     "ShipTravelEntryMixin", "ShipTravelDismountMixin"],
-  "client": ["ShipFocusMixin", "ShipSprintKeyMixin", "ShipPilotRenderMixin"],
+  "client": ["ShipFocusMixin", "ShipSprintKeyMixin", "ShipPilotRenderMixin", "NovalisLevelRendererAccess"],
   "injectors": {"defaultRequire": 1}
 }

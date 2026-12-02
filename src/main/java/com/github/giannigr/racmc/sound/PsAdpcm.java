@@ -6,6 +6,7 @@ import java.util.Arrays;
 /** Independent implementation of the public PlayStation 16-byte / 28-sample ADPCM format. */
 public final class PsAdpcm {
     public static final int MAX_FRAMES = 262144;
+    private static final int MAX_PROFILE_FRAMES = 393_216;
     private static final int[][] FILTER = {{0, 0}, {60, 0}, {115, -52}, {98, -55}, {122, -60}};
     private PsAdpcm() {}
 
@@ -17,10 +18,18 @@ public final class PsAdpcm {
 
     /** Decode up to the first end flag, never past the supplied waveform boundary. */
     public static Decoded decode(byte[] data, int offset, int limit) throws IOException {
+        return decode(data, offset, limit, MAX_FRAMES);
+    }
+
+    /** A verified level score may supply its own frame budget; ordinary waveforms keep the default. */
+    public static Decoded decode(byte[] data, int offset, int limit, int frameLimit) throws IOException {
         if (offset < 0 || limit > data.length || offset >= limit || (offset & 15) != 0) {
             throw new IOException("Invalid ADPCM range");
         }
-        int capacity = Math.min((limit - offset) / 16, MAX_FRAMES);
+        if (frameLimit < 1 || frameLimit > MAX_PROFILE_FRAMES) {
+            throw new IOException("Invalid ADPCM frame limit");
+        }
+        int capacity = Math.min((limit - offset) / 16, frameLimit);
         byte[] pcm = new byte[capacity * 56];
         int h1 = 0, h2 = 0, out = 0, loop = -1;
         for (int frame = 0; frame < capacity; frame++) {

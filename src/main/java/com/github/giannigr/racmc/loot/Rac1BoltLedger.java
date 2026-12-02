@@ -80,11 +80,13 @@ public final class Rac1BoltLedger extends SavedData {
         return true;
     }
 
-    /** Future vendor integration uses this account, never inventory cosmetic items. */
+    /** Vendors use this account, never inventory cosmetic items. */
     public boolean tryDebit(ServerPlayer player, long amount) {
-        if (amount < 0 || balance(player.getUUID()) < amount) return false;
-        balances.put(player.getUUID(), balance(player.getUUID()) - amount);
-        revisions.merge(player.getUUID(), 1L, Long::sum);
+        UUID id = player.getUUID();
+        long balance = balance(id);
+        if (amount < 0 || balance < amount) return false;
+        balances.put(id, balance - amount);
+        revisions.merge(id, 1L, Long::sum);
         setDirty();
         Rac1BoltNetwork.send(player, this, false);
         return true;
@@ -136,7 +138,8 @@ public final class Rac1BoltLedger extends SavedData {
         balances.forEach((id, value) -> {
             CompoundTag account = new CompoundTag();
             account.putUUID("id", id); account.putLong("balance", value);
-            account.putLong("revision", revision(id)); accounts.add(account);
+            account.putLong("revision", revision(id));
+            accounts.add(account);
         });
         tag.put("accounts", accounts);
         ListTag pending = new ListTag();
@@ -162,6 +165,7 @@ public final class Rac1BoltLedger extends SavedData {
             UUID id = account.getUUID("id");
             ledger.balances.put(id, Math.max(0, account.getLong("balance")));
             ledger.revisions.put(id, account.getLong("revision"));
+            // Legacy accounts may also contain shiftyPurchase. Sale eligibility now uses carried stock.
         }
         for (Tag entry : tag.getList("pickups", Tag.TAG_COMPOUND)) {
             CompoundTag value = (CompoundTag) entry;

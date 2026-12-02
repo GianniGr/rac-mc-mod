@@ -4,6 +4,7 @@ import static com.github.giannigr.racmc.asset.novalis.NovalisRoomArt.*;
 import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.*;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
+import com.github.giannigr.racmc.asset.level.Rac1LevelTerrain;
 import com.github.giannigr.racmc.asset.VifCommandList;
 import com.github.giannigr.racmc.asset.VifCommandList.Command;
 import java.nio.ByteBuffer;
@@ -232,7 +233,7 @@ final class NovalisRoomTerrain {
     }
 
     static float uv(short stored) {
-        return stored / (stored < 0 ? 8192f : 4096f);
+        return Rac1LevelTerrain.uv(stored);
     }
 
     static void strips(ByteBuffer strips, byte[] indices, Vertex[] vertices, Material[] materials,

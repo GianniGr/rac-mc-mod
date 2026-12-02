@@ -76,6 +76,7 @@ public class RacMcMod {
         // The kinds of entity of the mod are registered with the same bus.
         RacMcEntities.register(modEventBus);
         com.github.giannigr.racmc.ship.Rac1Ships.register(modEventBus);
+        com.github.giannigr.racmc.hoverboard.Hoverboards.register(modEventBus);
         // The tab of the creative mode of the mod is registered with the same bus.
         RacMcCreativeTabs.register(modEventBus);
         StructureSupplies.register(modEventBus);

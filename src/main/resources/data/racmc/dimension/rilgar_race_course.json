@@ -1,0 +1,7 @@
+{
+  "type": "racmc:rilgar_race_course",
+  "generator": {
+    "type": "racmc:rilgar_track",
+    "biome": "minecraft:the_void"
+  }
+}

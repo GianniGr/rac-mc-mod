@@ -1,0 +1,14 @@
+{
+  "textures": { "rock": "minecraft:block/sandstone_top", "particle": "#rock" },
+  "elements": [{
+    "from": [0, 4, 0], "to": [16, 16, 16],
+    "faces": {
+      "down":  { "texture": "#rock" },
+      "up":    { "texture": "#rock", "cullface": "up" },
+      "north": { "texture": "#rock", "cullface": "north" },
+      "south": { "texture": "#rock", "cullface": "south" },
+      "west":  { "texture": "#rock", "cullface": "west" },
+      "east":  { "texture": "#rock", "cullface": "east" }
+    }
+  }]
+}
