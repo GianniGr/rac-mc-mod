@@ -7,6 +7,7 @@ import com.github.giannigr.racmc.shifty.ShiftySaleNetwork.Quote;
 import com.github.giannigr.racmc.shifty.ShiftySaleNetwork.Reply;
 import com.github.giannigr.racmc.shifty.ShiftySaleNetwork.Status;
 import com.github.giannigr.racmc.shop.Rac1ShiftySale;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -27,6 +28,8 @@ public final class ShiftySaleServer {
     public static final int SESSION_TICKS = 1200;
     private static final int REOPEN_TICKS = 10;
     private static final Map<MinecraftServer, ShiftySaleServer> SERVERS = new IdentityHashMap<>();
+    private static final Comparator<Session> VIEWER_ORDER =
+            Comparator.comparingLong((Session session) -> session.openedAt).thenComparingInt(session -> session.buyer.getId());
 
     private record Pending(Quote quote, long revision) {}
 
@@ -66,10 +69,10 @@ public final class ShiftySaleServer {
         var session = new Session(buyer, actor, now);
         sessions.put(buyer.getUUID(), session);
         if (existing != null) {
-            refreshActor(existing.actor);
+            if (existing.actor != actor) refreshActor(existing.actor);
             sendClosed(existing);
         }
-        actor.setConversing(true);
+        refreshActor(actor);
         buyer.stopUsingItem();
         ShiftySaleNetwork.send(buyer, new Opened(session.token, actor.getId(), actor.getUUID()));
         return true;
@@ -121,6 +124,8 @@ public final class ShiftySaleServer {
 
     private static boolean available(ServerPlayer buyer, ShiftySalesman actor, ServerLevel level) {
         return buyer.serverLevel() == level && buyer.isAlive() && !buyer.isRemoved() && !buyer.hasDisconnected()
+                && buyer.connection != null && buyer.connection.isAcceptingMessages()
+                && level.getServer().getPlayerList().getPlayer(buyer.getUUID()) == buyer
                 && buyer.gameMode.getGameModeForPlayer() == GameType.SURVIVAL && buyer.containerMenu == buyer.inventoryMenu
                 && actor.level() == level && !actor.isRemoved() && level.hasChunkAt(actor.blockPosition())
                 && level.getEntity(actor.getUUID()) == actor && level.getEntity(actor.getId()) == actor
@@ -147,7 +152,11 @@ public final class ShiftySaleServer {
     }
 
     private void refreshActor(ShiftySalesman actor) {
-        actor.setConversing(sessions.values().stream().anyMatch(session -> session.actor == actor));
+        long now = now();
+        // A shared pose follows the first active viewer; concurrent buyers still have private sale state.
+        var target = sessions.values().stream().filter(session -> session.actor == actor && valid(session, now))
+                .min(VIEWER_ORDER).map(session -> session.buyer).orElse(null);
+        actor.setConversationTarget(target);
     }
 
     private long now() { return server.overworld().getGameTime(); }
