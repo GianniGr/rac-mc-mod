@@ -7,7 +7,9 @@ allprojects {
     def stage = project.findProperty('novalisTravelStage') ?: 'check'
     if (!(stage in ['check', 'write', 'read', 'operator', 'originalRoom', 'oldOriginalRoom', 'platformCheck', 'platformWrite', 'platformRead',
                     'kerwanCheck', 'kerwanWrite', 'kerwanRead', 'rilgarCheck', 'rilgarRead', 'rilgarLegacyRead',
-                    'rilgarUpgradeRead', 'rilgarOccupiedRead', 'aridiaWrite', 'aridiaRead'])) {
+                    'rilgarUpgradeRead', 'rilgarOccupiedRead', 'aridiaWrite', 'aridiaRead',
+                    'aridiaCheckpointWrite', 'aridiaCheckpointRead',
+                    'planetInventory', 'planetWrite', 'planetRead'])) {
         throw new GradleException('Unknown travel fixture stage: ' + stage)
     }
     def directory = file(requested)

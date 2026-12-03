@@ -9,7 +9,8 @@ import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 
 /** Saved expedition phase paired with the original Overworld stand; no client or exterior coordinates. */
-record NovalisVisitAnchor(NovalisReturnAnchor overworld, Phase phase) {
+record NovalisVisitAnchor(NovalisReturnAnchor overworld, Phase phase, boolean recovering,
+                           @Nullable PlanetCheckpoint checkpoint) {
     private static final int SHIP_VISIT_VERSION = 3;
     private static final int FOOT_VISIT_VERSION = 4;
     private static final String LANDING_ROUTE = "novalis_landing";
@@ -45,12 +46,19 @@ record NovalisVisitAnchor(NovalisReturnAnchor overworld, Phase phase) {
         }
     }
 
+    NovalisVisitAnchor(NovalisReturnAnchor overworld, Phase phase) {
+        this(overworld, phase, false, null);
+    }
+
     CompoundTag save() {
-        if (phase == Phase.LEGACY_ROOM) return overworld.save();
-        CompoundTag tag = new CompoundTag();
-        tag.putInt("version", overworld.shipBerth() ? SHIP_VISIT_VERSION : FOOT_VISIT_VERSION);
-        tag.put("overworld", overworld.save());
-        tag.putString("route", phase.route);
+        CompoundTag tag = phase == Phase.LEGACY_ROOM ? overworld.save() : new CompoundTag();
+        if (phase != Phase.LEGACY_ROOM) {
+            tag.putInt("version", overworld.shipBerth() ? SHIP_VISIT_VERSION : FOOT_VISIT_VERSION);
+            tag.put("overworld", overworld.save());
+            tag.putString("route", phase.route);
+        }
+        if (recovering) tag.putBoolean("recovering", true);
+        if (checkpoint != null) tag.putString("checkpoint", checkpoint.id);
         return tag;
     }
 
@@ -59,7 +67,7 @@ record NovalisVisitAnchor(NovalisReturnAnchor overworld, Phase phase) {
         int version = tag.getInt("version");
         if (version != SHIP_VISIT_VERSION && version != FOOT_VISIT_VERSION) {
             NovalisReturnAnchor legacy = NovalisReturnAnchor.read(tag);
-            return legacy == null ? null : new NovalisVisitAnchor(legacy, Phase.LEGACY_ROOM);
+            return legacy == null ? null : new NovalisVisitAnchor(legacy, Phase.LEGACY_ROOM, tag.getBoolean("recovering"), null);
         }
         if (!tag.contains("overworld", CompoundTag.TAG_COMPOUND)
                 || !tag.contains("route", CompoundTag.TAG_STRING)) return null;
@@ -74,6 +82,7 @@ record NovalisVisitAnchor(NovalisReturnAnchor overworld, Phase phase) {
             default -> null;
         };
         return phase == null || phase.preparesBerthOnDemand() && !berth.shipBerth()
-                ? null : new NovalisVisitAnchor(berth, phase);
+                ? null : new NovalisVisitAnchor(berth, phase, tag.getBoolean("recovering"),
+                        PlanetCheckpoint.read(tag.getString("checkpoint"), phase));
     }
 }

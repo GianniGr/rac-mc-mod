@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.novalis.collision;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.OriginalCollisionGenerator;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
@@ -60,6 +61,13 @@ public final class NovalisCollisionWorld {
     public static NovalisCollisionIdentity identity(MinecraftServer server, ResourceKey<Level> level) {
         var prepared = ACTIVE.getOrDefault(server, Map.of()).get(level);
         return prepared == null ? NovalisCollisionIdentity.NATIVE : prepared.identity();
+    }
+
+    /** A respawn must use the geometry admitted for this world, including native mode. */
+    public static boolean matchesActiveGeometry(ServerLevel level) {
+        var prepared = ACTIVE.getOrDefault(level.getServer(), Map.of()).get(level.dimension());
+        var mesh = LevelTriangleMeshes.get(level).orElse(null);
+        return mesh == (prepared == null ? null : prepared.mesh());
     }
 
     static Map<ResourceKey<Level>, NovalisCollisionIdentity> identities(MinecraftServer server) {

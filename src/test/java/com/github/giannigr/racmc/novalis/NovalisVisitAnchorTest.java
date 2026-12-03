@@ -104,6 +104,20 @@ final class NovalisVisitAnchorTest {
     }
 
     @Test
+    void recoveryAndKnownCheckpointSurviveRestartWithoutStoringClientCoordinates() {
+        var visit = new NovalisVisitAnchor(BERTH, Phase.LINKED_ROOM, true, PlanetCheckpoint.NOVALIS_CRATER);
+        var tag = visit.save();
+        assertEquals(visit, NovalisVisitAnchor.read(tag));
+        assertEquals("novalis/crater", tag.getString("checkpoint"));
+        assertEquals(BERTH.save(), tag.getCompound("overworld"));
+        tag.putString("route", "aridia_landing");
+        assertNull(NovalisVisitAnchor.read(tag).checkpoint());
+        tag.putString("route", "novalis_gold_link");
+        tag.putString("checkpoint", "novalis/unverified");
+        assertNull(NovalisVisitAnchor.read(tag).checkpoint());
+    }
+
+    @Test
     void exteriorAndGoldRoomUseSeparateVerifiedTransforms() {
         assertEquals("racmc:novalis", NovalisLevel.LEVEL.location().toString());
         Vec3 origin = NovalisLevel.SOURCE_ORIGIN;

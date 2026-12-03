@@ -62,6 +62,7 @@ public final class NovalisNpcProgress {
             if (story.start(player, run)
                     && story.accept(player, run, SPEAK, npc.getUUID(), Set.of(),
                             () -> npc.available(player)) == StoryServer.ActionResult.COMPLETED) {
+                NovalisRoomVisit.earnChairmanCheckpoint(player);
                 say(player, "Chairman: Thank you. Here are the coordinates for Kerwan.");
             }
         } finally {

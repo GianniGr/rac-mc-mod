@@ -19,6 +19,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
@@ -28,10 +29,13 @@ public final class NovalisRoomEvents {
     @SubscribeEvent
     public static void register(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("racmc_novalis")
-                .requires(source -> source.hasPermission(2))
-                .then(Commands.literal("enter").executes(context -> reportEntry(context.getSource(),
+                .then(Commands.literal("recover").executes(context -> reportEntry(context.getSource(),
+                        NovalisRoomVisit.requestDeathRecovery(context.getSource().getPlayerOrException()))))
+                .then(Commands.literal("enter").requires(source -> source.hasPermission(2))
+                        .executes(context -> reportEntry(context.getSource(),
                         NovalisRoomVisit.tryEnterExterior(context.getSource().getPlayerOrException()))))
-                .then(Commands.literal("enter_gold_room").executes(context -> reportEntry(context.getSource(),
+                .then(Commands.literal("enter_gold_room").requires(source -> source.hasPermission(2))
+                        .executes(context -> reportEntry(context.getSource(),
                         NovalisRoomVisit.tryEnter(context.getSource().getPlayerOrException())))));
     }
 
@@ -78,6 +82,11 @@ public final class NovalisRoomEvents {
     }
 
     @SubscribeEvent
+    public static void checkpoint(PlayerTickEvent.Post event) {
+        if (event.getEntity() instanceof ServerPlayer player) NovalisRoomVisit.updateCheckpoint(player);
+    }
+
+    @SubscribeEvent
     public static void stopping(ServerStoppingEvent event) {
         NovalisRoomVisit.stopping(event.getServer());
     }
@@ -106,14 +115,15 @@ public final class NovalisRoomEvents {
     @SubscribeEvent
     public static void respawned(PlayerEvent.PlayerRespawnEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            NovalisRoomVisit.login(player);
+            NovalisRoomVisit.respawned(player);
         }
     }
 
     @SubscribeEvent
     public static void cloned(PlayerEvent.Clone event) {
-        if (event.isWasDeath() && event.getOriginal() instanceof ServerPlayer player) {
-            NovalisRoomVisit.clearVisit(player);
+        if (event.getOriginal() instanceof ServerPlayer original
+                && event.getEntity() instanceof ServerPlayer replacement) {
+            NovalisRoomVisit.cloneVisit(original, replacement, event.isWasDeath());
         }
     }
 

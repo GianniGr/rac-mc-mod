@@ -68,6 +68,7 @@ import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ClientInformation;
@@ -79,15 +80,21 @@ import net.minecraft.server.level.TicketType;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.players.ServerOpListEntry;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.LevelResource;
@@ -102,6 +109,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityMountEvent;
 import net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -113,6 +121,12 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class NovalisTravelGameTests {
     private static final String ANCHOR = "racmc:novalis_test_return";
+    private static final GameProfile PLANET_VISITOR = new GameProfile(
+            UUID.fromString("266b264b-a3c1-4efb-8b35-b84b3a5ab70d"), "PlanetVisitor");
+    private static final Vec3 PLANET_BERTH = new Vec3(35.625, 65, 36.375);
+    private static final Vec3 CRATER_CHECKPOINT = NovalisLevel.sourceToWorld(159.50531006, 208.44345093, 40);
+    private static final Vec3 ARIDIA_CHECKPOINT = AridiaLevel.sourceToWorld(191.26690674, 126.43125916, 25.25);
+    private static final BlockPos PLAYER_SPAWN = new BlockPos(55, 66, 55);
     private static final GameProfile SAVED = new GameProfile(
             UUID.fromString("266b264b-a3c1-4efb-8b35-b84b3a5ab70c"), "NovalisVisitor");
     private static final GameProfile RIDER = new GameProfile(
@@ -149,7 +163,8 @@ public final class NovalisTravelGameTests {
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void originalRoomLaunch(ServerAboutToStartEvent event) {
         String stage = System.getProperty("racmc.novalisTravelStage");
-        if ("originalRoom".equals(stage) || "oldOriginalRoom".equals(stage)) {
+        if ("originalRoom".equals(stage) || "oldOriginalRoom".equals(stage)
+                || "planetWrite".equals(stage) || "planetRead".equals(stage)) {
             var storage = ((NovalisCollisionServerAccess) event.getServer()).racmc$novalisStorage();
             NovalisCollisionWorld.dedicatedLaunch(storage, storage.hasWorldData());
         }
@@ -158,7 +173,8 @@ public final class NovalisTravelGameTests {
     @GameTest(template = "empty", timeoutTicks = 560)
     public static void routeLifecycle(GameTestHelper h) {
         String stage = System.getProperty("racmc.novalisTravelStage", "check");
-        if (stage.startsWith("kerwan") || stage.startsWith("rilgar") || stage.startsWith("aridia")) {
+        if (stage.startsWith("kerwan") || stage.startsWith("rilgar") || stage.startsWith("aridia")
+                || stage.startsWith("planet")) {
             h.succeed();
             return;
         }
@@ -269,19 +285,24 @@ public final class NovalisTravelGameTests {
                 Rac1TravelShip deniedShip = firstArrived ? secondShip : ship;
                 h.assertTrue(directArrival(h, denied, deniedShip) == NovalisRoomVisit.Result.OK,
                         "Could not stage death after a real ship arrival");
+                var savedBerth = context(denied).copy();
+                acknowledgeTeleport(denied, sink(denied));
                 denied.kill();
-                ServerPlayer respawned = denied.server.getPlayerList().respawn(denied, false, Entity.RemovalReason.KILLED);
-                h.assertTrue(respawned.serverLevel() == overworld && !respawned.getPersistentData().contains(ANCHOR),
-                        "Death carried a ship expedition into the respawn");
-                 logout(respawned);
-                 legacyAndDeath(h, overworld, first.offset(19, 0, 0));
-                var pending = openGoldCase(h, expiryBuyer, Rac1GoldWeapon.BLASTER, 2.1, 0);
-                h.runAfterDelay(201, () -> {
-                    expectGoldResult(h, expiryBuyer, pending, NovalisGoldCaseNetwork.Status.STALE);
-                    use(h, expiryBuyer, GOLD_PAD);
-                    assertOverworld(h, expiryBuyer, Vec3.atBottomCenterOf(first.offset(19, 0, 0)));
-                    logout(expiryBuyer);
-                    h.succeed();
+                ServerPlayer respawned = clientRespawn(denied);
+                h.assertTrue(respawned.serverLevel().dimension().equals(NovalisLevel.LEVEL)
+                                && respawned.position().equals(NovalisLevel.WORLD_ORIGIN)
+                                && context(respawned).equals(savedBerth),
+                        "Death lost the ship expedition or missed the authored landing");
+                logout(respawned);
+                legacyAndDeath(h, overworld, first.offset(19, 0, 0), () -> {
+                    var pending = openGoldCase(h, expiryBuyer, Rac1GoldWeapon.BLASTER, 2.1, 0);
+                    h.runAfterDelay(201, () -> {
+                        expectGoldResult(h, expiryBuyer, pending, NovalisGoldCaseNetwork.Status.STALE);
+                        use(h, expiryBuyer, GOLD_PAD);
+                        assertOverworld(h, expiryBuyer, Vec3.atBottomCenterOf(first.offset(19, 0, 0)));
+                        logout(expiryBuyer);
+                        h.succeed();
+                    });
                 });
             });
         });
@@ -421,13 +442,20 @@ public final class NovalisTravelGameTests {
              visitor.setOnGround(true);
              h.assertTrue(command(visitor, "start") == 1 && command(visitor, "return") == 0
                      && command(visitor, "cancel") == 1, "Legacy grid broke race start/cancel or mounted return");
-             place(visitor, landing, 0);
-             visitor.setYRot(RilgarCity.LANDING_YAW);
-            course.getChunkSource().move(visitor);
-            overworld.setBlockAndUpdate(BlockPos.containing(berth(visitor)), Blocks.GLASS.defaultBlockState());
+            place(visitor, entry.position(), 0);
+            visitor.setYRot(entry.yaw());
+            h.assertTrue(command(visitor, "start") == 1 && visitor.isPassenger(), "Could not stage an active mounted race");
+            var saved = context(visitor).copy();
+            visitor.kill();
+            var respawned = clientRespawn(visitor);
+            h.assertTrue(respawned.serverLevel() == course && respawned.position().equals(landing)
+                            && !respawned.isPassenger() && context(respawned).equals(saved),
+                    "Race death did not clean up and restore the city landing");
+            course.getChunkSource().move(respawned);
+            overworld.setBlockAndUpdate(BlockPos.containing(berth(respawned)), Blocks.GLASS.defaultBlockState());
             System.out.println("RILGAR SHIP WRITE: cold ready arrival, canceled selection, same-tick occupancy; writer="
-                    + visitor.getUUID() + ", berth=" + berth(visitor));
-            logout(visitor);
+                    + respawned.getUUID() + ", berth=" + berth(respawned));
+            logout(respawned);
             logout(waiting);
         }).thenSucceed();
     }
@@ -640,7 +668,7 @@ public final class NovalisTravelGameTests {
         h.assertTrue(aridia != null && NovalisCollisionWorld.identity(server, AridiaLevel.KEY).original()
                         && LevelTriangleMeshes.get(aridia).isPresent(),
                 "Fixture requires the original Aridia mesh through normal world startup");
-        if (stage.equals("aridiaWrite")) {
+        if (stage.endsWith("Write")) {
             writeAridiaVisit(h, aridia, 0);
         } else {
             readAridiaVisit(h, aridia, 0);
@@ -744,9 +772,24 @@ public final class NovalisTravelGameTests {
                         "Expected exact native Aridia arrival: " + result + " / " + pilot.position());
                 h.assertTrue("aridia_landing".equals(context(pilot).getString("route")), "Missing saved Aridia route");
                 h.getLevel().setBlockAndUpdate(BlockPos.containing(berth(pilot)), Blocks.GLASS.defaultBlockState());
-                if (index == 1) place(pilot, Vec3.atBottomCenterOf(AridiaLevel.DEPARTURE_MARKER.above()), 90);
-                logout(pilot);
-                writeAridiaVisit(h, aridia, index + 1);
+                if (index == 1 || !aridiaCheckpointStage()) {
+                    if (index == 1) place(pilot, Vec3.atBottomCenterOf(AridiaLevel.DEPARTURE_MARKER.above()), 90);
+                    logout(pilot);
+                    writeAridiaVisit(h, aridia, index + 1);
+                } else {
+                    var checkpointChunks = travelHalo(pilot, ARIDIA_CHECKPOINT);
+                    acknowledgeTeleport(pilot, sink(pilot));
+                    for (var chunk : checkpointChunks) aridia.getChunkSource().addRegionTicket(FIXTURE_TICKET, chunk, 2, chunk);
+                    h.startSequence().thenWaitUntil(() -> {
+                        allowBackgroundChunkTime();
+                        h.assertTrue(checkpointChunks.stream().allMatch(pos -> aridia.areEntitiesLoaded(pos.toLong())),
+                                "Canyon checkpoint halo still loading");
+                    }).thenExecute(() -> {
+                        walkIntoAridiaCheckpoint(h, pilot, aridia);
+                        logout(pilot);
+                        writeAridiaVisit(h, aridia, index + 1);
+                    });
+                }
             });
         });
     }
@@ -777,28 +820,49 @@ public final class NovalisTravelGameTests {
             if (!ready) allowBackgroundChunkTime();
             h.assertTrue(ready, "The restarted visitor is still loading the native marker halo");
         }).thenExecute(() -> {
+            if (index == 0 && aridiaCheckpointStage()) {
+                h.assertTrue("aridia/canyon".equals(saved.getString("checkpoint")), "Aridia checkpoint did not survive restart");
+                pilot.kill();
+                var respawned = clientRespawn(pilot);
+                h.assertTrue(respawned.serverLevel() == aridia && respawned.position().equals(ARIDIA_CHECKPOINT)
+                                && context(respawned).equals(saved),
+                        "Restarted Aridia visitor did not respawn at the authored canyon checkpoint: " + respawned.position());
+                returnAridiaVisitor(h, aridia, index, respawned, markerTop, obstruction, berth, saved);
+            } else {
+                returnAridiaVisitor(h, aridia, index, pilot, markerTop, obstruction, berth, saved);
+            }
+        });
+    }
+
+    private static boolean aridiaCheckpointStage() {
+        return System.getProperty("racmc.novalisTravelStage", "").startsWith("aridiaCheckpoint");
+    }
+
+    private static void returnAridiaVisitor(GameTestHelper h, ServerLevel aridia, int index, ServerPlayer pilot,
+                                            Vec3 markerTop, BlockPos obstruction, Vec3 berth, CompoundTag saved) {
+        var overworld = h.getLevel();
+        var sink = sink(pilot);
+        use(h, pilot, markerTop);
+        h.assertTrue(sink.feedback.isBlank(), "Aridia marker refused the return request: " + sink.feedback);
+        assertTickets(h, overworld, travelHalo(pilot, berth));
+        var editedChunk = new ChunkPos(obstruction);
+        overworld.getChunkSource().addRegionTicket(FIXTURE_TICKET, editedChunk, 2, editedChunk);
+        h.startSequence().thenWaitUntil(() -> awaitTicketsClosed(h, overworld)).thenExecute(() -> {
+            h.assertTrue(pilot.serverLevel() == aridia && saved.equals(context(pilot))
+                            && overworld.getBlockState(obstruction).is(Blocks.GLASS)
+                            && sink.feedback.contains("Aridia return anchor"),
+                    "Obstructed Aridia return erased the visit or overwrote the block");
+            overworld.setBlockAndUpdate(obstruction, Blocks.AIR.defaultBlockState());
             use(h, pilot, markerTop);
-            h.assertTrue(sink.feedback.isBlank(), "Aridia marker refused the return request: " + sink.feedback);
-            assertTickets(h, overworld, travelHalo(pilot, berth));
-            var editedChunk = new ChunkPos(obstruction);
-            overworld.getChunkSource().addRegionTicket(FIXTURE_TICKET, editedChunk, 2, editedChunk);
-            h.startSequence().thenWaitUntil(() -> awaitTicketsClosed(h, overworld)).thenExecute(() -> {
-                h.assertTrue(pilot.serverLevel() == aridia && saved.equals(context(pilot))
-                                && overworld.getBlockState(obstruction).is(Blocks.GLASS)
-                                && sink.feedback.contains("Aridia return anchor"),
-                        "Obstructed Aridia return erased the visit or overwrote the block");
-                overworld.setBlockAndUpdate(obstruction, Blocks.AIR.defaultBlockState());
-                use(h, pilot, markerTop);
-                overworld.getChunkSource().removeRegionTicket(FIXTURE_TICKET, editedChunk, 2, editedChunk);
-                h.startSequence().thenWaitUntil(() -> {
-                    if (pilot.serverLevel() != overworld) allowBackgroundChunkTime();
-                    h.assertTrue(pilot.serverLevel() == overworld, "Awaiting exact Aridia berth retry");
-                }).thenExecute(() -> {
-                    assertOverworld(h, pilot, berth);
-                    h.assertTrue(berth.equals(pilot.position()), "Aridia return shifted the exact berth");
-                    logout(pilot);
-                    readAridiaVisit(h, aridia, index + 1);
-                });
+            overworld.getChunkSource().removeRegionTicket(FIXTURE_TICKET, editedChunk, 2, editedChunk);
+            h.startSequence().thenWaitUntil(() -> {
+                if (pilot.serverLevel() != overworld) allowBackgroundChunkTime();
+                h.assertTrue(pilot.serverLevel() == overworld, "Awaiting exact Aridia berth retry");
+            }).thenExecute(() -> {
+                assertOverworld(h, pilot, berth);
+                h.assertTrue(berth.equals(pilot.position()), "Aridia return shifted the exact berth");
+                logout(pilot);
+                readAridiaVisit(h, aridia, index + 1);
             });
         });
     }
@@ -819,7 +883,14 @@ public final class NovalisTravelGameTests {
             h.assertTrue(pilot.serverLevel() == city && "kerwan_landing".equals(context(pilot).getString("route")),
                     "Native save did not restore the Kerwan visit");
             h.startSequence().thenWaitUntil(() -> awaitTicketsClosed(h, city))
-                    .thenExecute(() -> tryKerwanReturn(h, pilot, true));
+                    .thenExecute(() -> {
+                        var saved = context(pilot).copy();
+                        pilot.kill();
+                        var respawned = clientRespawn(pilot);
+                        h.assertTrue(respawned.serverLevel() == city && respawned.position().equals(KerwanLevel.ARRIVAL)
+                                        && context(respawned).equals(saved), "Kerwan death did not restore the exact landing");
+                        tryKerwanReturn(h, respawned, true);
+                    });
             return;
         }
 
@@ -1308,11 +1379,28 @@ public final class NovalisTravelGameTests {
 
         h.assertTrue(operatorCommand(player, "enter_gold_room") == 1 && player.serverLevel().dimension().equals(NovalisGoldRoom.LEVEL),
                 "The explicit operator shortcut did not go directly to the Gold Room");
-        use(h, player, GOLD_PAD);
-        assertOverworld(h, player, feet);
-        logout(player);
-        System.out.println("NOVALIS_OPERATOR_ROUND_TRIP_PASS");
-        h.succeed();
+        var saved = context(player).copy();
+        var room = player.serverLevel();
+        var arrival = player.position();
+        acknowledgeTeleport(player, sink(player));
+        var chunks = travelHalo(player, arrival);
+        h.startSequence().thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(chunks.stream().allMatch(pos -> room.areEntitiesLoaded(pos.toLong())),
+                    "Gold Room respawn halo still loading");
+        }).thenExecute(() -> {
+            player.kill();
+            var replacement = clientRespawn(player);
+            h.assertTrue(replacement.serverLevel() == room && replacement.position().equals(arrival)
+                            && context(replacement).equals(saved),
+                    "Gold Room death did not restore its legacy visit and room landing");
+            use(h, replacement, GOLD_PAD);
+            assertOverworld(h, replacement, feet);
+            h.assertTrue(replacement.position().equals(feet) && replacement.getYRot() == yaw && replacement.getXRot() == pitch,
+                    "Gold Room death changed the original Overworld pose");
+            logout(replacement);
+            System.out.println("NOVALIS_OPERATOR_ROUND_TRIP_PASS");
+        }).thenSucceed();
     }
 
     private static void verifyOriginalRoom(GameTestHelper h, ServerPlayer player) {
@@ -1667,7 +1755,7 @@ public final class NovalisTravelGameTests {
         return (PacketSink) connection(player);
     }
 
-    private static void legacyAndDeath(GameTestHelper h, ServerLevel overworld, BlockPos stand) {
+    private static void legacyAndDeath(GameTestHelper h, ServerLevel overworld, BlockPos stand, Runnable complete) {
         overworld.getChunk(stand);
         overworld.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
         ServerPlayer legacy = login(overworld, fresh("NovalisLegacy"));
@@ -1696,11 +1784,271 @@ public final class NovalisTravelGameTests {
         assertOverworld(h, legacy, feet);
         place(legacy, feet, 0);
         h.assertTrue(NovalisRoomVisit.tryEnter(legacy) == NovalisRoomVisit.Result.OK, "Could not stage death in room");
-        legacy.kill();
-        legacy = overworld.getServer().getPlayerList().respawn(legacy, false, Entity.RemovalReason.KILLED);
-        h.assertTrue(legacy.serverLevel() == overworld && !legacy.getPersistentData().contains(ANCHOR),
-                "Death kept a stale Novalis visit or respawned into managed space");
-        logout(legacy);
+        acknowledgeTeleport(legacy, sink(legacy));
+        var saved = context(legacy).copy();
+        var original = legacy;
+        var room = original.serverLevel();
+        var halo = travelHalo(original, original.position());
+        h.startSequence().thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(halo.stream().allMatch(pos -> room.areEntitiesLoaded(pos.toLong())),
+                    "Legacy room respawn halo still loading");
+        }).thenExecute(() -> {
+            original.kill();
+            var replacement = clientRespawn(original);
+            h.assertTrue(replacement.serverLevel() == room && saved.getInt("version") == 1
+                            && context(replacement).equals(saved),
+                    "Death lost the legacy room visit: " + replacement.serverLevel().dimension() + " " + context(replacement));
+            use(h, replacement, GOLD_PAD);
+            assertOverworld(h, replacement, feet);
+            logout(replacement);
+            complete.run();
+        });
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 560)
+    public static void planetInventory(GameTestHelper h) {
+        if (!"planetInventory".equals(System.getProperty("racmc.novalisTravelStage"))) {
+            h.succeed();
+            return;
+        }
+        ServerLevel overworld = h.getLevel();
+        var server = overworld.getServer();
+        var keepRule = overworld.getGameRules().getRule(GameRules.RULE_KEEPINVENTORY);
+        boolean startingRule = keepRule.get();
+        try {
+            keepRule.set(false, server);
+            for (var key : List.of(NovalisLevel.LEVEL, NovalisGoldRoom.LEVEL, KerwanLevel.LEVEL,
+                    RilgarRaceCourse.LEVEL, AridiaLevel.KEY)) {
+                var planet = server.getLevel(key);
+                verifyDeathInventory(h, planet, true, GameType.SURVIVAL);
+                verifyDeathInventory(h, planet, true, GameType.CREATIVE);
+                h.assertTrue(!keepRule.get(), "Planet death changed the server gamerule");
+            }
+            verifyDeathInventory(h, overworld, false, GameType.SURVIVAL);
+            keepRule.set(true, server);
+            verifyDeathInventory(h, overworld, true, GameType.SURVIVAL);
+            h.assertTrue(keepRule.get(), "Overworld death changed the server gamerule");
+        } finally {
+            keepRule.set(startingRule, server);
+        }
+        h.succeed();
+    }
+
+    private static void verifyDeathInventory(GameTestHelper h, ServerLevel deathLevel, boolean keeps, GameType mode) {
+        ServerLevel overworld = deathLevel.getServer().overworld();
+        var player = login(overworld, fresh("DeathInventory"));
+        var attacker = login(overworld, fresh("DeathAttacker"));
+        if (deathLevel != overworld) {
+            // Fixture-only placement isolates the dimension rule from visit admission.
+            insertInDeathLevel(player, deathLevel);
+            insertInDeathLevel(attacker, deathLevel);
+        }
+        var feet = new Vec3(8.5, 135, 8.5);
+        place(player, feet, 0);
+        place(attacker, feet.add(2, 0, 0), 0);
+        player.setGameMode(mode);
+        player.getInventory().setItem(5, new ItemStack(Items.DIAMOND, 7));
+        player.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        player.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        player.experienceLevel = 12;
+        player.totalExperience = 211;
+        player.experienceProgress = .625F;
+        player.getFoodData().setFoodLevel(5);
+        player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, 600));
+        player.tick();
+        player.setLastHurtByPlayer(attacker);
+        player.kill();
+        h.assertTrue(player.isDeadOrDying(), "Fixture did not actually kill " + mode);
+        var around = new AABB(feet, feet).inflate(3);
+        var drops = deathLevel.getEntitiesOfClass(ItemEntity.class, around);
+        var xp = deathLevel.getEntitiesOfClass(ExperienceOrb.class, around);
+        h.assertTrue(drops.size() == (keeps ? 0 : 3) && xp.isEmpty() == keeps,
+                "Wrong death drops or XP orbs in " + deathLevel.dimension().location() + ": " + drops.size() + "/" + xp.size());
+        var replacement = clientRespawn(player);
+        h.assertTrue(replacement.serverLevel() == overworld && replacement.gameMode.getGameModeForPlayer() == mode,
+                "Unmanaged death did not use the normal Overworld respawn");
+        h.assertTrue(replacement.getInventory().getItem(5).getCount() == (keeps ? 7 : 0)
+                        && replacement.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET) == keeps
+                        && replacement.getOffhandItem().is(Items.SHIELD) == keeps
+                        && replacement.experienceLevel == (keeps ? 12 : 0)
+                        && replacement.totalExperience == (keeps ? 211 : 0)
+                        && replacement.experienceProgress == (keeps ? .625F : 0),
+                "Incorrect native restore after death in " + deathLevel.dimension().location());
+        h.assertTrue(replacement.getHealth() == replacement.getMaxHealth() && replacement.getFoodData().getFoodLevel() == 20
+                        && replacement.getActiveEffects().isEmpty(), "Inventory changed vanilla health/food/effect reset");
+        drops.forEach(Entity::discard);
+        xp.forEach(Entity::discard);
+        if (attacker.serverLevel() != overworld) insertInDeathLevel(attacker, overworld);
+        logout(attacker);
+        logout(replacement);
+    }
+
+    private static void insertInDeathLevel(ServerPlayer player, ServerLevel level) {
+        player.serverLevel().removePlayerImmediately(player, Entity.RemovalReason.CHANGED_DIMENSION);
+        player.revive();
+        player.setServerLevel(level);
+        level.addDuringTeleport(player);
+    }
+
+    private static ServerPlayer clientRespawn(ServerPlayer previous) {
+        previous.connection.handleClientCommand(new ServerboundClientCommandPacket(
+                ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+        var replacement = previous.server.getPlayerList().getPlayer(previous.getUUID());
+        if (replacement == null || replacement == previous) throw new IllegalStateException("No native respawn clone");
+        acknowledgeTeleport(replacement, sink(replacement));
+        return replacement;
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 900)
+    public static void planetRespawn(GameTestHelper h) {
+        var stage = System.getProperty("racmc.novalisTravelStage");
+        if (!"planetWrite".equals(stage) && !"planetRead".equals(stage)) {
+            h.succeed();
+            return;
+        }
+        ServerLevel overworld = h.getLevel();
+        ServerLevel novalis = overworld.getServer().getLevel(NovalisLevel.LEVEL);
+        var player = login(overworld, PLANET_VISITOR);
+        BlockPos support = BlockPos.containing(PLANET_BERTH).below();
+        if ("planetRead".equals(stage)) {
+            h.assertTrue(player.serverLevel() == overworld && context(player).getBoolean("recovering")
+                            && berth(player).equals(PLANET_BERTH) && player.getRespawnPosition().equals(PLAYER_SPAWN),
+                    "The saved recovery or vanilla spawn did not survive a fresh server");
+            h.assertTrue(overworld.getBlockState(support).isAir(), "Fixture obstruction did not survive restart");
+            recoveryCommand(player);
+            h.assertTrue(context(player).getBoolean("recovering"), "Blocked recovery consumed the saved berth");
+            overworld.setBlockAndUpdate(support, Blocks.STONE.defaultBlockState());
+            recoveryCommand(player);
+            h.assertTrue(player.position().equals(PLANET_BERTH) && player.getYRot() == 37.5F
+                            && player.getXRot() == -13.25F && !player.getPersistentData().contains(ANCHOR),
+                    "Recovery changed saved feet/angles or did not commit: " + player.position() + " "
+                            + player.getYRot() + " " + player.getXRot());
+            logout(player);
+            h.succeed();
+            return;
+        }
+
+        overworld.setBlockAndUpdate(support, Blocks.STONE.defaultBlockState());
+        player.server.getPlayerList().getOps().add(new ServerOpListEntry(player.getGameProfile(), 2, false));
+        player.moveTo(PLANET_BERTH.x, PLANET_BERTH.y, PLANET_BERTH.z, 37.5F, -13.25F);
+        player.setOnGround(true);
+        player.setRespawnPosition(net.minecraft.world.level.Level.OVERWORLD, PLAYER_SPAWN, 55, true, false);
+        player.server.getCommands().performPrefixedCommand(player.createCommandSourceStack().withPermission(2),
+                "racmc_novalis enter");
+        h.assertTrue(player.serverLevel() == novalis && berth(player).equals(PLANET_BERTH)
+                        && !context(player).contains("checkpoint"), "Expected a new v4 visit with no checkpoint");
+        acknowledgeTeleport(player, sink(player));
+        var chunks = travelHalo(player, CRATER_CHECKPOINT);
+        var landingHalo = travelHalo(player, NovalisLevel.WORLD_ORIGIN);
+        for (var chunk : chunks) novalis.getChunkSource().addRegionTicket(FIXTURE_TICKET, chunk, 2, chunk);
+        h.startSequence().thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(chunks.stream().allMatch(pos -> novalis.areEntitiesLoaded(pos.toLong()))
+                            && landingHalo.stream().allMatch(pos -> novalis.areEntitiesLoaded(pos.toLong())),
+                    "Crater checkpoint or landing halo still loading");
+        }).thenExecute(() -> {
+            var before = context(player).getCompound("overworld").copy();
+            var checkpointBody = player.getDimensions(Pose.STANDING).makeBoundingBox(CRATER_CHECKPOINT);
+            h.assertTrue(NovalisTerrainSupport.hasSafeSupport(novalis, player, checkpointBody),
+                    "Authored crater checkpoint currently lacks native/original support");
+            var approach = CRATER_CHECKPOINT.add(2, 0, 0);
+            place(player, approach, 0);
+            for (int step = 0; step < 10; step++) {
+                player.move(MoverType.SELF, new Vec3(-.2, -.05, 0));
+                player.doTick();
+            }
+            h.assertTrue("novalis/crater".equals(context(player).getString("checkpoint")),
+                    "On-foot crater trigger did not enroll: " + player.position() + " " + context(player));
+            player.kill();
+            var checkpoint = clientRespawn(player);
+            assertPlanetPose(h, checkpoint, novalis, CRATER_CHECKPOINT, before);
+            h.assertTrue(checkpoint.getYRot() == NovalisLevel.sourceToWorldYaw(-.25802854), "Checkpoint yaw differs");
+
+            var blocked = BlockPos.containing(CRATER_CHECKPOINT);
+            var previous = novalis.getBlockState(blocked);
+            novalis.setBlockAndUpdate(blocked, Blocks.OBSIDIAN.defaultBlockState());
+            checkpoint.kill();
+            var landing = clientRespawn(checkpoint);
+            assertPlanetPose(h, landing, novalis, NovalisLevel.WORLD_ORIGIN, before);
+            h.assertTrue("novalis/crater".equals(context(landing).getString("checkpoint")),
+                    "A blocked checkpoint erased its saved reach");
+            novalis.setBlockAndUpdate(blocked, previous);
+            for (var chunk : chunks) novalis.getChunkSource().removeRegionTicket(FIXTURE_TICKET, chunk, 2, chunk);
+            place(landing, new Vec3(258.5, 135, 258.5), 0);
+            novalis.getChunkSource().move(landing);
+            h.startSequence().thenWaitUntil(() -> {
+                allowBackgroundChunkTime();
+                h.assertTrue(chunks.stream().anyMatch(pos -> novalis.getChunkSource().getChunkNow(pos.x, pos.z) == null),
+                        "Crater checkpoint halo did not unload");
+            }).thenExecute(() -> {
+                landing.kill();
+                var cold = clientRespawn(landing);
+                assertPlanetPose(h, cold, novalis, NovalisLevel.WORLD_ORIGIN, before);
+                h.assertTrue("novalis/crater".equals(context(cold).getString("checkpoint")),
+                        "An unloaded checkpoint erased its saved reach");
+                verifyPlanetRecovery(h, cold, before, support);
+            });
+        });
+    }
+
+    private static void verifyPlanetRecovery(GameTestHelper h, ServerPlayer player, CompoundTag before, BlockPos support) {
+        var novalis = player.serverLevel();
+        var overworld = h.getLevel();
+        var landingBlock = BlockPos.containing(NovalisLevel.WORLD_ORIGIN);
+        var previous = novalis.getBlockState(landingBlock);
+        if (LevelTriangleMeshes.get(novalis).isPresent()) {
+            // Fixture-only loss of the admitted mesh binding, while the level and its save still exist.
+            NeoForge.EVENT_BUS.post(new LevelEvent.Unload(novalis));
+            h.assertTrue(!NovalisCollisionWorld.matchesActiveGeometry(novalis), "Fixture left original geometry active");
+        } else {
+            novalis.setBlockAndUpdate(landingBlock, Blocks.OBSIDIAN.defaultBlockState());
+        }
+        overworld.setBlockAndUpdate(support, Blocks.AIR.defaultBlockState());
+        player.kill();
+        var pending = clientRespawn(player);
+        h.assertTrue(pending.serverLevel() == overworld && context(pending).getBoolean("recovering")
+                        && before.equals(context(pending).getCompound("overworld")),
+                "Unsafe local target did not retain the exact recovery berth");
+        recoveryCommand(pending);
+        h.assertTrue(context(pending).getBoolean("recovering"), "Blocked recovery cleared a visit");
+        pending.kill();
+        var ordinaryDeath = clientRespawn(pending);
+        h.assertTrue(context(ordinaryDeath).getBoolean("recovering") && ordinaryDeath.getRespawnPosition().equals(PLAYER_SPAWN),
+                "An ordinary death lost pending recovery or the vanilla spawn");
+        novalis.setBlockAndUpdate(landingBlock, previous);
+        logout(ordinaryDeath);
+        h.succeed();
+    }
+
+    private static void walkIntoAridiaCheckpoint(GameTestHelper h, ServerPlayer pilot, ServerLevel aridia) {
+        var start = new Vec3(-23.5, 65.5, 38.5);
+        var body = pilot.getDimensions(Pose.STANDING).makeBoundingBox(start);
+        var support = LevelTriangleMeshes.get(aridia).orElseThrow().sweep(body, new Vec3(0, -2, 0)).contact();
+        h.assertTrue(support.isPresent(), "Missing dry canyon approach support");
+        place(pilot, start.add(0, -2 * support.orElseThrow().fraction() + .00001, 0), 0);
+        pilot.doTick();
+        h.assertTrue(!context(pilot).contains("checkpoint"), "Approach was already inside the canyon trigger");
+        for (int step = 0; step < 15; step++) {
+            pilot.move(MoverType.SELF, new Vec3(.18, -.07, 0));
+            pilot.doTick();
+        }
+        h.assertTrue("aridia/canyon".equals(context(pilot).getString("checkpoint")),
+                "Grounded canyon approach did not earn a checkpoint: " + pilot.position());
+    }
+
+    private static void recoveryCommand(ServerPlayer player) {
+        player.server.getCommands().performPrefixedCommand(player.createCommandSourceStack().withPermission(0),
+                "racmc_novalis recover");
+    }
+
+    private static void assertPlanetPose(GameTestHelper h, ServerPlayer player, ServerLevel level, Vec3 feet,
+                                         CompoundTag savedBerth) {
+        h.assertTrue(player.serverLevel() == level && player.position().distanceToSqr(feet) < 1E-12
+                        && savedBerth.equals(context(player).getCompound("overworld"))
+                        && player.getRespawnPosition().equals(PLAYER_SPAWN),
+                "Expected managed respawn at " + feet + " but got " + player.serverLevel().dimension()
+                        + " " + player.position() + " visit=" + context(player));
     }
 
     private static void denyBrowseRoute(GameTestHelper h, ServerPlayer pilot, Rac1TravelShip ship) {
