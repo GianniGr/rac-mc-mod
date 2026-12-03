@@ -4,12 +4,33 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.giannigr.racmc.aridia.AridiaLiftRoutes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class PlatformMotionTest {
+    @Test
+    void aridiaLiftsStartAtTheUpperStopAndHonorCallsInBothDirections() {
+        for (var lift : AridiaLiftRoutes.ALL) {
+            var home = PlatformMotion.atHome(lift);
+            assertEquals(lift.stop(true), lift.at(home.progress()));
+            assertTrue(home.armed());
+            var descending = home.demand(lift, false, false, true);
+            assertEquals(-1, descending.direction());
+            assertEquals(home.progress(), PlatformMotion.load(descending.save(), lift).progress());
+            int travel = 0;
+            while (descending.direction() != 0 && travel <= lift.travelTicks() + 10) {
+                descending = descending.advance(lift);
+                travel++;
+            }
+            assertEquals(lift.travelTicks() + 10, travel);
+            assertEquals(lift.stop(false), lift.at(descending.progress()));
+            assertEquals(1, descending.demand(lift, false, false, true).direction());
+        }
+    }
+
     @Test
     void craterRequiresRearmOrCallAndReachesBothAuthoredStops() {
         var lift = PlatformRoute.CRATER;

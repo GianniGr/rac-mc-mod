@@ -101,6 +101,27 @@ class Rac1StaticCollisionTest {
         assertThrows(WadFormatException.class, () -> Rac1StaticCollision.read(image, 1, DEFAULT));
     }
 
+    @Test void keepsOptInContactFacesOutOfSolidCollisionAndWater() throws Exception {
+        int firstLeafType = MESH + LEAF + 4 + 8 * 4 + 11;
+        var fixture = block(0).put(firstLeafType, (byte) 0x83);
+        var plain = Rac1CollisionTree.decode(fixture, DEFAULT);
+        var flagged = Rac1CollisionTree.decode(fixture,
+                new Rac1CollisionProfile(DEFAULT.transform(), Set.of(31), true));
+        var tracked = Rac1CollisionTree.decode(fixture,
+                new Rac1CollisionProfile(DEFAULT.transform(), Set.of(31), true, Set.of(3)));
+        assertEquals(plain.waterFaces(), tracked.waterFaces());
+        assertEquals(flagged.solidSurfaceTypes(), tracked.solidSurfaceTypes());
+        assertEquals(List.of(0x83, 0x83), tracked.contactFaces().stream()
+                .map(Rac1StaticCollision.ContactFace::surfaceType).toList());
+        var tagged = Rac1CollisionTree.decode(fixture,
+                new Rac1CollisionProfile(DEFAULT.transform(), Set.of(31), false, Set.of(3)));
+        assertTrue(tagged.contactFaces().isEmpty());
+        assertEquals(plain.geometrySha256(), tagged.geometrySha256());
+        assertNotEquals(flagged.geometrySha256(), tracked.geometrySha256());
+        assertThrows(IllegalArgumentException.class,
+                () -> new Rac1CollisionProfile(DEFAULT.transform(), Set.of(3), true, Set.of(3)));
+    }
+
     @Test void rejectsTruncatedAndConflictingTreeRecords() {
         assertBadBlock(4, Integer.MAX_VALUE);
         assertBadBlock(4, MESH + LEAF + 16); // Leaf would cross the start of the hero section.
