@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.aridia.AridiaLiftRoutes;
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.SceneryKind;
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import java.util.Map;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -18,7 +19,11 @@ final class AridiaLevelPresentation {
             Rac1LevelPresentation.matrix(1, AridiaLevel::sourceToWorld, AridiaLevel::sourceToWorldDirection),
             1, BoundingBox.fromCorners(AridiaLevel.DEPARTURE_MARKER, AridiaLevel.DEPARTURE_MARKER),
             new Rac1LevelPresentation.Hooks() {
-                @Override public boolean includes(Instance instance) {
+                 @Override public boolean available(ClientLevel level) {
+                     return LevelTriangleMeshes.get(level).isPresent();
+                 }
+
+                 @Override public boolean includes(Instance instance) {
                     // The third lift's upper door and release conditions are not admitted.
                     return instance.key().kind() != SceneryKind.MOBY || instance.key().id() != 651
                             || AridiaLiftRoutes.byPlacement(instance.id()) != null;

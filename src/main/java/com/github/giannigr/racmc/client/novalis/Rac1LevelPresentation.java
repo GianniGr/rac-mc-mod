@@ -18,6 +18,7 @@ import org.joml.Matrix4dc;
 record Rac1LevelPresentation(Rac1ArtLevel artLevel, ResourceKey<Level> dimension, Matrix4dc sourceToWorld,
                              double blocksPerUnit, BoundingBox nativeArtBounds, Hooks hooks) {
     interface Hooks {
+        default boolean available(ClientLevel level) { return true; }
         default Rac1LevelArt selectArt(Rac1LevelArt art) { return art; }
         default boolean includes(Instance instance) { return true; }
         default boolean isArrivalPad(Instance instance) { return false; }

@@ -8,7 +8,6 @@ import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay.Status;
 import com.github.giannigr.racmc.client.render.Rac1WrenchItemRenderer;
-import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.iso.Rac1DiscCatalog;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
@@ -18,11 +17,17 @@ import com.github.giannigr.racmc.sound.NovalisCrankAudio;
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
+import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -43,25 +48,17 @@ public final class Rac1LevelDisplay {
     private static final NovalisLevelLoad<NovalisLevelScene> LOAD = new NovalisLevelLoad<>();
     private static final NovalisReturnPresentation RETURN = new NovalisReturnPresentation();
     private static final Component RETURNING = Component.translatable("screen.racmc.novalis_return.loading");
+    private static final Map<ResourceKey<Level>, Rac1LevelPresentation> PRESENTATIONS =
+            Stream.of(NovalisLevelDisplay.PRESENTATION, KerwanLevelPresentation.PROFILE,
+                    AridiaLevelPresentation.PROFILE, RilgarLevelPresentation.PROFILE)
+                    .collect(Collectors.toUnmodifiableMap(Rac1LevelPresentation::dimension, Function.identity()));
     private static NovalisLevelRender render;
 
     private Rac1LevelDisplay() {}
 
-    private static Rac1LevelPresentation presentation(ClientLevel level) {
-        if (level == null) {
-            return null;
-        }
-        var dimension = level.dimension();
-        if (dimension.equals(NovalisLevelDisplay.PRESENTATION.dimension())) {
-            return NovalisLevelDisplay.PRESENTATION;
-        }
-        if (dimension.equals(KerwanLevelPresentation.PROFILE.dimension())) {
-            return KerwanLevelPresentation.PROFILE;
-        }
-        if (dimension.equals(AridiaLevelPresentation.PROFILE.dimension())) {
-            return LevelTriangleMeshes.get(level).isPresent() ? AridiaLevelPresentation.PROFILE : null;
-        }
-        return dimension.equals(RilgarLevelPresentation.PROFILE.dimension()) ? RilgarLevelPresentation.PROFILE : null;
+    private static @Nullable Rac1LevelPresentation presentation(@Nullable ClientLevel level) {
+        var profile = level == null ? null : PRESENTATIONS.get(level.dimension());
+        return profile != null && profile.hooks().available(level) ? profile : null;
     }
 
     /** Client-thread presentation status for the exact arrival level and accepted disc generation. */

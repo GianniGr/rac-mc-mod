@@ -77,14 +77,15 @@ public final class NovalisCollisionWorld {
             Map<ResourceKey<Level>, OriginalCollisionProfile> requested = new LinkedHashMap<>();
             for (var dimension : NovalisCollisionStorage.LEVELS.values()) {
                 var identity = saved.get(dimension.level());
-                var profile = identity.original() ? NovalisCollisionMedia.requireProfile(dimension.level(), identity) : null;
+                var profile = identity.original() ? OriginalCollisionProfiles.require(dimension.level(), identity) : null;
                 NovalisCollisionStorage.checkOwnership(world, dimension, identity, profile);
                 if (profile != null) requested.put(dimension.level(), profile);
                 if (fresh && NovalisCollisionStorage.hasRegionStorage(world, dimension)) fresh = false;
             }
             boolean required = !requested.isEmpty();
             if (fresh) {
-                for (var profile : OriginalCollisionProfiles.ALL) requested.putIfAbsent(profile.level(), profile);
+                OriginalCollisionProfiles.BY_LEVEL.forEach((level, versions) ->
+                        requested.putIfAbsent(level, versions.getFirst()));
             }
             Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared> prepared = Map.of();
             if (!requested.isEmpty()) {

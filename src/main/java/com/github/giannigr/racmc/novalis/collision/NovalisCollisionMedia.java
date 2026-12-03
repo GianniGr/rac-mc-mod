@@ -45,7 +45,7 @@ public final class NovalisCollisionMedia {
     public static Map<ResourceKey<Level>, Prepared> loadMatching(Source source,
             Map<ResourceKey<Level>, NovalisCollisionIdentity> expected) throws Exception {
         var profiles = new java.util.ArrayList<OriginalCollisionProfile>();
-        for (var entry : expected.entrySet()) profiles.add(requireProfile(entry.getKey(), entry.getValue()));
+        for (var entry : expected.entrySet()) profiles.add(OriginalCollisionProfiles.require(entry.getKey(), entry.getValue()));
         var prepared = load(source, profiles);
         for (var entry : expected.entrySet()) {
             if (!entry.getValue().equals(prepared.get(entry.getKey()).identity())) {
@@ -53,15 +53,6 @@ public final class NovalisCollisionMedia {
             }
         }
         return prepared;
-    }
-
-    static OriginalCollisionProfile requireProfile(ResourceKey<Level> level, NovalisCollisionIdentity identity)
-            throws IOException {
-        for (var profile : OriginalCollisionProfiles.ALL) {
-            if (profile.level().equals(level) && profile.version() == identity.profile()
-                    && profile.digests().contains(identity.digest())) return profile;
-        }
-        throw new IOException("Unsupported original collision identity for " + level.location());
     }
 
     private static Map<ResourceKey<Level>, Prepared> load(Source source, Collection<OriginalCollisionProfile> profiles)

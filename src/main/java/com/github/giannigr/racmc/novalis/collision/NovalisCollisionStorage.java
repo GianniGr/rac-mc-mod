@@ -41,14 +41,12 @@ public final class NovalisCollisionStorage {
 
     private static Map<ResourceKey<Level>, Storage> registerLevels() {
         Map<ResourceKey<Level>, Storage> levels = new LinkedHashMap<>();
-        for (var profile : OriginalCollisionProfiles.ALL) {
-            levels.computeIfAbsent(profile.level(), level -> {
-                String name = level.location().getPath();
-                String stamp = name + "_collision_profile";
-                return new Storage(level, "racmc_" + name + "_collision", "racmc-" + name + "-collision-v",
-                        RacMcConstants.MOD_ID + ":" + stamp,
-                        ATTACHMENTS.register(stamp, () -> AttachmentType.builder(() -> "").serialize(Codec.STRING).build()));
-            });
+        for (var level : OriginalCollisionProfiles.BY_LEVEL.keySet()) {
+            String name = level.location().getPath();
+            String stamp = name + "_collision_profile";
+            levels.put(level, new Storage(level, "racmc_" + name + "_collision", "racmc-" + name + "-collision-v",
+                    RacMcConstants.MOD_ID + ":" + stamp,
+                    ATTACHMENTS.register(stamp, () -> AttachmentType.builder(() -> "").serialize(Codec.STRING).build())));
         }
         return java.util.Collections.unmodifiableMap(levels);
     }
@@ -164,7 +162,7 @@ public final class NovalisCollisionStorage {
     static void checkOwnership(Path world, Storage storage, NovalisCollisionIdentity identity,
             OriginalCollisionProfile profile) throws IOException {
         Path region = storage.regionDirectory(world);
-        var footprints = OriginalCollisionProfiles.ALL.stream().filter(p -> p.level().equals(storage.level()))
+        var footprints = OriginalCollisionProfiles.BY_LEVEL.get(storage.level()).stream()
                 .map(OriginalCollisionProfile::footprint).distinct().toList();
         int minX = footprints.stream().mapToInt(OriginalCollisionProfile.Footprint::minChunkX).min().orElseThrow();
         int maxX = footprints.stream().mapToInt(OriginalCollisionProfile.Footprint::maxChunkX).max().orElseThrow();

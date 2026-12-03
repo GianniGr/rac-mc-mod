@@ -2,12 +2,17 @@ package com.github.giannigr.racmc.novalis.collision;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.aridia.AridiaLevel;
+import com.github.giannigr.racmc.kerwan.KerwanLevel;
+import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
+import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import io.netty.buffer.Unpooled;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -75,10 +80,9 @@ class NovalisCollisionStorageTest {
         String digest = latest.digests().iterator().next();
         var legacy = new NovalisCollisionIdentity(old.version(), digest);
         var markers = new NovalisCollisionIdentity(latest.version(), digest);
-        assertSame(latest, OriginalCollisionProfiles.ALL.stream()
-                .filter(p -> p.level().equals(NovalisLevel.LEVEL)).findFirst().orElseThrow());
-        assertSame(old, NovalisCollisionMedia.requireProfile(NovalisLevel.LEVEL, legacy));
-        assertSame(latest, NovalisCollisionMedia.requireProfile(NovalisLevel.LEVEL, markers));
+        assertSame(latest, OriginalCollisionProfiles.BY_LEVEL.get(NovalisLevel.LEVEL).getFirst());
+        assertSame(old, OriginalCollisionProfiles.require(NovalisLevel.LEVEL, legacy));
+        assertSame(latest, OriginalCollisionProfiles.require(NovalisLevel.LEVEL, markers));
         NovalisCollisionStorage.activate(world, legacy);
         assertThrows(IOException.class, () -> NovalisCollisionStorage.activate(world, markers));
         assertEquals(legacy, NovalisCollisionStorage.read(world));
@@ -86,6 +90,15 @@ class NovalisCollisionStorageTest {
                 new ChunkPos(-8, -13), chunk("full", "1:" + digest), markers));
         assertDoesNotThrow(() -> NovalisCollisionStorage.checkChunk(
                 new ChunkPos(-8, -13), chunk("full", "2:" + digest), markers));
+    }
+
+    @Test
+    void freshCatalogKeepsItsOrderAndNativeFallbackDimensions() {
+        var order = List.of(NovalisLevel.LEVEL, NovalisGoldRoom.LEVEL, AridiaLevel.KEY);
+        assertEquals(order, List.copyOf(OriginalCollisionProfiles.BY_LEVEL.keySet()));
+        assertEquals(order, List.copyOf(NovalisCollisionStorage.LEVELS.keySet()));
+        assertThrows(IOException.class, () -> OriginalCollisionProfiles.require(KerwanLevel.LEVEL, ORIGINAL));
+        assertThrows(IOException.class, () -> OriginalCollisionProfiles.require(RilgarRaceCourse.LEVEL, ORIGINAL));
     }
 
     @Test
