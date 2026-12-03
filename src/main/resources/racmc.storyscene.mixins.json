@@ -5,7 +5,9 @@
   "compatibilityLevel": "JAVA_21",
   "client": [
     "StorySceneCameraMixin",
-    "StorySceneGameRendererMixin"
+    "StorySceneGameRendererMixin",
+    "StorySceneChannelMixin",
+    "StorySceneFocusMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -2,9 +2,14 @@ package com.github.giannigr.racmc.client.storyscene;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.asset.storyscene.NovalisArrivalScene;
 import com.github.giannigr.racmc.asset.storyscene.StoryScene;
+import com.github.giannigr.racmc.asset.storyscene.StorySceneDescriptor;
 import com.github.giannigr.racmc.asset.storyscene.StorySceneLanguage;
+import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import java.util.Collections;
+import java.util.List;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
@@ -13,7 +18,8 @@ class StoryScenePlaybackTest {
     @Test
     void sourceTicksIncludePrerollClampAtEofAndStopOnRepeatedCleanup() {
         long start = 2_000_000_000L;
-        var ntsc = new StoryScenePlayback(start, 60, -6, 1508);
+        var ntsc = new StoryScenePlayback();
+        ntsc.start(start, NovalisArrivalScene.forRevision(Rac1DiscRevision.NTSC_U_V1_00).orElseThrow(), -6);
         assertEquals(-6, ntsc.tick(start - 1));
         assertEquals(-1, ntsc.tick(start + 99_999_999));
         assertEquals(0, ntsc.tick(start + 100_000_000));
@@ -21,11 +27,62 @@ class StoryScenePlaybackTest {
         assertFalse(ntsc.finished(ntsc.tick(start + 25_200_000_000L)));
         assertTrue(ntsc.finished(ntsc.tick(start + 26_000_000_000L)));
         assertEquals(1508, ntsc.tick(start + 1_000_000_000_000L));
-        var pal = new StoryScenePlayback(start, 50, -6, 1256);
+        var pal = new StoryScenePlayback();
+        pal.start(start, NovalisArrivalScene.forRevision(Rac1DiscRevision.PAL_V2_00).orElseThrow(), -6);
         assertEquals(0, pal.tick(start + 120_000_000));
         pal.close();
         pal.close();
         assertTrue(pal.finished(pal.tick(start)));
+    }
+
+    @Test
+    void distinctSceneWaitsForFocusDuringPrepareAndKeepsExactTickAcrossRepeatedFocus() {
+        var descriptor = new StorySceneDescriptor(Rac1DiscRevision.PAL_V2_00, 3, 8, "Synthetic scene",
+                40, 8, 8, 0x134, List.of(907), List.of(new StorySceneDescriptor.ChunkRange(10, 1, 200)),
+                11, Collections.nCopies(5, new StorySceneDescriptor.SpeechRange(0, 0)), 32000);
+        var clock = new StoryScenePlayback();
+        assertTrue(clock.focus(false, 10));
+        assertFalse(clock.canStart());
+        assertThrows(IllegalStateException.class, () -> clock.start(100, descriptor, 2));
+        assertTrue(clock.focus(true, 1000));
+        assertTrue(clock.canStart());
+        clock.start(1000, descriptor, 2);
+        assertEquals(0, clock.tick(1000));
+
+        assertTrue(clock.focus(false, 74_001_000));
+        assertFalse(clock.focus(false, 2_000_001_000));
+        assertEquals(2, clock.tick(4_000_001_000L));
+        assertTrue(clock.focus(true, 4_000_001_000L));
+        assertEquals(2, clock.tick(4_000_001_000L));
+        assertEquals(3, clock.tick(4_001_001_000L), "Retain the fractional source tick");
+        assertTrue(clock.focus(false, 4_001_001_000L));
+        assertTrue(clock.focus(true, 8_000_001_000L));
+        assertFalse(clock.focus(true, 8_100_001_000L));
+        assertEquals(3, clock.tick(8_000_001_000L));
+        assertTrue(clock.finished(clock.tick(8_126_001_000L)));
+    }
+
+    @Test
+    void invalidationDuringPrerollOrPlaybackCannotResumeAfterClose() {
+        for (boolean ready : new boolean[]{false, true}) {
+            var clock = new StoryScenePlayback();
+            try {
+                clock.acquireAudio(() -> StorySceneAudio.acquire(() -> {}));
+                if (ready) clock.start(1000, NovalisArrivalScene.forRevision(Rac1DiscRevision.NTSC_U_V1_00)
+                        .orElseThrow(), -6);
+                assertTrue(clock.focus(false, 3000));
+                assertEquals(0f, StorySceneAudio.effectiveGain(0.45f, null));
+                clock.close();
+                clock.close();
+                assertFalse(clock.focus(true, 4000));
+                assertFalse(clock.canStart());
+                assertTrue(clock.finished(clock.tick(5000)));
+                assertEquals(0.45f, StorySceneAudio.effectiveGain(0.45f, null));
+                clock.acquireAudio(() -> fail("Closed playback reacquired its mix"));
+            } finally {
+                clock.close();
+            }
+        }
     }
 
     @Test

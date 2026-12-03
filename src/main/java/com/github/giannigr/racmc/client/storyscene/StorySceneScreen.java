@@ -54,7 +54,7 @@ final class StorySceneScreen extends Screen {
     private StoryScene scene;
     private StorySceneActors actors;
     private StorySceneVoice voice;
-    private StoryScenePlayback clock;
+    private final StoryScenePlayback clock = new StoryScenePlayback();
     private StoryScenePreview.View view;
     private int tick;
     private boolean closed;
@@ -76,11 +76,27 @@ final class StorySceneScreen extends Screen {
 
     boolean current() {
         return !closed && client.screen == this && client.level == level && client.player == player
-                && client.getConnection() == connection && client.getOverlay() == null && client.isWindowActive()
+                && client.getConnection() == connection && client.getOverlay() == null
                 && client.options.getCameraType() == cameraType && StoryScenePreview.hasControl(client, player)
                 && media.isReady() && !media.isChecking() && media.generation() == generation
                 && Rac1ImportedItemDrawing.epoch() == epoch
+                && clock.audioCurrent()
                 && NovalisLevelDisplay.status(level, generation) == NovalisLevelDisplay.Status.READY;
+    }
+
+    void focus(boolean focused, long now) {
+        if (closed) return;
+        if (!current()) {
+            onClose();
+            return;
+        }
+        if (clock.focus(focused, now) && voice != null) {
+            try {
+                voice.pause(client.getSoundManager(), !focused);
+            } catch (RuntimeException failure) {
+                failed();
+            }
+        }
     }
 
     void advance() {
@@ -89,23 +105,44 @@ final class StorySceneScreen extends Screen {
             return;
         }
         try {
-            if (clock == null && !prepare()) return;
             long now = System.nanoTime();
+            clock.acquireAudio(() -> StorySceneAudio.acquire(client.getSoundManager()));
+            focus(client.isWindowActive(), now);
+            if (!clock.started()) {
+                if (!clock.canStart() || !prepare()) return;
+                now = System.nanoTime();
+            }
             tick = clock.tick(now);
             if (clock.finished(tick)) {
                 onClose();
                 return;
             }
-            monitorMedia(now);
             view = tick >= 0 ? cameraForFrame() : null;
-            if (voice == null && tick >= scene.speechStartTick()) {
+            if (clock.focused() && voice == null && tick >= scene.speechStartTick()) {
                 var speech = scene.speech().orElse(null);
                 int sample = scene.speechSampleAt(tick);
                 if (speech != null && sample < speech.samples()) {
                     voice = new StorySceneVoice(speech, sample);
-                    client.getSoundManager().play(voice);
+                    clock.admit(voice);
+                    voice.play(client.getSoundManager());
                 }
             }
+        } catch (InterruptedException stopped) {
+            onClose();
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | RuntimeException failure) {
+            failed();
+        }
+    }
+
+    void maintain() {
+        if (!current()) {
+            onClose();
+            return;
+        }
+        if (!clock.started()) return;
+        try {
+            monitorMedia(System.nanoTime());
         } catch (InterruptedException stopped) {
             onClose();
             Thread.currentThread().interrupt();
@@ -130,8 +167,7 @@ final class StorySceneScreen extends Screen {
         pending = null;
         actors = new StorySceneActors(scene);
         long now = System.nanoTime();
-        clock = new StoryScenePlayback(now, scene.descriptor().ticksPerSecond(),
-                scene.speechStartTick(), scene.descriptor().endTick());
+        clock.start(now, scene.descriptor(), scene.speechStartTick());
         nextMediaCheck = now + TimeUnit.SECONDS.toNanos(1);
         return true;
     }
@@ -202,8 +238,8 @@ final class StorySceneScreen extends Screen {
 
     @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         if (closed) return;
-        if (clock == null || tick < 0) graphics.fill(0, 0, width, height, 0xff000000);
-        if (clock == null) {
+        if (!clock.started() || tick < 0) graphics.fill(0, 0, width, height, 0xff000000);
+        if (!clock.started()) {
             graphics.drawCenteredString(font, "Preparing original story scene…", width / 2, height / 2, -1);
         } else if (tick >= 0 && !clock.finished(tick)) {
             scene.subtitle(tick).ifPresent(text -> {
@@ -238,17 +274,21 @@ final class StorySceneScreen extends Screen {
         pending = null;
         mediaCheck = null;
         view = null;
-        if (clock != null) clock.close();
-        if (voice != null) {
-            voice.close();
-            client.getSoundManager().stop(voice);
-            voice = null;
+        try {
+            if (voice != null) {
+                voice.close();
+                client.getSoundManager().stop(voice);
+                voice = null;
+            }
+        } finally {
+            try {
+                clock.close();
+            } finally {
+                if (actors != null) actors.close();
+                actors = null;
+                scene = null;
+            }
         }
-        if (actors != null) {
-            actors.close();
-            actors = null;
-        }
-        scene = null;
     }
 
     private static void cancel(FutureTask<?> task) {

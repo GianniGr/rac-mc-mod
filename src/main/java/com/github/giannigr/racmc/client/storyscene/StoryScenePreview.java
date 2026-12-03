@@ -75,6 +75,18 @@ public final class StoryScenePreview {
         return screen != null && camera == Minecraft.getInstance().gameRenderer.getMainCamera() ? screen.view() : null;
     }
 
+    /** Freeze immediately on loss; advance resumes on the first frame that can show the frozen tick. */
+    public static void focusChanged(Minecraft client, boolean focused) {
+        var screen = owned;
+        if (focused || screen == null) return;
+        long now = System.nanoTime();
+        if (client.isSameThread()) {
+            screen.focus(false, now);
+        } else {
+            client.execute(() -> screen.focus(false, now));
+        }
+    }
+
     @SubscribeEvent
     public static void key(InputEvent.Key event) {
         if (event.getKey() == GLFW.GLFW_KEY_F9 && event.getAction() == GLFW.GLFW_PRESS) openNovalis();
@@ -89,7 +101,7 @@ public final class StoryScenePreview {
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         var screen = previewScreen();
-        if (screen != null && !screen.current()) screen.onClose();
+        if (screen != null) screen.maintain();
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
