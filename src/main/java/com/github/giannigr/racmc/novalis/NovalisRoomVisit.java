@@ -85,14 +85,16 @@ public final class NovalisRoomVisit {
 
     // The visit phase supplies the dimension and saved identity. The route supplies only runtime policy.
     private record ShipRoute(ResourceLocation id, Phase phase, RoutePoint landing, Predicate<ServerLevel> admitted,
-                             Predicate<ServerLevel> settled, LandingCheck clearLanding, BerthCheck clearBerth,
+                             Predicate<ServerLevel> settled, LandingCheck safeStand, LandingCheck clearArrival,
+                             BerthCheck clearBerth,
                              @Nullable DeparturePad pad) {
         Result checkArrival(ServerPlayer pilot, @Nullable ServerLevel level) {
             if (level == null || !admitted.test(level)) return Result.ROOM_UNAVAILABLE;
             AABB body = standingBody(pilot, landing.feet());
             boolean ready = phase.preparesBerthOnDemand() ? transferChunksReady(level, body) : exteriorLoaded(level, body);
             if (!ready || !settled.test(level)) return Result.ROOM_UNAVAILABLE;
-            return clearLanding.test(pilot, level, body) ? Result.OK : Result.BLOCKED_LANDING;
+            return safeStand.test(pilot, level, body) && clearArrival.test(pilot, level, body)
+                    ? Result.OK : Result.BLOCKED_LANDING;
         }
     }
 
@@ -124,23 +126,25 @@ public final class NovalisRoomVisit {
     }
 
     private static final Predicate<ServerLevel> NO_EXTRA_READINESS = level -> true;
+    private static final LandingCheck NO_EXTRA_CLEARANCE = (player, level, body) -> true;
     private static final ShipRoute NOVALIS_SHIP = new ShipRoute(ShipTravelNetwork.NOVALIS, Phase.EXTERIOR,
             NovalisExteriorRoute.point(Arrival.LANDING), NO_EXTRA_READINESS, NO_EXTRA_READINESS,
-            NovalisRoomVisit::safeExterior, NovalisRoomVisit::safeReturn,
+            NovalisRoomVisit::safeExterior, NO_EXTRA_CLEARANCE, NovalisRoomVisit::safeReturn,
             new DeparturePad(NovalisExteriorRoute::usePoint,
                     (player, level, use) -> NovalisExteriorRoute.supportedAt(level, use, player.getBoundingBox()),
                     "Novalis"));
     private static final ShipRoute KERWAN_SHIP = new ShipRoute(ShipTravelNetwork.KERWAN, Phase.KERWAN,
             new RoutePoint(KerwanLevel.ARRIVAL, KerwanLevel.ARRIVAL_YAW), NO_EXTRA_READINESS, NO_EXTRA_READINESS,
-            NovalisRoomVisit::safeExterior, (player, level, berth) -> safePreparedBerth(player, level, berth, false),
+            NovalisRoomVisit::safeExterior, NO_EXTRA_CLEARANCE,
+            (player, level, berth) -> safePreparedBerth(player, level, berth, false),
             returnMarker(KerwanLevel::isDeparture, NovalisRoomVisit::standingOnKerwanMarker, "Kerwan"));
     private static final ShipRoute RILGAR_SHIP = new ShipRoute(ShipTravelNetwork.RILGAR, Phase.RILGAR,
             new RoutePoint(RilgarCity.LANDING, RilgarCity.LANDING_YAW), NO_EXTRA_READINESS,
-            NovalisRoomVisit::rilgarLandingSettled, NovalisRoomVisit::clearRilgarLanding,
+            NovalisRoomVisit::rilgarLandingSettled, NovalisRoomVisit::safeExterior, NovalisRoomVisit::clearRilgarLanding,
             (player, level, berth) -> safePreparedBerth(player, level, berth, true), null);
     private static final ShipRoute ARIDIA_SHIP = new ShipRoute(ShipTravelNetwork.ARIDIA, Phase.ARIDIA,
             new RoutePoint(AridiaLevel.ENTRY, AridiaLevel.ENTRY_YAW), NovalisRoomVisit::aridiaAdmitted, NO_EXTRA_READINESS,
-            (player, level, body) -> AridiaLevel.canArriveLoaded(level, player) && ArrivalOccupancy.clear(level, player, body),
+            AridiaLevel::canStandLoaded, (player, level, body) -> ArrivalOccupancy.clear(level, player, body),
             NovalisRoomVisit::safeAridiaBerth,
             returnMarker(AridiaLevel::isDeparture, NovalisRoomVisit::standingOnAridiaMarker, "Aridia"));
     private static final List<ShipRoute> SHIP_ROUTES = List.of(NOVALIS_SHIP, KERWAN_SHIP, RILGAR_SHIP, ARIDIA_SHIP);
@@ -157,6 +161,11 @@ public final class NovalisRoomVisit {
             if (route.phase.level.equals(dimension)) return route;
         }
         return null;
+    }
+
+    private static @Nullable ShipRoute shipRoute(Phase phase) {
+        var route = shipRoute(phase.level);
+        return route != null && route.phase == phase ? route : null;
     }
 
     static @Nullable DeparturePad departurePad(ResourceKey<Level> dimension) {
@@ -514,8 +523,8 @@ public final class NovalisRoomVisit {
 
     private static boolean queuePreparedReturn(ServerPlayer player, NovalisVisitAnchor visit, Supplier<Result> verify,
                                                 Consumer<Result> complete) {
-        var route = shipRoute(visit.phase().level);
-        if (route == null || route.phase != visit.phase()) return false;
+        var route = shipRoute(visit.phase());
+        if (route == null) return false;
         var target = player.server.overworld();
         var berth = visit.overworld();
         return queuePreparation(player, target, berth.feet(), ready -> {
@@ -718,8 +727,11 @@ public final class NovalisRoomVisit {
     }
 
     private static boolean clearRilgarLanding(ServerPlayer player, ServerLevel level, AABB body) {
-        return safeExterior(player, level, body) && ArrivalOccupancy.clear(level, player, body)
-                && level.getEntities(player, body, entity -> entity.isAlive() && entity.isPickable()).isEmpty();
+        return ArrivalOccupancy.clear(level, player, body) && noPickableOccupants(player, level, body);
+    }
+
+    private static boolean noPickableOccupants(ServerPlayer player, ServerLevel level, AABB body) {
+        return level.getEntities(player, body, entity -> entity.isAlive() && entity.isPickable()).isEmpty();
     }
 
     private static boolean safeReturn(ServerPlayer player, ServerLevel target, NovalisReturnAnchor berth) {
@@ -892,7 +904,7 @@ public final class NovalisRoomVisit {
 
     private static boolean earnCheckpoint(ServerPlayer player, NovalisVisitAnchor visit, PlanetCheckpoint checkpoint) {
         if (!NovalisCollisionWorld.matchesActiveGeometry(player.serverLevel())
-                || !safeCheckpoint(player, player.serverLevel(), visit.phase(), checkpoint.pose.feet())) return false;
+                || !safeCheckpoint(player, player.serverLevel(), visit.phase(), checkpoint)) return false;
         if (visit.checkpoint() != checkpoint) {
             player.getPersistentData().put(ANCHOR_TAG, new NovalisVisitAnchor(
                     visit.overworld(), visit.phase(), false, checkpoint).save());
@@ -900,22 +912,18 @@ public final class NovalisRoomVisit {
         return true;
     }
 
-    private static boolean safeCheckpoint(ServerPlayer player, ServerLevel level, Phase phase, Vec3 feet) {
-        AABB body = standingBody(player, feet);
+    private static boolean safeCheckpoint(ServerPlayer player, ServerLevel level, Phase phase, PlanetCheckpoint site) {
+        var route = shipRoute(phase);
+        if (route == null || !site.appliesTo(phase)) return false;
+        AABB body = standingBody(player, site.pose.feet());
         return transferChunksReady(level, body) && ArrivalOccupancy.clear(level, player, body)
-                && (phase == Phase.ARIDIA ? AridiaLevel.canStandLoaded(level, player, body) : safeExterior(player, level, body))
-                && level.getEntities(player, body, entity -> entity.isAlive() && entity.isPickable()).isEmpty();
+                && route.safeStand.test(player, level, body) && noPickableOccupants(player, level, body);
     }
 
-    private static NovalisExteriorRoute.RoutePoint respawnLanding(ServerLevel level, Phase phase) {
-        return switch (phase) {
-            case LEGACY_ROOM, LINKED_ROOM -> new NovalisExteriorRoute.RoutePoint(
-                    NovalisRoomLayout.arrival(level), NovalisRoomLayout.ARRIVAL_YAW);
-            case EXTERIOR -> NovalisExteriorRoute.point(Arrival.LANDING);
-            case KERWAN -> new NovalisExteriorRoute.RoutePoint(KerwanLevel.ARRIVAL, KerwanLevel.ARRIVAL_YAW);
-            case RILGAR -> new NovalisExteriorRoute.RoutePoint(RilgarCity.LANDING, RilgarCity.LANDING_YAW);
-            case ARIDIA -> new NovalisExteriorRoute.RoutePoint(AridiaLevel.ENTRY, AridiaLevel.ENTRY_YAW);
-        };
+    private static RoutePoint respawnLanding(ServerLevel level, @Nullable ShipRoute route) {
+        // The two Gold Room phases use the installed room's own arrival.
+        return route == null ? new RoutePoint(NovalisRoomLayout.arrival(level), NovalisRoomLayout.ARRIVAL_YAW)
+                : route.landing;
     }
 
     /** Before vanilla checks a bed or spends a respawn-anchor charge. */
@@ -926,20 +934,14 @@ public final class NovalisRoomVisit {
         ServerLevel level = player.serverLevel();
         if (NovalisCollisionWorld.matchesActiveGeometry(level)) {
             var checkpoint = visit.checkpoint();
-            if (checkpoint != null && checkpoint.appliesTo(visit.phase())
-                    && safeCheckpoint(player, level, visit.phase(), checkpoint.pose.feet())) {
+            if (checkpoint != null && safeCheckpoint(player, level, visit.phase(), checkpoint)) {
                 var target = reserveRespawnStand(player, level, checkpoint.pose, post);
                 if (target != null) return target;
             }
-            var landing = respawnLanding(level, visit.phase());
+            var route = shipRoute(visit.phase());
+            var landing = respawnLanding(level, route);
             AABB body = standingBody(player, landing.feet());
-            boolean safe = switch (visit.phase()) {
-                case LEGACY_ROOM, LINKED_ROOM -> checkRoomArrival(player) == Result.OK;
-                case EXTERIOR -> checkExterior(player, Arrival.LANDING) == Result.OK;
-                case KERWAN -> checkShipArrival(player, ShipTravelNetwork.KERWAN) == Result.OK;
-                case RILGAR -> checkShipArrival(player, ShipTravelNetwork.RILGAR) == Result.OK;
-                case ARIDIA -> checkShipArrival(player, ShipTravelNetwork.ARIDIA) == Result.OK;
-            };
+            boolean safe = (route == null ? checkRoomArrival(player) : route.checkArrival(player, level)) == Result.OK;
             if (safe && transferChunksReady(level, body)
                     && (visit.phase() != Phase.LINKED_ROOM || player.server.getLevel(NovalisLevel.LEVEL) != null)) {
                 var target = reserveRespawnStand(player, level, landing, post);
@@ -952,9 +954,9 @@ public final class NovalisRoomVisit {
     }
 
     private static @Nullable DimensionTransition reserveRespawnStand(ServerPlayer player, ServerLevel level,
-            NovalisExteriorRoute.RoutePoint target, DimensionTransition.PostDimensionTransition post) {
+            RoutePoint target, DimensionTransition.PostDimensionTransition post) {
         AABB body = standingBody(player, target.feet());
-        if (!level.getEntities(player, body, entity -> entity.isAlive() && entity.isPickable()).isEmpty()) return null;
+        if (!noPickableOccupants(player, level, body)) return null;
         var reservation = ArrivalOccupancy.reserve(level, player, body);
         if (reservation == null) return null;
         RESPAWN_STANDS.put(player, reservation);
@@ -1170,7 +1172,7 @@ public final class NovalisRoomVisit {
     private static void landingTicket(ServerPlayer player, NovalisVisitAnchor visit, boolean add) {
         ServerLevel level = player.server.getLevel(visit.phase().level);
         if (level == null || visit.recovering()) return;
-        var pos = new ChunkPos(BlockPos.containing(respawnLanding(level, visit.phase()).feet()));
+        var pos = new ChunkPos(BlockPos.containing(respawnLanding(level, shipRoute(visit.phase())).feet()));
         // Keep the landing's neighboring support halo available even for a death far from it.
         if (add) level.getChunkSource().addRegionTicket(RESPAWN_TICKET, pos, 2, player.getUUID());
         else level.getChunkSource().removeRegionTicket(RESPAWN_TICKET, pos, 2, player.getUUID());
