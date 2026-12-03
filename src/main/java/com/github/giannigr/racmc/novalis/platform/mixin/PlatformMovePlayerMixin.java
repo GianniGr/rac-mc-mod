@@ -1,6 +1,5 @@
 package com.github.giannigr.racmc.novalis.platform.mixin;
 
-import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames;
 import com.github.giannigr.racmc.novalis.platform.PlatformMovement;
@@ -47,7 +46,7 @@ abstract class PlatformMovePlayerMixin implements PlatformMovement {
 
     @Unique
     private Vec3 racmc$platformOffset(ServerboundMovePlayerPacket packet) {
-        return packet.hasPosition() && player.level().dimension().equals(NovalisLevel.LEVEL)
+        return packet.hasPosition() && NovalisPlatforms.supportsLevel(player.level())
                 ? racmc$platformFrames.offset() : Vec3.ZERO;
     }
 

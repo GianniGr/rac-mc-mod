@@ -57,7 +57,7 @@ public final class NovalisPlatformEntity extends Entity {
     }
 
     public @Nullable PlatformRoute route() {
-        var route = PlatformRoute.byPlacement(getEntityData().get(PLACEMENT));
+        var route = PlatformRoute.byPlacement(level(), getEntityData().get(PLACEMENT));
         return route == null ? null : route.forLevel(level());
     }
 

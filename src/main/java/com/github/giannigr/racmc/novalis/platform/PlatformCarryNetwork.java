@@ -1,7 +1,6 @@
 package com.github.giannigr.racmc.novalis.platform;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.novalis.NovalisLevel;
 import java.util.function.BiConsumer;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -49,7 +48,7 @@ public final class PlatformCarryNetwork {
             if (sink != null) sink.accept(context.player(), packet);
         });
         registrar.playToServer(Ack.TYPE, Ack.CODEC, (packet, context) -> {
-            if (context.player() instanceof ServerPlayer player && player.level().dimension().equals(NovalisLevel.LEVEL)) {
+            if (context.player() instanceof ServerPlayer player && NovalisPlatforms.supportsLevel(player.level())) {
                 ((PlatformMovement) player.connection).acknowledgePlatformStep(packet.sequence());
             }
         });
@@ -67,11 +66,16 @@ public final class PlatformCarryNetwork {
         send(player, GROUND_FLOW, player.position(), step);
     }
 
-    private static void send(ServerPlayer player, int entityId, Vec3 position, Vec3 step) {
+    /** Rebase accepted carriage on a stationary surface with no moving entity to align. */
+    public static void sendSurfaceStep(ServerPlayer player, Vec3 step) {
+        send(player, GROUND_FLOW, Vec3.ZERO, step);
+    }
+
+    private static void send(ServerPlayer player, int entityId, Vec3 top, Vec3 step) {
         long sequence = ((PlatformMovement) player.connection).recordPlatformStep(step);
         player.connection.resetPosition();
         player.serverLevel().getChunkSource().move(player);
-        PacketDistributor.sendToPlayer(player, new Carry(entityId, sequence, position, step));
+        PacketDistributor.sendToPlayer(player, new Carry(entityId, sequence, top, step));
     }
 
     private static ResourceLocation id(String path) {

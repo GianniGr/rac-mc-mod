@@ -2,8 +2,8 @@ package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.client.RacMcClient;
-import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatformEntity;
+import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryNetwork;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksStoneEntity;
@@ -50,7 +50,7 @@ public final class NovalisPlatformClient {
 
     static boolean drawsFallback(net.minecraft.world.entity.Entity entity, int placement) {
         return !(entity.level() instanceof ClientLevel world)
-                || drawsFallback(NovalisLevelDisplay.status(world, RacMcClient.media().generation()),
+                || drawsFallback(Rac1LevelDisplay.status(world, RacMcClient.media().generation()),
                     originalPlacements.contains(placement));
     }
 
@@ -59,7 +59,7 @@ public final class NovalisPlatformClient {
     }
 
     private static void receive(Player recipient, PlatformCarryNetwork.Carry frame) {
-        if (!(recipient instanceof LocalPlayer player) || !player.level().dimension().equals(NovalisLevel.LEVEL)) {
+        if (!(recipient instanceof LocalPlayer player) || !NovalisPlatforms.supportsLevel(player.level())) {
             return;
         }
         var step = frame.displacement();

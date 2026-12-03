@@ -1,0 +1,7 @@
+{
+  "type": "racmc:aridia",
+  "generator": {
+    "type": "racmc:aridia_terrain",
+    "biome": "minecraft:the_void"
+  }
+}

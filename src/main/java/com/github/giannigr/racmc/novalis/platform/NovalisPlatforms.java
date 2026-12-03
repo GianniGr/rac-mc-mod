@@ -1,6 +1,9 @@
 package com.github.giannigr.racmc.novalis.platform;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.aridia.AridiaLevel;
+import com.github.giannigr.racmc.aridia.AridiaLiftRoutes;
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorWater;
@@ -23,6 +26,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -41,19 +45,28 @@ public final class NovalisPlatforms extends SavedData {
     private static final double CONTACT = .025;
     private static final double CALL_RADIUS = 5;
     private static final Factory<NovalisPlatforms> FACTORY = new Factory<>(NovalisPlatforms::new, NovalisPlatforms::load);
+    private static final Factory<NovalisPlatforms> ARIDIA_FACTORY = new Factory<>(NovalisPlatforms::new,
+            (tag, registries) -> load(tag, AridiaLiftRoutes.ALL));
     private final Map<Integer, PlatformMotion> motion = new HashMap<>();
     private final Map<Integer, NovalisPlatformEntity> views = new HashMap<>();
 
     private NovalisPlatforms() {}
 
     static NovalisPlatforms get(ServerLevel level) {
+        if (AridiaLevel.KEY.equals(level.dimension())) {
+            return level.getDataStorage().computeIfAbsent(ARIDIA_FACTORY, "racmc_aridia_lifts");
+        }
         return level.getDataStorage().computeIfAbsent(FACTORY, "racmc_novalis_platforms");
     }
 
     private static NovalisPlatforms load(CompoundTag tag, HolderLookup.Provider registries) {
+        return load(tag, PlatformRoute.ALL);
+    }
+
+    private static NovalisPlatforms load(CompoundTag tag, List<PlatformRoute> routes) {
         var saved = new NovalisPlatforms();
         if (tag.getInt("Version") == 1) {
-            for (var route : PlatformRoute.ALL) {
+            for (var route : routes) {
                 String key = Integer.toString(route.placement());
                 if (tag.contains(key, Tag.TAG_COMPOUND)) {
                     saved.motion.put(route.placement(), PlatformMotion.load(tag.getCompound(key), route));
@@ -72,28 +85,33 @@ public final class NovalisPlatforms extends SavedData {
 
     @SubscribeEvent
     public static void onLevelTick(LevelTickEvent.Post event) {
-        if (event.getLevel() instanceof ServerLevel level && level.dimension().equals(NovalisLevel.LEVEL)
-                && level.tickRateManager().runsNormally()) {
+        if (event.getLevel() instanceof ServerLevel level && level.tickRateManager().runsNormally()
+                && supportsLevel(level)) {
             get(level).tick(level);
         }
     }
 
+    public static boolean supportsLevel(Level level) {
+        return NovalisLevel.LEVEL.equals(level.dimension()) || AridiaLevel.KEY.equals(level.dimension())
+                && LevelTriangleMeshes.get(level).isPresent();
+    }
+
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player && player.level().dimension().equals(NovalisLevel.LEVEL)) {
+        if (event.getEntity() instanceof ServerPlayer player && supportsLevel(player.level())) {
             get(player.serverLevel()).rememberRide(player);
         }
     }
 
     @SubscribeEvent
     public static void onExit(PlayerEvent.PlayerChangedDimensionEvent event) {
-        if (event.getFrom().equals(NovalisLevel.LEVEL)) {
+        if (event.getFrom().equals(NovalisLevel.LEVEL) || event.getFrom().equals(AridiaLevel.KEY)) {
             event.getEntity().getPersistentData().remove(RIDE_TAG);
         }
     }
 
     private void tick(ServerLevel level) {
-        for (var placement : PlatformRoute.ALL) {
+        for (var placement : AridiaLevel.KEY.equals(level.dimension()) ? AridiaLiftRoutes.ALL : PlatformRoute.ALL) {
             var route = placement.forLevel(level);
             PlatformMotion state = state(route);
             Vec3 top = route.at(state.progress());
@@ -245,7 +263,7 @@ public final class NovalisPlatforms extends SavedData {
     /** Vanilla's floating check only looks for blocks. Recognize actual cap contact, not a rider tag. */
     public static boolean hasCurrentDeckFooting(ServerPlayer player) {
         ServerLevel level = player.serverLevel();
-        if (!level.dimension().equals(NovalisLevel.LEVEL) || !eligible(player)) return false;
+        if (!supportsLevel(level) || !eligible(player)) return false;
         var body = player.getBoundingBox();
         for (var view : get(level).views.values()) {
             var deck = view.getBoundingBox();
@@ -298,8 +316,12 @@ public final class NovalisPlatforms extends SavedData {
 
     /** Reject a profile that would embed a cap or grounded center rider anywhere on a supported stroke. */
     public static void validateOriginal(TriangleMesh mesh) throws IOException {
+        validateOriginal(mesh, PlatformRoute.ALL);
+    }
+
+    public static void validateOriginal(TriangleMesh mesh, List<PlatformRoute> routes) throws IOException {
         var standing = new AABB(-.3, 0, -.3, .3, 1.8, .3);
-        for (var placement : PlatformRoute.ALL) {
+        for (var placement : routes) {
             PlatformRoute route = placement.forTerrain(true);
             Vec3 from = route.stops().getFirst();
             for (int tick = 1; tick <= route.travelTicks(); tick++) {
@@ -308,7 +330,7 @@ public final class NovalisPlatforms extends SavedData {
                         || !NovalisMeshContacts.clearSweep(mesh, route.deck(to), from.subtract(to))
                         || !NovalisMeshContacts.clearSweep(mesh, standing.move(from), to.subtract(from))
                         || !NovalisMeshContacts.clearSweep(mesh, standing.move(to), from.subtract(to))) {
-                    throw new IOException("Original Novalis lift stroke intersects terrain at placement " + route.placement());
+                    throw new IOException("Original lift stroke intersects terrain at placement " + route.placement());
                 }
                 from = to;
             }

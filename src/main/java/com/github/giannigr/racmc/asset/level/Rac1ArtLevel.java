@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.asset.level;
 /** Retail RaC1 levels admitted by the client art importer. */
 public enum Rac1ArtLevel {
     NOVALIS(1),
+    ARIDIA(2),
     KERWAN(3),
     RILGAR_RACE_COURSE(5);
 

@@ -15,6 +15,10 @@ record Rac1LevelProfile(Rac1ArtLevel level, Archive ntsc, Archive pal, int terra
             Set.of(66, 280, 304, 310, 687, 695, 701, 703, 704, 705, 715, 724, 725, 726, 729, 746, 747,
                     754, 768, 769, 778,
                     1135, 1456, 1457, 1458, 1459, 1460, 1461, 1462, 1463, 1464, 1465));
+    private static final Rac1LevelProfile ARIDIA = new Rac1LevelProfile(Rac1ArtLevel.ARIDIA,
+            new Archive(8027, 257, 19, 39_744, 668_672, 12_053_025, 20_684_480, 1_894_592),
+            new Archive(8027, 258, 19, 39_808, 670_208, 12_046_235, 20_691_776, 1_895_104),
+            695, 3751, 1199, 32, 775, 293, 1, 4570, Set.of(651, 652, 653, 758, 803));
     private static final Rac1LevelProfile KERWAN = new Rac1LevelProfile(Rac1ArtLevel.KERWAN,
             new Archive(8349, 312, 26, 40_544, 723_968, 12_718_436, 22_492_032, 2_395_648),
             new Archive(8310, 312, 26, 40_832, 726_784, 12_631_167, 22_368_064, 2_396_160),
@@ -28,6 +32,7 @@ record Rac1LevelProfile(Rac1ArtLevel level, Archive ntsc, Archive pal, int terra
     static Rac1LevelProfile of(Rac1ArtLevel level) {
         return switch (level) {
             case NOVALIS -> NOVALIS;
+            case ARIDIA -> ARIDIA;
             case KERWAN -> KERWAN;
             case RILGAR_RACE_COURSE -> RILGAR_RACE_COURSE;
         };

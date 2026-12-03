@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.novalis.platform;
 
+import com.github.giannigr.racmc.aridia.AridiaLevel;
+import com.github.giannigr.racmc.aridia.AridiaLiftRoutes;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import java.util.List;
 import org.jetbrains.annotations.Nullable;
@@ -51,6 +53,11 @@ public record PlatformRoute(int placement, int sourceClass, double halfWidth, do
         return null;
     }
 
+    static @Nullable PlatformRoute byPlacement(Level level, int placement) {
+        return AridiaLevel.KEY.equals(level.dimension()) ? AridiaLiftRoutes.byPlacement(placement)
+                : byPlacement(placement);
+    }
+
     PlatformRoute forLevel(Level level) {
         return forTerrain(this == CRATER && LevelTriangleMeshes.get(level).isPresent());
     }
@@ -60,7 +67,11 @@ public record PlatformRoute(int placement, int sourceClass, double halfWidth, do
     }
 
     boolean cyclic() {
-        return sourceClass != 726;
+        return sourceClass != 726 && sourceClass != 651;
+    }
+
+    boolean startsAtFarStop() {
+        return sourceClass == 651;
     }
 
     Vec3 stop(boolean far) {
@@ -68,7 +79,7 @@ public record PlatformRoute(int placement, int sourceClass, double halfWidth, do
     }
 
     Vec3 at(double progress) {
-        if (cyclic()) return stops.getFirst().lerp(stops.getLast(), progress);
+        if (stops.size() == 2) return stops.getFirst().lerp(stops.getLast(), progress);
         // The cliff lift leaves the lip nearly level, then turns into the diagonal descent.
         for (int i = 1; i < CRATER_TIMES.length; i++) {
             double end = CRATER_TIMES[i];

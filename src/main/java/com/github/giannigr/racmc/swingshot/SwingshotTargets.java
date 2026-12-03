@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.swingshot;
 
+import com.github.giannigr.racmc.aridia.AridiaVersaTargets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -42,6 +43,7 @@ public final class SwingshotTargets {
                 }
             }
         }
+        AridiaVersaTargets.loaded(level, origin, radiusSquared).forEach(targets::add);
         targets.sort(Comparator.comparing(target -> target.identity().pos()));
         return List.copyOf(targets);
     }
@@ -53,7 +55,8 @@ public final class SwingshotTargets {
                 SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()));
         if (chunk == null) return Optional.empty();
         SwingshotTarget target = read(level, chunk, pos);
-        return target != null && target.identity().equals(identity) ? Optional.of(target) : Optional.empty();
+        return target != null && target.identity().equals(identity)
+                ? Optional.of(target) : AridiaVersaTargets.resolve(level, identity);
     }
 
     private static SwingshotTarget read(ServerLevel level, LevelChunk chunk, BlockPos pos) {

@@ -22,6 +22,8 @@ record Rac1LevelPresentation(Rac1ArtLevel artLevel, ResourceKey<Level> dimension
         default boolean includes(Instance instance) { return true; }
         default boolean isArrivalPad(Instance instance) { return false; }
         default int movingPlacement(Instance instance) { return -1; }
+        default Vec3 movingAnchor(Vec3 placedOrigin) { return placedOrigin; }
+        default boolean showUntrackedSupport() { return true; }
         default boolean requiresTrackedPose(ClientLevel level, int placement) { return false; }
         default Map<Integer, Vec3> trackedPoses(ClientLevel level, float partialTick) { return Map.of(); }
         default @Nullable NovalisLevelDepartureAppearance.Marker departureMarker() { return null; }

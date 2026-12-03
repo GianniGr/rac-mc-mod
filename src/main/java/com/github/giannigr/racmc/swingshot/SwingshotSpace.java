@@ -1,5 +1,9 @@
 package com.github.giannigr.racmc.swingshot;
 
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.TriangleRays;
+import com.github.giannigr.racmc.collision.TriangleMovement;
+import com.github.giannigr.racmc.aridia.AridiaLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
@@ -35,9 +39,10 @@ final class SwingshotSpace {
         if (!SwingshotFrame.validPoint(from) || !SwingshotFrame.validPoint(to)
                 || from.distanceToSqr(to) > MAX_RAY_SQUARED) return false;
         var level = player.serverLevel();
-        return loaded(level, new AABB(from, to))
-                && level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player))
-                .getType() == HitResult.Type.MISS;
+        if (!loaded(level, new AABB(from, to))) return false;
+        var context = new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player);
+        var hit = AridiaLevel.KEY.equals(level.dimension()) ? TriangleRays.clip(level, context) : level.clip(context);
+        return hit.getType() == HitResult.Type.MISS;
     }
 
     static boolean swept(ServerPlayer player, Vec3 displacement) {
@@ -50,6 +55,9 @@ final class SwingshotSpace {
         var box = player.getBoundingBox();
         AABB below = box.expandTowards(0, -height, 0);
         return loaded(player.serverLevel(), below)
+                && (!AridiaLevel.KEY.equals(player.level().dimension())
+                        || LevelTriangleMeshes.get(player.level())
+                                .filter(mesh -> TriangleMovement.supported(mesh, box, height)).isEmpty())
                 && Shapes.collide(Direction.Axis.Y, box, player.level().getBlockCollisions(player, below), -height)
                     == -height;
     }

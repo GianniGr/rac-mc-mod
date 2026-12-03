@@ -117,7 +117,8 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
             if (movingPlacement >= 0) {
                 var pivot = sourceToWorld.transformPosition(new Vector3d(m.x(), m.y(), m.z()));
                 movingAnchors.put(part.ordinal(),
-                        new NovalisPlatformRenderPose.Anchor(movingPlacement, new Vec3(pivot.x, pivot.y, pivot.z)));
+                        new NovalisPlatformRenderPose.Anchor(movingPlacement,
+                                hooks.movingAnchor(new Vec3(pivot.x, pivot.y, pivot.z)), hooks.showUntrackedSupport()));
             }
             var localToWorld = instanceMatrix(sourceToWorld, m);
             bytes = append(mesh, localToWorld, origin, instance.lightArgb(), part, bytes, packing);

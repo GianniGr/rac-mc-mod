@@ -1,0 +1,54 @@
+package com.github.giannigr.racmc.client.novalis;
+
+import com.github.giannigr.racmc.aridia.AridiaLevel;
+import com.github.giannigr.racmc.aridia.AridiaLiftRoutes;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.SceneryKind;
+import java.util.Map;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.phys.Vec3;
+
+/** Level 02 uses the same source transform as its admitted collision. */
+final class AridiaLevelPresentation {
+    static final Rac1LevelPresentation PROFILE = new Rac1LevelPresentation(
+            Rac1ArtLevel.ARIDIA, AridiaLevel.KEY,
+            Rac1LevelPresentation.matrix(1, AridiaLevel::sourceToWorld, AridiaLevel::sourceToWorldDirection),
+            1, BoundingBox.fromCorners(AridiaLevel.DEPARTURE_MARKER, AridiaLevel.DEPARTURE_MARKER),
+            new Rac1LevelPresentation.Hooks() {
+                @Override public boolean includes(Instance instance) {
+                    // The third lift's upper door and release conditions are not admitted.
+                    return instance.key().kind() != SceneryKind.MOBY || instance.key().id() != 651
+                            || AridiaLiftRoutes.byPlacement(instance.id()) != null;
+                }
+
+                @Override public int movingPlacement(Instance instance) {
+                    if (instance.key().kind() != SceneryKind.MOBY || instance.key().id() != 651) return -1;
+                    return AridiaLiftRoutes.byPlacement(instance.id()) == null ? -1 : instance.id();
+                }
+
+                @Override public Vec3 movingAnchor(Vec3 placedOrigin) {
+                    return placedOrigin.add(0, .05692, 0); // top of L02 class-651 draw mesh, relative to its pivot
+                }
+
+                @Override public boolean showUntrackedSupport() {
+                    return false;
+                }
+
+                @Override public Map<Integer, Vec3> trackedPoses(ClientLevel level, float partialTick) {
+                    return NovalisPlatformRenderPose.tracking(level, partialTick);
+                }
+
+                @Override public void opaqueDrawn(ClientLevel level, LevelRenderer renderer, NovalisLevelRender art) {
+                    NovalisPlatformClient.publishOriginal(art, art.originalMovingPlacements());
+                }
+
+                @Override public void release(NovalisLevelRender art) {
+                    NovalisPlatformClient.retireOriginal(art);
+                }
+            });
+
+    private AridiaLevelPresentation() {}
+}

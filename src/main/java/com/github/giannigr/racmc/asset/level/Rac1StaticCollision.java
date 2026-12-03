@@ -38,6 +38,9 @@ public final class Rac1StaticCollision {
     /** A verified, separately placed solid face, already transformed to block coordinates. */
     public record PlacedFace(TriangleMesh.Triangle triangle, int surfaceType) {}
 
+    /** A typed, non-blocking contact face kept out of both movement collision and water. */
+    public record ContactFace(TriangleMesh.Triangle triangle, int surfaceType) {}
+
     /** Counts of split, typed faces. The histogram excludes degenerate and repeated occurrences. */
     public record Census(int blockBytes, int cells, int storedFaces, int quads, int degenerateSplits,
             int heroGroups, Map<Integer, Integer> uniqueByType) {
@@ -48,10 +51,11 @@ public final class Rac1StaticCollision {
 
     /** Full surface type bytes are indexed by solid triangle ID. Water is kept outside the mesh. */
     public record Result(TriangleMesh mesh, List<Integer> solidSurfaceTypes, List<WaterFace> waterFaces,
-            Optional<AABB> solidBounds, String geometrySha256, Census census) {
+            List<ContactFace> contactFaces, Optional<AABB> solidBounds, String geometrySha256, Census census) {
         public Result {
             solidSurfaceTypes = List.copyOf(solidSurfaceTypes);
             waterFaces = List.copyOf(waterFaces);
+            contactFaces = List.copyOf(contactFaces);
         }
     }
 

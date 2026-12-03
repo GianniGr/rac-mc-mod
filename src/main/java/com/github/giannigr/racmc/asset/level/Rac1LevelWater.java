@@ -35,13 +35,14 @@ final class Rac1LevelWater {
     private static WaterProfile profile(Rac1ArtLevel level) {
         return switch (level) {
             case NOVALIS -> NOVALIS;
-            case KERWAN, RILGAR_RACE_COURSE -> null;
+            case ARIDIA, KERWAN, RILGAR_RACE_COURSE -> null;
         };
     }
 
     static Map<Integer, WaterCoverage> coverage(Rac1ArtLevel level) {
         return switch (level) {
             case NOVALIS -> NOVALIS.coverage();
+            case ARIDIA -> Map.of(854, WaterCoverage.UNSUPPORTED_LIQUID_GRID);
             case KERWAN -> Map.of(994, WaterCoverage.UNSUPPORTED_LIQUID_GRID);
             case RILGAR_RACE_COURSE -> Map.of();
         };

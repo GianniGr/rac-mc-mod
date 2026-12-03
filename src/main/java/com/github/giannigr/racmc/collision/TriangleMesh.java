@@ -49,6 +49,22 @@ public final class TriangleMesh {
         root = ordered.length == 0 ? null : build(ordered, 0, ordered.length);
     }
 
+    private TriangleMesh(Face[] faces) {
+        this.faces = faces;
+        var ordered = faces.clone();
+        root = ordered.length == 0 ? null : build(ordered, 0, ordered.length);
+    }
+
+    /** Reindex admitted level-local support faces without changing any existing triangle IDs. */
+    public TriangleMesh withAdditionalTriangles(List<Triangle> supports) {
+        var combined = Arrays.copyOf(faces, faces.length + supports.size());
+        for (int i = 0; i < supports.size(); i++) {
+            int id = faces.length + i;
+            combined[id] = new Face(id, supports.get(i));
+        }
+        return new TriangleMesh(combined);
+    }
+
     public int size() {
         return faces.length;
     }

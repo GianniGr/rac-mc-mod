@@ -41,6 +41,7 @@ final class Rac1CollisionTree {
     private final List<Triangle> solid = new ArrayList<>();
     private final List<Integer> solidTypes = new ArrayList<>();
     private final List<Rac1StaticCollision.WaterFace> water = new ArrayList<>();
+    private final List<Rac1StaticCollision.ContactFace> contacts = new ArrayList<>();
     private final MessageDigest digest = newDigest();
     private final ByteBuffer hashFace = ByteBuffer.allocate(2 + 9 * Double.BYTES);
     private int visitedEntries, cells, faces, quads, degenerateSplits;
@@ -77,7 +78,7 @@ final class Rac1CollisionTree {
         decoder.walk();
         for (var face : placedSolids) {
             require(region != null && decoder.insideRegion(face.triangle()), "Placed collision outside its region");
-            decoder.accept(face.triangle(), face.surfaceType(), 2);
+            decoder.accept(face.triangle(), face.surfaceType(), Role.PLACED_SOLID);
         }
         return decoder.finish(block.limit(), heroGroups);
     }
@@ -182,24 +183,29 @@ final class Rac1CollisionTree {
         require(seen.size() <= MAX_UNIQUE, "Too many unique baked collision faces");
         types.merge(type, 1, Integer::sum);
         boolean isWater = (type & 0x1f) == 0;
-        if (!isWater && !profile.isSolid(type)) return;
+        boolean isContact = profile.isContact(type);
+        if (!isWater && !isContact && !profile.isSolid(type)) return;
 
         Triangle triangle = new Triangle(world(key.a), world(key.b), world(key.c));
-        if (region == null || insideRegion(triangle)) accept(triangle, type, isWater ? 0 : 1);
+        if (region == null || insideRegion(triangle)) {
+            accept(triangle, type, isWater ? Role.WATER : isContact ? Role.CONTACT : Role.SOLID);
+        }
     }
 
     private boolean insideRegion(Triangle triangle) {
         return region.contains(triangle.a()) && region.contains(triangle.b()) && region.contains(triangle.c());
     }
 
-    private void accept(Triangle triangle, int type, int role) {
-        hashFace.clear().put((byte) role).put((byte) type);
+    private void accept(Triangle triangle, int type, Role role) {
+        hashFace.clear().put((byte) role.digestTag).put((byte) type);
         hashPoint(triangle.a());
         hashPoint(triangle.b());
         hashPoint(triangle.c());
         digest.update(hashFace.array());
-        if (role == 0) {
+        if (role == Role.WATER) {
             water.add(new Rac1StaticCollision.WaterFace(triangle, type));
+        } else if (role == Role.CONTACT) {
+            contacts.add(new Rac1StaticCollision.ContactFace(triangle, type));
         } else {
             solid.add(triangle);
             solidTypes.add(type);
@@ -222,7 +228,7 @@ final class Rac1CollisionTree {
     private Rac1StaticCollision.Result finish(int bytes, int heroGroups) throws AssetFormatException {
         var census = new Rac1StaticCollision.Census(bytes, cells, faces, quads, degenerateSplits, heroGroups, types);
         try {
-            return new Rac1StaticCollision.Result(new TriangleMesh(solid), solidTypes, water,
+            return new Rac1StaticCollision.Result(new TriangleMesh(solid), solidTypes, water, contacts,
                     Optional.ofNullable(solidBounds), HexFormat.of().formatHex(digest.digest()), census);
         } catch (IllegalArgumentException invalid) {
             throw new AssetFormatException("Invalid transformed baked collision mesh", invalid);
@@ -241,6 +247,17 @@ final class Rac1CollisionTree {
 
     private static int centre(int cell) {
         return (cell * 4 + 2) * VERTEX_SCALE;
+    }
+
+    // Keep the existing per-profile digests: Gold Room placements and Aridia contacts both used tag 2.
+    private enum Role {
+        WATER(0), SOLID(1), PLACED_SOLID(2), CONTACT(2);
+
+        private final int digestTag;
+
+        Role(int digestTag) {
+            this.digestTag = digestTag;
+        }
     }
 
     private enum Part { Z, Y, X, LEAF }

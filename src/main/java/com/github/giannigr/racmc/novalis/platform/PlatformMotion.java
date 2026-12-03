@@ -5,7 +5,8 @@ import net.minecraft.nbt.CompoundTag;
 /** Persistent progress in an authored path. A rejected step never consumes travel distance. */
 record PlatformMotion(double progress, int direction, int ticksLeft, boolean armed, double speed) {
     static PlatformMotion atHome(PlatformRoute route) {
-        return new PlatformMotion(0, 0, route.dwellTicks(), false, 0);
+        boolean atFarStop = route.startsAtFarStop();
+        return new PlatformMotion(atFarStop ? 1 : 0, 0, route.dwellTicks(), atFarStop, 0);
     }
 
     static PlatformMotion load(CompoundTag tag, PlatformRoute route) {

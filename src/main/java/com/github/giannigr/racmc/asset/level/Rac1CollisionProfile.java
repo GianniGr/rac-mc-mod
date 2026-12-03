@@ -5,17 +5,32 @@ import java.util.Set;
 import net.minecraft.world.phys.Vec3;
 
 /** Level placement plus the low-five-bit surface IDs that may block movement. */
-public record Rac1CollisionProfile(Transform transform, Set<Integer> solidSurfaces, boolean includeBit7) {
+public record Rac1CollisionProfile(Transform transform, Set<Integer> solidSurfaces, boolean includeBit7,
+                                   Set<Integer> contactSurfaces) {
+    public Rac1CollisionProfile(Transform transform, Set<Integer> solidSurfaces, boolean includeBit7) {
+        this(transform, solidSurfaces, includeBit7, Set.of());
+    }
+
     public Rac1CollisionProfile {
         Objects.requireNonNull(transform, "transform");
         solidSurfaces = Set.copyOf(solidSurfaces);
         if (solidSurfaces.stream().anyMatch(id -> id < 1 || id > 31)) {
             throw new IllegalArgumentException("Solid surface IDs must be in [1, 31]; ID 0 is water");
         }
+        contactSurfaces = Set.copyOf(contactSurfaces);
+        for (int id : contactSurfaces) {
+            if (id < 1 || id > 31 || solidSurfaces.contains(id)) {
+                throw new IllegalArgumentException("Contact surfaces must be non-solid IDs in [1, 31]");
+            }
+        }
     }
 
     boolean isSolid(int type) {
         return (includeBit7 || (type & 0x80) == 0) && solidSurfaces.contains(type & 0x1f);
+    }
+
+    boolean isContact(int type) {
+        return (includeBit7 || (type & 0x80) == 0) && contactSurfaces.contains(type & 0x1f);
     }
 
     /** Right-handed Z-up to Y-up mapping, uniform scale, and optional turn about world +Y. */
