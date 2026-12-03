@@ -25,15 +25,17 @@ public final class Rac1LevelMedia {
     private static final int SECTOR_BYTES = Rac1DiscTables.SECTOR_SIZE;
     private final Rac1LevelProfile profile;
     private final Rac1LevelAssets assets;
+    private final Rac1LevelData data;
     private final ByteBuffer index, gameplay, mapping, normalTable;
     private final long containerBase;
     private final int overlayOffset, overlaySize;
 
-    private Rac1LevelMedia(Rac1LevelProfile profile, Rac1LevelAssets assets, ByteBuffer index,
+    private Rac1LevelMedia(Rac1LevelProfile profile, Rac1LevelAssets assets, Rac1LevelData data, ByteBuffer index,
             ByteBuffer gameplay, ByteBuffer mapping, ByteBuffer normalTable,
             long containerBase, int overlayOffset, int overlaySize) {
         this.profile = profile;
         this.assets = assets;
+        this.data = data;
         this.index = index;
         this.gameplay = gameplay;
         this.mapping = mapping;
@@ -98,7 +100,7 @@ public final class Rac1LevelMedia {
         byte[] boot = lease.readFile(region.boot(), 2 * 1024 * 1024);
         var normals = readNormalTable(view(boot), lease.revision() == Rac1DiscRevision.NTSC_U_V1_00);
         lease.checkValid();
-        return new Rac1LevelMedia(profile, assets, view(index), view(gameplay), view(mapping), normals,
+        return new Rac1LevelMedia(profile, assets, data, view(index), view(gameplay), view(mapping), normals,
                 base, overlayOffset, overlaySize);
     }
 
@@ -118,6 +120,8 @@ public final class Rac1LevelMedia {
     Rac1LevelProfile profile() { return profile; }
 
     Rac1LevelAssets assets() { return assets; }
+
+    Rac1LevelData data() { return data; }
 
     public ByteBuffer index() { return index; }
 

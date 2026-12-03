@@ -1,13 +1,17 @@
 package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.asset.level.NovalisCrankArt;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelImporter;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay.Status;
+import com.github.giannigr.racmc.client.render.Rac1WrenchItemRenderer;
 import com.github.giannigr.racmc.iso.Rac1DiscCatalog;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
+import com.github.giannigr.racmc.sound.NovalisCrankAudio;
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -60,6 +64,19 @@ public final class Rac1LevelDisplay {
             return Status.STALE;
         }
         return LOAD.status(target, generation);
+    }
+
+    public static NovalisCrankArt crankArt(ClientLevel level) {
+        return crankResourcesCurrent(level) ? render.crankArt() : null;
+    }
+
+    public static NovalisCrankAudio crankAudio(ClientLevel level) {
+        return crankResourcesCurrent(level) ? render.crankAudio() : null;
+    }
+
+    private static boolean crankResourcesCurrent(ClientLevel level) {
+        return level != null && render != null && render.ready()
+                && status(level, RacMcClient.media().generation()) == Status.READY;
     }
 
     @SubscribeEvent
@@ -210,13 +227,16 @@ public final class Rac1LevelDisplay {
                 if (lease.generation() != generation) {
                     throw new IOException("Level selection changed.");
                 }
-                var art = Rac1LevelImporter.load(lease, presentation.artLevel());
+                var novalis = presentation.artLevel() == Rac1ArtLevel.NOVALIS
+                        ? Rac1LevelImporter.loadNovalisVisit(lease) : null;
+                var art = novalis == null ? Rac1LevelImporter.load(lease, presentation.artLevel()) : novalis.level();
                 if (art.level() != presentation.artLevel() || art.revision() != lease.revision()
                         || art.generation() != generation) {
                     throw new IOException("Level scene identity does not match the request.");
                 }
                 var scene = NovalisLevelScene.prepare(presentation.hooks().selectArt(art), presentation.sourceToWorld(),
-                        presentation.blocksPerUnit(), presentation.hooks());
+                        presentation.blocksPerUnit(), presentation.hooks(), novalis == null ? null : novalis.cranks(),
+                        novalis == null ? null : novalis.cues());
                 lease.checkValid();
                 return scene;
             }
@@ -235,6 +255,7 @@ public final class Rac1LevelDisplay {
     private static void releaseRender() {
         try (var retired = render) {
             render = null;
+            if (retired != null && retired.crankArt() != null) Rac1WrenchItemRenderer.clearCrankTextures();
             NovalisTerrainAppearance.clearCoverage();
         }
     }

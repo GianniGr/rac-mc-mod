@@ -23,7 +23,8 @@ final class CrankPoseClock {
             cursor = 0;
             blendSeconds = 0;
         }
-        float delta = Float.isFinite(seconds) ? Math.clamp(seconds, 0, .1f) : 0;
+        // A stationary accepted frame is refreshed by the server's five-tick heartbeat.
+        float delta = Float.isFinite(seconds) ? Math.clamp(seconds, 0, .25f) : 0;
         cursor += delta;
         blendSeconds += delta;
         float duration = motion == HOLD && outgoing == LATCH ? 7 / 60f

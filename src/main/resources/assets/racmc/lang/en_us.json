@@ -319,5 +319,6 @@
   "screen.racmc.helga.result.full": "Make room in your inventory first.",
   "screen.racmc.helga.result.insufficient": "You don't have enough bolts.",
   "screen.racmc.helga.result.stale_balance": "Your bolt balance changed. Talk to Helga again.",
-  "screen.racmc.helga.result.commit_rejected": "The purchase could not be completed."
+  "screen.racmc.helga.result.commit_rejected": "The purchase could not be completed.",
+  "message.racmc.crank.control": "Move around the bolt to turn it. Press %s to release."
 }

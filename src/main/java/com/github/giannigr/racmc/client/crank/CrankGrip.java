@@ -39,13 +39,7 @@ final class CrankGrip {
         var armRotation = new Quaternionf()
                 .rotationTo(naturalPalm.sub(pivot).normalize(), point(seated).sub(pivot).normalize())
                 .mul(preferredArmRotation).normalize();
-        var rotation = new Matrix4f().rotate(armRotation);
-        // Decompose the matrix; the JOML quaternion ZYX conversion in this runtime
-        // does not round-trip the arm's X angle when it also carries Y rotation.
-        var angles = Math.abs(rotation.m02()) < 1
-                ? rotation.getEulerAnglesZYX(new Vector3f())
-                : new Vector3f((float) Math.atan2(-rotation.m21(), rotation.m11()),
-                        Math.copySign((float) (Math.PI / 2), -rotation.m02()), 0);
+        var angles = euler(armRotation);
         var aimedArm = new Part(preferredArm.x(), preferredArm.y(), preferredArm.z(),
                 angles.x, angles.y, angles.z);
         var aimedSocket = WrenchSteveRig.nativeSocket(new Matrix4f(), aimedArm, left, slim);
@@ -56,6 +50,14 @@ final class CrankGrip {
                 .mul(preferredWrench);
         var actualWrench = new Matrix4f().translation(actualPalm).rotate(toolRotation);
         return new Fit(aimedArm, aimedSocket.invert().mul(actualWrench));
+    }
+
+    static Vector3f euler(Quaternionf quaternion) {
+        var rotation = new Matrix4f().rotate(quaternion);
+        // The quaternion ZYX conversion in this runtime does not round-trip the arm's X angle.
+        return Math.abs(rotation.m02()) < 1 ? rotation.getEulerAnglesZYX(new Vector3f())
+                : new Vector3f((float) Math.atan2(-rotation.m21(), rotation.m11()),
+                        Math.copySign((float) (Math.PI / 2), -rotation.m02()), 0);
     }
 
     /**

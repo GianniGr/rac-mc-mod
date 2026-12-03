@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.github.giannigr.racmc.actions.WrenchSteveRig;
+import com.github.giannigr.racmc.actions.WrenchActionGeometry;
 import com.github.giannigr.racmc.asset.Rac1CrankRig;
 import com.github.giannigr.racmc.asset.level.NovalisCrankArt;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
@@ -14,6 +15,7 @@ import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.NovalisCranks;
 import com.github.giannigr.racmc.sound.NovalisCrankAudio;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -156,6 +158,30 @@ class NovalisCrankPresentationTest {
     }
 
     @Test
+    void fallbackToolCanSeatAtTheAuthoredRingWithoutOriginalData() {
+        var tool = new Matrix4f().translation(CrankActorPose.FALLBACK_JAW, 0, 0);
+        for (var placement : NovalisCranks.PLACEMENTS) {
+            var target = canonicalJaw(placement);
+            for (boolean left : new boolean[] {false, true}) {
+                var arm = new WrenchSteveRig.Part(left ? 5 : -5, 2, 0, 0, 0, 0);
+                assertNotNull(CrankGrip.fit(arm, left, true, target, new Quaternionf(), tool,
+                        WrenchActionGeometry.STEVE_MESH_SCALE));
+            }
+        }
+    }
+
+    private static Vec3 canonicalJaw(com.github.giannigr.racmc.crank.CrankPlacement placement) {
+        var feet = placement.anchor().add(placement.radial(0).scale(placement.radius())).add(0, .30, 0);
+        var tangent = placement.tangent(0);
+        float yaw = (float) Math.toDegrees(Math.atan2(-tangent.x, tangent.z));
+        var socketFrame = WrenchSteveRig.world(feet.x, feet.y, feet.z, yaw);
+        var bolt = placement.anchor().add(0, .735, 0);
+        var jaw = socketFrame.invert().transformPosition(
+                new Vector3f((float) bolt.x, (float) bolt.y, (float) bolt.z));
+        return new Vec3(jaw.x, jaw.y, jaw.z);
+    }
+
+    @Test
     void audioUsesLiveAcceptedEdgesAndIgnoresRestoredOrRetransmittedState() {
         var plan = new CrankAudioPlan();
         assertEquals(CrankAudioPlan.QUIET, plan.accept(1, .2, true, false));
@@ -218,16 +244,35 @@ class NovalisCrankPresentationTest {
                     var anchor = NovalisLevel.sourceToWorld(crank.x(), crank.y(), crank.z());
                     var pose = new CrankCameraCurve.Pose(eye, 0, 0, 0);
                     boolean visible = false;
+                    boolean safeSwing = false;
                     for (int i = 0; i < 24; i++) {
                         double bearing = Math.PI * i / 12;
                         var standingEye = anchor.add(.7875 * Math.cos(bearing), 1.94, .7875 * Math.sin(bearing));
                         if (CrankCameraClearance.visible(pose, standingEye, eye,
                                 (a, b) -> cave.clip(a, b).isEmpty()) != null) {
                             visible = true;
-                            break;
+                            var inward = anchor.subtract(standingEye);
+                            var initial = new CrankCameraCurve.Pose(standingEye,
+                                    Math.atan2(-inward.x, inward.z), .35, 0);
+                            var feet = standingEye.add(0, -1.62, 0);
+                            var swing = new CrankCameraCurve(initial, feet, target);
+                            Vec3 previous = standingEye;
+                            safeSwing = true;
+                            for (int tick = 1; tick <= 60; tick++) {
+                                swing.advance(tick / 20.0, feet);
+                                var sample = swing.acceptedPose();
+                                if (CrankCameraClearance.visible(sample, standingEye, previous,
+                                        (a, b) -> a.distanceToSqr(b) < 1e-10 || cave.clip(a, b).isEmpty()) == null) {
+                                    safeSwing = false;
+                                    break;
+                                }
+                                previous = sample.eye();
+                            }
+                            if (safeSwing) break;
                         }
                     }
                     assertTrue(visible, "No clear standing-eye witness to authored camera " + id);
+                    assertTrue(safeSwing, "No complete clear original swing from a standing witness " + id);
                 }
                 for (var motion : Rac1CrankRig.Motion.values()) {
                     var frame = art.rig().sample(motion, art.rig().sourceSeconds(motion, 2),
@@ -238,6 +283,16 @@ class NovalisCrankPresentationTest {
                             art.rig().sourceWrenchSeconds(6));
                     assertTrue(later.hand().isFinite());
                     if (motion != Rac1CrankRig.Motion.HOLD) assertNotEquals(frame.hand(), later.hand());
+                }
+                var rig = art.rig();
+                var source = rig.sample(Rac1CrankRig.Motion.HOLD, 0, rig.sourceWrenchSeconds(2));
+                for (var placement : NovalisCranks.PLACEMENTS) {
+                    var jaw = canonicalJaw(placement);
+                    var fit = CrankGrip.fit(new WrenchSteveRig.Part(-5, 2, 0, 0, 0, 0), false, false,
+                            jaw, new Quaternionf(), source.jawInWrench(),
+                            WrenchActionGeometry.STEVE_MESH_SCALE);
+                    assertNotNull(fit, () -> "Canonical native reach: jaw " + jaw + ", wrench " + source.jawInWrench()
+                            .getTranslation(new Vector3f()).length());
                 }
                 var audio = NovalisCrankAudio.read(lease);
                 assertEquals(156, audio.completion().cueId());

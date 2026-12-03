@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.asset.Rac1Texture;
+import com.github.giannigr.racmc.asset.level.NovalisCrankArt;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Bounds;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
@@ -12,6 +14,7 @@ import com.github.giannigr.racmc.asset.level.Rac1LevelFog;
 import com.github.giannigr.racmc.asset.level.Rac1LevelVisibility;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelWaterRender.Surface;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
+import com.github.giannigr.racmc.sound.NovalisCrankAudio;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -32,7 +35,9 @@ import org.joml.Vector3d;
 record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerUnit, Rac1LevelVisibility visibility,
                          Rac1LevelFog fog, List<Part> parts, List<Page> pages, List<Texture> textures,
                          List<Surface> waterSurfaces, double sourceFramesPerTick, AABB originalPadBounds,
-                         Map<Integer, NovalisPlatformRenderPose.Anchor> movingAnchors) {
+                         Map<Integer, NovalisPlatformRenderPose.Anchor> movingAnchors,
+                         Map<Integer, Integer> staticCranks, Map<Integer, NovalisCrankRenderPose.Binding> crankParts,
+                         NovalisCrankArt crankArt, NovalisCrankAudio crankAudio) {
     static final int VERTEX_BYTES = 28;
     static final int MAX_VERTICES_PER_PAGE = 32760;
     static final int MAX_INDICES_PER_PAGE = 65532;
@@ -60,11 +65,19 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
 
     static NovalisLevelScene prepare(Rac1LevelArt art, Matrix4dc sourceToWorld, double blocksPerUnit,
                                      Rac1LevelPresentation.Hooks hooks) throws InterruptedException {
+        return prepare(art, sourceToWorld, blocksPerUnit, hooks, null, null);
+    }
+
+    static NovalisLevelScene prepare(Rac1LevelArt art, Matrix4dc sourceToWorld, double blocksPerUnit,
+            Rac1LevelPresentation.Hooks hooks, NovalisCrankArt crankArt, NovalisCrankAudio crankAudio)
+            throws InterruptedException {
         var translation = sourceToWorld.getTranslation(new Vector3d());
         var origin = new Vec3(translation.x, translation.y, translation.z);
         var parts = new ArrayList<Part>();
         var packing = new HashMap<Material, PageBuilder>();
         var movingAnchors = new HashMap<Integer, NovalisPlatformRenderPose.Anchor>();
+        var staticCranks = new HashMap<Integer, Integer>();
+        var crankParts = new HashMap<Integer, NovalisCrankRenderPose.Binding>();
         long bytes = 0;
         AABB originalPadBounds = null;
         var terrain = art.terrain().stream().sorted(Comparator.comparingInt(Rac1LevelArt.Fragment::id)).toList();
@@ -79,6 +92,10 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
             }
             Part part = addPart(parts, instance.bounds(), sourceToWorld, instance.visibilityBit(),
                     instance.drawDistance() * blocksPerUnit);
+            if (art.level() == Rac1ArtLevel.NOVALIS
+                    && instance.key().id() == 280 && NovalisCrankArt.matches(instance)) {
+                staticCranks.put(part.ordinal(), instance.id());
+            }
             if (hooks.isArrivalPad(instance)
                     && mesh.faces().stream().anyMatch(face -> face.material().alpha() != Rac1LevelArt.Alpha.BLEND)) {
                 originalPadBounds = part.bounds();
@@ -90,10 +107,19 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
                 movingAnchors.put(part.ordinal(),
                         new NovalisPlatformRenderPose.Anchor(movingPlacement, new Vec3(pivot.x, pivot.y, pivot.z)));
             }
-            var localToWorld = new Matrix4d(sourceToWorld).mul(new Matrix4d(
-                    m.xx(), m.yx(), m.zx(), 0, m.xy(), m.yy(), m.zy(), 0, m.xz(), m.yz(), m.zz(), 0,
-                    m.x(), m.y(), m.z(), 1));
+            var localToWorld = instanceMatrix(sourceToWorld, m);
             bytes = append(mesh, localToWorld, origin, instance.lightArgb(), part, bytes, packing);
+        }
+        if (crankArt != null) {
+            for (var instance : crankArt.instances()) {
+                Mesh mesh = crankArt.meshes().get(instance.key());
+                var binding = NovalisCrankRenderPose.Binding.from(instance.id(), mesh.bounds(),
+                        instanceMatrix(sourceToWorld, instance.transform()));
+                var part = addPart(parts, mesh.bounds(), binding.rest(),
+                        Rac1LevelVisibility.ALWAYS_VISIBLE, instance.drawDistance() * blocksPerUnit);
+                crankParts.put(part.ordinal(), binding);
+                bytes = append(mesh, binding.rest(), origin, instance.lightArgb(), part, bytes, packing);
+            }
         }
         var water = NovalisLevelWaterRender.prepare(art.waters(), sourceToWorld, origin, blocksPerUnit);
         var pages = new ArrayList<Page>();
@@ -115,6 +141,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         for (TextureKey key : usedTextures) {
             var chain = key == null ? List.of(new Rac1Texture(1, 1, new byte[] {-1, -1, -1, -1}))
                     : art.textures().get(key);
+            if (chain == null && crankArt != null) chain = crankArt.textures().get(key);
             if (chain == null) {
                 throw new IllegalArgumentException("Unresolved level material texture.");
             }
@@ -128,7 +155,13 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         double framesPerTick = art.revision() == Rac1DiscRevision.PAL_V2_00 ? 2.5 : 3;
         return new NovalisLevelScene(new Matrix4d(sourceToWorld).invert(), origin, blocksPerUnit, art.visibility(), art.fog(),
                 List.copyOf(parts), List.copyOf(pages), List.copyOf(textures), water, framesPerTick, originalPadBounds,
-                Map.copyOf(movingAnchors));
+                Map.copyOf(movingAnchors), Map.copyOf(staticCranks), Map.copyOf(crankParts), crankArt, crankAudio);
+    }
+
+    private static Matrix4d instanceMatrix(Matrix4dc sourceToWorld, Rac1LevelArt.Transform m) {
+        return new Matrix4d(sourceToWorld).mul(new Matrix4d(
+                m.xx(), m.yx(), m.zx(), 0, m.xy(), m.yy(), m.zy(), 0, m.xz(), m.yz(), m.zz(), 0,
+                m.x(), m.y(), m.z(), 1));
     }
 
     static List<Instance> exteriorInstances(Rac1LevelArt art) {

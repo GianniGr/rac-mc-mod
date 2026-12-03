@@ -24,11 +24,13 @@ public record NovalisCrankAudio(Rac1AudioCatalog.Clip completion, Rac1AudioCatal
         var data = Rac1LevelData.read(lease, header);
         byte[] index = lease.readBytes(data.base() + data.coreIndexOffset(), data.coreIndexSize());
         var assets = Rac1LevelAssets.loadCore(lease, 1, data, index);
-        return read(lease, data, index, assets);
+        return readFromLevel(lease, data, index, assets);
     }
 
-    private static NovalisCrankAudio read(Rac1MediaLease lease, Rac1LevelData data,
+    /** Reuses the existing Novalis art visit's decoded core and bounded container. */
+    public static NovalisCrankAudio readFromLevel(Rac1MediaLease lease, Rac1LevelData data,
             byte[] index, Rac1LevelAssets assets) throws IOException, DiscFormatException {
+        lease.checkValid();
         var crank = assets.classBlob(assets.coreIndex().mobyClass(280).offset());
         var slider = assets.classBlob(assets.coreIndex().mobyClass(665).offset());
         var completion = definition(index, crank, 280, 0, 156, ONE_SHOT);

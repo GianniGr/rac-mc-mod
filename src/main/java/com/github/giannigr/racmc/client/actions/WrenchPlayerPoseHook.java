@@ -4,6 +4,8 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.actions.WrenchActionPresentation;
 import com.github.giannigr.racmc.actions.WrenchSteveRig;
 import com.github.giannigr.racmc.client.gold.Rac1GoldBoltPlayerRendering;
+import com.github.giannigr.racmc.client.crank.CrankActorPose;
+import com.github.giannigr.racmc.client.crank.CrankOperatingCamera;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
@@ -52,6 +54,11 @@ public final class WrenchPlayerPoseHook {
         return scope == null ? null : scope.groundItem;
     }
 
+    public static CrankActorPose.Held crankItem() {
+        Scope scope = SCOPES.peek();
+        return scope == null ? null : scope.crankItem;
+    }
+
     public static void install(PoseSource poses, HandRenderer hands) {
         restoreStaleScopes();
         TRANSITIONS.clear();
@@ -72,6 +79,12 @@ public final class WrenchPlayerPoseHook {
         Scope scope = SCOPES.peek();
         if (source == null || scope == null || scope.model != model || scope.player != entity) return;
         if (Rac1GoldBoltPlayerRendering.takesPose(entity, scope.partialTick)) return;
+        var crank = CrankActorPose.apply(scope.player, model, scope.partialTick);
+        if (crank != null) {
+            scope.root = crank.root();
+            scope.crankItem = crank.held();
+            return;
+        }
         WrenchActionPresentation action = WrenchActionClient.presentation(
                 scope.player, scope.partialTick);
         if (action.phase() == WrenchActionPresentation.Phase.IDLE) {
@@ -153,6 +166,10 @@ public final class WrenchPlayerPoseHook {
 
     @SubscribeEvent
     public static void firstPerson(RenderHandEvent event) {
+        if (CrankOperatingCamera.detachedReturn()) {
+            event.setCanceled(true);
+            return;
+        }
         var player = net.minecraft.client.Minecraft.getInstance().player;
         if (player == null || source == null || handRenderer == null
                 || Rac1GoldBoltPlayerRendering.takesPose(player, event.getPartialTick())) return;
@@ -244,6 +261,7 @@ public final class WrenchPlayerPoseHook {
         org.joml.Matrix4f root;
         GroundPlacement ground;
         GroundItem groundItem;
+        CrankActorPose.Held crankItem;
         boolean rootApplied;
 
         Scope(PlayerModel<?> model, Player player, float partialTick, WrenchModelPoseSnapshot saved) {
