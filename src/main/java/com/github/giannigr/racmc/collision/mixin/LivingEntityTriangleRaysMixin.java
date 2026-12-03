@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.collision.mixin;
 
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.TriangleRays;
+import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -20,7 +21,9 @@ abstract class LivingEntityTriangleRaysMixin {
     private void racmc$checkTerrainSight(Entity target, CallbackInfoReturnable<Boolean> callback,
                                         @Local(ordinal = 0) Vec3 from, @Local(ordinal = 1) Vec3 to) {
         LivingEntity viewer = (LivingEntity) (Object) this;
-        if (LevelTriangleMeshes.get(viewer.level()).isPresent()) {
+        if (NovalisMechanismCollision.blocksRay(viewer.level(), from, to)) {
+            callback.setReturnValue(false);
+        } else if (LevelTriangleMeshes.get(viewer.level()).isPresent()) {
             callback.setReturnValue(TriangleRays.misses(TriangleRays.clip(viewer.level(),
                     new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, viewer))));
         }

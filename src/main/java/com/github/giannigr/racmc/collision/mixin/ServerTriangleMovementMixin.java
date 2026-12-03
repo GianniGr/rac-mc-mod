@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.collision.mixin;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMovement;
+import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -56,10 +57,12 @@ abstract class ServerTriangleMovementMixin {
             @Local(ordinal = 0) double x, @Local(ordinal = 1) double y, @Local(ordinal = 2) double z,
             @Share("triangleTrial") LocalRef<TriangleMovement.PacketTrial> trial) {
         TriangleMesh mesh = LevelTriangleMeshes.get(player.level()).orElse(null);
-        if (mesh != null && !player.noPhysics) {
+        if (!player.noPhysics && (mesh != null || NovalisMechanismCollision.active(player.level()))) {
             AABB body = player.getBoundingBox();
             Vec3 delta = new Vec3(x - player.getX(), y - player.getY(), z - player.getZ());
-            if (TriangleMovement.near(mesh, body.expandTowards(delta).inflate(0, player.maxUpStep(), 0))) {
+            AABB bounds = body.expandTowards(delta).inflate(0, player.maxUpStep(), 0);
+            if (mesh != null && TriangleMovement.near(mesh, bounds)
+                    || !NovalisMechanismCollision.pieces(player.level(), bounds).isEmpty()) {
                 trial.set(new TriangleMovement.PacketTrial(player));
             }
         }
@@ -85,16 +88,19 @@ abstract class ServerTriangleMovementMixin {
     @Unique
     private boolean racmc$groundAt(boolean packetGround, AABB body) {
         TriangleMesh mesh = LevelTriangleMeshes.get(player.level()).orElse(null);
-        if (mesh == null || player.noPhysics || player.isSleeping()) {
+        if (player.noPhysics || player.isSleeping()) {
             return packetGround;
         }
+        if (TriangleMovement.supportedByReceiver(player, body)) return true;
+        if (mesh == null) return packetGround;
         return TriangleMovement.supported(mesh, body) || TriangleMovement.supportedByVanilla(player, body);
     }
 
     @Inject(method = "noBlocksAround", at = @At("HEAD"), cancellable = true)
     private void racmc$meshStopsFloating(Entity entity, CallbackInfoReturnable<Boolean> callback) {
         TriangleMesh mesh = LevelTriangleMeshes.get(entity.level()).orElse(null);
-        if (mesh != null && TriangleMovement.supported(mesh, entity.getBoundingBox())) {
+        if (mesh != null && TriangleMovement.supported(mesh, entity.getBoundingBox())
+                || TriangleMovement.supportedByReceiver(entity, entity.getBoundingBox())) {
             callback.setReturnValue(false);
         }
     }
@@ -104,8 +110,9 @@ abstract class ServerTriangleMovementMixin {
     private void racmc$captureVehicleTrial(Entity vehicle, MoverType type, Vec3 motion, Operation<Void> original,
             @Share("vehicleTriangleTrial") LocalRef<TriangleMovement.PacketTrial> trial) {
         TriangleMesh mesh = LevelTriangleMeshes.get(vehicle.level()).orElse(null);
-        if (mesh != null && !vehicle.noPhysics
-                && TriangleMovement.near(mesh, vehicle.getBoundingBox().expandTowards(motion).inflate(0, vehicle.maxUpStep(), 0))) {
+        AABB bounds = vehicle.getBoundingBox().expandTowards(motion).inflate(0, vehicle.maxUpStep(), 0);
+        if (!vehicle.noPhysics && (mesh != null && TriangleMovement.near(mesh, bounds)
+                || !NovalisMechanismCollision.pieces(vehicle.level(), bounds).isEmpty())) {
             trial.set(new TriangleMovement.PacketTrial(vehicle));
         }
         original.call(vehicle, type, motion);

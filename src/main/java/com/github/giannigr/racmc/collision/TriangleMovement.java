@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.collision;
 
+import com.github.giannigr.racmc.mechanism.MechanismBox;
+import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import java.util.List;
 import net.minecraft.core.Direction.Axis;
 import net.minecraft.world.entity.Entity;
@@ -36,6 +38,16 @@ public final class TriangleMovement {
 
     public static boolean supported(TriangleMesh mesh, AABB box) {
         return supported(mesh, box, CONTACT_DEPTH);
+    }
+
+    public static boolean supportedByReceiver(Entity entity, AABB box) {
+        return supportedByReceiver(entity, box, CONTACT_DEPTH);
+    }
+
+    public static boolean supportedByReceiver(Entity entity, AABB box, double depth) {
+        Vec3 down = new Vec3(0, -depth, 0);
+        return NovalisMechanismCollision.pieces(entity.level(), box.expandTowards(down)).stream()
+                .anyMatch(piece -> !piece.overlaps(box) && piece.sweep(box, down) < 1);
     }
 
     public static boolean supportedByVanilla(Entity entity, AABB box) {
@@ -84,33 +96,44 @@ public final class TriangleMovement {
      */
     public static boolean rejectsEndpoint(Entity entity, AABB start, Vec3 target) {
         TriangleMesh mesh = LevelTriangleMeshes.get(entity.level()).orElse(null);
-        if (mesh == null || entity.noPhysics || !hasVolume(start)) {
+        if (entity.noPhysics || !hasVolume(start)) {
             return false;
         }
         Vec3 error = target.subtract(entity.position());
         AABB destination = entity.getBoundingBox().move(error);
         AABB route = start.minmax(destination).minmax(entity.getBoundingBox()).inflate(0, entity.maxUpStep(), 0);
-        return near(mesh, route) && (!reaches(error, Vec3.ZERO) || mesh.overlaps(destination));
+        if (mesh != null && near(mesh, route) && (!reaches(error, Vec3.ZERO) || mesh.overlaps(destination))) {
+            return true;
+        }
+        var pieces = NovalisMechanismCollision.pieces(entity.level(), route);
+        return !pieces.isEmpty() && (!reaches(error, Vec3.ZERO) || pieces.stream().anyMatch(piece ->
+                piece.overlaps(destination) && (!piece.overlaps(start)
+                        || !piece.retreats(start, destination.getCenter().subtract(start.getCenter())))));
     }
 
     public static Path resolve(TriangleMesh mesh, AABB start, Vec3 requested, List<VoxelShape> shapes,
                                boolean grounded, double maxRise) {
-        if (mesh.overlaps(start)) {
+        return resolve(mesh, List.of(), start, requested, shapes, grounded, maxRise);
+    }
+
+    public static Path resolve(TriangleMesh mesh, List<MechanismBox> pieces, AABB start, Vec3 requested,
+                               List<VoxelShape> shapes, boolean grounded, double maxRise) {
+        if (mesh != null && mesh.overlaps(start)) {
             // Inside a surface, hold position. Entrances and recovery need validated anchors.
             return new Path(Vec3.ZERO, 0);
         }
-        Segment vertical = clip(mesh, start, shapes, Axis.Y, requested.y);
+        Segment vertical = clip(mesh, pieces, start, shapes, Axis.Y, requested.y);
         AABB box = start.move(0, vertical.distance, 0);
         boolean follow = maxRise > 0 && requested.y <= 0
-                && (grounded || vertical.distance > requested.y || supported(mesh, start));
+                && (grounded || vertical.distance > requested.y || mesh != null && supported(mesh, start));
         double riseBudget = follow ? maxRise : 0;
         boolean zFirst = Math.abs(requested.x) < Math.abs(requested.z);
         Axis first = zFirst ? Axis.Z : Axis.X;
         Axis second = zFirst ? Axis.X : Axis.Z;
 
-        Horizontal major = horizontal(mesh, box, shapes, first, requested.get(first), riseBudget);
+        Horizontal major = horizontal(mesh, pieces, box, shapes, first, requested.get(first), riseBudget);
         box = box.move(vector(first, major.distance)).move(0, major.rise, 0);
-        Horizontal minor = horizontal(mesh, box, shapes, second, requested.get(second), riseBudget - major.rise);
+        Horizontal minor = horizontal(mesh, pieces, box, shapes, second, requested.get(second), riseBudget - major.rise);
         box = box.move(vector(second, minor.distance)).move(0, minor.rise, 0);
 
         double x = zFirst ? minor.distance : major.distance;
@@ -121,7 +144,7 @@ public final class TriangleMovement {
             // Follow an adjacent descent within the same 45-degree / step-height budget.
             // Do not turn a drop off a ledge into a full-height step down.
             double drop = Math.min(maxRise, Math.max(rise, Math.hypot(x, z)));
-            Segment down = clip(mesh, box, shapes, Axis.Y, -drop);
+            Segment down = clip(mesh, pieces, box, shapes, Axis.Y, -drop);
             if (down.contact != null && walkable(down.contact)) {
                 y += down.distance;
             }
@@ -129,9 +152,9 @@ public final class TriangleMovement {
         return new Path(new Vec3(x, y, z), vertical.distance);
     }
 
-    private static Horizontal horizontal(TriangleMesh mesh, AABB box, List<VoxelShape> shapes,
+    private static Horizontal horizontal(TriangleMesh mesh, List<MechanismBox> pieces, AABB box, List<VoxelShape> shapes,
                                          Axis axis, double requested, double riseBudget) {
-        Segment base = clip(mesh, box, shapes, axis, requested);
+        Segment base = clip(mesh, pieces, box, shapes, axis, requested);
         if (riseBudget <= 0 || base.contact == null || base.contact.normal().y < 0) {
             return new Horizontal(base.distance, 0);
         }
@@ -150,23 +173,35 @@ public final class TriangleMovement {
         // Check the rise in place and the elevated horizontal segment independently against
         // both sources. A straight or diagonal shortcut to their endpoint is not swept.
         AABB contactBox = box.move(vector(axis, base.distance));
-        double allowedRise = clip(mesh, contactBox, shapes, Axis.Y, rise).distance;
+        double allowedRise = clip(mesh, pieces, contactBox, shapes, Axis.Y, rise).distance;
         AABB raised = contactBox.move(0, allowedRise, 0);
-        double advance = clip(mesh, raised, shapes, axis, requested - base.distance).distance;
+        double advance = clip(mesh, pieces, raised, shapes, axis, requested - base.distance).distance;
         return advance == 0 ? new Horizontal(base.distance, 0) : new Horizontal(base.distance + advance, allowedRise);
     }
 
-    private static Segment clip(TriangleMesh mesh, AABB box, List<VoxelShape> shapes, Axis axis, double wanted) {
+    private static Segment clip(TriangleMesh mesh, List<MechanismBox> pieces, AABB box, List<VoxelShape> shapes,
+                                Axis axis, double wanted) {
         if (wanted == 0) {
             return new Segment(0, null);
         }
         double vanilla = Shapes.collide(axis, box, shapes, wanted);
-        TriangleMesh.Sweep sweep = mesh.sweep(box, vector(axis, vanilla));
+        Vec3 step = vector(axis, vanilla);
+        double fraction = 1;
+        for (MechanismBox piece : pieces) {
+            if (!piece.overlaps(box) || !piece.retreats(box, step)) {
+                fraction = Math.min(fraction, piece.sweep(box, step));
+            }
+        }
+        double allowed = vanilla * fraction;
+        if (mesh == null) {
+            return new Segment(allowed, null);
+        }
+        TriangleMesh.Sweep sweep = mesh.sweep(box, vector(axis, allowed));
         if (sweep.embedded()) {
             return new Segment(0, null);
         }
         TriangleMesh.Contact hit = sweep.contact().orElse(null);
-        return hit == null ? new Segment(vanilla, null) : new Segment(vanilla * hit.fraction(), hit);
+        return hit == null ? new Segment(allowed, null) : new Segment(allowed * hit.fraction(), hit);
     }
 
     private static boolean walkable(TriangleMesh.Contact hit) {

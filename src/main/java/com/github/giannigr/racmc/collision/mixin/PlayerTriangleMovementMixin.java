@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.collision.mixin;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMovement;
+import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -19,10 +20,16 @@ abstract class PlayerTriangleMovementMixin {
     private boolean racmc$meshSneakSupport(boolean vanillaEmpty, double x, double z, float distance) {
         Player player = (Player) (Object) this;
         TriangleMesh mesh = LevelTriangleMeshes.get(player.level()).orElse(null);
-        if (!vanillaEmpty || mesh == null || distance <= 0) {
+        if (!vanillaEmpty || distance <= 0) {
             return vanillaEmpty;
         }
         AABB body = player.getBoundingBox().move(x, 0, z);
+        if (TriangleMovement.supportedByReceiver(player, body, distance)) {
+            return false;
+        }
+        if (mesh == null) {
+            return true;
+        }
         if (TriangleMovement.supported(mesh, body, distance)) {
             return false;
         }
@@ -47,10 +54,16 @@ abstract class PlayerTriangleMovementMixin {
 
     private static boolean racmc$meshFits(Player player, Pose pose) {
         TriangleMesh mesh = LevelTriangleMeshes.get(player.level()).orElse(null);
-        if (mesh == null) {
+        AABB box = player.getDimensions(pose).makeBoundingBox(player.position());
+        if (!TriangleMovement.hasVolume(box)) {
             return true;
         }
-        AABB box = player.getDimensions(pose).makeBoundingBox(player.position());
-        return !TriangleMovement.hasVolume(box) || !mesh.overlaps(box);
+        return (mesh == null || !mesh.overlaps(box)) && NovalisMechanismCollision.pieces(player.level(), box)
+                .stream().noneMatch(piece -> piece.overlaps(box) && !contains(player.getBoundingBox(), box));
+    }
+
+    private static boolean contains(AABB outer, AABB inner) {
+        return outer.minX <= inner.minX && outer.minY <= inner.minY && outer.minZ <= inner.minZ
+                && outer.maxX >= inner.maxX && outer.maxY >= inner.maxY && outer.maxZ >= inner.maxZ;
     }
 }

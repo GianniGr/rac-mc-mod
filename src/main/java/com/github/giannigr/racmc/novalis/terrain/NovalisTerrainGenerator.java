@@ -13,6 +13,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.phys.AABB;
@@ -28,6 +29,7 @@ public final class NovalisTerrainGenerator extends NativeTerrainGenerator {
     private static final MapCodec<NovalisTerrainGenerator> CODEC =
             Biome.CODEC.fieldOf("biome").xmap(NovalisTerrainGenerator::new, generator -> generator.biome).stable();
     private volatile NovalisCollisionIdentity collision = NovalisCollisionIdentity.NATIVE;
+    private volatile boolean crankSills;
 
     NovalisTerrainGenerator(Holder<Biome> biome) {
         super(biome, NovalisTerrainLayout.MIN_Y, NovalisTerrainLayout.MAX_Y);
@@ -58,6 +60,20 @@ public final class NovalisTerrainGenerator extends NativeTerrainGenerator {
         return !column.states[0].getFluidState().isEmpty();
     }
 
+    /** Recess contacts may use only the generated shape at the same coordinate. */
+    public BlockState[] authoredColumn(int x, int z, int bottom, int top) {
+        return column(bottom, top).fill(x, z);
+    }
+
+    public boolean usesOriginalCollision() {
+        return collision.original();
+    }
+
+    /** Enables the crank footholds for subsequent generation only. */
+    public void enableNativeCrankSills() {
+        crankSills = !usesOriginalCollision();
+    }
+
     @Override
     protected void generatedTerrain(ChunkAccess chunk) {
         if (collision.original() && NovalisCollisionStorage.owns(chunk.getPos())) {
@@ -78,8 +94,9 @@ public final class NovalisTerrainGenerator extends NativeTerrainGenerator {
     @Override
     protected Column column(int bottom, int top) {
         var column = new NovalisTerrainLayout.Column(bottom, top, collision.original());
+        boolean fitted = crankSills;
         return (x, z) -> {
-            NovalisTerrainLayout.fillColumn(x, z, column);
+            NovalisTerrainLayout.fillColumn(x, z, column, fitted);
             return column.states;
         };
     }

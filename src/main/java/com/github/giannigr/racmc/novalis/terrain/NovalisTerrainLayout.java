@@ -112,6 +112,10 @@ final class NovalisTerrainLayout {
     }
 
     static void fillColumn(int x, int z, Column column) {
+        fillColumn(x, z, column, false);
+    }
+
+    static void fillColumn(int x, int z, Column column, boolean crankSills) {
         column.reset();
         if (HUB.contains(x, z)) {
             hub(x, z, column);
@@ -121,6 +125,9 @@ final class NovalisTerrainLayout {
         }
         if (MUSHROOM.contains(x, z)) {
             mushroom(x, z, column);
+            if (crankSills) {
+                crankSills(x, z, column);
+            }
         }
         if (CRATER.contains(x, z)) {
             crater(x, z, column);
@@ -265,6 +272,18 @@ final class NovalisTerrainLayout {
         c.cover(CAVE_GROTTO, x, z, Math.clamp(6 + (-x - 42) * 0.25, 6, 7.5), 2.5);
         c.floor(CAVE_SECOND_SILL, x, z, 1.5);
         c.cover(CAVE_SECOND_SILL, x, z, 3.5, 2.25);
+    }
+
+    private static void crankSills(int x, int z, Column c) {
+        // Keep the entire .7875-block orbit plus a standing body on the native ledges.
+        // Their heights sit inside the strict approach window for the placed crank heads.
+        if (inside(x, z, 7, 33, 10, 36)) {
+            c.solid(65.5, 66.75);
+        }
+        if (inside(x, z, -41, 31, -37, 34)) {
+            c.open(x, z, -41, 31, -37, 34, 63, 65.25);
+            c.solid(61.5, 63);
+        }
     }
 
     private static void crater(int x, int z, Column c) {

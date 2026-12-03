@@ -64,21 +64,29 @@ public final class NovalisTerrainSupport {
         if (!level.getServer().isSameThread()) {
             return false;
         }
-        List<ChunkPos> chunks = requiredChunks(body);
-        if (chunks.isEmpty() || body.minY - CONTACT_DEPTH < level.getMinBuildHeight()
-                || body.maxY > level.getMaxBuildHeight() || !level.getWorldBorder().isWithinBounds(body)) {
-            return false;
+        CollisionGetter blocks = loadedBlocks(level, body.expandTowards(0, -CONTACT_DEPTH, 0));
+        return blocks != null && safePose(blocks, entity, body,
+                NovalisMeshContacts.clear(level, body), NovalisMeshContacts.supports(level, body, CONTACT_DEPTH));
+    }
+
+    /** A bounded block/shape view. Null means clearance cannot be established without a chunk load. */
+    public static CollisionGetter loadedBlocks(ServerLevel level, AABB bounds) {
+        List<ChunkPos> chunks = requiredChunks(bounds);
+        var border = level.getWorldBorder();
+        if (chunks.isEmpty() || bounds.minY < level.getMinBuildHeight()
+                || bounds.maxY > level.getMaxBuildHeight() || bounds.minX < border.getMinX()
+                || bounds.maxX > border.getMaxX() || bounds.minZ < border.getMinZ() || bounds.maxZ > border.getMaxZ()) {
+            return null;
         }
         var available = new HashMap<Long, LevelChunk>();
         for (ChunkPos pos : chunks) {
             LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
             if (chunk == null || !chunk.getFullStatus().isOrAfter(FullChunkStatus.FULL)) {
-                return false;
+                return null;
             }
             available.put(pos.toLong(), chunk);
         }
-        return safePose(new LoadedBlocks(level, available), entity, body,
-                NovalisMeshContacts.clear(level, body), NovalisMeshContacts.supports(level, body, CONTACT_DEPTH));
+        return new LoadedBlocks(level, available);
     }
 
     static boolean safeBlocks(CollisionGetter level, Entity entity, AABB body) {

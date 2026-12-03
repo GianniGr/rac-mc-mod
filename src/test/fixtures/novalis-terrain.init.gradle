@@ -3,7 +3,8 @@ allprojects {
     def path = project.findProperty('novalisTerrainTestDirectory')
     def stage = project.findProperty('novalisTerrainTestStage')
     def testCase = project.findProperty('novalisTerrainTestCase') ?: 'native'
-    def namespace = project.findProperty('novalisTerrainCrankFixture') == 'true'
+    def runtime = project.findProperty('novalisMechanismRuntime') == 'true'
+    def namespace = runtime ? 'racmc_novalis_mechanism_runtime' : project.findProperty('novalisTerrainCrankFixture') == 'true'
             ? 'racmc_novalis_mechanism_test' : 'racmc_novalis_test'
     if (path == null || !new File(path).isAbsolute() || !(stage in ['write', 'read'])
             || !(testCase ==~ /[A-Za-z0-9_-]+/)) {
@@ -55,7 +56,7 @@ allprojects {
                       "generator": {"type": "racmc:novalis_terrain", "biome": "minecraft:the_void"}
                     }
                   }
-                }'''
+                }'''.replace('racmc_novalis_test:terrain', runtime ? 'racmc:novalis' : 'racmc_novalis_test:terrain')
             }
         }
         tasks.named('processResources') { dependsOn('generateNovalisTerrainFixture') }

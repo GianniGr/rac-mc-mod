@@ -56,4 +56,16 @@ class MechanismTrackTest {
         assertEquals(.5, piece.clip(new Vec3(2, .5, .5), new Vec3(0, .5, .5)));
         assertEquals(Double.POSITIVE_INFINITY, piece.clip(new Vec3(2, 2, .5), new Vec3(0, 2, .5)));
     }
+
+    @Test
+    void embeddedBodyCanMoveTowardItsExitWithoutAllowingMotionDeeper() {
+        var piece = new MechanismTrack(REST, Vec3.ZERO, 0,
+                List.of(new AABB(0, 0, 0, .4, 3, 3))).pieces(0).getFirst();
+        var body = new AABB(.25, 1, 1, .85, 2.8, 1.6);
+        assertTrue(piece.overlaps(body));
+        assertTrue(piece.retreats(body, new Vec3(.05, 0, 0)));
+        assertFalse(piece.retreats(body, new Vec3(-.05, 0, 0)));
+        assertFalse(piece.retreats(body, new Vec3(0, 0, .05)));
+        assertEquals(0, piece.sweep(body, new Vec3(.05, 0, 0)), "Receiver motion still sees occupied volume");
+    }
 }

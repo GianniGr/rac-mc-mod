@@ -19,6 +19,34 @@ public record MechanismBox(Vec3 center, Vec3 axisX, Vec3 axisY, Vec3 axisZ, Vec3
     }
 
     /**
+     * A returning player can start inside a piece which moved while they were offline.
+     * Permit motion toward a nearest exit face, including when the body is centered on it.
+     * This is only for player escape; receiver motion must still reject all occupied sweeps.
+     */
+    public boolean retreats(AABB body, Vec3 displacement) {
+        Vec3 offset = body.getCenter().subtract(center);
+        Vec3 halfBody = new Vec3(body.getXsize(), body.getYsize(), body.getZsize()).scale(.5);
+        Vec3[] world = {WORLD_X, WORLD_Y, WORLD_Z};
+        Vec3[] local = {axisX, axisY, axisZ};
+        var exit = new Exit();
+        for (int i = 0; i < 3; i++) {
+            exit.consider(world[i], offset, displacement, radius(world[i]) + project(halfBody, world[i]));
+            exit.consider(local[i], offset, displacement, radius(local[i]) + project(halfBody, local[i]));
+        }
+        for (Vec3 a : world) {
+            for (Vec3 b : local) {
+                Vec3 cross = a.cross(b);
+                double length = cross.length();
+                if (length > EPSILON) {
+                    Vec3 axis = cross.scale(1 / length);
+                    exit.consider(axis, offset, displacement, radius(axis) + project(halfBody, axis));
+                }
+            }
+        }
+        return exit.retreat;
+    }
+
+    /**
      * Fraction of an axis-aligned body's displacement allowed by this piece. A touching
      * body can move along the surface or away from it; a penetrating body starts at zero.
      */
@@ -69,8 +97,29 @@ public record MechanismBox(Vec3 center, Vec3 axisX, Vec3 axisY, Vec3 axisZ, Vec3
     }
 
     private boolean restrict(Interval interval, Vec3 axis, Vec3 body, Vec3 offset, Vec3 displacement) {
-        double bodyRadius = Math.abs(axis.x) * body.x + Math.abs(axis.y) * body.y + Math.abs(axis.z) * body.z;
-        return interval.restrict(offset.dot(axis), displacement.dot(axis), radius(axis) + bodyRadius, false);
+        return interval.restrict(offset.dot(axis), displacement.dot(axis), radius(axis) + project(body, axis), false);
+    }
+
+    private static double project(Vec3 half, Vec3 axis) {
+        return Math.abs(axis.x) * half.x + Math.abs(axis.y) * half.y + Math.abs(axis.z) * half.z;
+    }
+
+    private static final class Exit {
+        double depth = Double.POSITIVE_INFINITY;
+        boolean retreat;
+
+        void consider(Vec3 axis, Vec3 offset, Vec3 displacement, double radius) {
+            double coordinate = offset.dot(axis);
+            double distance = radius - Math.abs(coordinate);
+            double shift = displacement.dot(axis);
+            boolean away = Math.abs(shift) > EPSILON && coordinate * shift >= -EPSILON * EPSILON;
+            if (distance < depth - EPSILON) {
+                depth = distance;
+                retreat = away;
+            } else if (Math.abs(distance - depth) <= EPSILON) {
+                retreat |= away;
+            }
+        }
     }
 
     private static final class Interval {

@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.collision;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction.Axis;
@@ -29,7 +30,7 @@ public final class TrianglePlacement {
     public static boolean allows(BlockPlaceContext context, BlockState state) {
         Level level = context.getLevel();
         TriangleMesh mesh = LevelTriangleMeshes.get(level).orElse(null);
-        if (mesh == null) {
+        if (mesh == null && !NovalisMechanismCollision.active(level)) {
             return true;
         }
         CollisionContext collision = collisionContext(context.getPlayer());
@@ -56,7 +57,7 @@ public final class TrianglePlacement {
             return;
         }
         TriangleMesh mesh = LevelTriangleMeshes.get(level).orElse(null);
-        if (mesh == null) {
+        if (mesh == null && !NovalisMechanismCollision.active(level)) {
             return;
         }
         CollisionContext collision = collisionContext(event.getEntity());
@@ -77,10 +78,17 @@ public final class TrianglePlacement {
 
     private static boolean crosses(TriangleMesh mesh, Level level, BlockPos pos, BlockState state, CollisionContext context) {
         var shape = state.getCollisionShape(level, pos, context);
-        if (shape.isEmpty() || !TriangleMovement.near(mesh, shape.bounds().move(pos))) {
+        if (shape.isEmpty()) {
             return false;
         }
         List<AABB> pieces = shape.toAabbs();
+        var receivers = NovalisMechanismCollision.pieces(level, shape.bounds().move(pos));
+        if (pieces.stream().anyMatch(piece -> receivers.stream().anyMatch(receiver -> receiver.overlaps(piece.move(pos))))) {
+            return true;
+        }
+        if (mesh == null || !TriangleMovement.near(mesh, shape.bounds().move(pos))) {
+            return false;
+        }
         for (AABB piece : pieces) {
             if (crosses(mesh, pos, piece)) {
                 return true;
