@@ -1,0 +1,115 @@
+package com.github.giannigr.racmc.asset.storyscene;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.github.giannigr.racmc.client.shop.Rac1ShopMetalGeometry;
+import com.github.giannigr.racmc.disc.Rac1DiscTables;
+import com.github.giannigr.racmc.iso.Rac1DiscValidator;
+import com.github.giannigr.racmc.iso.Rac1MediaManager;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+
+class RealDiscStorySceneTest {
+    @TempDir Path temp;
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "RACMC_P150_NTSC", matches = ".+")
+    void ntsc() throws Exception {
+        verify("RACMC_P150_NTSC", 60, 96, 1508, 49, 36, 259, StorySceneLanguage.FRENCH,
+                List.of(107, 181, 261, 365, 761, 921, 1095, 1265));
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "RACMC_P150_PAL", matches = ".+")
+    void pal() throws Exception {
+        verify("RACMC_P150_PAL", 50, 80, 1256, 41, 30, 215, StorySceneLanguage.GERMAN,
+                List.of(89, 151, 217, 304, 634, 767, 912, 1054));
+    }
+
+    private void verify(String input, int hz, int stride, int end, int keys, int lastKeys, int subtitleStart,
+                        StorySceneLanguage language, List<Integer> cuts) throws Exception {
+        try (var manager = new Rac1MediaManager(new Rac1DiscValidator(), temp.resolve("unused.json"))) {
+            manager.verifyTemporarily(Path.of(System.getenv(input))).get(3, TimeUnit.MINUTES);
+            assertTrue(manager.isReady(), "Full retail validation failed");
+            try (var lease = manager.leaseCurrent()) {
+                var descriptor = NovalisArrivalScene.forRevision(lease.revision()).orElseThrow();
+                var scene = StorySceneImporter.load(lease, descriptor, language);
+                assertEquals(lease.generation(), scene.generation());
+                assertEquals(hz, scene.descriptor().ticksPerSecond());
+                assertEquals(stride, scene.descriptor().stride());
+                assertEquals(end, scene.descriptor().endTick());
+                assertEquals(16, scene.descriptor().chunks().size());
+                assertEquals(List.of(0, 10, 530, 1365), scene.rigs().stream().map(StoryScene.Rig::classId).toList());
+                assertEquals(List.of(111, 75, 31, 34),
+                        scene.rigs().stream().map(rig -> rig.skeleton().jointCount()).toList());
+                assertEquals(6, scene.rigs().get(1).metal().size());
+                assertNotNull(scene.rigs().get(1).chrome());
+                for (var rig : scene.rigs()) assertFalse(rig.materials().isEmpty());
+                assertEquals(keys, scene.actorKeyCount(0, 0));
+                assertEquals(lastKeys, scene.actorKeyCount(end - 1, 3));
+                var actualCuts = new ArrayList<Integer>();
+                for (int tick = 0; tick < end; tick++) {
+                    if (scene.camera(tick).cut()) actualCuts.add(tick);
+                    assertEquals(0.41411173f, scene.camera(tick).horizontalHalfTangent());
+                }
+                assertEquals(cuts, actualCuts);
+                assertEquals(162.598633, scene.camera(0).eye().x(), 0.00001);
+                assertEquals(-0.9424, scene.camera(0).forward().x(), 0.001);
+                assertEquals(-0.00329, scene.camera(0).forward().y(), 0.001);
+                assertEquals(0.33439, scene.camera(0).forward().z(), 0.001);
+                for (int slot = 0; slot < 4; slot++) {
+                    var snap = scene.actor(cuts.getFirst(), slot);
+                    var next = scene.actor(cuts.getFirst() + 1, slot);
+                    assertEquals(next.position(), snap.position());
+                    assertArrayEquals(next.skin(), snap.skin());
+                    for (int tick = 0; tick < end; tick += 13) {
+                        for (float value : scene.actor(tick, slot).skin()) assertTrue(Float.isFinite(value));
+                    }
+                }
+                assertEquals(162.006531, scene.actor(cuts.getFirst(), 2).position().x(), 0.00002);
+                assertTrue(scene.subtitle(subtitleStart - 1).isEmpty());
+                assertTrue(scene.subtitle(subtitleStart).isPresent());
+                var speech = scene.speech().orElseThrow();
+                assertEquals(language, speech.language());
+                assertEquals(44056, speech.sampleRate());
+                assertEquals(1081584, speech.samples());
+                assertEquals(-6, scene.speechStartTick());
+                assertEquals(6 * 44056 / hz, scene.speechSampleAt(0));
+                assertEquals(speech.samples(), scene.speechSampleAt(end));
+                var header = lease.readSectors(Rac1DiscTables.read(lease).levelSector(descriptor.level()), 5);
+                var available = StorySceneImporter.directory(header, descriptor, lease.imageSizeBytes());
+                var languageHashes = new HashSet<Integer>();
+                for (var locale : StorySceneLanguage.values()) {
+                    var original = StorySceneImporter.speech(available, locale, descriptor.speechRate(),
+                            lease::readBytes);
+                    assertEquals(locale, original.language());
+                    assertEquals(1081584, original.samples());
+                    assertTrue(languageHashes.add(Arrays.hashCode(original.pcm())));
+                }
+                var clank = scene.rigs().get(1);
+                var chrome = Rac1ShopMetalGeometry.fromGadget(clank.classId(), clank.metalSource(), clank.metal());
+                for (int tick = 0; tick < end; tick += 13) {
+                    var actor = scene.actor(tick, 1);
+                    var packets = chrome.pose(clank.classId(), actor.packedSkin());
+                    assertEquals(6, packets.size());
+                    assertTrue(packets.stream().mapToInt(packet -> packet.triangles().size()).sum() > 0);
+                }
+                assertTrue(lease.isCurrent());
+            }
+            try (var stale = manager.leaseCurrent()) {
+                var descriptor = NovalisArrivalScene.forRevision(stale.revision()).orElseThrow();
+                manager.invalidateLeases();
+                assertFalse(stale.isCurrent());
+                assertThrows(IOException.class, () -> StorySceneImporter.load(stale, descriptor, language));
+            }
+        }
+    }
+}
