@@ -16,7 +16,8 @@ and try again. No operator permission is needed to return from a ship visit.
 
 | Command | Who can use it | Effect |
 |---|---|---|
-| `/racmc_rilgar enter` | Operator, standing safely in the Overworld | Travels to the course entry and remembers that player's exact dry Overworld stance. |
+| `/racmc_rilgar enter` | Operator, standing safely in the Overworld | Travels to the waterfront ship landing and remembers that player's exact dry Overworld stance. |
+| `/racmc_rilgar enter course` | Operator, standing safely in the Overworld | Test shortcut to the race-course entry, with the same Overworld return. |
 | `/racmc_rilgar start` | Player at the course start | Mounts the event board and reserves the course for that rider. |
 | `/racmc_rilgar retry` | Player back at the course start | Starts a new attempt with a fresh board, countdown and result. |
 | `/racmc_rilgar cancel` | Active racer | Ends the attempt and dismounts at a checked loaded place. |

@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.hoverboard.Rac1Hoverboard;
 import com.github.giannigr.racmc.hoverboard.RaceFixtureInput;
 import com.github.giannigr.racmc.loot.Rac1BoltLedger;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.rilgar.RilgarCity;
 import com.github.giannigr.racmc.rilgar.RilgarCourseTransform;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import com.github.giannigr.racmc.rilgar.host.RilgarRaceHost;
@@ -46,6 +47,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -69,6 +71,58 @@ public final class RilgarComposedGameTests {
     @SubscribeEvent
     public static void tickObservedRace(ServerTickEvent.Post event) {
         if (observedRace != null) observedRace.tick();
+    }
+
+    @GameTest(template = "empty", batch = "p155WaterfrontCreative", timeoutTicks = 220)
+    public static void operatorWaterfrontRoundTripCreative(GameTestHelper test) {
+        waterfrontRoundTrip(test, GameType.CREATIVE);
+    }
+
+    @GameTest(template = "empty", batch = "p155WaterfrontSurvival", timeoutTicks = 220)
+    public static void operatorWaterfrontRoundTripSurvival(GameTestHelper test) {
+        waterfrontRoundTrip(test, GameType.SURVIVAL);
+    }
+
+    private static void waterfrontRoundTrip(GameTestHelper test, GameType mode) {
+        var source = test.getLevel();
+        var destination = source.getServer().getLevel(RilgarRaceCourse.LEVEL);
+        var client = NativeClient.login(source, "P155Waterfront");
+        var player = client.player;
+        var profile = player.getGameProfile();
+        var start = test.absolutePos(new BlockPos(5, 2, 5));
+        source.setBlockAndUpdate(start.below(), Blocks.STONE.defaultBlockState());
+        var origin = Vec3.atBottomCenterOf(start);
+        player.setGameMode(mode);
+        player.moveTo(origin.x, origin.y, origin.z, 18, 12);
+        player.setOnGround(true);
+        player.connection.resetPosition();
+        test.assertTrue(command(player, "enter") == 0, "ordinary player used operator waterfront travel");
+        player.server.getPlayerList().getOps().add(new ServerOpListEntry(profile, 2, false));
+        test.assertTrue(command(player, "enter") == 1 && player.serverLevel() == source,
+                "plain enter did not queue waterfront travel");
+        loadFooting(destination, RilgarCity.LANDING);
+        test.onEachTick(() -> client.sink.acknowledge(player));
+        test.startSequence()
+                .thenWaitUntil(() -> test.assertTrue(player.serverLevel() == destination, "waiting for waterfront"))
+                .thenExecute(() -> {
+                    test.assertTrue(player.position().distanceToSqr(RilgarCity.LANDING) < 1e-8
+                                    && Math.abs(Mth.wrapDegrees(player.getYRot() - RilgarCity.LANDING_YAW)) < .001
+                                    && !player.isPassenger() && client.sink.frame == null,
+                            "plain enter did not land at the ship approach without starting a race: " + player.position());
+                    player.setOnGround(true);
+                    test.assertTrue(command(player, "enter") == 0 && command(player, "leave") == 1,
+                            "waterfront allowed a nested enter or did not queue the return");
+                })
+                .thenWaitUntil(() -> test.assertTrue(player.serverLevel() == source, "waiting for exact Overworld return"))
+                .thenExecute(() -> {
+                    test.assertTrue(player.position().distanceToSqr(origin) < 1e-8
+                                    && player.getYRot() == 18 && player.getXRot() == 12,
+                            "Overworld berth position or orientation changed");
+                    System.out.printf("P155 WATERFRONT COMMAND ROUND TRIP: %s%n", mode);
+                    player.server.getPlayerList().deop(profile);
+                    client.remove();
+                })
+                .thenSucceed();
     }
 
     @GameTest(template = "empty", timeoutTicks = 250)
@@ -95,9 +149,9 @@ public final class RilgarComposedGameTests {
         var required = NovalisTerrainSupport.requiredChunks(targetBody);
         test.assertTrue(required.stream().noneMatch(chunk -> destination.getChunkSource().getChunkNow(chunk.x, chunk.z) != null),
                 "fixture should start with unloaded Rilgar");
-        test.assertTrue(command(player, "enter") == 0, "ordinary player admitted to operator test travel");
+        test.assertTrue(command(player, "enter course") == 0, "ordinary player admitted to operator test travel");
         player.server.getPlayerList().getOps().add(new ServerOpListEntry(profile, 2, false));
-        test.assertTrue(command(player, "enter") == 1, "operator request not accepted: " + connection.feedback);
+        test.assertTrue(command(player, "enter course") == 1, "operator request not accepted: " + connection.feedback);
         test.assertTrue(player.serverLevel() == source, "command performed a synchronous transfer");
         // Fixture stages the exact requested chunks so the GameTestServer's turbo tick loop cannot
         // run down the real transfer deadline ahead of asynchronous generation.
