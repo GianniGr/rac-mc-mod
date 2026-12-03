@@ -3,6 +3,8 @@ package com.github.giannigr.racmc.novalis;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
+import com.github.giannigr.racmc.item.RacMcEntities;
+import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.loot.Rac1BoltLedger;
 import com.github.giannigr.racmc.loot.Rac1BoltNetwork;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionMedia;
@@ -25,8 +27,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.ConnectionProtocol;
 import net.minecraft.network.protocol.Packet;
@@ -42,10 +46,14 @@ import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -56,6 +64,57 @@ import net.neoforged.neoforge.network.registration.NetworkPayloadSetup;
 @GameTestHolder("racmc_novalis_npc_fixture")
 @PrefixGameTestTemplate(false)
 public final class NovalisNpcGameTests {
+    @GameTest(template = "empty")
+    public static void creativeNpcEggs(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        var origin = test.absolutePos(BlockPos.ZERO);
+        var chunk = new ChunkPos(origin);
+        // Keep the placement and collision halo inside the fixture's loaded chunk.
+        var pos = new BlockPos(chunk.getMiddleBlockX(), origin.getY(), chunk.getMiddleBlockZ());
+        level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+        var feet = Vec3.atBottomCenterOf(pos.above());
+        var hit = new BlockHitResult(feet, Direction.UP, pos, false);
+        try (var creative = new Profile(level, "NpcEggCreative", GameType.CREATIVE);
+             var survival = new Profile(level, "NpcEggSurvival", GameType.SURVIVAL)) {
+            creative.player.setPos(feet.add(-2, 0, 0));
+            survival.player.setPos(feet.add(2, 0, 0));
+            test.assertTrue(NovalisNpc.create(level, NovalisNpcSite.GADGETRON).getPickResult()
+                    .is(RacMcItems.VENDOR.get()), "Gadgetron pick-block did not reuse the vendor item");
+            for (var site : List.of(NovalisNpcSite.PLUMBER, NovalisNpcSite.CHAIRMAN)) {
+                var egg = site == NovalisNpcSite.PLUMBER
+                        ? RacMcItems.PLUMBER_SPAWN_EGG.get() : RacMcItems.CHAIRMAN_SPAWN_EGG.get();
+                for (var profile : List.of(creative, survival)) {
+                    profile.player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(egg));
+                }
+                var survivalUse = new UseOnContext(survival.player, InteractionHand.MAIN_HAND, hit);
+                var creativeUse = new UseOnContext(creative.player, InteractionHand.MAIN_HAND, hit);
+                test.assertFalse(egg.useOn(survivalUse).consumesAction(), "Survival placed " + site);
+                test.assertTrue(egg.useOn(creativeUse).consumesAction(), "Creative did not place " + site);
+                test.assertFalse(egg.useOn(creativeUse).consumesAction(), "Placed an overlapping " + site);
+                var actors = level.getEntitiesOfClass(NovalisNpc.class, new AABB(feet, feet).inflate(1.7));
+                test.assertTrue(actors.size() == 1, "Incorrect number of actors for " + site);
+                var actor = actors.getFirst();
+                test.assertTrue(actor.site() == site && actor.position().equals(feet)
+                        && actor.getPickResult().is(egg), "Incorrect spawn or pick result for " + site);
+                test.assertFalse(actor.interact(survival.player, InteractionHand.MAIN_HAND).consumesAction(),
+                        "Placed actor activated a story encounter: " + site);
+                var saved = new CompoundTag();
+                test.assertTrue(actor.shouldBeSaved() && actor.save(saved), "Placed " + site + " could not save");
+                var loaded = new NovalisNpc(RacMcEntities.NOVALIS_NPC.get(), level);
+                loaded.load(saved);
+                test.assertTrue(loaded.shouldBeSaved() && loaded.site() == site && loaded.position().equals(feet),
+                        "Placed " + site + " lost role or pose on load");
+                test.assertFalse(actor.skipAttackInteraction(survival.player), "Survival removed " + site);
+                test.assertTrue(actor.skipAttackInteraction(creative.player) && actor.isRemoved(),
+                        "Creative could not remove " + site);
+                var authored = NovalisNpc.create(level, site);
+                test.assertFalse(authored.shouldBeSaved() || authored.saveAsPassenger(new CompoundTag()),
+                        "Authored " + site + " became persistent");
+            }
+        }
+        test.succeed();
+    }
+
     @GameTest(template = "empty", timeoutTicks = 1600)
     public static void authoredActorsAndPersonalReceipts(GameTestHelper test) throws Exception {
         var server = test.getLevel().getServer();

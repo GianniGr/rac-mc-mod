@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.novalis;
 
 import com.github.giannigr.racmc.block.Rac1VendorVisualState;
 import com.github.giannigr.racmc.item.RacMcEntities;
+import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.shop.Rac1ShopNetwork;
 import com.github.giannigr.racmc.shop.Rac1ShopTransactionServer;
 import net.minecraft.nbt.CompoundTag;
@@ -17,16 +18,18 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.Vec3;
 
-/** Stationary native use target. The level owns its view; the player's receipts outlive it. */
+/** Stationary actor. Only the level-owned story encounters can grant story receipts. */
 public final class NovalisNpc extends Entity {
     private static final NovalisNpcSite[] SITES = NovalisNpcSite.values();
     private static final EntityDataAccessor<Integer> SITE =
             SynchedEntityData.defineId(NovalisNpc.class, EntityDataSerializers.INT);
     private final Rac1VendorVisualState vendorVisual;
+    private boolean placed;
 
     public NovalisNpc(EntityType<? extends NovalisNpc> type, Level level) {
         super(type, level);
@@ -37,6 +40,12 @@ public final class NovalisNpc extends Entity {
     static NovalisNpc create(ServerLevel level, NovalisNpcSite site) {
         var npc = new NovalisNpc(RacMcEntities.NOVALIS_NPC.get(), level);
         npc.entityData.set(SITE, site.ordinal());
+        return npc;
+    }
+
+    static NovalisNpc createPlaced(ServerLevel level, NovalisNpcSite site) {
+        var npc = create(level, site);
+        npc.placed = true;
         return npc;
     }
 
@@ -52,12 +61,48 @@ public final class NovalisNpc extends Entity {
         builder.define(SITE, NovalisNpcSite.GADGETRON.ordinal());
     }
 
-    @Override protected void readAdditionalSaveData(CompoundTag tag) {}
-    @Override protected void addAdditionalSaveData(CompoundTag tag) {}
+    @Override public boolean shouldBeSaved() { return placed && super.shouldBeSaved(); }
+    @Override public boolean saveAsPassenger(CompoundTag tag) { return placed && super.saveAsPassenger(tag); }
+
+    @Override protected void readAdditionalSaveData(CompoundTag tag) {
+        setNoGravity(true);
+        placed = false;
+        String role = tag.getString("PlacedRole");
+        for (var site : SITES) {
+            if (site != NovalisNpcSite.GADGETRON && site.name().equals(role)) {
+                entityData.set(SITE, site.ordinal());
+                placed = true;
+                break;
+            }
+        }
+        if (!placed) discard();
+    }
+
+    @Override protected void addAdditionalSaveData(CompoundTag tag) {
+        if (placed) tag.putString("PlacedRole", site().name());
+    }
+
     @Override protected Component getTypeName() { return Component.literal(site().label()); }
     @Override public boolean isPickable() { return isAlive(); }
     @Override public boolean hurt(DamageSource source, float amount) { return false; }
     @Override public PushReaction getPistonPushReaction() { return PushReaction.IGNORE; }
+    @Override public ItemStack getPickResult() {
+        return new ItemStack(switch (site()) {
+            case GADGETRON -> RacMcItems.VENDOR.get();
+            case PLUMBER -> RacMcItems.PLUMBER_SPAWN_EGG.get();
+            case CHAIRMAN -> RacMcItems.CHAIRMAN_SPAWN_EGG.get();
+        });
+    }
+
+    @Override public boolean skipAttackInteraction(Entity attacker) {
+        if (placed && attacker instanceof ServerPlayer player && player.isCreative()
+                && player.serverLevel() == level() && player.canInteractWithEntity(this, 0) && player.hasLineOfSight(this)
+                && player.serverLevel().mayInteract(player, blockPosition())) {
+            discard();
+            return true;
+        }
+        return super.skipAttackInteraction(attacker);
+    }
 
     @Override public void tick() {
         super.tick();
@@ -94,7 +139,7 @@ public final class NovalisNpc extends Entity {
     public boolean available(ServerPlayer player) {
         return player.server.isSameThread() && canUse(player) && player.containerMenu == player.inventoryMenu
                 && player.serverLevel().mayInteract(player, blockPosition())
-                && NovalisNpcWorld.isCurrent(player.serverLevel(), this);
+                && !placed && NovalisNpcWorld.isCurrent(player.serverLevel(), this);
     }
 
     @Override public InteractionResult interact(Player player, InteractionHand hand) {

@@ -99,6 +99,8 @@ public final class RacMcCreativeTabs {
                         output.accept(RacMcItems.SWINGSHOT_SWING_TARGET.get());
                         output.accept(RacMcItems.BIG_AL_SPAWN_EGG.get());
                         output.accept(RacMcItems.HELGA_SPAWN_EGG.get());
+                        output.accept(RacMcItems.PLUMBER_SPAWN_EGG.get());
+                        output.accept(RacMcItems.CHAIRMAN_SPAWN_EGG.get());
                     })
                     .build());
 
@@ -120,6 +122,8 @@ public final class RacMcCreativeTabs {
         if (event.getTabKey().equals(CreativeModeTabs.SPAWN_EGGS)) {
             event.accept(RacMcItems.SHIFTY_SALESMAN_PLACEMENT.get());
             event.accept(RacMcItems.HELGA_SPAWN_EGG.get());
+            event.accept(RacMcItems.PLUMBER_SPAWN_EGG.get());
+            event.accept(RacMcItems.CHAIRMAN_SPAWN_EGG.get());
         }
     }
 }

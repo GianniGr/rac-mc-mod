@@ -130,7 +130,7 @@ public final class RacMcEntities {
     public static final DeferredHolder<EntityType<?>, EntityType<NovalisNpc>> NOVALIS_NPC =
             ENTITIES.register("novalis_npc", () -> EntityType.Builder.<NovalisNpc>of(NovalisNpc::new, MobCategory.MISC)
                     .sized(.85F, 1.65F).eyeHeight(1.35F).clientTrackingRange(8)
-                    .fireImmune().noSave().noSummon().build("novalis_npc"));
+                    .fireImmune().noSummon().build("novalis_npc"));
 
     private RacMcEntities() {
         throw new UnsupportedOperationException("Utility class");

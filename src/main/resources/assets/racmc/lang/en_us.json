@@ -328,6 +328,8 @@
   "message.racmc.big_al.greeting": "Big Al: Hey there! Welcome to my RoboShack.",
   "entity.racmc.helga": "Helga",
   "item.racmc.helga_spawn_egg": "Helga Spawn Egg",
+  "item.racmc.plumber_spawn_egg": "Plumber Spawn Egg",
+  "item.racmc.chairman_spawn_egg": "Chairman Spawn Egg",
   "message.racmc.helga.greeting": "Helga: Looking for a Swingshot?",
   "screen.racmc.helga.offer": "%1$s × %2$s for %3$s bolts",
   "screen.racmc.helga.confirm": "Buy Swingshot",

@@ -81,7 +81,8 @@ class RacMcCreativeWeaponRowsTest {
         expected.addAll(List.of("omniwrench", "clank_heli_pack", "clank_thruster_pack", "swingshot", "bolt_grabber",
                  "decorative_crashed_pod", "travel_ship_fixture", "hoverboard"));
         expected.addAll(RacMcItems.crates().keySet());
-        expected.addAll(List.of("swingshot_pull_target", "swingshot_swing_target", "big_al_spawn_egg", "helga_spawn_egg"));
+        expected.addAll(List.of("swingshot_pull_target", "swingshot_swing_target", "big_al_spawn_egg", "helga_spawn_egg",
+                "plumber_spawn_egg", "chairman_spawn_egg"));
         var ids = expected.stream().map(id -> "racmc:" + id).toList();
         var display = List.copyOf(tab.getDisplayItems());
         assertEquals(ids, display.stream().map(stack ->

@@ -13,6 +13,7 @@ import com.github.giannigr.racmc.client.shifty.ShiftyMediaSlot;
 import com.github.giannigr.racmc.client.shop.Rac1ShopObserverClient;
 import com.github.giannigr.racmc.client.shop.Rac1ShopPreviewScreen;
 import com.github.giannigr.racmc.item.RacMcEntities;
+import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.NovalisNpc;
 import com.github.giannigr.racmc.novalis.NovalisNpcSite;
@@ -36,6 +37,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.RegisterColorHandlersEvent;
 
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
 public final class NovalisNpcRenderer extends EntityRenderer<NovalisNpc> {
@@ -64,6 +66,13 @@ public final class NovalisNpcRenderer extends EntityRenderer<NovalisNpc> {
 
     @SubscribeEvent public static void register(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(RacMcEntities.NOVALIS_NPC.get(), NovalisNpcRenderer::new);
+    }
+
+    @SubscribeEvent public static void registerEggColors(RegisterColorHandlersEvent.Item event) {
+        event.register((stack, index) -> index == 0 ? 0xFF365978 : 0xFFE5934B,
+                RacMcItems.PLUMBER_SPAWN_EGG.get());
+        event.register((stack, index) -> index == 0 ? 0xFF56643D : 0xFFE5BA98,
+                RacMcItems.CHAIRMAN_SPAWN_EGG.get());
     }
 
     @Override public void render(NovalisNpc npc, float yaw, float partialTick, PoseStack poses,
