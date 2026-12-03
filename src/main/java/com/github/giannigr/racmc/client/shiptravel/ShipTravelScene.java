@@ -8,12 +8,17 @@ import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Actor;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.ArrivalArtwork;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.CanopyGeometry;
+import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.CaptionText;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Transform;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Vec3;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
 /** One renderer for all three compatible class rigs and all five original flight variants. */
@@ -38,6 +43,7 @@ final class ShipTravelScene implements AutoCloseable {
     private final ArrivalArtwork arrival;
     private final int planet;
     private final int caption;
+    private final @Nullable Component captionText;
     private final float projectionAspect;
     private int posedVariant = -1;
     private int posedKey = -1;
@@ -46,6 +52,7 @@ final class ShipTravelScene implements AutoCloseable {
         this.media = media;
         this.shipClass = shipClass;
         arrival = media.arrival(destination);
+        captionText = localizedCaption(arrival.captionText());
         projectionAspect = ShipTravelCamera.projectionAspect(media.ticksPerSecond());
         var rig = media.rig(shipClass);
         mesh = rig.mesh();
@@ -64,7 +71,7 @@ final class ShipTravelScene implements AutoCloseable {
             canopy = media.canopyGeometry(shipClass);
             canopyTexture = canopy.isPresent() ? graphics.upload(media.canopyTexture(), false) : 0;
             planet = graphics.upload(arrival.planet(), false);
-            caption = graphics.upload(arrival.caption(), false);
+            caption = captionText == null ? graphics.upload(arrival.caption(), false) : 0;
         } catch (RuntimeException | Error failure) {
             graphics.close();
             throw failure;
@@ -78,7 +85,7 @@ final class ShipTravelScene implements AutoCloseable {
         effects.push(actor.trailSecond());
     }
 
-    void render(ShipTravelClock.Frame frame) {
+    void render(ShipTravelClock.Frame frame, GuiGraphics gui, Font font) {
         var variant = media.variant(frame.variant());
         int tick = frame.tick();
         int next = Math.min(tick + 1, variant.endTickExclusive() - 1);
@@ -98,12 +105,42 @@ final class ShipTravelScene implements AutoCloseable {
             effects.trail(graphics, view, trail, shipClass == 533, Math.round(scenery.trailAlpha() * 128));
             canopy.ifPresent(geometry -> effects.canopy(graphics, view, canopyTexture,
                     matrix(actor.canopy()), camera.eye(), geometry));
-            if (scenery.captionAlpha() > 0) drawCaption(scenery.captionAlpha());
+            if (captionText == null && scenery.captionAlpha() > 0) drawCaption(scenery.captionAlpha());
             if (frame.black() > 0) {
                 rectangle(-1, 1, 1, -1, alpha(frame.black()));
                 graphics.draw(new Matrix4f(), 0, ShipTravelGraphics.Pass.OVER);
             }
         });
+        if (captionText != null) {
+            int opacity = Math.round(scenery.captionAlpha() * (1 - frame.black()) * 255);
+            // Font treats the lowest alpha values as opaque for callers supplying RGB only.
+            if (opacity > 3) {
+                var box = ShipTravelGraphics.Viewport.fit(0, 0, gui.guiWidth(), gui.guiHeight());
+                int height = captionCanvasHeight();
+                float x = box.x() + box.width() * 32 / 512f;
+                float y = box.y() + box.height() * (height - 72) / (float) height;
+                float scale = box.height() * 24f / (height * font.lineHeight);
+                var pose = gui.pose();
+                pose.pushPose();
+                try {
+                    pose.translate(x, y, 0);
+                    pose.scale(scale, scale, 1);
+                    gui.drawString(font, captionText, 0, -font.lineHeight / 2, opacity << 24 | 0xffffff);
+                } finally {
+                    pose.popPose();
+                }
+            }
+        }
+    }
+
+    static @Nullable Component localizedCaption(CaptionText caption) {
+        return switch (caption) {
+            case NONE -> null;
+            case ARIDIA_GERMAN -> Component.translatableWithFallback("screen.racmc.ship_travel.aridia.de",
+                    "Planet Aridia");
+            case ARIDIA_SPANISH -> Component.translatableWithFallback("screen.racmc.ship_travel.aridia.es",
+                    "Planeta Aridia");
+        };
     }
 
     private void drawSky(Matrix4f view, List<Transform> transforms) {
@@ -143,13 +180,17 @@ final class ShipTravelScene implements AutoCloseable {
     }
 
     private void drawCaption(float opacity) {
-        int height = media.ticksPerSecond() == 50 ? 448 : 416;
+        int height = captionCanvasHeight();
         float left = 2 * 32 / 512f - 1;
         float right = 2 * (32 + 256) / 512f - 1;
         float top = 1 - 2 * (height - 88) / (float) height;
         float bottom = 1 - 2 * (height - 88 + 32) / (float) height;
         rectangle(left, top, right, bottom, alpha(opacity) | 0xffffff);
         graphics.draw(new Matrix4f(), caption, ShipTravelGraphics.Pass.OVER);
+    }
+
+    private int captionCanvasHeight() {
+        return media.ticksPerSecond() == 50 ? 448 : 416;
     }
 
     private void rectangle(float left, float top, float right, float bottom, int color) {

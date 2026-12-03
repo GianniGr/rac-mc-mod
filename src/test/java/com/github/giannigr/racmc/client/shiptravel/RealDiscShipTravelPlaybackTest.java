@@ -79,6 +79,7 @@ class RealDiscShipTravelPlaybackTest {
         assertEquals(96, approach.chunks().get(1).startTick());
         var quad = approach.scenery(60).planetQuad().orElseThrow();
         assertArrival(media.arrival(Rac1ArtLevel.NOVALIS), quad, 77, 160);
+        assertArrival(media.arrival(Rac1ArtLevel.ARIDIA), quad, 78, 144);
         assertArrival(media.arrival(Rac1ArtLevel.KERWAN), quad, 79, 224);
         assertArrival(media.arrival(Rac1ArtLevel.RILGAR_RACE_COURSE), quad, 81, 176);
         assertEquals(6, media.sky().size());

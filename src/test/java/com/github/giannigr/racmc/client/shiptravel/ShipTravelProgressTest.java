@@ -12,6 +12,8 @@ import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Status;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -81,6 +83,10 @@ class ShipTravelProgressTest {
 
     @Test
     void revealTargetsOnlyTheExteriorAndWaitsForTerrainAndAnOpaqueFrame() {
+        var aridia = ResourceKey.create(Registries.DIMENSION, ShipTravelNetwork.ARIDIA);
+        assertTrue(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.ARIDIA, aridia));
+        assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.ARIDIA, NovalisLevel.LEVEL));
+        assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, aridia));
         assertTrue(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, NovalisLevel.LEVEL));
         assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, NovalisGoldRoom.LEVEL));
         assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, Level.OVERWORLD));

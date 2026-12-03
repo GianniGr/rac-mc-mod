@@ -4,6 +4,16 @@ Single-seat atmospheric vehicle for the Overworld. The gameplay branch uses a te
 Minecraft cuboid hull. Class 531 presentation is separate; no game disc extraction or
 retail animation is part of this branch. The normal client ISO policy is unchanged.
 
+## Aridia in the Galactic Map
+
+Select Aridia (destination 2) from the parked pilot's Galactic Map and confirm **Blast Off**.
+The approach uses the original Aridia planet image from the selected, verified disc at its
+original 0.9 scale. English (including locales with no mapped retail language), French and
+Italian use their original caption images on both editions; PAL Spanish uses its original
+`Planeta Aridia` image. Both German slots and the NTSC-U Spanish slot duplicate the English
+image. For those slots the approach draws localized text (`Planet Aridia` in German or
+`Planeta Aridia` in Spanish) at the same cue. No other disc is read to provide that text.
+
 ## Test in a fresh world
 
 Use Minecraft Java 1.21.1, NeoForge 21.1.265, Java 21, and the same build on client and

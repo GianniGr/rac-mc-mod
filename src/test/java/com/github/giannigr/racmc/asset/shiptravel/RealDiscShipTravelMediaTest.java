@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.CaptionText;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Vec4;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
@@ -60,6 +61,16 @@ class RealDiscShipTravelMediaTest {
                 media = ShipTravelMedia.load(lease, 4);
                 var defaultMedia = ShipTravelMedia.load(lease, 1);
                 verifyArrivals(defaultMedia, 19);
+                var aridiaEnglish = defaultMedia.arrival(Rac1ArtLevel.ARIDIA);
+                verifyAridia(aridiaEnglish, aridiaEnglish.caption(), 21, CaptionText.NONE, true);
+                verifyAridia(ShipTravelMedia.load(lease, 2).arrival(Rac1ArtLevel.ARIDIA),
+                        aridiaEnglish.caption(), 40, CaptionText.NONE, false);
+                verifyAridia(ShipTravelMedia.load(lease, 3).arrival(Rac1ArtLevel.ARIDIA),
+                        aridiaEnglish.caption(), 59, CaptionText.ARIDIA_GERMAN, true);
+                verifyAridia(media.arrival(Rac1ArtLevel.ARIDIA), aridiaEnglish.caption(), 78,
+                        rate == 60 ? CaptionText.ARIDIA_SPANISH : CaptionText.NONE, rate == 60);
+                verifyAridia(ShipTravelMedia.load(lease, 5).arrival(Rac1ArtLevel.ARIDIA),
+                        aridiaEnglish.caption(), 97, CaptionText.NONE, false);
                 assertEquals("b7b7c9964479f302", originalGsDigest(
                         defaultMedia.arrival(Rac1ArtLevel.NOVALIS).caption()));
                 assertTrue(lease.isCurrent(), "Loader borrows rather than closes the lease");
@@ -77,6 +88,19 @@ class RealDiscShipTravelMediaTest {
             System.out.printf("%s verifiedBytes=%d transitionSHA256=%s localeEntry=77 captionRawGsPrefix=%s%n",
                     key.split("\\|", 2)[0], imageBytes, archiveHash, captionHash);
         }
+    }
+
+    private static void verifyAridia(ShipTravelMedia.ArrivalArtwork artwork, Rac1Texture english, int entry,
+                                     CaptionText replacement, boolean matchesEnglish) throws Exception {
+        assertEquals(128, artwork.planet().width());
+        assertEquals(128, artwork.planet().height());
+        assertEquals("043c02502c9825b9cb54752480936c95fdae9dd32d63308bbca61a9f833239f2",
+                sha256(artwork.planet().pixels()));
+        assertEquals(256, artwork.caption().width());
+        assertEquals(32, artwork.caption().height());
+        assertEquals(entry, artwork.captionEntry());
+        assertEquals(replacement, artwork.captionText());
+        assertEquals(matchesEnglish, java.util.Arrays.equals(english.pixels(), artwork.caption().pixels()));
     }
 
     private static void verifyDetached(ShipTravelMedia media, String captionHash) throws Exception {
@@ -151,6 +175,7 @@ class RealDiscShipTravelMediaTest {
         for (var destination : Rac1ArtLevel.values()) {
             var arrival = media.arrival(destination);
             assertEquals(languageBase + destination.number(), arrival.captionEntry());
+            if (destination != Rac1ArtLevel.ARIDIA) assertEquals(CaptionText.NONE, arrival.captionText());
             assertTrue(planets.add(originalGsDigest(arrival.planet())), destination + " reused a planet");
             assertTrue(captions.add(originalGsDigest(arrival.caption())), destination + " reused a caption");
         }

@@ -260,22 +260,28 @@ public final class ShipTravelMedia {
         public Scenery { skyTransforms = List.copyOf(skyTransforms); }
     }
 
+    public enum CaptionText { NONE, ARIDIA_GERMAN, ARIDIA_SPANISH }
+
     public static final class ArrivalArtwork {
         private final Rac1Texture planet;
         private final Rac1Texture caption;
         private final int captionEntry;
+        private final CaptionText captionText;
         private final float planetScale;
 
-        ArrivalArtwork(Rac1Texture planet, Rac1Texture caption, int captionEntry, float planetScale) {
+        ArrivalArtwork(Rac1Texture planet, Rac1Texture caption, int captionEntry, CaptionText captionText,
+                       float planetScale) {
             this.planet = planet;
             this.caption = caption;
             this.captionEntry = captionEntry;
+            this.captionText = captionText;
             this.planetScale = planetScale;
         }
 
         public Rac1Texture planet() { return copy(planet); }
         public Rac1Texture caption() { return copy(caption); }
         public int captionEntry() { return captionEntry; }
+        public CaptionText captionText() { return captionText; }
 
         /** The approach track supplies a shared, unit-scale quad and a moving center. */
         public Quad approachQuad(Quad quad) {

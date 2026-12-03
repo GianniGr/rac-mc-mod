@@ -267,7 +267,7 @@ public final class ShipTravelScreen extends Screen {
                     return;
                 }
                 gui.flush();
-                scene.render(frame);
+                scene.render(frame, gui, font);
                 if (trip != null && clock.finished()) {
                     send(trip.complete());
                     release();
@@ -326,6 +326,7 @@ public final class ShipTravelScreen extends Screen {
 
     static Rac1ArtLevel arrivalArtLevel(ResourceLocation route) {
         if (ShipTravelNetwork.NOVALIS.equals(route)) return Rac1ArtLevel.NOVALIS;
+        if (ShipTravelNetwork.ARIDIA.equals(route)) return Rac1ArtLevel.ARIDIA;
         if (ShipTravelNetwork.KERWAN.equals(route)) return Rac1ArtLevel.KERWAN;
         if (ShipTravelNetwork.RILGAR.equals(route)) return Rac1ArtLevel.RILGAR_RACE_COURSE;
         throw new IllegalArgumentException("Unsupported ship travel destination: " + route);
