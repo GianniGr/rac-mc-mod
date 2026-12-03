@@ -13,6 +13,9 @@ import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork.Decision;
 import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork.Offer;
 import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.NovalisNpc;
+import com.github.giannigr.racmc.novalis.NovalisNpcProgress;
+import com.github.giannigr.racmc.novalis.NovalisNpcSite;
 import com.github.giannigr.racmc.novalis.NovalisRoomVisit;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionServerAccess;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionWorld;
@@ -36,6 +39,7 @@ import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Probe;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Seat;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Stage;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Status;
+import com.github.giannigr.racmc.story.StoryServer;
 import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -69,6 +73,7 @@ import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
+import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ClientInformation;
@@ -164,7 +169,7 @@ public final class NovalisTravelGameTests {
     public static void originalRoomLaunch(ServerAboutToStartEvent event) {
         String stage = System.getProperty("racmc.novalisTravelStage");
         if ("originalRoom".equals(stage) || "oldOriginalRoom".equals(stage)
-                || "planetWrite".equals(stage) || "planetRead".equals(stage)) {
+                || "planetWrite".equals(stage) || "planetRead".equals(stage) || "novalisSitesOriginal".equals(stage)) {
             var storage = ((NovalisCollisionServerAccess) event.getServer()).racmc$novalisStorage();
             NovalisCollisionWorld.dedicatedLaunch(storage, storage.hasWorldData());
         }
@@ -174,7 +179,7 @@ public final class NovalisTravelGameTests {
     public static void routeLifecycle(GameTestHelper h) {
         String stage = System.getProperty("racmc.novalisTravelStage", "check");
         if (stage.startsWith("kerwan") || stage.startsWith("rilgar") || stage.startsWith("aridia")
-                || stage.startsWith("planet")) {
+                || stage.startsWith("planet") || stage.startsWith("novalisSites")) {
             h.succeed();
             return;
         }
@@ -2019,6 +2024,157 @@ public final class NovalisTravelGameTests {
         novalis.setBlockAndUpdate(landingBlock, previous);
         logout(ordinaryDeath);
         h.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 900)
+    public static void novalisCheckpointSites(GameTestHelper h) {
+        var stage = System.getProperty("racmc.novalisTravelStage", "check");
+        if (!stage.startsWith("novalisSites")) {
+            h.succeed();
+            return;
+        }
+        var overworld = h.getLevel();
+        var novalis = overworld.getServer().getLevel(NovalisLevel.LEVEL);
+        boolean original = stage.equals("novalisSitesOriginal");
+        h.assertTrue(NovalisCollisionWorld.identity(overworld.getServer(), NovalisLevel.LEVEL).original() == original
+                        && LevelTriangleMeshes.get(novalis).isPresent() == original
+                        && NovalisCollisionWorld.matchesActiveGeometry(novalis),
+                "Checkpoint probe booted the wrong collision mode");
+
+        var player = login(overworld, PLANET_VISITOR);
+        overworld.setBlockAndUpdate(BlockPos.containing(PLANET_BERTH).below(), Blocks.STONE.defaultBlockState());
+        player.server.getPlayerList().getOps().add(new ServerOpListEntry(player.getGameProfile(), 2, false));
+        player.moveTo(PLANET_BERTH.x, PLANET_BERTH.y, PLANET_BERTH.z, 37.5F, -13.25F);
+        player.setOnGround(true);
+        player.setRespawnPosition(net.minecraft.world.level.Level.OVERWORLD, PLAYER_SPAWN, 55, true, false);
+        player.server.getCommands().performPrefixedCommand(player.createCommandSourceStack().withPermission(2),
+                "racmc_novalis enter");
+        h.assertTrue(player.serverLevel() == novalis && context(player).getInt("version") == 4
+                        && berth(player).equals(PLANET_BERTH) && !context(player).contains("checkpoint"),
+                "Expected a new v4 visit with its exact berth and no checkpoint");
+        acknowledgeTeleport(player, sink(player));
+
+        // The landing and Chairman use the same feet but distinct source yaw and enrollment.
+        var landing = NovalisLevel.sourceToWorld(162.5, 136.39999390, 60);
+        var waterworks = NovalisLevel.sourceToWorld(254.51292419, 183.20472717, 95.578125);
+        var chairmanAnchor = NovalisNpcSite.CHAIRMAN.anchor();
+        var chunks = new HashSet<>(travelHalo(player, landing));
+        chunks.addAll(travelHalo(player, NovalisLevel.WORLD_ORIGIN));
+        chunks.addAll(travelHalo(player, waterworks));
+        chunks.addAll(travelHalo(player, chairmanAnchor));
+        for (var chunk : chunks) novalis.getChunkSource().addRegionTicket(FIXTURE_TICKET, chunk, 2, chunk);
+        var savedBerth = context(player).getCompound("overworld").copy();
+        var visitor = new ServerPlayer[]{player};
+        h.startSequence().thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(chunks.stream().allMatch(pos -> novalis.areEntitiesLoaded(pos.toLong())),
+                    "Site and landing halos still loading");
+        }).thenExecute(() -> {
+            player.move(MoverType.SELF, new Vec3(.1, -.05, 0));
+            player.doTick();
+            visitor[0] = respawnAtNovalisSite(h, player, "novalis/landing", landing, 1.57079637, savedBerth);
+            place(visitor[0], chairmanAnchor.add(-4, 1, 0), 0);
+            novalis.getChunkSource().move(visitor[0]);
+        }).thenWaitUntil(() -> {
+            allowBackgroundChunkTime();
+            h.assertTrue(!novalis.getEntitiesOfClass(NovalisNpc.class, new AABB(chairmanAnchor, chairmanAnchor).inflate(3),
+                    actor -> actor.site() == NovalisNpcSite.CHAIRMAN && actor.isAlive()).isEmpty(),
+                    "The authored Chairman has not enrolled at " + chairmanAnchor);
+        }).thenExecute(() -> {
+            var before = visitor[0];
+            var chairman = novalis.getEntitiesOfClass(NovalisNpc.class, new AABB(chairmanAnchor, chairmanAnchor).inflate(3),
+                    actor -> actor.site() == NovalisNpcSite.CHAIRMAN && actor.isAlive()).getFirst();
+            approachChairman(h, before, chairman);
+            var story = StoryServer.get(before.server);
+            var lobby = story.open(before, NovalisNpcProgress.CHAIRMAN).orElseThrow();
+            useChairman(before, chairman);
+            h.assertTrue(story.receipts(before).isEmpty()
+                            && "novalis/landing".equals(context(before).getString("checkpoint")),
+                    "Chairman bypassed the existing story activity gate");
+            h.assertTrue(story.leave(before, lobby), "Fixture could not close its held story lobby");
+            useChairman(before, chairman);
+            var receipt = story.receipts(before).get(NovalisNpcProgress.CHAIRMAN.id());
+            h.assertTrue(receipt != null && receipt.unlocks().equals(NovalisNpcProgress.CHAIRMAN.unlocks())
+                            && receipt.rewards().equals(NovalisNpcProgress.CHAIRMAN.rewards()),
+                    "Genuine Chairman use did not issue the expected story receipt");
+            useChairman(before, chairman);
+            h.assertTrue(receipt.equals(story.receipts(before).get(NovalisNpcProgress.CHAIRMAN.id())),
+                    "Repeated Chairman use changed the receipt");
+            var after = respawnAtNovalisSite(h, before, "novalis/chairman_checkpoint", landing, 1.68162799, savedBerth);
+            after.doTick();
+            h.assertTrue("novalis/chairman_checkpoint".equals(context(after).getString("checkpoint")),
+                    "The overlapping landing trigger overwrote a restored Chairman checkpoint without reentry");
+
+            var start = waterworks.add(0, 1.25, 0);
+            place(after, start, 0);
+            after.setOnGround(false);
+            after.doTick();
+            h.assertTrue("novalis/chairman_checkpoint".equals(context(after).getString("checkpoint")),
+                    "The above-trigger staging point unexpectedly enrolled Waterworks");
+            for (int step = 0; step < 10; step++) {
+                after.move(MoverType.SELF, new Vec3(0, -.2, 0));
+                after.doTick();
+            }
+            if (!original) {
+                h.assertTrue(!NovalisTerrainSupport.hasSafeSupport(novalis, after,
+                                after.getDimensions(Pose.STANDING).makeBoundingBox(waterworks)),
+                        "Native Waterworks now has a safe authored stand; exercise its enrollment");
+                h.assertTrue("novalis/chairman_checkpoint".equals(context(after).getString("checkpoint")),
+                        "Native Waterworks replaced a valid checkpoint with an unsafe authored stand");
+                logout(respawnAtNovalisSite(h, after, "novalis/chairman_checkpoint", landing, 1.68162799, savedBerth));
+                h.succeed();
+                return;
+            }
+            var checkpoint = respawnAtNovalisSite(h, after, "novalis/waterworks", waterworks, 2.52748823, savedBerth);
+            var obstructed = BlockPos.containing(waterworks.add(0, .5, 0));
+            var prior = novalis.getBlockState(obstructed);
+            ServerPlayer fallback;
+            try {
+                novalis.setBlockAndUpdate(obstructed, Blocks.OBSIDIAN.defaultBlockState());
+                checkpoint.kill();
+                fallback = clientRespawn(checkpoint);
+                assertPlanetPose(h, fallback, novalis, NovalisLevel.WORLD_ORIGIN, savedBerth);
+                h.assertTrue("novalis/waterworks".equals(context(fallback).getString("checkpoint")),
+                        "Blocked Waterworks stand erased the stored checkpoint");
+            } finally {
+                novalis.setBlockAndUpdate(obstructed, prior);
+            }
+            logout(respawnAtNovalisSite(h, fallback, "novalis/waterworks", waterworks, 2.52748823, savedBerth));
+            h.succeed();
+        });
+    }
+
+    private static void approachChairman(GameTestHelper h, ServerPlayer player, NovalisNpc chairman) {
+        for (var offset : List.of(new Vec3(-2, 0, 0), new Vec3(0, 0, -2), new Vec3(0, 0, 2), new Vec3(2, 0, 0))) {
+            place(player, chairman.position().add(offset).add(0, .75, 0), 0);
+            player.setOnGround(false);
+            player.move(MoverType.SELF, new Vec3(0, -1.5, 0));
+            if (chairman.available(player) && NovalisTerrainSupport.hasSafeSupport(player.serverLevel(), player,
+                    player.getDimensions(Pose.STANDING).makeBoundingBox(player.position()))) return;
+        }
+        h.fail("No supported checked interaction stance beside the Chairman at " + chairman.position());
+    }
+
+    private static void useChairman(ServerPlayer player, NovalisNpc chairman) {
+        player.connection.handleInteract(ServerboundInteractPacket.createInteractionPacket(chairman, false,
+                InteractionHand.MAIN_HAND));
+    }
+
+    private static ServerPlayer respawnAtNovalisSite(GameTestHelper h, ServerPlayer player, String id, Vec3 feet,
+                                                    double sourceYaw, CompoundTag savedBerth) {
+        var novalis = player.serverLevel();
+        h.assertTrue(NovalisTerrainSupport.hasSafeSupport(novalis, player,
+                        player.getDimensions(Pose.STANDING).makeBoundingBox(feet)),
+                id + " authored stand is unsafe at " + feet);
+        h.assertTrue(id.equals(context(player).getString("checkpoint")),
+                "Expected " + id + " after existing trigger at " + player.position() + ", saved " + context(player));
+        player.kill();
+        var replacement = clientRespawn(player);
+        assertPlanetPose(h, replacement, novalis, feet, savedBerth);
+        h.assertTrue(id.equals(context(replacement).getString("checkpoint"))
+                        && replacement.getYRot() == NovalisLevel.sourceToWorldYaw(sourceYaw),
+                id + " did not retain its saved ID and authored yaw");
+        return replacement;
     }
 
     private static void walkIntoAridiaCheckpoint(GameTestHelper h, ServerPlayer pilot, ServerLevel aridia) {

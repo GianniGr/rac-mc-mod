@@ -9,7 +9,7 @@ allprojects {
                     'kerwanCheck', 'kerwanWrite', 'kerwanRead', 'rilgarCheck', 'rilgarRead', 'rilgarLegacyRead',
                     'rilgarUpgradeRead', 'rilgarOccupiedRead', 'aridiaWrite', 'aridiaRead',
                     'aridiaCheckpointWrite', 'aridiaCheckpointRead',
-                    'planetInventory', 'planetWrite', 'planetRead'])) {
+                    'planetInventory', 'planetWrite', 'planetRead', 'novalisSitesNative', 'novalisSitesOriginal'])) {
         throw new GradleException('Unknown travel fixture stage: ' + stage)
     }
     def directory = file(requested)
