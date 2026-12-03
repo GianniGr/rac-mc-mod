@@ -1,14 +1,13 @@
 package com.github.giannigr.racmc.novalis.mechanism;
 
 import com.github.giannigr.racmc.mechanism.MechanismTrack;
+import com.github.giannigr.racmc.novalis.NovalisLevel;
 import java.util.List;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** L01 receiver tracks keyed by source placement, independently of live entities or chunk tracking. */
 public final class NovalisMechanismTracks {
-    private static final double LEVEL_SCALE = .75;
-
     // Solid gameplay proxies, in class-relative units. Neither draw meshes nor collision
     // faces are needed to load these. The door halves share a panel profile and meet at their
     // inner edges; the overhead receiver is stepped so its hinge does not fill the whole recess.
@@ -34,19 +33,16 @@ public final class NovalisMechanismTracks {
     private static Receiver slider(int placement, int crank, double x, double y, double z, double yaw,
                                    double scale, double endX, double endY) {
         return new Receiver(placement, 665, crank, new MechanismTrack(pose(x, y, z, yaw, scale),
-                worldVector(endX - x, endY - y, 0).scale(LEVEL_SCALE), 0, SLIDING_PANEL));
+                NovalisLevel.sourceToWorldDirection(endX - x, endY - y, 0)
+                        .scale(NovalisLevel.BLOCKS_PER_SOURCE_UNIT), 0, SLIDING_PANEL));
     }
 
     private static MechanismTrack.Pose pose(double x, double y, double z, double yaw, double scale) {
         double cos = Math.cos(yaw);
         double sin = Math.sin(yaw);
-        Vec3 pivot = worldVector(x - 162.530319, y - 136.393478, z - 60)
-                .scale(LEVEL_SCALE).add(.5, 65, .5);
-        return new MechanismTrack.Pose(pivot, worldVector(cos, sin, 0), worldVector(-sin, cos, 0),
-                worldVector(0, 0, 1), LEVEL_SCALE * scale);
-    }
-
-    private static Vec3 worldVector(double x, double y, double z) {
-        return new Vec3(x, z, -y);
+        return new MechanismTrack.Pose(NovalisLevel.sourceToWorld(x, y, z),
+                NovalisLevel.sourceToWorldDirection(cos, sin, 0),
+                NovalisLevel.sourceToWorldDirection(-sin, cos, 0),
+                NovalisLevel.sourceToWorldDirection(0, 0, 1), scale * NovalisLevel.BLOCKS_PER_SOURCE_UNIT);
     }
 }
