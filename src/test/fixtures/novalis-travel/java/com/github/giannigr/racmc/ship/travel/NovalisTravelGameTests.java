@@ -3,10 +3,15 @@ package com.github.giannigr.racmc.ship.travel;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.gold.GoldCaseFixtureFunds;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltProgress;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
+import com.github.giannigr.racmc.kerwan.KerwanCableLayout;
+import com.github.giannigr.racmc.kerwan.KerwanCablePose;
+import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
+import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.loot.Rac1BoltLedger;
 import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork;
 import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork.Decision;
@@ -84,6 +89,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.Ticket;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.ServerOpListEntry;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -884,6 +890,10 @@ public final class NovalisTravelGameTests {
         ServerLevel overworld = h.getLevel();
         ServerLevel city = overworld.getServer().getLevel(KerwanLevel.LEVEL);
         h.assertTrue(city != null, "Missing production Kerwan dimension");
+        if (stage.equals("kerwanCableWiring")) {
+            kerwanCableWiring(h, city);
+            return;
+        }
         if (stage.startsWith("kerwanOriginalApproach")) {
             h.assertTrue(LevelTriangleMeshes.get(city).isPresent()
                             && NovalisCollisionWorld.identity(overworld.getServer(), KerwanLevel.LEVEL).original(),
@@ -1073,6 +1083,122 @@ public final class NovalisTravelGameTests {
                     "Original Kerwan return did not use and consume the exact saved berth");
             logout(pilot);
         }).thenSucceed();
+    }
+
+    private static void kerwanCableWiring(GameTestHelper h, ServerLevel city) {
+        h.assertTrue(LevelTriangleMeshes.get(city).isEmpty(), "Synthetic cable test must start without original media");
+        var faces = new ArrayList<TriangleMesh.Triangle>();
+        cableFixtureFloor(faces, -96, -86, 104);
+        cableFixtureFloor(faces, -51, -42, 99);
+        var mesh = new TriangleMesh(faces);
+        var start = new Vec3(-91, 106, -106);
+        var end = new Vec3(-51, 102, -106);
+        KerwanCableLayout.Route route;
+        try {
+            route = KerwanCableLayout.fit(KerwanLevel.ORIGINAL_COLLISION, mesh, 0, start, end, start.lerp(end, .5), 28);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Synthetic isolated cable does not fit", ex);
+        }
+        LevelTriangleMeshes.register(city, mesh);
+        KerwanCableTravel.attach(city, mesh, List.of(route));
+        Set<ChunkPos> chunks = new HashSet<>();
+        for (int x = -7; x <= -3; x++) {
+            for (int z = -8; z <= -6; z++) {
+                var at = new ChunkPos(x, z);
+                city.getChunkSource().addRegionTicket(FIXTURE_TICKET, at, 0, at);
+                chunks.add(at);
+            }
+        }
+        h.startSequence().thenWaitUntil(() -> {
+            boolean ready = chunks.stream().allMatch(at -> city.getChunkSource().getChunkNow(at.x, at.z) != null
+                    && city.areEntitiesLoaded(at.toLong()));
+            if (!ready) allowBackgroundChunkTime();
+            h.assertTrue(ready, "Synthetic cable region has not loaded");
+        }).thenExecute(() -> {
+            Vec3 entry = route.entry();
+            var profile = fresh("CableVisitor");
+            var cookie = CommonListenerCookie.createInitial(profile, false);
+            var pilot = new ServerPlayer(city.getServer(), city, profile, cookie.clientInformation());
+            var sink = new PacketSink();
+            new EmbeddedChannel(sink);
+            NetworkRegistry.configureMockConnection(sink);
+            pilot.connection = new ServerGamePacketListenerImpl(city.getServer(), sink, pilot, cookie);
+            pilot.setGameMode(GameType.SURVIVAL);
+            pilot.moveTo(entry.x, entry.y, entry.z, -90, 0);
+            city.addNewPlayer(pilot);
+            pilot.connection.resetPosition();
+            h.assertTrue(pilot.serverLevel() == city, "Synthetic pilot must start in the cable dimension");
+            h.startSequence().thenExecuteAfter(1, () -> {
+                pilot.setOnGround(true);
+                pilot.jumpFromGround();
+                pilot.move(MoverType.SELF, new Vec3(0, .75, 0));
+                pilot.doTick();
+            }).thenExecuteAfter(1, () -> {
+                h.assertTrue(!KerwanCableTravel.ownsTravel(pilot), "Unwrenched pilot acquired a live cable");
+                var wrench = new ItemStack(RacMcItems.OMNIWRENCH.get());
+                pilot.getInventory().setItem(17, wrench);
+                var selected = new ItemStack(Items.STONE_AXE);
+                pilot.getInventory().setItem(pilot.getInventory().selected, selected);
+                var obstruction = BlockPos.containing(route.landing().add(0, .05, 0));
+                city.setBlockAndUpdate(obstruction, Blocks.GLASS.defaultBlockState());
+                enterFixtureCable(pilot, sink, entry);
+                pilot.doTick();
+                h.startSequence().thenExecuteAfter(1, () -> {
+                    h.assertTrue(!KerwanCableTravel.ownsTravel(pilot), "An edited landing admitted a live cable rider");
+                    city.setBlockAndUpdate(obstruction, Blocks.AIR.defaultBlockState());
+                    enterFixtureCable(pilot, sink, entry);
+                    verifyKerwanCableRide(h, pilot, route, wrench, selected, chunks);
+                });
+            });
+        });
+    }
+
+    private static void enterFixtureCable(ServerPlayer pilot, PacketSink sink, Vec3 entry) {
+        pilot.teleportTo(entry.x, entry.y + .75, entry.z);
+        acknowledgeTeleport(pilot, sink);
+        pilot.setYRot(-90);
+        pilot.setDeltaMovement(0, .32, 0);
+        pilot.setOnGround(false);
+    }
+
+    private static void verifyKerwanCableRide(GameTestHelper h, ServerPlayer pilot, KerwanCableLayout.Route route,
+                                              ItemStack wrench, ItemStack selected, Set<ChunkPos> chunks) {
+        var sink = (PacketSink) connection(pilot);
+        var city = pilot.serverLevel();
+        int[] lastPose = {KerwanCablePose.IDLE};
+        boolean[] slid = {false};
+        h.startSequence().thenWaitUntil(() -> {
+            acknowledgeTeleport(pilot, sink);
+            pilot.doTick();
+            int pose = KerwanCablePose.of(pilot);
+            if (pose == KerwanCablePose.SLIDE) {
+                h.assertTrue(slid[0] || lastPose[0] == KerwanCablePose.GRAB, "Live slide skipped the grab pose");
+                slid[0] = true;
+            }
+            lastPose[0] = pose;
+            h.assertTrue(slid[0] && pose == KerwanCablePose.IDLE,
+                    "Live cable has not completed: position=" + pilot.position() + ", phase=" + pose
+                            + ", sawSlide=" + slid[0]);
+        }).thenExecute(() -> {
+            h.assertTrue(pilot.position().x > route.end().x && pilot.getDeltaMovement().x > 0,
+                    "Live release failed to hand native travel forward momentum");
+            h.assertTrue(pilot.getInventory().getItem(17) == wrench && wrench.getCount() == 1
+                            && wrench.getDamageValue() == 0 && pilot.getMainHandItem() == selected,
+                    "Live cable changed the wrench or selected stack");
+            System.out.printf("P173_LIVE_CABLE_PASS level=%s release=%s velocity=%s%n", city.dimension().location(),
+                    pilot.position(), pilot.getDeltaMovement());
+            pilot.discard();
+            chunks.forEach(pos -> city.getChunkSource().removeRegionTicket(FIXTURE_TICKET, pos, 0, pos));
+        }).thenSucceed();
+    }
+
+    private static void cableFixtureFloor(List<TriangleMesh.Triangle> faces, double minX, double maxX, double y) {
+        var a = new Vec3(minX, y, -108);
+        var b = new Vec3(minX, y, -104);
+        var c = new Vec3(maxX, y, -104);
+        var d = new Vec3(maxX, y, -108);
+        faces.add(new TriangleMesh.Triangle(a, b, c));
+        faces.add(new TriangleMesh.Triangle(a, c, d));
     }
 
     private static void walkKerwan(GameTestHelper h, ServerPlayer pilot, List<Vec3> path, double heightTolerance) {
