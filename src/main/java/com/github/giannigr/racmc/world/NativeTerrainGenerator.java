@@ -107,7 +107,7 @@ public abstract class NativeTerrainGenerator extends ChunkGenerator {
     public final void buildSurface(WorldGenRegion level, StructureManager structures, RandomState random, ChunkAccess chunk) {}
 
     @Override
-    public final void spawnOriginalMobs(WorldGenRegion level) {}
+    public void spawnOriginalMobs(WorldGenRegion level) {}
 
     @Override
     public final int getMinY() { return minY; }
