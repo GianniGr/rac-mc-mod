@@ -16,6 +16,8 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
@@ -38,6 +40,20 @@ public final class CrankClient {
     private static long sequence;
     private static long releasedLatch = -1;
     private static long sentTick = Long.MIN_VALUE;
+    private static HeldWrench heldWrench;
+
+    private record HeldWrench(int slot, ItemStack stack, GameType mode) {
+        static HeldWrench capture(Minecraft mc) {
+            return new HeldWrench(mc.player.getInventory().selected, mc.player.getMainHandItem().copy(),
+                    mc.gameMode.getPlayerMode());
+        }
+
+        boolean matches(Minecraft mc) {
+            return mc.gameMode != null && mc.gameMode.getPlayerMode() == mode
+                    && mc.player.getInventory().selected == slot
+                    && ItemStack.matches(mc.player.getMainHandItem(), stack);
+        }
+    }
 
     private CrankClient() {}
 
@@ -64,18 +80,20 @@ public final class CrankClient {
         if (seen == null) return;
         boolean localActor = actorMatches(local, frame);
         CrankPlayback.accept(world, seen, localActor && seen.retiredOperator());
-        if (localActor && seen.controlsLocal() && local.isAlive()
-                && local.getMainHandItem().getItem() instanceof Rac1WrenchItem
-                && frame.latchTick() != releasedLatch && local.position().distanceToSqr(frame.feet()) < 4) {
+        if (localActor && seen.controlsLocal() && frame.latchTick() != releasedLatch) {
+            if (!canControl(mc, frame)) {
+                emergency(mc, frame);
+                return;
+            }
             if (!seen.knownOperator() && frame.phase() == CrankSnapshot.Phase.LATCH) {
                 local.displayClientMessage(Component.translatable("message.racmc.crank.control",
                         Component.keybind("key.sneak")), true);
             }
             local.setPos(frame.feet());
             local.setDeltaMovement(Vec3.ZERO);
-        } else if (seen.prior() != null && previous.controlsLocal() && actorMatches(local, seen.prior())
+        } else if (seen.prior() != null && previous != null && previous.controlsLocal() && actorMatches(local, seen.prior())
                 && seen.prior().latchTick() != releasedLatch
-                && frame.phase() == CrankSnapshot.Phase.COMPLETE && local.isAlive()
+                && frame.phase() == CrankSnapshot.Phase.COMPLETE && canControl(mc, seen.prior())
                 && local.position().distanceToSqr(frame.feet()) < 1) {
             local.setPos(frame.feet());
         }
@@ -96,6 +114,7 @@ public final class CrankClient {
         local = null;
         releasedLatch = -1;
         sentTick = Long.MIN_VALUE;
+        heldWrench = null;
     }
 
     @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
@@ -118,8 +137,8 @@ public final class CrankClient {
     @SubscribeEvent public static void tick(ClientTickEvent.Pre event) {
         var mc = Minecraft.getInstance();
         associate(mc);
-        var operator = operator(mc);
-        if (operator != null && (mc.options.keyShift.isDown() || mc.screen != null
+        var operator = acceptedOperator(mc);
+        if (operator != null && (!canControl(mc, operator) || mc.options.keyShift.isDown() || mc.screen != null
                 || mc.getOverlay() != null || !mc.isWindowActive())) emergency(mc, operator);
         CrankOperatingCamera.tick(mc, operator(mc));
         CrankPlayback.tick(mc);
@@ -153,7 +172,7 @@ public final class CrankClient {
 
     private static CrankRequest attack() {
         var mc = Minecraft.getInstance();
-        if (!attached(mc) || !supported(mc)) return null;
+        if (!attached(mc) || !supported(mc) || mc.gameMode == null) return null;
         var active = operator(mc);
         if (active != null) return request(mc, active, CrankRequest.Action.PRESS, 0, 0);
         for (var placement : NovalisCranks.PLACEMENTS) {
@@ -161,6 +180,7 @@ public final class CrankClient {
             if (fresh(seen) && !seen.frame().phase().operating()
                     && seen.frame().phase() != CrankSnapshot.Phase.COMPLETE
                     && CrankEngagement.canApproach(local, placement)) {
+                heldWrench = HeldWrench.capture(mc);
                 return request(mc, seen.frame(), CrankRequest.Action.PRESS, 0, 0);
             }
         }
@@ -193,9 +213,23 @@ public final class CrankClient {
     }
 
     private static CrankSnapshot operator(Minecraft mc) {
-        var seen = attached(mc) && CrankEngagement.onFoot(local) ? actor(local) : null;
-        return seen != null && seen.controlsLocal() && local.position().distanceToSqr(seen.frame().feet()) < 4
-                ? seen.frame() : null;
+        var frame = acceptedOperator(mc);
+        return frame != null && canControl(mc, frame) ? frame : null;
+    }
+
+    private static CrankSnapshot acceptedOperator(Minecraft mc) {
+        if (!attached(mc)) return null;
+        for (var placement : NovalisCranks.PLACEMENTS) {
+            var seen = FRAMES.get(placement.id());
+            if (fresh(seen) && seen.controlsLocal() && actorMatches(local, seen.frame())
+                    && seen.frame().latchTick() != releasedLatch) return seen.frame();
+        }
+        return null;
+    }
+
+    private static boolean canControl(Minecraft mc, CrankSnapshot frame) {
+        return heldWrench != null && heldWrench.matches(mc) && CrankEngagement.onFoot(local)
+                && local.position().distanceToSqr(frame.feet()) < 4;
     }
 
     public static boolean localOperating() {

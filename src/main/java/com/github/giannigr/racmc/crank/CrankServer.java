@@ -19,6 +19,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -72,6 +73,7 @@ public final class CrankServer {
         final ItemStack stack;
         final ItemStack original;
         final int slot;
+        final GameType mode;
         final long latchTick;
         final long firstChange;
         final float startYaw;
@@ -86,6 +88,7 @@ public final class CrankServer {
             stack = player.getMainHandItem();
             original = stack.copy();
             slot = player.getInventory().selected;
+            mode = player.gameMode.getGameModeForPlayer();
             firstChange = crank.change + 1;
             startYaw = player.getYRot();
             startPitch = player.getXRot();
@@ -95,7 +98,7 @@ public final class CrankServer {
 
         boolean valid(long tick) {
             return player.level() == level && level.getEntity(player.getId()) == player
-                    && player.getInventory().selected == slot
+                    && player.gameMode.getGameModeForPlayer() == mode && player.getInventory().selected == slot
                     && player.getMainHandItem() == stack && ItemStack.matches(stack, original)
                     && player.position().distanceToSqr(crank.feet) < .001
                     && tick >= inputTick && tick - inputTick <= LEASE_AGE
@@ -400,6 +403,10 @@ public final class CrankServer {
     public static ServerboundMovePlayerPacket authoritativePacket(ServerPlayer player, ServerboundMovePlayerPacket raw) {
         var holder = OWNERS.get(player);
         if (holder == null) return raw;
+        if (!holder.valid(holder.level.getGameTime())) {
+            invalidate(player);
+            return raw;
+        }
         var state = holder.crank;
         return new ServerboundMovePlayerPacket.PosRot(state.feet.x, state.feet.y, state.feet.z,
                 state.yaw, holder.startPitch, true);

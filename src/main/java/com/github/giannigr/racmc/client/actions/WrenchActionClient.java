@@ -131,8 +131,14 @@ public final class WrenchActionClient {
         if (!event.isAttack()) return;
         boolean repeated = pressed;
         pressed = true;
-        if (mc.player == null || mc.screen != null
-                || !WrenchActions.isWrench(mc.player.getMainHandItem())) return;
+        if (mc.player == null || mc.screen != null) return;
+        // A held crank press stays consumed even if the player switches items before releasing it.
+        // Creative's continuous block attack can destroy immediately.
+        if (repeated && crankPress) {
+            consume(event, WrenchActionInput.Route.NATIVE, true);
+            return;
+        }
+        if (!WrenchActions.isWrench(mc.player.getMainHandItem())) return;
         WrenchActionNetwork.Snapshot snapshot = STATES.get(mc.player.getUUID());
         boolean legacy = snapshot != null && snapshot.available();
         boolean legacyBusy = legacyPresentation(mc.player).phase() != WrenchActionPresentation.Phase.IDLE;
@@ -198,6 +204,7 @@ public final class WrenchActionClient {
         if (event.getAction() == org.lwjgl.glfw.GLFW.GLFW_RELEASE
                 && Minecraft.getInstance().options.keyAttack.matches(event.getKey(), event.getScanCode())) {
             pressed = false;
+            crankPress = false;
         }
     }
 
@@ -206,6 +213,7 @@ public final class WrenchActionClient {
         if (event.getAction() == org.lwjgl.glfw.GLFW.GLFW_RELEASE
                 && Minecraft.getInstance().options.keyAttack.matchesMouse(event.getButton())) {
             pressed = false;
+            crankPress = false;
         }
     }
 
@@ -228,8 +236,10 @@ public final class WrenchActionClient {
             pressed = mc.options.keyAttack.isDown();
             crankPress = false;
         }
-        if (!mc.options.keyAttack.isDown()) pressed = false;
-        else if (mc.screen != null || mc.player == null
+        if (!mc.options.keyAttack.isDown()) {
+            pressed = false;
+            crankPress = false;
+        } else if (mc.screen != null || mc.player == null
                 || !WrenchActions.isWrench(mc.player.getMainHandItem())) pressed = true;
         WrenchGroundClient.tick(mc.level);
         airTicks = mc.player == null || mc.player.onGround() ? 0 : Math.min(100, airTicks + 1);

@@ -16,7 +16,7 @@ public final class CrankEngagement {
     private CrankEngagement() {}
 
     public static boolean onFoot(Player player) {
-        return player.isAlive() && !player.isRemoved() && !player.isSpectator() && !player.isCreative()
+        return player.isAlive() && !player.isRemoved() && !player.isSpectator()
                 && !player.getAbilities().flying && !player.isFallFlying() && !player.isPassenger()
                 && player.getPose() == Pose.STANDING && !player.isInWater() && !player.isInLava()
                 && !player.isUsingItem() && !player.isAutoSpinAttack() && !player.onClimbable()
