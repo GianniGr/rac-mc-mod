@@ -9,7 +9,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
-/** Source-clock consequence model for an isolated, synthetic, downhill two-point cable. */
+/** Source-clock consequence model for one rider on synthetic downhill two-point cables. */
 public final class KerwanCableFixture {
     private static final double SCALE = KerwanLevel.BLOCKS_PER_SOURCE_UNIT;
     private static final int SOURCE_HZ = 60;
@@ -21,6 +21,15 @@ public final class KerwanCableFixture {
     private static final int REGRAB_STEPS = 8;
 
     record Step(Vec3 movement, Vec3 nativeVelocity) {}
+    record Line(Vec3 start, Vec3 end) {
+        Line {
+            double length = start.distanceTo(end);
+            if (!(length > 0) || !Double.isFinite(length) || !(end.y < start.y)) {
+                throw new IllegalArgumentException("Expected a finite downhill cable");
+            }
+        }
+    }
+
     private enum Pose {
         GRAB(0x73), SLIDE(0x66);
 
@@ -31,9 +40,9 @@ public final class KerwanCableFixture {
         }
     }
 
-    private final Vec3 start;
-    private final Vec3 direction;
-    private final double length;
+    private final ServerPlayer player;
+    private Vec3 direction;
+    private double length;
     private double distance;
     private double speed;
     private Pose pose;
@@ -42,14 +51,8 @@ public final class KerwanCableFixture {
     private int lockout;
     private Vec3 momentum = Vec3.ZERO;
 
-    KerwanCableFixture(Vec3 start, Vec3 end) {
-        this.start = start;
-        Vec3 line = end.subtract(start);
-        this.length = line.length();
-        if (!(length > 0) || !Double.isFinite(length) || !(line.y < 0)) {
-            throw new IllegalArgumentException("Expected a finite downhill cable");
-        }
-        this.direction = line.scale(1 / length);
+    KerwanCableFixture(ServerPlayer player) {
+        this.player = player;
     }
 
     static boolean mayAttach(ServerPlayer player) {
@@ -65,7 +68,7 @@ public final class KerwanCableFixture {
                 && !Rac1GoldBoltStage.blocks(player);
     }
 
-    boolean tryGrab(ServerPlayer player, boolean attackHeld) {
+    boolean tryGrab(Line line, boolean attackHeld) {
         boolean freshAttack = attackHeld && !wasAttackHeld;
         wasAttackHeld = attackHeld;
         if (pose != null || lockout != 0 || !mayAttach(player) || player.onGround()
@@ -73,12 +76,17 @@ public final class KerwanCableFixture {
 
         Vec3 forward = Vec3.directionFromRotation(0, player.getYRot());
         Vec3 hand = player.position().add(forward.scale(.3 * SCALE)).add(0, 1.34 * SCALE, 0);
-        double along = Mth.clamp(hand.subtract(start).dot(direction), 0, length);
-        Vec3 offset = hand.subtract(start.add(direction.scale(along)));
+        Vec3 span = line.end().subtract(line.start());
+        double spanLength = span.length();
+        Vec3 tangent = span.scale(1 / spanLength);
+        double along = Mth.clamp(hand.subtract(line.start()).dot(tangent), 0, spanLength);
+        Vec3 offset = hand.subtract(line.start().add(tangent.scale(along)));
         double lower = freshAttack ? -1.2 : -.7;
         if (offset.horizontalDistance() >= 1.7 * SCALE || offset.y <= lower * SCALE
                 || offset.y >= .4 * SCALE) return false;
 
+        direction = tangent;
+        length = spanLength;
         distance = along;
         speed = Math.max(0, player.getDeltaMovement().dot(direction) * .5 / STEPS_PER_TICK);
         momentum = direction.scale(speed);

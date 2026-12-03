@@ -20,6 +20,7 @@ public final class KerwanCableGameTest {
     public static void verify(GameTestHelper h, ServerPlayer player, Vec3 start, GameType mode) {
         player.setGameMode(mode);
         Vec3 end = start.add(KerwanLevel.sourceToWorldDirection(24, 0, -4).scale(SCALE));
+        var line = new KerwanCableFixture.Line(start, end);
         Vec3 direction = end.subtract(start).normalize();
         Vec3 contact = start.add(direction.scale(SCALE));
         var empty = ItemStack.EMPTY;
@@ -29,48 +30,48 @@ public final class KerwanCableGameTest {
         inventory.selected = 0;
         inventory.setItem(0, empty);
         positionHand(player, contact);
-        h.assertTrue(!new KerwanCableFixture(start, end).tryGrab(player, false),
+        h.assertTrue(!new KerwanCableFixture(player).tryGrab(line, false),
                 "Empty inventory attached without a wrench");
         inventory.setItem(CARRIED_SLOT, new ItemStack(Items.IRON_PICKAXE));
-        h.assertTrue(!new KerwanCableFixture(start, end).tryGrab(player, true),
+        h.assertTrue(!new KerwanCableFixture(player).tryGrab(line, true),
                 "A different tool was accepted as an OmniWrench");
 
         inventory.offhand.set(0, wrench);
         player.setDeltaMovement(0, -.15, 0);
-        h.assertTrue(new KerwanCableFixture(start, end).tryGrab(player, false),
+        h.assertTrue(new KerwanCableFixture(player).tryGrab(line, false),
                 "A falling player with the real offhand wrench could not attach");
         inventory.offhand.set(0, empty);
         inventory.setItem(CARRIED_SLOT, wrench);
         positionHand(player, contact);
-        h.assertTrue(new KerwanCableFixture(start, end).tryGrab(player, false)
+        h.assertTrue(new KerwanCableFixture(player).tryGrab(line, false)
                         && player.getMainHandItem().isEmpty() && player.getOffhandItem().isEmpty(),
                 "Unselected inventory OmniWrench was denied with empty hands");
         inventory.setItem(0, other);
         positionHand(player, contact.add(0, -.95 * SCALE, 0));
-        var reach = new KerwanCableFixture(start, end);
-        h.assertTrue(!reach.tryGrab(player, false), "Normal reach attached below the grab window");
-        h.assertTrue(reach.tryGrab(player, true), "Fresh attack did not extend hand reach");
-        var held = new KerwanCableFixture(start, end);
+        var reach = new KerwanCableFixture(player);
+        h.assertTrue(!reach.tryGrab(line, false), "Normal reach attached below the grab window");
+        h.assertTrue(reach.tryGrab(line, true), "Fresh attack did not extend hand reach");
+        var held = new KerwanCableFixture(player);
         positionHand(player, contact.add(0, -1.6 * SCALE, 0));
-        h.assertTrue(!held.tryGrab(player, true), "Extended reach attached too far below the cable");
+        h.assertTrue(!held.tryGrab(line, true), "Extended reach attached too far below the cable");
         positionHand(player, contact.add(0, -.95 * SCALE, 0));
-        h.assertTrue(!held.tryGrab(player, true), "Held attack extended reach a second time");
-        h.assertTrue(!held.tryGrab(player, false) && held.tryGrab(player, true),
+        h.assertTrue(!held.tryGrab(line, true), "Held attack extended reach a second time");
+        h.assertTrue(!held.tryGrab(line, false) && held.tryGrab(line, true),
                 "Releasing and pressing attack did not renew extended reach");
 
         positionHand(player, contact);
         var boat = new Boat(player.level(), player.getX(), player.getY(), player.getZ());
         h.assertTrue(player.level().addFreshEntity(boat) && player.startRiding(boat, true),
                 "Could not set up a real boat passenger");
-        h.assertTrue(!new KerwanCableFixture(start, end).tryGrab(player, true), "Boat passenger acquired the cable");
+        h.assertTrue(!new KerwanCableFixture(player).tryGrab(line, true), "Boat passenger acquired the cable");
         player.stopRiding();
         boat.discard();
 
         positionHand(player, contact);
-        var ride = new KerwanCableFixture(start, end);
-        h.assertTrue(ride.tryGrab(player, false) && ride.sourceSequence() == 0x73,
+        var ride = new KerwanCableFixture(player);
+        h.assertTrue(ride.tryGrab(line, false) && ride.sourceSequence() == 0x73,
                 "Ordinary grab did not select the original grab pose");
-        verifyMotion(h, player, ride, start, end, direction, contact);
+        verifyMotion(h, player, ride, line, direction, contact);
         h.assertTrue(inventory.selected == 0 && player.getMainHandItem() == other
                         && player.getOffhandItem().isEmpty() && inventory.getItem(CARRIED_SLOT) == wrench
                         && wrench.getCount() == 1 && wrench.getDamageValue() == 0,
@@ -79,7 +80,8 @@ public final class KerwanCableGameTest {
     }
 
     private static void verifyMotion(GameTestHelper h, ServerPlayer player, KerwanCableFixture ride,
-                                     Vec3 start, Vec3 end, Vec3 direction, Vec3 contact) {
+                                     KerwanCableFixture.Line line, Vec3 direction, Vec3 contact) {
+        Vec3 end = line.end();
         double along = 0;
         double stepAtCruise = 14 * SCALE / 60;
         double acceleration = 9 * SCALE / (60 * 60);
@@ -89,7 +91,7 @@ public final class KerwanCableGameTest {
         Vec3 tickMovement = Vec3.ZERO;
         boolean transferred = false;
         for (int step = 0; step < 300; step++) {
-            h.assertTrue(!ride.tryGrab(player, step % 2 == 0), "Midline input restarted the cable");
+            h.assertTrue(!ride.tryGrab(line, step % 2 == 0), "Midline input restarted the cable");
             var motion = ride.step(step == 11);
             if (step < 11) h.assertTrue(ride.sourceSequence() == 0x73, "Grab pose ended early");
             if (step == 11) h.assertTrue(ride.sourceSequence() == 0x66, "Grab did not change to slide");
@@ -128,12 +130,14 @@ public final class KerwanCableGameTest {
             }
         }
         h.assertTrue(transferred && Math.abs(maximum - stepAtCruise) < 1e-8, "Cable never cruised and handed off");
-        positionHand(player, start.add(direction.scale(SCALE)));
+        var otherLine = new KerwanCableFixture.Line(line.start(), line.start().lerp(end, .75));
+        positionHand(player, contact);
         for (int step = 0; step < 8; step++) {
-            h.assertTrue(!ride.tryGrab(player, false), "Early regrab bypassed source-clock lockout");
+            h.assertTrue(!ride.tryGrab(line, false) && !ride.tryGrab(otherLine, false),
+                    "Early regrab bypassed the rider's source-clock lockout");
             ride.step(false);
         }
-        h.assertTrue(ride.tryGrab(player, false), "Cable stayed locked after eight source steps");
+        h.assertTrue(ride.tryGrab(otherLine, false), "Rider stayed locked after eight source steps");
     }
 
     private static void positionHand(ServerPlayer player, Vec3 hand) {
