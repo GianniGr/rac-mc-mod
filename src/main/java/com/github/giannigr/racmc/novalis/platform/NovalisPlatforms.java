@@ -9,6 +9,7 @@ import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorWater;
 import com.github.giannigr.racmc.novalis.terrain.NovalisMeshContacts;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.trigger.AuthoredGroundedInput;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
@@ -193,9 +194,7 @@ public final class NovalisPlatforms extends SavedData {
                 eligible(player) && Math.abs(player.getY() - top.y) < 2 && horizontalDistance(player, top) < 1.5);
         boolean boarding = riders.stream().anyMatch(ServerPlayer.class::isInstance);
         Vec3 opposite = route.stop(!state.atFarStop());
-        boolean called = !route.cyclic() && riders.isEmpty() && level.players().stream().anyMatch(player ->
-                eligible(player) && player.onGround() && player.distanceToSqr(opposite) <= CALL_RADIUS * CALL_RADIUS
-                        && player.distanceToSqr(opposite) < player.distanceToSqr(top));
+        boolean called = !route.cyclic() && riders.isEmpty() && calledFrom(level, opposite, top);
         PlatformMotion requested = state.demand(route, vacant, boarding, called);
         if (requested.direction() == 0 || requested.ticksLeft() > 0) return requested;
 
@@ -223,6 +222,12 @@ public final class NovalisPlatforms extends SavedData {
         }
         view.publishAcceptedPose(nextTop, step, riders);
         return next;
+    }
+
+    private static boolean calledFrom(ServerLevel level, Vec3 opposite, Vec3 top) {
+        var call = new AuthoredGroundedInput(player -> player.distanceToSqr(opposite) <= CALL_RADIUS * CALL_RADIUS,
+                player -> player.distanceToSqr(opposite) < player.distanceToSqr(top));
+        return level.players().stream().anyMatch(player -> call.matches(level, player));
     }
 
     private static List<AABB> obstacles(ServerLevel level, NovalisPlatformEntity platform, AABB area,

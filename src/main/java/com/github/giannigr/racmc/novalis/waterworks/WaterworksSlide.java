@@ -11,6 +11,7 @@ import com.github.giannigr.racmc.novalis.platform.PlatformCarryNetwork;
 import com.github.giannigr.racmc.novalis.platform.PlatformMovement;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import com.github.giannigr.racmc.swingshot.SwingshotServer;
+import com.github.giannigr.racmc.trigger.AuthoredGroundedInput;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -191,8 +192,7 @@ public final class WaterworksSlide {
     }
 
     static boolean onFoot(Player player) {
-        return player.isAlive() && !player.isSpectator() && !player.getAbilities().flying && !player.noPhysics
-                && !player.isPassenger() && !player.isVehicle() && !player.isSleeping();
+        return AuthoredGroundedInput.onFoot(player);
     }
 
     static boolean competing(ServerPlayer player) {

@@ -14,6 +14,7 @@ import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Alpha;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Fragment;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Vertex;
 import com.github.giannigr.racmc.asset.level.Rac1LevelImporter;
+import com.github.giannigr.racmc.asset.level.RilgarFloorButtonMedia;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.iso.Rac1DiscCatalog;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
@@ -74,6 +75,10 @@ class RilgarCourseRetailFitTest {
             Rac1LevelArt raw;
             try (var lease = media.lease(selected, Rac1DiscIdentity.key(revision, disc))) {
                 raw = Rac1LevelImporter.load(lease, Rac1ArtLevel.RILGAR_RACE_COURSE);
+                var pairs = RilgarFloorButtonMedia.read(lease);
+                assertEquals(List.of(1071, 1072), pairs.stream().map(pair -> pair.button().row()).toList());
+                assertEquals(List.of(1333, 1335), pairs.stream().map(pair -> pair.mirroredLeaf().row()).toList());
+                assertEquals(List.of(1334, 1336), pairs.stream().map(pair -> pair.plainLeaf().row()).toList());
             }
             assertEquals(847, raw.terrain().size());
             assertEquals(1855, raw.instances().stream().filter(i -> i.key().kind() == Rac1LevelArt.SceneryKind.TIE).count());

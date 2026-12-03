@@ -6,6 +6,7 @@ import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.mechanism.MechanismBox;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.trigger.AuthoredGroundedInput;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -117,7 +118,8 @@ public final class WaterworksStones extends SavedData {
     }
 
     void advance(ServerLevel level, Script script, List<ServerPlayer> actors) {
-        boolean triggered = fallen != 7 && actors.stream().anyMatch(actor -> atTrigger(actor, script.trigger));
+        var input = approach(script.trigger);
+        boolean triggered = fallen != 7 && actors.stream().anyMatch(actor -> input.matches(level, actor));
         for (var stone : script.stones) {
             int row = stone.placement;
             int bit = 1 << ROWS.indexOf(row);
@@ -153,8 +155,16 @@ public final class WaterworksStones extends SavedData {
     }
 
     static boolean atTrigger(ServerPlayer actor, Vec3 center) {
-        if (!WaterworksSlide.onFoot(actor) || !actor.onGround() || actor.getY() < center.y
-                || actor.position().subtract(center).horizontalDistanceSqr() >= RADIUS * RADIUS) return false;
+        return approach(center).matches(actor.serverLevel(), actor);
+    }
+
+    private static AuthoredGroundedInput approach(Vec3 center) {
+        return new AuthoredGroundedInput(actor -> actor.getY() >= center.y
+                && actor.position().subtract(center).horizontalDistanceSqr() < RADIUS * RADIUS,
+                WaterworksStones::canTrigger);
+    }
+
+    private static boolean canTrigger(ServerPlayer actor) {
         var slide = WaterworksSlide.get(actor.level());
         return (slide == null || slide.activePath(actor) < 0) && !WaterworksSlide.competing(actor);
     }

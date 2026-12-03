@@ -1,0 +1,20 @@
+# Authored triggers (#106)
+
+`AuthoredGroundedInput` evaluates a level adapter's contact or approach shape and its additional eligibility on a grounded, on-foot server player in the same live level. A floor button's shape must confirm support by the admitted button itself. A nearby player grounded on the surrounding terrain does not count.
+
+`AuthoredTrigger<A>` binds that observation, a loaded-source check, and a typed action to a receiver. Source and target identities are scoped to a dimension and profile. A paired receiver accepts or declines the whole group. It owns loaded-only reads, motion, obstruction and edit checks, and publication of the accepted pose to collision and presentation. A refused offer can retry; a persistent latch records only a successful offer. Receiver-owned operations retain their existing progress, rearm, and save policies. Bindings never admit an original profile or install gameplay by registration.
+
+## Consumer map at intake
+
+| Consumer | Use of shared code and remaining boundary |
+|---|---|
+| Novalis Waterworks cuboid 18 → falling stones #711–713 | The live approach uses the shared grounded input with the original horizontal radius, minimum height, and travel exclusions. The stone script still schedules three independent delayed falls, checks unloaded destinations at motion time, and saves only settled stones in its old bit mask. |
+| Novalis crank #296/#297 → sliders and rotator | Existing continuous accepted progress, crank operator checks, render snapshots and collision remain under the crank pipeline. |
+| Novalis crater lift and pistons | The opposite-dock call uses shared grounded input with the existing radius and nearer-dock condition. Boarding still observes the deck directly. Both feed existing platform demand. Cyclic pistons have no switch. |
+| Novalis Chairman conversation → bridge #869/#870 | P171 owns the physical receiver. The personal Chairman receipt and checkpoint do not establish a world bridge transition. The retail encounter entrance and fly-by are separate, with no proved live receiver at intake. |
+| Kerwan | P173 and R58 to supply confirmed course source/target pairs. Rope travel and the inventory requirement, Swingshot acquire, the Helga sale, checkpointing and the return marker retain their own authority. |
+| Aridia class-651 factory lifts #565/#566; belts; optional gates | The live lifts share the migrated opposite-dock call with Novalis. Boarding, deck carry and per-route save state keep their existing authority. Belts are continuous ground flow. P174 and R58 to identify any additional checked control; optional gates without an implemented receiver remain unbound. |
+| Rilgar class-830 buttons #1071/#1072 → class-895 leaves | Verified original L05 pvars bind #1071 → #1333/#1334 and #1072 → #1335/#1336, with sides 1/0 in each pair. The reader validates the placements and reads the exact local links, rejecting changed links or mission/path parameters. Receiver enrollment is held for an isolated original composition with admitted button contact and matched leaf pose, collision, and art. |
+| Rilgar #1091 → #1329–1332 and flood controller #1111 | P155 owns the sewer path, volume, timing and physical receivers. Taxi, race state and personal finish receipts remain independent. |
+
+Rilgar retail semantics: class 830 uses actual ground-moby contact, lowers its original placement by 0.35 source units at initialization, and stays pressed on revisit. Class 895 starts at placed yaw ±90°, mirrors side 1, and springs toward placed yaw ±40° on the linked switch's command. Neither button selects a spline or starts from mission progress. The retained both-disc link and leaf hull survey does not establish a usable plate collider/contact, collision-safe paired sweep, or end-to-end city passage. Verify those in place before installing a latch. Check cold source and either cold leaf, edited placement, live obstructions, simultaneous players, both game modes, independent pairs, reopen, accepted art/collision, and no new chunks or proxy blocks.
