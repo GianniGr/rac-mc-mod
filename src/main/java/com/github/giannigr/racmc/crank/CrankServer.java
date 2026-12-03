@@ -214,6 +214,7 @@ public final class CrankServer {
 
     private static boolean eligible(ServerPlayer player) {
         return CrankEngagement.onFoot(player) && !Rac1GoldBoltStage.blocks(player)
+                && !com.github.giannigr.racmc.kerwan.KerwanCableTravel.ownsTravel(player)
                 && !SwingshotServer.ownsTravel(player) && !Rac1ClankRuntime.ownsTravel(player)
                 && (!(player.connection instanceof Rac1ClankConnectionAccess access)
                         || !access.racmc$clankAwaitingTeleport());

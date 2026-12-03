@@ -4,11 +4,14 @@ import com.github.giannigr.racmc.clank.Rac1ClankConnectionAccess;
 import com.github.giannigr.racmc.clank.Rac1ClankRuntime;
 import com.github.giannigr.racmc.crank.CrankServer;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
+import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
 import com.github.giannigr.racmc.swingshot.SwingshotServer;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.network.protocol.game.ServerboundSwingPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.network.chat.Component;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -29,6 +32,15 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
         Rac1ClankRuntime.teleport(player);
         SwingshotServer.invalidate(player);
         CrankServer.invalidate(player);
+        KerwanCableTravel.teleport(player);
+    }
+
+    @Inject(method = "handleAnimate", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/server/level/ServerPlayer;swing(Lnet/minecraft/world/InteractionHand;)V"),
+            cancellable = true)
+    private void racmc$observeCableAttack(ServerboundSwingPacket packet, CallbackInfo callback) {
+        if (KerwanCableTravel.ownsTravel(player)) callback.cancel();
+        else if (packet.getHand() == InteractionHand.MAIN_HAND) KerwanCableTravel.attack(player);
     }
 
     // Vanilla tests coordinate NaN but clamps infinity. Strengthen only controlled Clank packets.
@@ -38,7 +50,7 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
             cancellable=true,require=1)
     private void racmc$rejectInfiniteClankPosition(ServerboundMovePlayerPacket packet,CallbackInfo callback) {
         if((Rac1GoldBoltStage.blocks(player)||Rac1ClankRuntime.ownsTravel(player)||SwingshotServer.ownsTravel(player)
-                ||CrankServer.ownsTravel(player))
+                ||CrankServer.ownsTravel(player)||KerwanCableTravel.ownsTravel(player))
                 &&(Double.isInfinite(packet.getX(0))
                 ||Double.isInfinite(packet.getY(0))||Double.isInfinite(packet.getZ(0)))) {
             player.connection.disconnect(Component.translatable("multiplayer.disconnect.invalid_player_movement"));
@@ -55,8 +67,8 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
         if (anchor != null) {
             return Rac1GoldBoltStage.pinPosition(packet, anchor, player.getYRot(), player.getXRot());
         }
-        return CrankServer.authoritativePacket(player,
-                SwingshotServer.authoritativePacket(player, Rac1ClankRuntime.authoritativePacket(player,packet)));
+        return KerwanCableTravel.authoritativePacket(player, CrankServer.authoritativePacket(player,
+                SwingshotServer.authoritativePacket(player, Rac1ClankRuntime.authoritativePacket(player,packet))));
     }
     @Inject(method="handleMovePlayer(Lnet/minecraft/network/protocol/game/ServerboundMovePlayerPacket;)V",
             at=@At("RETURN"),require=1)
@@ -64,6 +76,7 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
         if(!Double.isFinite(packet.getX(0))||!Double.isFinite(packet.getY(0))
                 ||!Double.isFinite(packet.getZ(0))||!Float.isFinite(packet.getYRot(0))
                 ||!Float.isFinite(packet.getXRot(0)))return;
-        if(Rac1ClankRuntime.floatingCredit(player)||SwingshotServer.floatingCredit(player))clientIsFloating=false;
+        if(Rac1ClankRuntime.floatingCredit(player)||SwingshotServer.floatingCredit(player)
+                ||KerwanCableTravel.ownsTravel(player))clientIsFloating=false;
     }
 }

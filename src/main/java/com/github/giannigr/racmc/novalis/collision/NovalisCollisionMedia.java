@@ -1,15 +1,19 @@
 package com.github.giannigr.racmc.novalis.collision;
 
+import com.github.giannigr.racmc.asset.level.KerwanCableMedia;
 import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.asset.level.NovalisWaterworksMedia;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
+import com.github.giannigr.racmc.kerwan.KerwanCableLayout;
+import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.Util;
@@ -19,7 +23,8 @@ import net.minecraft.world.level.Level;
 public final class NovalisCollisionMedia {
     public static final long LOAD_TIMEOUT_SECONDS = 90;
     public record Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
-                           Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks) {
+                           Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
+                           List<KerwanCableLayout.Route> cables) {
         public TriangleMesh mesh() {
             return collision.mesh();
         }
@@ -27,6 +32,7 @@ public final class NovalisCollisionMedia {
         public void attach(Level level) {
             LevelTriangleMeshes.register(level, mesh());
             NovalisExteriorProfile.attach(level, profile, collision, waterworks);
+            if (!cables.isEmpty()) KerwanCableTravel.attach(level, mesh(), cables);
         }
     }
 
@@ -69,7 +75,8 @@ public final class NovalisCollisionMedia {
                     throw new IOException("Verified collision is not supported for " + profile.level().location());
                 }
                 var identity = new NovalisCollisionIdentity(profile.version(), digest);
-                prepared.put(profile.level(), new Prepared(profile, identity, collision, NovalisExteriorProfile.prepare(profile, lease)));
+                prepared.put(profile.level(), new Prepared(profile, identity, collision,
+                        NovalisExteriorProfile.prepare(profile, lease), KerwanCableMedia.prepare(profile, collision, lease)));
             }
             lease.checkValid();
         }

@@ -406,7 +406,8 @@ public final class SwingshotServer {
         return player.isAlive() && !player.isRemoved() && !player.isSpectator() && !player.isPassenger()
                 && !player.getAbilities().flying && !player.isFallFlying() && !player.isSleeping()
                 && player.getCamera() == player && player.inventoryMenu == player.containerMenu && player.hurtTime == 0
-                && !Rac1GoldBoltStage.blocks(player) && !Rac1ClankRuntime.ownsTravel(player) && !WrenchActions.busy(player);
+                && !Rac1GoldBoltStage.blocks(player) && !Rac1ClankRuntime.ownsTravel(player) && !WrenchActions.busy(player)
+                && !com.github.giannigr.racmc.kerwan.KerwanCableTravel.ownsTravel(player);
     }
 
     private static boolean sameOwner(ServerPlayer player, State state) {

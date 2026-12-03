@@ -29,6 +29,9 @@ config="racmc.wrench-melee-audio.mixins.json"
 config="racmc.clank-moveset.mixins.json"
 
 [[mixins]]
+config="racmc.kerwan-cable.mixins.json"
+
+[[mixins]]
 config="racmc.gold-bolt.mixins.json"
 
 [[mixins]]
