@@ -90,8 +90,6 @@ public final class NovalisMechanismRuntimeGameTests {
             test.succeed();
             return;
         }
-        if (LevelTriangleMeshes.get(level).isPresent()) checkVirtualWater(test, level);
-
         var durable = CrankProgress.get(level);
         durable.accept(second.id(), .5);
         CrankServer.unload(new LevelEvent.Unload(level));
@@ -112,6 +110,7 @@ public final class NovalisMechanismRuntimeGameTests {
         load(level, remoteBounds);
         test.assertTrue(absentPose.equals(NovalisMechanismCollision.pieces(level, remoteBounds)),
                 "Remote pose reconstruction depends on chunk tracking");
+        if (LevelTriangleMeshes.get(level).isPresent()) checkVirtualWater(test, level);
         test.assertTrue(mechanism.tryApply(level, first, 0, 1, null, null).isPresent(),
                 "First group treats authored recesses as terrain, not edits");
         test.assertTrue(mechanism.tryApply(level, second, .5, .6, null, null).isPresent(),
