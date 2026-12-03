@@ -5,7 +5,9 @@ import com.github.giannigr.racmc.hoverboard.Rac1Hoverboard;
 import com.github.giannigr.racmc.hoverboard.RaceFixtureInput;
 import com.github.giannigr.racmc.loot.Rac1BoltLedger;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.rilgar.RilgarCourseTransform;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
+import com.github.giannigr.racmc.rilgar.host.RilgarRaceHost;
 import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -42,6 +44,7 @@ import net.minecraft.server.players.ServerOpListEntry;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.level.block.Blocks;
@@ -277,6 +280,93 @@ public final class RilgarComposedGameTests {
         }
         needed.removeIf(chunk -> !level.setChunkForced(chunk.x, chunk.z, true));
         return needed;
+    }
+
+    @GameTestHolder("p151race")
+    @PrefixGameTestTemplate(false)
+    public static final class HostedRampTests {
+        @GameTest(template = "empty", batch = "p151creative", timeoutTicks = 4500)
+        public static void hostedCreativeRampRide(GameTestHelper test) {
+            hostedRampRide(test, GameType.CREATIVE);
+        }
+
+        @GameTest(template = "empty", batch = "p151survival", timeoutTicks = 4500)
+        public static void hostedSurvivalRampRide(GameTestHelper test) {
+            hostedRampRide(test, GameType.SURVIVAL);
+        }
+    }
+
+    private static void hostedRampRide(GameTestHelper test, GameType mode) {
+        var client = NativeClient.login(test.getLevel(), "P151" + mode.getName());
+        var player = client.player;
+        var course = new RilgarRaceInstallation();
+        var level = player.server.getLevel(course.level());
+        player.setGameMode(mode);
+        client.transfer(level, RilgarCourseTransform.sourceToWorld(294.51, 222.5, 100), 180);
+        var gridChunk = new ChunkPos(BlockPos.containing(course.start().feet()));
+        var legs = new ArrayList<>(RilgarRaceCourse.rankLegs());
+        var interiorApproach = new ArrayList<>(legs.get(5));
+        interiorApproach.removeLast();
+        interiorApproach.add(RilgarCourseTransform.sourceToWorld(225.9, 431.65, 73.43));
+        interiorApproach.add(RilgarCourseTransform.sourceToWorld(233.2, 433.35, 67.55));
+        legs.set(5, interiorApproach);
+        var heldChunks = stageNativeDrive(level, legs, gridChunk);
+        var drive = new Drive(legs, true);
+        Runnable cleanup = () -> {
+            RilgarRaceEvents.race(player.server).departed(player);
+            client.remove();
+            heldChunks.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
+        };
+        test.startSequence().thenWaitUntil(() -> {
+            tickRiderChunk(player);
+            client.sink.acknowledge(player);
+            var host = RilgarRaceHost.find(level);
+            test.assertTrue(host.isPresent() && host.get().canInteract(player)
+                    && level.isPositionEntityTicking(BlockPos.containing(course.start().feet())),
+                    "waiting for native host and race grid");
+        }).thenExecute(() -> {
+            test.assertTrue(NovalisTerrainSupport.hasSafeSupport(level, player, player.getBoundingBox()),
+                    "fixture approach must stand on native plaza support");
+            test.assertTrue(player.gameMode.getGameModeForPlayer() == mode && !player.getAbilities().flying,
+                    "fixture rider must be in the requested game mode on the ground");
+            player.setOnGround(true);
+            var result = RilgarRaceLobby.open(player, RilgarRaceHost.find(level).orElseThrow(), RilgarRaceLobby.Mode.SOLO);
+            test.assertTrue(result.status() == RilgarRaceLobby.Status.STARTED, "hosted race: " + result.status());
+            test.onEachTick(() -> {
+                client.sink.acknowledge(player);
+                var frame = client.sink.frame;
+                if (frame != null && frame.phase() == RaceView.Phase.RESULT) {
+                    var ledger = Rac1BoltLedger.get(level);
+                    int prize = Rac1BoltLedger.racePrize(frame.place());
+                    test.assertTrue(frame.hostOrigin() && frame.lap() == 3 && frame.field() == 5 && frame.milliseconds() > 0
+                            && !player.isPassenger() && frame.bolts() == prize
+                            && ledger.balance(player.getUUID()) == prize
+                            && ledger.revision(player.getUUID()) == (prize == 0 ? 0 : 1), "hosted finish or payout changed");
+                    test.assertTrue(drive.highInteriorCrossings == 3 && drive.boostedInteriorCrossings > 0,
+                            "expected three real high interior jumps and at least one boosted jump");
+                    System.out.printf("P151 HOSTED %s: place=%d/%d, ms=%d, controls=%d, rebases=%d, jumps=%d (boosted=%d)%n",
+                            mode, frame.place(), frame.field(), frame.milliseconds(), drive.controls, drive.rebases,
+                            drive.highInteriorCrossings, drive.boostedInteriorCrossings);
+                    cleanup.run();
+                    test.succeed();
+                    return;
+                }
+                test.assertTrue(player.getVehicle() instanceof Rac1Hoverboard, "hosted event lost board: " + frame);
+                tickRiderChunk(player);
+                var board = (Rac1Hoverboard) player.getVehicle();
+                if (frame.warning() != RaceView.Warning.NONE || frame.phase() == RaceView.Phase.RECOVERING) {
+                    var message = "forward native line received " + frame + " at " + board.position()
+                            + " aiming for " + drive.targets.get(drive.target);
+                    cleanup.run();
+                    test.fail(message);
+                    return;
+                }
+                if (board.isReleased()) {
+                    drive.tick(test, player, board, frame);
+                    test.assertTrue(drive.rebases == 0, "forward native line rebased at " + board.position());
+                }
+            });
+        });
     }
 
     private static void startFullRide(GameTestHelper test, ServerPlayer player, Sink connection,
@@ -629,10 +719,18 @@ public final class RilgarComposedGameTests {
         RaceBoard.Sample resolved;
         Control lastControl;
         int staleTicks;
+        final boolean rampLine;
+        int highInteriorCrossings;
+        int boostedInteriorCrossings;
 
         private record Control(long epoch, long sequence, boolean brake, boolean left, boolean right, boolean jump) {}
 
         Drive(List<List<Vec3>> legs) {
+            this(legs, false);
+        }
+
+        Drive(List<List<Vec3>> legs, boolean rampLine) {
+            this.rampLine = rampLine;
             targets.add(legs.getFirst().getFirst());
             for (int lap = 0; lap < 3; lap++) {
                 for (List<Vec3> leg : legs) targets.addAll(leg.subList(1, leg.size()));
@@ -656,7 +754,15 @@ public final class RilgarComposedGameTests {
                 stalled = 0;
                 lastControl = null;
             }
-            while (target < targets.size() - 1 && distance(feet, targets.get(target)) < 1.35) target++;
+            while (target < targets.size() - 1) {
+                var waypoint = targets.get(target);
+                // Give the wider west turn room for the board's turning radius; chasing a
+                // waypoint already passed on its outside line would make the driver double back.
+                double reach = rampLine && distance(waypoint, RilgarRaceCourse.gates().get(2).center()) < 8
+                        ? 2.2 : 1.35;
+                if (distance(feet, waypoint) >= reach) break;
+                target++;
+            }
             Vec3 aim = targets.get(target);
             Vec3 delta = aim.subtract(feet);
             // Fixture-only demand: check the next collision neighborhood before native motion; no
@@ -678,6 +784,18 @@ public final class RilgarComposedGameTests {
             boolean brake = Math.abs(error) > 35;
             stalled = !brake && lastFeet != null && distance(lastFeet, feet) < .02 ? stalled + 1 : 0;
             boolean jump = board.isBoardGrounded() && stalled >= 10 && stalled % 18 < 16;
+            if (rampLine && feet.z < -104 && feet.z > -111) {
+                if (board.isBoardGrounded() && feet.x > -17.5 && feet.x < -15 && feet.y >= 62) jump = true;
+                var gate = RilgarRaceCourse.gates().get(5);
+                if (board.isRampJump() && lastFeet != null && feet.y > gate.maxY()
+                        && lastFeet.subtract(gate.center()).dot(gate.forward()) < 0
+                        && feet.subtract(gate.center()).dot(gate.forward()) >= 0) {
+                    highInteriorCrossings++;
+                    if (board.isBoosting()) boostedInteriorCrossings++;
+                    System.out.printf("P151 HIGH INTERIOR pos=%s yaw=%.2f oldMaxY=%.3f boost=%s%n",
+                            feet, board.getYRot(), gate.maxY(), board.isBoosting());
+                }
+            }
             if ((target % 84 <= 3 && stalled == 10) || stalled == 40 || stalled == 100
                     || (stalled > 10 && lastControl != null && lastControl.jump != jump && stalled < 35)) {
                 trace(player, board, feet, aim, jump);

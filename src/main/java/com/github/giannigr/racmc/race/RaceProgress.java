@@ -11,7 +11,7 @@ import net.minecraft.world.phys.Vec3;
 final class RaceProgress {
     enum Notice { NONE, MISSED_GATE, WRONG_WAY }
 
-    private record Contact(int gate, double fraction, boolean forward) {}
+    private record Contact(int gate, double tick, boolean forward, boolean withinBounds) {}
 
     private final RaceRoute route;
     private final int[] approachSides;
@@ -31,19 +31,42 @@ final class RaceProgress {
     }
 
     void sweep(Vec3 from, Vec3 to, double fromTick, double toTick) {
-        if (finished()) return;
+        var contacts = new Contact[approachSides.length];
+        if (collect(from, to, fromTick, toTick, contacts)) {
+            credit(contacts);
+            updateRank(to);
+        }
+    }
+
+    void sweepTick(List<RaceMotion> motions, long fromTick) {
+        var contacts = new Contact[approachSides.length];
+        boolean moved = false;
+        for (RaceMotion motion : motions) {
+            moved |= collect(motion.from(), motion.to(), fromTick + motion.startFraction(),
+                    fromTick + motion.endFraction(), contacts);
+        }
+        credit(contacts);
+        if (moved) updateRank(motions.getLast().to());
+    }
+
+    private boolean collect(Vec3 from, Vec3 to, double fromTick, double toTick, Contact[] contacts) {
+        if (finished()) return false;
         if (!RaceGate.finite(from) || !RaceGate.finite(to)
                 || !Double.isFinite(fromTick) || !Double.isFinite(toTick) || toTick <= fromTick) {
             resetSweep();
-            return;
+            return false;
         }
-        if (fromTick != previousEndTick || !samePoint(from, previousEnd)) resetSweep();
+        if (fromTick != previousEndTick || !samePoint(from, previousEnd)) {
+            credit(contacts);
+            Arrays.fill(contacts, null);
+            resetSweep();
+            if (finished()) return false;
+        }
         previousEnd = to;
         previousEndTick = toTick;
-        if (samePoint(from, to)) return;
+        if (samePoint(from, to)) return false;
 
         List<RaceGate> gates = route.gates();
-        List<Contact> contacts = new ArrayList<>();
         for (int i = 0; i < gates.size(); i++) {
             RaceGate gate = gates.get(i);
             double before = gate.signedDistance(from);
@@ -56,23 +79,35 @@ final class RaceProgress {
             // Through a run of coplanar pieces, credit at departure, at the same time and
             // point as an ordinary split sweep. Merely touching and returning never crosses.
             double fraction = before == 0 ? 0 : before / (before - after);
-            if (gate.withinBounds(from.lerp(to, fraction))) contacts.add(new Contact(i, fraction, departure > 0));
+            // Axis-separated collision can straddle a diagonal gate and return in the same
+            // tick. Cancel that pair even if one of its intersections was outside the opening.
+            contacts[i] = contacts[i] == null
+                    ? new Contact(i, Mth.lerp(fraction, fromTick, toTick), departure > 0,
+                            gate.withinBounds(from.lerp(to, fraction)))
+                    : null;
         }
-        contacts.sort(Comparator.comparingDouble(Contact::fraction));
+        return true;
+    }
 
-        int line = gates.size() - 1;
-        double lastCredit = -1;
+    private void credit(Contact[] contacts) {
+        var crossings = new ArrayList<Contact>();
         for (Contact contact : contacts) {
-            double fraction = contact.fraction;
+            if (contact != null && contact.withinBounds) crossings.add(contact);
+        }
+        crossings.sort(Comparator.comparingDouble(Contact::tick));
+
+        int line = route.gates().size() - 1;
+        double lastCredit = Double.NEGATIVE_INFINITY;
+        for (Contact contact : crossings) {
             if (!contact.forward) {
                 notice = Notice.WRONG_WAY;
                 continue;
             }
-            if (contact.gate != (started ? nextGate : line) || fraction <= lastCredit) {
+            if (contact.gate != (started ? nextGate : line) || contact.tick <= lastCredit) {
                 notice = Notice.MISSED_GATE;
                 continue;
             }
-            lastCredit = fraction;
+            lastCredit = contact.tick;
             notice = Notice.NONE;
             if (!started) {
                 started = true;
@@ -81,11 +116,14 @@ final class RaceProgress {
             } else {
                 nextGate = 0;
                 if (++completedLaps == route.laps()) {
-                    finishTick = Mth.lerp(fraction, fromTick, toTick);
+                    finishTick = contact.tick;
                     break;
                 }
             }
         }
+    }
+
+    private void updateRank(Vec3 to) {
         fractionToGate = started && !finished() ? route.legs().get(nextGate).progress(to) : 0;
     }
 

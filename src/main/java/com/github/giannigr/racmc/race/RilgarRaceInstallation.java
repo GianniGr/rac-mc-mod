@@ -14,6 +14,11 @@ import org.jetbrains.annotations.Nullable;
 
 /** Binds the Rilgar terrain and hoverboard seam to the course-neutral race. */
 final class RilgarRaceInstallation implements RaceCourse {
+    private static final int INTERIOR_GATE = 5;
+    // The 5.51-block ramp lip is centered near this plane. Keep its jump opening above
+    // the middle of the road gate, with room for boosted and unboosted trajectories.
+    private static final RaceGate.UpperOpening INTERIOR_RAMP = new RaceGate.UpperOpening(3, 70);
+
     private final RaceRoute route;
     private final List<Pose> grid;
     private final List<Pose> recoveries;
@@ -22,8 +27,11 @@ final class RilgarRaceInstallation implements RaceCourse {
     private final Pose exit;
 
     RilgarRaceInstallation() {
-        var gates = RilgarRaceCourse.gates().stream().map(gate -> new RaceGate(
-                gate.center(), gate.forward(), gate.halfWidth(), gate.minY(), gate.maxY())).toList();
+        var gates = new ArrayList<RaceGate>();
+        for (var gate : RilgarRaceCourse.gates()) {
+            gates.add(new RaceGate(gate.center(), gate.forward(), gate.halfWidth(), gate.minY(), gate.maxY(),
+                    gates.size() == INTERIOR_GATE ? INTERIOR_RAMP : null));
+        }
         var legs = RilgarRaceCourse.rankLegs();
         route = new RaceRoute(gates, legs.stream().map(RaceRoute.Leg::along).toList(), 3, true);
         grid = RilgarRaceCourse.startGrid().stream().map(RilgarRaceInstallation::pose).toList();

@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.race;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.world.phys.Vec3;
@@ -65,6 +66,81 @@ final class RaceRulesTest {
     }
 
     @Test
+    void interiorRampOpeningCreditsOnlyAnOrderedForwardCrossingInsideItsBounds() {
+        var route = new RilgarRaceInstallation().route();
+        var gate = route.gates().get(5);
+        var rider = new RaceProgress(route);
+        reachInteriorGate(route, rider);
+
+        var lateral = new Vec3(-gate.forward().z, 0, gate.forward().x);
+        sweepGate(rider, gate, gate.center().add(0, 12, 0), 6);
+        sweepGate(rider, gate, gate.center().add(lateral.scale(4)).add(0, 7, 0), 7);
+        assertEquals(5, rider.nextGate(), "excess height or a pass outside the ramp must still miss");
+
+        var from = new Vec3(-14.256444266371966, 65.38125, -107.8163102524861);
+        var to = new Vec3(-13.93194314085746, 65.38125, -107.8163102524861);
+        rider.sweep(to, from, 8, 9);
+        assertEquals(RaceProgress.Notice.WRONG_WAY, rider.notice());
+        assertEquals(5, rider.nextGate(), "reverse airborne crossing must still miss");
+        rider.sweep(from, to, 9, 10);
+        assertEquals(6, rider.nextGate(), "the native boosted ramp jump must count");
+        assertEquals(RaceProgress.Notice.NONE, rider.notice());
+    }
+
+    @Test
+    void aRealMissKeepsGateOrderButUsesLocalDirectionForWarningAndRecovery() {
+        var course = new RilgarRaceInstallation();
+        var route = course.route();
+        var attempt = new RaceAttempt(course, List.of());
+        var rider = new RaceAttempt.Rider(route);
+        reachInteriorGate(route, rider.progress());
+        var east = route.gates().get(6);
+        sweepGate(rider.progress(), east, east.center(), 6);
+        assertEquals(RaceProgress.Notice.MISSED_GATE, rider.notice());
+
+        var eastReturn = RilgarRaceCourse.rankLegs().get(7);
+        var from = eastReturn.get(1);
+        var to = eastReturn.get(2);
+        for (int tick = 0; tick < 61; tick++) {
+            assertFalse(ride(attempt, rider, from.lerp(to, tick / 61.0), from.lerp(to, (tick + 1) / 61.0)).recover());
+            assertEquals(RaceProgress.Notice.MISSED_GATE, rider.notice());
+            assertEquals(5, rider.progress().nextGate(), "heading detection must not supply gate credit");
+        }
+        for (int tick = 0; tick < 61; tick++) {
+            var effect = ride(attempt, rider, to.lerp(from, tick / 61.0), to.lerp(from, (tick + 1) / 61.0));
+            assertEquals(tick >= 40 ? RaceProgress.Notice.WRONG_WAY : RaceProgress.Notice.MISSED_GATE, rider.notice());
+            assertEquals(tick == 60, effect.recover(), "actual reverse heading still recovers after 61 ticks");
+        }
+        rider.recovered(from);
+        assertEquals(RaceProgress.Notice.NONE, rider.notice());
+        assertEquals(5, rider.progress().nextGate());
+        assertEquals(0, rider.progress().completedLaps());
+    }
+
+    private static void reachInteriorGate(RaceRoute route, RaceProgress progress) {
+        var line = route.gates().getLast();
+        sweepGate(progress, line, line.center(), 0);
+        for (int index = 0; index < 5; index++) {
+            var gate = route.gates().get(index);
+            sweepGate(progress, gate, gate.center(), index + 1);
+        }
+        assertEquals(5, progress.nextGate());
+    }
+
+    private static void sweepGate(RaceProgress progress, RaceGate gate, Vec3 point, int tick) {
+        Vec3 delta = gate.forward();
+        progress.sweep(point.subtract(delta), point.add(delta), tick, tick + 1);
+    }
+
+    private static RaceAttempt.Effect ride(RaceAttempt attempt, RaceAttempt.Rider rider, Vec3 from, Vec3 to) {
+        var delta = to.subtract(from);
+        float yaw = (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
+        attempt.advance(List.of(rider));
+        return attempt.apply(rider, new RaceBoard.Sample(attempt.elapsed(), 1, yaw, to,
+                List.of(new RaceMotion(from, to, 0, 1)), true, false));
+    }
+
+    @Test
     void preservesTheApproachSideAcrossStationaryAndCoplanarPieces() {
         var rider = new RaceProgress(route());
         rider.sweep(v(2, 2), v(2, 4), 0, 1);
@@ -84,6 +160,31 @@ final class RaceRulesTest {
         rider.sweep(v(2.5, 7), v(2.5, 8), 10, 11);
         assertEquals(1, rider.nextGate(), "a genuine split forward crossing must still count");
         assertEquals(RaceProgress.Notice.NONE, rider.notice());
+    }
+
+    @Test
+    void firstBendAxisSweepMustEndOnTheOtherSideToCount() {
+        var route = new RilgarRaceInstallation().route();
+        var rider = new RaceProgress(route);
+        var line = route.gates().getLast();
+        sweepGate(rider, line, line.center(), 0);
+
+        // The last X and Z pieces of the recorded native tick straddle the bend's diagonal plane.
+        var from = new Vec3(-33.064439106287416, 65, 48.70720324783367);
+        var turn = new Vec3(-33.32498422224259, 65, 48.70720324783367);
+        var end = new Vec3(-33.32498422224259, 65, 48.62526723415372);
+        var across = new Vec3(-33.58756194769279, 65, 48.62526723415372);
+        rider.sweepTick(List.of(new RaceMotion(from, turn, 0, .75), new RaceMotion(turn, end, .75, 1)), 1);
+        assertEquals(0, rider.nextGate());
+        assertEquals(RaceProgress.Notice.NONE, rider.notice());
+
+        rider.sweepTick(List.of(new RaceMotion(end, across, 0, 1)), 2);
+        assertEquals(1, rider.nextGate());
+        assertEquals(RaceProgress.Notice.NONE, rider.notice());
+
+        rider.sweepTick(List.of(new RaceMotion(across, end, 0, 1)), 3);
+        assertEquals(1, rider.nextGate());
+        assertEquals(RaceProgress.Notice.WRONG_WAY, rider.notice());
     }
 
     @Test
