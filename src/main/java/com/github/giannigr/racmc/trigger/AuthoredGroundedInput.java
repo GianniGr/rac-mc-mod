@@ -7,12 +7,14 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 
 /** Server observation; the level adapter supplies either authored approach geometry or actual plate contact. */
-public record AuthoredGroundedInput(Predicate<ServerPlayer> shape, Predicate<ServerPlayer> condition) {
+public record AuthoredGroundedInput(Predicate<ServerPlayer> shape, Predicate<ServerPlayer> condition)
+        implements AuthoredTrigger.Input {
     public AuthoredGroundedInput {
         Objects.requireNonNull(shape);
         Objects.requireNonNull(condition);
     }
 
+    @Override
     public boolean matches(ServerLevel level, ServerPlayer player) {
         return player.level() == level && onFoot(player) && player.onGround()
                 && shape.test(player) && condition.test(player);

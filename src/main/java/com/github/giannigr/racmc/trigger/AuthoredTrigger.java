@@ -10,10 +10,10 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 
 /**
- * One server-owned binding from an authored grounded input to a typed gameplay action.
+ * One server-owned binding from an authored input to a typed gameplay action.
  * The level owner installs the binding for a verified profile and supplies loaded-only observations.
  */
-public record AuthoredTrigger<A>(Site source, AuthoredGroundedInput input, Predicate<ServerLevel> sourceReady,
+public record AuthoredTrigger<A>(Site source, Input input, Predicate<ServerLevel> sourceReady,
                                  List<Site> targets, A action, Receiver<A> receiver, Reset reset) {
     public record Site(ResourceKey<Level> level, ResourceLocation profile, ResourceLocation id) {
         public Site {
@@ -28,6 +28,12 @@ public record AuthoredTrigger<A>(Site source, AuthoredGroundedInput input, Predi
         RECEIVER_OWNED,
         /** Accept once for this saved level, profile and source. */
         PERSISTENT_LATCH
+    }
+
+    @FunctionalInterface
+    public interface Input {
+        /** Match the authored shape and additional eligibility without changing source or receiver state. */
+        boolean matches(ServerLevel level, ServerPlayer player);
     }
 
     @FunctionalInterface
@@ -64,7 +70,8 @@ public record AuthoredTrigger<A>(Site source, AuthoredGroundedInput input, Predi
         var latch = reset == Reset.PERSISTENT_LATCH ? TriggerLatches.get(level) : null;
         if (latch != null && latch.contains(source)) return false;
         for (var player : players) {
-            if (!input.matches(level, player) || !receiver.tryAccept(level, player, targets, action)) continue;
+            if (player.level() != level || !player.isAlive() || player.isSpectator() || !input.matches(level, player)
+                    || !receiver.tryAccept(level, player, targets, action)) continue;
             if (latch != null) latch.accept(source);
             return true;
         }

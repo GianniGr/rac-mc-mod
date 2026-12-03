@@ -2,7 +2,7 @@
 
 `AuthoredGroundedInput` evaluates a level adapter's contact or approach shape and its additional eligibility on a grounded, on-foot server player in the same live level. A floor button's shape must confirm support by the admitted button itself. A nearby player grounded on the surrounding terrain does not count.
 
-`AuthoredTrigger<A>` binds that observation, a loaded-source check, and a typed action to a receiver. Source and target identities are scoped to a dimension and profile. A paired receiver accepts or declines the whole group. It owns loaded-only reads, motion, obstruction and edit checks, and publication of the accepted pose to collision and presentation. A refused offer can retry; a persistent latch records only a successful offer. Receiver-owned operations retain their existing progress, rearm, and save policies. Bindings never admit an original profile or install gameplay by registration.
+`AuthoredTrigger<A>` binds a typed input, a loaded-source check, and a gameplay action to a receiver. A cuboid adapter can check its own shape and eligibility without inheriting the grounded restriction. Source and target identities are scoped to a dimension and profile. A paired receiver accepts or declines the whole group. It owns loaded-only reads, motion, obstruction and edit checks, and publication of the accepted pose to collision and presentation. A refused offer can retry; a persistent latch records only a successful offer. Receiver-owned operations retain their existing progress, rearm, and save policies. Bindings never admit an original profile or install gameplay by registration.
 
 ## Consumer map at intake
 
