@@ -46,7 +46,10 @@ allprojects {
                     layers: [[block: 'minecraft:stone', height: 1]], structure_overrides: []
                 ]]]
                 preset.text = JsonOutput.toJson(dimensions: [
-                    'minecraft:overworld': flat, 'racmc_authored_test:alternate': flat, 'racmc:novalis': flat
+                    'minecraft:overworld': flat, 'racmc_authored_test:alternate': flat, 'racmc:novalis': flat,
+                    'racmc_authored_test:generator': [type: 'racmc:novalis', generator: [
+                        type: 'racmc:novalis_terrain', biome: 'minecraft:the_void'
+                    ]]
                 ])
             }
         }

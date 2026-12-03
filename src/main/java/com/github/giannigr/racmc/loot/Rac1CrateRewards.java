@@ -5,16 +5,27 @@ import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.block.Rac1CrateBlock;
 import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
 import com.github.giannigr.racmc.worldgen.Rac1AuthoredObjects;
+import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 
 /** One genuine destruction entry point. Falling/removal callbacks must not award separately. */
 public final class Rac1CrateRewards {
     private Rac1CrateRewards() {}
+
+    /** A validated non-block carrier uses the same durable ammo payout as the native block. */
+    static boolean releaseAuthoredAmmo(ServerLevel level, Vec3 origin, UUID id, Entity cause) {
+        int kind = Rac1Crates.AMMO.classNumber();
+        if (!award(level, BlockPos.containing(origin), origin, id, 0, kind, cause)) return false;
+        sound(level, origin.add(0, .375, 0), kind);
+        com.github.giannigr.racmc.effect.Rac1EffectTriggers.crateBreak(level, id, origin, kind);
+        return true;
+    }
 
     public static boolean destroy(ServerLevel level, BlockPos pos, BlockState expectedState,
                                   @Nullable Entity cause) {
