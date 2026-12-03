@@ -309,6 +309,7 @@
   "screen.racmc.novalis_return.loading": "Returning to Novalis…",
   "screen.racmc.ship_travel.to_aridia": "Travel to Aridia",
   "screen.racmc.ship_travel.to_kerwan": "Travel to Kerwan",
+  "world.racmc.kerwan.return_pad": "Return to Overworld",
   "screen.racmc.ship_travel.to_rilgar": "Travel to Rilgar",
   "screen.racmc.ship_travel.cancelled": "Travel to Novalis was cancelled.",
   "screen.racmc.ship_travel.unavailable": "The Novalis flight presentation is unavailable.",

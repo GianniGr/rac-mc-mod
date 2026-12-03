@@ -144,6 +144,10 @@ public final class Rac1LevelDisplay {
         if (LOAD.isClosed()) {
             return;
         }
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+            KerwanReturnAppearance.draw(event);
+            return;
+        }
         boolean opaque = event.getStage() == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS;
         if (!opaque && event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
             return;

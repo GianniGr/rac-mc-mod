@@ -14,9 +14,17 @@ import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.time.Duration;
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Intersectiond;
 import org.joml.Matrix4f;
 import org.joml.Vector3d;
 import org.joml.Vector3f;
@@ -59,6 +67,33 @@ class KerwanLevelRetailRenderTest {
         }));
     }
 
+    @Test
+    void returnLabelFollowsTheLiveNativeMarkerWithoutMedia() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var eye = KerwanLevel.ARRIVAL.add(0, 1.62, 0);
+        var floor = KerwanLevel.DEPARTURE_FLOOR;
+        var nativeBlock = Blocks.CHISELED_STONE_BRICKS.defaultBlockState();
+        var anchor = KerwanReturnAppearance.anchor(KerwanLevel.LEVEL, eye, floor::equals, pos -> {
+            assertEquals(floor, pos);
+            return nativeBlock;
+        });
+        assertEquals(new Vec3(-2.5, 65.875, 1.5), anchor);
+        assertNull(KerwanReturnAppearance.anchor(KerwanLevel.LEVEL, eye, floor::equals,
+                pos -> Blocks.STONE_BRICKS.defaultBlockState()));
+        assertNull(KerwanReturnAppearance.anchor(KerwanLevel.LEVEL, eye, floor::equals,
+                pos -> Blocks.AIR.defaultBlockState()));
+        assertNull(KerwanReturnAppearance.anchor(KerwanLevel.LEVEL, eye,
+                floor.east()::equals, pos -> { throw new AssertionError("Queried an unloaded tile"); }));
+        assertEquals(anchor, KerwanReturnAppearance.anchor(KerwanLevel.LEVEL, eye, floor::equals,
+                pos -> nativeBlock), "The current marker is recognized after the chunk loads again");
+        assertNull(KerwanReturnAppearance.anchor(Level.OVERWORLD, eye, pos -> {
+            throw new AssertionError("Queried another level");
+        }, pos -> nativeBlock));
+        assertNull(KerwanReturnAppearance.anchor(KerwanLevel.LEVEL, eye.add(0, 0, 17), floor::equals,
+                pos -> nativeBlock));
+    }
+
     private void verify(String setting, Rac1DiscRevision revision) throws Exception {
         String path = System.getenv(setting);
         assumeTrue(path != null && !path.isBlank(), "No approved in-place retail fixture specified");
@@ -81,6 +116,7 @@ class KerwanLevelRetailRenderTest {
             verifyLandingViews(scene);
             verifySkyline(scene);
             verifyDeparture(scene);
+            verifyReturnLabelSightlines(scene);
             assertTrue(scene.pages().stream().allMatch(page -> page.bytes() <= NovalisLevelScene.PAGE_BYTES));
             assertTrue(scene.waterSurfaces().isEmpty(), "Kerwan's liquid grid is not a Novalis overlay");
             assertNull(scene.originalPadBounds());
@@ -130,6 +166,56 @@ class KerwanLevelRetailRenderTest {
                 assertEquals(tile.getY() + 1, height, 1e-6, "Original opaque terrain is coplanar with the marker");
             }
         }
+    }
+
+    private static void verifyReturnLabelSightlines(NovalisLevelScene scene) {
+        var landingEye = KerwanLevel.ARRIVAL.add(0, 1.62, 0);
+        for (var eye : new Vec3[] {landingEye, landingEye.add(0, 0, -2)}) {
+            var anchor = KerwanReturnAppearance.anchor(KerwanLevel.LEVEL, eye, KerwanLevel.DEPARTURE_FLOOR::equals,
+                    pos -> Blocks.CHISELED_STONE_BRICKS.defaultBlockState());
+            var right = anchor.subtract(eye).cross(new Vec3(0, 1, 0)).normalize();
+            for (double across : new double[] {-0.875, 0, 0.875}) {
+                for (double up : new double[] {-0.12, 0, 0.12}) {
+                    var target = anchor.add(right.scale(across)).add(0, up, 0);
+                    assertFalse(intersectsArt(scene, eye, target),
+                            () -> "Imported geometry obscures the return label from " + eye + " to " + target);
+                }
+            }
+        }
+    }
+
+    private static boolean intersectsArt(NovalisLevelScene scene, Vec3 eye, Vec3 target) {
+        var bounds = new AABB(eye, target);
+        var start = vector(eye.subtract(scene.origin()));
+        var end = vector(target.subtract(scene.origin()));
+        var direction = end.sub(start, new Vector3d());
+        var a = new Vector3d();
+        var b = new Vector3d();
+        var c = new Vector3d();
+        for (var page : scene.pages()) {
+            var vertices = ByteBuffer.wrap(page.vertices()).order(ByteOrder.nativeOrder());
+            var indices = ByteBuffer.wrap(page.indices()).order(ByteOrder.nativeOrder());
+            for (var span : page.spans()) {
+                if (!span.part().bounds().intersects(bounds)) continue;
+                for (int i = span.first(); i < span.first() + span.count(); i += 3) {
+                    readVertex(vertices, indices, i, a);
+                    readVertex(vertices, indices, i + 1, b);
+                    readVertex(vertices, indices, i + 2, c);
+                    double hit = Intersectiond.intersectRayTriangle(start, direction, a, b, c, 1e-8);
+                    if (hit > 0 && hit <= 1) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static Vector3d vector(Vec3 point) {
+        return new Vector3d(point.x, point.y, point.z);
+    }
+
+    private static void readVertex(ByteBuffer vertices, ByteBuffer indices, int index, Vector3d out) {
+        int offset = NovalisLevelRetailRenderTest.offset(indices, index);
+        out.set(vertices.getFloat(offset), vertices.getFloat(offset + 4), vertices.getFloat(offset + 8));
     }
 
     private static void assertTower(NovalisLevelScene scene, Vec3 eye, int mask, int tiePlacement, double sourceTop) {
