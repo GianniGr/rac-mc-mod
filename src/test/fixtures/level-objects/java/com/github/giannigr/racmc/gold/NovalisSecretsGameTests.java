@@ -15,7 +15,9 @@ import com.github.giannigr.racmc.loot.NovalisAmmoCrate;
 import com.github.giannigr.racmc.loot.Rac1BoltLedger;
 import com.github.giannigr.racmc.loot.Rac1CrateAmmoDrop;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionMedia;
+import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainGenerator;
 import com.github.giannigr.racmc.worldgen.Rac1AuthoredObjects;
 import com.mojang.authlib.GameProfile;
@@ -24,6 +26,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -89,12 +92,15 @@ public final class NovalisSecretsGameTests {
                         && Math.abs(fit.offsetX()) < .001 && Math.abs(fit.offsetZ()) < .001
                         && art.textures().length > 0, "Retail crate art does not fit the matching carrier");
             }
-            var prepared = NovalisCollisionMedia.load(manager::leaseCurrent);
-            LevelTriangleMeshes.register(level, prepared.mesh());
+            var profile = NovalisExteriorProfile.MARKERS_ONLY;
+            var identity = new NovalisCollisionIdentity(profile.version(), profile.digests().iterator().next());
+            var prepared = NovalisCollisionMedia.loadMatching(manager::leaseCurrent,
+                    Map.of(NovalisLevel.LEVEL, identity)).get(NovalisLevel.LEVEL);
+            prepared.attach(level);
             var reference = level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION,
                     ResourceLocation.fromNamespaceAndPath("racmc_authored_test", "generator")));
             var generator = (NovalisTerrainGenerator) reference.getChunkSource().getGenerator();
-            generator.enableOriginal(prepared.identity());
+            generator.enableOriginal(prepared.profile(), prepared.identity());
             for (int z : new int[] {35, 36}) {
                 var states = generator.authoredColumn(5, z, 66, 68);
                 test.assertTrue(states[0].isAir() && states[1].isAir(),

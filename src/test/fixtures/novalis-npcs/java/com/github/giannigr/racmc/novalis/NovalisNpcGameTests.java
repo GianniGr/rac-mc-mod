@@ -1,13 +1,14 @@
 package com.github.giannigr.racmc.novalis;
 
-import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.loot.Rac1BoltLedger;
 import com.github.giannigr.racmc.loot.Rac1BoltNetwork;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionMedia;
+import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainGenerator;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import com.github.giannigr.racmc.shop.Rac1ShopNetwork;
@@ -129,10 +130,13 @@ public final class NovalisNpcGameTests {
                 try (var lease = manager.leaseCurrent()) {
                     test.assertTrue(lease.revision().name().equals(mode), "Wrong admitted edition");
                 }
-                var media = NovalisCollisionMedia.load(manager::leaseCurrent);
+                var profile = NovalisExteriorProfile.MARKERS_ONLY;
+                var identity = new NovalisCollisionIdentity(profile.version(), profile.digests().iterator().next());
+                var media = NovalisCollisionMedia.loadMatching(manager::leaseCurrent,
+                        Map.of(NovalisLevel.LEVEL, identity)).get(NovalisLevel.LEVEL);
                 var generator = (NovalisTerrainGenerator) level.getChunkSource().getGenerator();
-                generator.enableOriginal(media.identity());
-                LevelTriangleMeshes.register(level, media.mesh());
+                generator.enableOriginal(media.profile(), media.identity());
+                media.attach(level);
             }
         }
 
