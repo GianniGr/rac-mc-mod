@@ -14,6 +14,7 @@ import com.github.giannigr.racmc.novalis.collision.NovalisCollisionWorld;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.terrain.ArrivalOccupancy;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.race.RilgarRaceEvents;
 import com.github.giannigr.racmc.rilgar.RilgarCity;
 import com.github.giannigr.racmc.rilgar.RilgarCityUpgrade;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
@@ -460,6 +461,43 @@ public final class NovalisRoomVisit {
     public static boolean isRilgarShipVisitor(ServerPlayer player) {
         var visit = anchor(player);
         return visit != null && !visit.recovering() && visit.phase() == RILGAR_SHIP.phase;
+    }
+
+    /** A deliberate exit from a live visit, using the same persisted berth as the physical return route. */
+    static Result requestReturn(ServerPlayer player, Consumer<Result> complete) {
+        if (!player.server.isSameThread()) return Result.TRANSFER_DENIED;
+        if (awaitingRecovery(player)) return Result.RECOVERY_PENDING;
+        var visit = localVisit(player);
+        if (visit == null) return Result.NO_ANCHOR;
+        if (PENDING_PREPARATIONS.containsKey(player) || !BUSY.add(player)) return Result.BUSY;
+        try {
+            ServerLevel source = player.serverLevel();
+            Vec3 departure = player.position();
+            Supplier<Result> verify = () -> checkReturnDeparture(player, source, departure);
+            Result admission = verify.get();
+            if (admission != Result.OK) return admission;
+            if (visit.phase().preparesBerthOnDemand()) {
+                return queuePreparedReturn(player, visit, verify, complete) ? Result.OK : Result.BLOCKED_RETURN;
+            }
+            Result result = returnToOverworld(player, visit, verify);
+            if (result == Result.OK) complete.accept(result);
+            return result;
+        } finally {
+            BUSY.remove(player);
+        }
+    }
+
+    private static Result checkReturnDeparture(ServerPlayer player, ServerLevel source, Vec3 departure) {
+        if (player.serverLevel() != source || departure.distanceToSqr(player.position()) > 1.0E-8) {
+            return Result.TRANSFER_DENIED;
+        }
+        var route = shipRoute(source.dimension());
+        if (!NovalisCollisionWorld.matchesActiveGeometry(source) || (route != null && !route.admitted.test(source))) {
+            return Result.ROOM_UNAVAILABLE;
+        }
+        if (route == RILGAR_SHIP && RilgarRaceEvents.hasActiveRace(player)) return Result.RACE_ACTIVE;
+        return canStand(player) && safeExterior(player, source, standingBody(player, departure))
+                ? Result.OK : Result.UNSAFE_DEPARTURE;
     }
 
     /** Grounded use at the city landing or original course exit, to the persisted ship berth. */
@@ -1201,6 +1239,8 @@ public final class NovalisRoomVisit {
         NO_ANCHOR("There is no valid return anchor for this Novalis visit."),
         RECOVERY_PENDING("Your previous planetary visit awaits /racmc_novalis recover."),
         BLOCKED_RETURN("The Novalis return anchor is unloaded or obstructed."),
+        UNSAFE_DEPARTURE("Stand on safe ground before returning to the Overworld."),
+        RACE_ACTIVE("Finish or cancel the race before returning to the Overworld."),
         TRANSFER_DENIED("The Novalis transfer was denied.");
 
         final String message;

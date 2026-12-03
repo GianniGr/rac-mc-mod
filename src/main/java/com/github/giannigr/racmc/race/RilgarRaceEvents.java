@@ -81,9 +81,13 @@ public final class RilgarRaceEvents {
         return 1;
     }
 
-    private static int returnFromShipVisit(CommandSourceStack source, ServerPlayer player) {
+    public static boolean hasActiveRace(ServerPlayer player) {
         var state = SERVERS.get(player.server);
-        var result = state != null && state.race.active(player) ? NovalisRoomVisit.Result.STAND_ON_PAD
+        return state != null && state.race.active(player);
+    }
+
+    private static int returnFromShipVisit(CommandSourceStack source, ServerPlayer player) {
+        var result = hasActiveRace(player) ? NovalisRoomVisit.Result.STAND_ON_PAD
                 : NovalisRoomVisit.requestRilgarReturn(player);
         if (result != NovalisRoomVisit.Result.OK) {
             source.sendFailure(NovalisRoomVisit.rilgarReturnMessage(result.name().toLowerCase(Locale.ROOT)));

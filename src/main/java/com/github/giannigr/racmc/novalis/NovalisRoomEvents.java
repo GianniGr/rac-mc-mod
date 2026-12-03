@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import java.util.Locale;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -28,6 +29,11 @@ public final class NovalisRoomEvents {
 
     @SubscribeEvent
     public static void register(RegisterCommandsEvent event) {
+        event.getDispatcher().register(Commands.literal("racmc_return").executes(context -> {
+            var source = context.getSource();
+            var result = NovalisRoomVisit.requestReturn(source.getPlayerOrException(), outcome -> reportReturn(source, outcome));
+            return result == NovalisRoomVisit.Result.OK ? 1 : reportReturn(source, result);
+        }));
         event.getDispatcher().register(Commands.literal("racmc_novalis")
                 .then(Commands.literal("recover").executes(context -> reportEntry(context.getSource(),
                         NovalisRoomVisit.requestDeathRecovery(context.getSource().getPlayerOrException()))))
@@ -37,6 +43,16 @@ public final class NovalisRoomEvents {
                 .then(Commands.literal("enter_gold_room").requires(source -> source.hasPermission(2))
                         .executes(context -> reportEntry(context.getSource(),
                         NovalisRoomVisit.tryEnter(context.getSource().getPlayerOrException())))));
+    }
+
+    private static int reportReturn(CommandSourceStack source, NovalisRoomVisit.Result result) {
+        var message = Component.translatable("command.racmc.return." + result.name().toLowerCase(Locale.ROOT));
+        if (result == NovalisRoomVisit.Result.OK) {
+            source.sendSuccess(() -> message, false);
+            return 1;
+        }
+        source.sendFailure(message);
+        return 0;
     }
 
     private static int reportEntry(CommandSourceStack source, NovalisRoomVisit.Result result) {
