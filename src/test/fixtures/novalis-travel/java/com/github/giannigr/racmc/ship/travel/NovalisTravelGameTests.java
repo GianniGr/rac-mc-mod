@@ -755,18 +755,31 @@ public final class NovalisTravelGameTests {
         var markerTop = Vec3.atBottomCenterOf(AridiaLevel.DEPARTURE_MARKER.above());
         h.assertTrue(pilot.serverLevel() == aridia && "aridia_landing".equals(saved.getString("route")),
                 "Native save did not restore the typed Aridia visit");
-        h.startSequence().thenWaitUntil(() -> awaitTicketsClosed(h, aridia)).thenExecute(() -> {
+        var sink = (PacketSink) connection(pilot);
+        acknowledgeTeleport(pilot, sink);
+        aridia.getChunkSource().move(pilot);
+        h.startSequence().thenWaitUntil(() -> {
+            awaitTicketsClosed(h, aridia);
             h.assertTrue(pilot.serverLevel() == aridia && saved.equals(context(pilot)),
                     "A supported Aridia visit did not resume after restart");
+            boolean ready = travelHalo(pilot, markerTop).stream().allMatch(pos ->
+                    aridia.getChunkSource().getChunkNow(pos.x, pos.z) != null && aridia.areEntitiesLoaded(pos.toLong()));
+            if (!ready) allowBackgroundChunkTime();
+            h.assertTrue(ready, "The restarted visitor is still loading the native marker halo");
+        }).thenExecute(() -> {
             use(h, pilot, markerTop);
+            h.assertTrue(sink.feedback.isBlank(), "Aridia marker refused the return request: " + sink.feedback);
             assertTickets(h, overworld, travelHalo(pilot, berth));
+            var editedChunk = new ChunkPos(obstruction);
+            overworld.getChunkSource().addRegionTicket(FIXTURE_TICKET, editedChunk, 2, editedChunk);
             h.startSequence().thenWaitUntil(() -> awaitTicketsClosed(h, overworld)).thenExecute(() -> {
                 h.assertTrue(pilot.serverLevel() == aridia && saved.equals(context(pilot))
                                 && overworld.getBlockState(obstruction).is(Blocks.GLASS)
-                                && ((PacketSink) connection(pilot)).feedback.contains("Aridia return anchor"),
+                                && sink.feedback.contains("Aridia return anchor"),
                         "Obstructed Aridia return erased the visit or overwrote the block");
                 overworld.setBlockAndUpdate(obstruction, Blocks.AIR.defaultBlockState());
                 use(h, pilot, markerTop);
+                overworld.getChunkSource().removeRegionTicket(FIXTURE_TICKET, editedChunk, 2, editedChunk);
                 h.startSequence().thenWaitUntil(() -> {
                     if (pilot.serverLevel() != overworld) allowBackgroundChunkTime();
                     h.assertTrue(pilot.serverLevel() == overworld, "Awaiting exact Aridia berth retry");
