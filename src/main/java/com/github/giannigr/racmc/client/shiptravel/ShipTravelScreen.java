@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.shiptravel;
 
+import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia;
@@ -202,6 +203,7 @@ public final class ShipTravelScreen extends Screen {
     }
 
     static boolean isArrivalDimension(ResourceLocation route, ResourceKey<Level> dimension) {
+        if (ShipTravelNetwork.ARIDIA.equals(route)) return AridiaLevel.KEY.equals(dimension);
         if (ShipTravelNetwork.RILGAR.equals(route)) return RilgarRaceCourse.LEVEL.equals(dimension);
         return ShipTravelNetwork.supportsRoute(route) && route.equals(dimension.location());
     }

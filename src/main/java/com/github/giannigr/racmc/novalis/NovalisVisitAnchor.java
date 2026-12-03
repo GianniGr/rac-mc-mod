@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.novalis;
 
+import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import net.minecraft.nbt.CompoundTag;
@@ -15,13 +16,15 @@ record NovalisVisitAnchor(NovalisReturnAnchor overworld, Phase phase) {
     private static final String GOLD_LINK = "novalis_gold_link";
     private static final String KERWAN_LANDING = "kerwan_landing";
     private static final String RILGAR_LANDING = "rilgar_landing";
+    private static final String ARIDIA_LANDING = "aridia_landing";
 
     enum Phase {
         LEGACY_ROOM(NovalisGoldRoom.LEVEL, ""),
         EXTERIOR(NovalisLevel.LEVEL, LANDING_ROUTE),
         LINKED_ROOM(NovalisGoldRoom.LEVEL, GOLD_LINK),
         KERWAN(KerwanLevel.LEVEL, KERWAN_LANDING),
-        RILGAR(RilgarRaceCourse.LEVEL, RILGAR_LANDING);
+        RILGAR(RilgarRaceCourse.LEVEL, RILGAR_LANDING),
+        ARIDIA(AridiaLevel.KEY, ARIDIA_LANDING);
 
         final ResourceKey<Level> level;
         final String route;
@@ -32,7 +35,7 @@ record NovalisVisitAnchor(NovalisReturnAnchor overworld, Phase phase) {
         }
 
         boolean preparesBerthOnDemand() {
-            return this == KERWAN || this == RILGAR;
+            return this == KERWAN || this == RILGAR || this == ARIDIA;
         }
     }
 
@@ -67,6 +70,7 @@ record NovalisVisitAnchor(NovalisReturnAnchor overworld, Phase phase) {
             case GOLD_LINK -> Phase.LINKED_ROOM;
             case KERWAN_LANDING -> Phase.KERWAN;
             case RILGAR_LANDING -> Phase.RILGAR;
+            case ARIDIA_LANDING -> Phase.ARIDIA;
             default -> null;
         };
         return phase == null || phase.preparesBerthOnDemand() && !berth.shipBerth()

@@ -14,6 +14,12 @@ Italian use their original caption images on both editions; PAL Spanish uses its
 image. For those slots the approach draws localized text (`Planet Aridia` in German or
 `Planeta Aridia` in Spanish) at the same cue. No other disc is read to provide that text.
 
+Aridia travel requires the world's verified original Aridia collision. The ship stays at its
+Overworld berth. To return, stand on the chiseled stone marker at `(-5, 66, 7)`, look at its top,
+and use it with an empty main hand. The server checks the exact saved departure berth; if it is
+blocked or occupied, clear it and use the marker again. The return is never redirected to another
+ship or stand.
+
 ## Test in a fresh world
 
 Use Minecraft Java 1.21.1, NeoForge 21.1.265, Java 21, and the same build on client and

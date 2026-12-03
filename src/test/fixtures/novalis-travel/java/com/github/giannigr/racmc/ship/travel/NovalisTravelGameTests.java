@@ -1,8 +1,9 @@
 package com.github.giannigr.racmc.ship.travel;
 
-import com.github.giannigr.racmc.gold.GoldCaseFixtureFunds;
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.gold.GoldCaseFixtureFunds;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltProgress;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
@@ -122,6 +123,9 @@ public final class NovalisTravelGameTests {
             UUID.fromString("d2c193d9-acc0-414d-80e1-4ceaa1421f57"), "RilgarVisitor");
     private static final GameProfile RILGAR_OTHER = new GameProfile(
             UUID.fromString("29e5fc6e-389c-4cfd-a37b-a71a33996784"), "RilgarOther");
+    private static final List<GameProfile> ARIDIA_VISITORS = List.of(
+            new GameProfile(UUID.fromString("19715700-8c43-4045-8a13-c037e0ab4128"), "AridiaSurvival"),
+            new GameProfile(UUID.fromString("19715700-8c43-4045-8a13-c037e0ab4129"), "AridiaCreative"));
     private static final String RIDE_TAG = "racmc:novalis_platform_ride";
     private static final Vec3 UPPER_DECK = PlatformRoute.CRATER.stops().getFirst();
     private static final Vec3 LOWER_DECK = PlatformRoute.CRATER.stops().getLast();
@@ -154,7 +158,7 @@ public final class NovalisTravelGameTests {
     @GameTest(template = "empty", timeoutTicks = 560)
     public static void routeLifecycle(GameTestHelper h) {
         String stage = System.getProperty("racmc.novalisTravelStage", "check");
-        if (stage.startsWith("kerwan") || stage.startsWith("rilgar")) {
+        if (stage.startsWith("kerwan") || stage.startsWith("rilgar") || stage.startsWith("aridia")) {
             h.succeed();
             return;
         }
@@ -612,6 +616,168 @@ public final class NovalisTravelGameTests {
         } catch (CommandSyntaxException denied) {
             return 0;
         }
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 1400)
+    public static void aridiaLifecycle(GameTestHelper h) {
+        String stage = System.getProperty("racmc.novalisTravelStage", "check");
+        if (!stage.startsWith("aridia")) {
+            h.succeed();
+            return;
+        }
+        var server = h.getLevel().getServer();
+        var aridia = server.getLevel(AridiaLevel.KEY);
+        h.assertTrue(aridia != null && NovalisCollisionWorld.identity(server, AridiaLevel.KEY).original()
+                        && LevelTriangleMeshes.get(aridia).isPresent(),
+                "Fixture requires the original Aridia mesh through normal world startup");
+        if (stage.equals("aridiaWrite")) {
+            writeAridiaVisit(h, aridia, 0);
+        } else {
+            readAridiaVisit(h, aridia, 0);
+        }
+    }
+
+    private static void writeAridiaVisit(GameTestHelper h, ServerLevel aridia, int index) {
+        if (index == ARIDIA_VISITORS.size()) {
+            h.succeed();
+            return;
+        }
+        var overworld = h.getLevel();
+        var pilot = login(overworld, ARIDIA_VISITORS.get(index));
+        if (index == 1) pilot.setGameMode(GameType.CREATIVE);
+        var port = new BlockPos(514 + 64 * index, 65, 514);
+        var portChunk = new ChunkPos(port);
+        overworld.getChunkSource().addRegionTicket(FIXTURE_TICKET, portChunk, 2, portChunk);
+        var fixtureDeck = new AABB(port).inflate(7, 1, 7);
+        h.startSequence().thenWaitUntil(() -> {
+            boolean ready = NovalisTerrainSupport.requiredChunks(fixtureDeck).stream()
+                    .allMatch(chunk -> overworld.getChunkSource().getChunkNow(chunk.x, chunk.z) != null);
+            if (!ready) allowBackgroundChunkTime();
+            h.assertTrue(ready, "Aridia fixture berth is loading");
+        }).thenExecute(() -> {
+            var ship = board(h, pilot, port);
+            h.assertTrue(ship.hasRefitCockpit(), "Aridia fixture must use the normal refit cockpit");
+            h.startSequence().thenWaitUntil(() -> {
+                if (ship.routePose(pilot) == null) allowBackgroundChunkTime();
+                h.assertTrue(ship.routePose(pilot) != null, "Refit pilot is not parked");
+            }).thenExecute(() -> {
+                if (index == 0) {
+                    var obstruction = BlockPos.containing(AridiaLevel.ENTRY);
+                    var editedChunk = new ChunkPos(obstruction);
+                    // Keep the fixture edits resident after each denied offer closes its travel lease.
+                    aridia.getChunkSource().addRegionTicket(FIXTURE_TICKET, editedChunk, 2, editedChunk);
+                    aridia.setBlockAndUpdate(obstruction, Blocks.GLASS.defaultBlockState());
+                    aridiaOffer(h, pilot, ship, status -> {
+                        h.assertTrue(status.stage() == Stage.DENIED && status.failure() == Failure.ARRIVAL_BLOCKED
+                                        && pilot.getVehicle() == ship && !pilot.getPersistentData().contains(ANCHOR),
+                                "Obstructed native offer was not denied: " + status);
+                        aridia.setBlockAndUpdate(obstruction, Blocks.AIR.defaultBlockState());
+                        h.assertTrue(aridia.getBlockState(obstruction).isAir(), "Fixture did not clear the obstruction");
+                        h.startSequence().thenExecuteAfter(1, () -> flyToAridia(h, aridia, pilot, ship, index, true));
+                    });
+                } else {
+                    flyToAridia(h, aridia, pilot, ship, index, false);
+                }
+            });
+        });
+    }
+
+    private static void aridiaOffer(GameTestHelper h, ServerPlayer pilot, Rac1TravelShip ship, Consumer<Status> done) {
+        var probe = new Probe(seat(ship), ShipTravelNetwork.ARIDIA, UUID.randomUUID());
+        var status = new Status[1];
+        ShipTravelServer.handle(pilot, connection(pilot), probe);
+        h.startSequence().thenWaitUntil(() -> {
+            status[0] = latest(pilot);
+            if (status[0] == null) allowBackgroundChunkTime();
+            h.assertTrue(status[0] != null && status[0].requestId().equals(probe.requestId()),
+                    "Awaiting correlated Aridia offer: " + status[0]);
+        }).thenExecute(() -> done.accept(status[0]));
+    }
+
+    private static void flyToAridia(GameTestHelper h, ServerLevel aridia, ServerPlayer pilot, Rac1TravelShip ship,
+                                   int index, boolean occupyAtCommit) {
+        aridiaOffer(h, pilot, ship, offer -> {
+            h.assertTrue(offer.stage() == Stage.AVAILABLE, "No available Aridia offer: " + offer);
+            replay(pilot, offer);
+            var accepted = latest(pilot);
+            h.assertTrue(accepted != null && accepted.stage() == Stage.ACCEPTED, "Aridia Blast Off refused: " + accepted);
+            var occupants = new ArmorStand[1];
+            Consumer<EntityMountEvent> occupy = event -> {
+                if (!event.isDismounting() || event.getEntityMounting() != pilot || occupants[0] != null) return;
+                var feet = AridiaLevel.ENTRY;
+                var stand = new ArmorStand(aridia, feet.x, feet.y, feet.z);
+                stand.setNoGravity(true);
+                if (aridia.addFreshEntity(stand)) occupants[0] = stand;
+            };
+            if (occupyAtCommit) NeoForge.EVENT_BUS.addListener(occupy);
+            ShipTravelServer.handle(pilot, connection(pilot), new Presentation(accepted.seat(), accepted.route(),
+                    accepted.requestId(), accepted.offerId(), true));
+            h.assertTrue(pilot.getVehicle() == ship, "Aridia presentation skipped the cinematic window");
+            h.startSequence().thenExecuteAfter(ShipTravelNetwork.MIN_TRAVEL_TICKS + 3, () -> {
+                var result = latest(pilot);
+                if (occupyAtCommit) {
+                    NeoForge.EVENT_BUS.unregister(occupy);
+                    h.assertTrue(occupants[0] != null && result != null && result.stage() == Stage.CANCELLED
+                                    && result.failure() == Failure.ARRIVAL_BLOCKED && pilot.getVehicle() == ship
+                                    && !pilot.getPersistentData().contains(ANCHOR),
+                            "Last native check did not stop occupied arrival: " + result);
+                    occupants[0].discard();
+                    flyToAridia(h, aridia, pilot, ship, index, false);
+                    var editedChunk = new ChunkPos(BlockPos.containing(AridiaLevel.ENTRY));
+                    aridia.getChunkSource().removeRegionTicket(FIXTURE_TICKET, editedChunk, 2, editedChunk);
+                    return;
+                }
+                h.assertTrue(result != null && result.stage() == Stage.ARRIVED && pilot.serverLevel() == aridia
+                                && pilot.position().equals(AridiaLevel.ENTRY)
+                                && Math.abs(pilot.getYRot() - AridiaLevel.ENTRY_YAW) < 1E-4
+                                && !pilot.isPassenger() && !ship.isVehicle() && ship.level() == h.getLevel(),
+                        "Expected exact native Aridia arrival: " + result + " / " + pilot.position());
+                h.assertTrue("aridia_landing".equals(context(pilot).getString("route")), "Missing saved Aridia route");
+                h.getLevel().setBlockAndUpdate(BlockPos.containing(berth(pilot)), Blocks.GLASS.defaultBlockState());
+                if (index == 1) place(pilot, Vec3.atBottomCenterOf(AridiaLevel.DEPARTURE_MARKER.above()), 90);
+                logout(pilot);
+                writeAridiaVisit(h, aridia, index + 1);
+            });
+        });
+    }
+
+    private static void readAridiaVisit(GameTestHelper h, ServerLevel aridia, int index) {
+        if (index == ARIDIA_VISITORS.size()) {
+            h.succeed();
+            return;
+        }
+        var overworld = h.getLevel();
+        var pilot = login(overworld, ARIDIA_VISITORS.get(index));
+        if (index == 1) pilot.setGameMode(GameType.CREATIVE);
+        var saved = context(pilot).copy();
+        var berth = berth(pilot);
+        var obstruction = BlockPos.containing(berth);
+        var markerTop = Vec3.atBottomCenterOf(AridiaLevel.DEPARTURE_MARKER.above());
+        h.assertTrue(pilot.serverLevel() == aridia && "aridia_landing".equals(saved.getString("route")),
+                "Native save did not restore the typed Aridia visit");
+        h.startSequence().thenWaitUntil(() -> awaitTicketsClosed(h, aridia)).thenExecute(() -> {
+            h.assertTrue(pilot.serverLevel() == aridia && saved.equals(context(pilot)),
+                    "A supported Aridia visit did not resume after restart");
+            use(h, pilot, markerTop);
+            assertTickets(h, overworld, travelHalo(pilot, berth));
+            h.startSequence().thenWaitUntil(() -> awaitTicketsClosed(h, overworld)).thenExecute(() -> {
+                h.assertTrue(pilot.serverLevel() == aridia && saved.equals(context(pilot))
+                                && overworld.getBlockState(obstruction).is(Blocks.GLASS)
+                                && ((PacketSink) connection(pilot)).feedback.contains("Aridia return anchor"),
+                        "Obstructed Aridia return erased the visit or overwrote the block");
+                overworld.setBlockAndUpdate(obstruction, Blocks.AIR.defaultBlockState());
+                use(h, pilot, markerTop);
+                h.startSequence().thenWaitUntil(() -> {
+                    if (pilot.serverLevel() != overworld) allowBackgroundChunkTime();
+                    h.assertTrue(pilot.serverLevel() == overworld, "Awaiting exact Aridia berth retry");
+                }).thenExecute(() -> {
+                    assertOverworld(h, pilot, berth);
+                    h.assertTrue(berth.equals(pilot.position()), "Aridia return shifted the exact berth");
+                    logout(pilot);
+                    readAridiaVisit(h, aridia, index + 1);
+                });
+            });
+        });
     }
 
     @GameTest(template = "empty", timeoutTicks = 700)
@@ -1519,7 +1685,7 @@ public final class NovalisTravelGameTests {
                         && pilot.server.getPlayerList().getPlayer(pilot.getUUID()) == pilot,
                 "Fixture connection is not the current negotiated player");
         ShipTravelServer.handle(pilot, connection(pilot),
-                new Probe(seat(ship), ResourceLocation.fromNamespaceAndPath("racmc", "aridia"), UUID.randomUUID()));
+                new Probe(seat(ship), ResourceLocation.fromNamespaceAndPath("racmc", "eudora"), UUID.randomUUID()));
         Status denied = latest(pilot);
         h.assertTrue(denied != null && denied.failure() == Failure.UNSUPPORTED_ROUTE && pilot.isPassenger(),
                 "Browse-only destination was not denied on the current seat: " + denied);

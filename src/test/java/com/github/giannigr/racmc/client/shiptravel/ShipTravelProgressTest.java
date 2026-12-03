@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.shiptravel;
 
+import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay;
 import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
@@ -12,8 +13,6 @@ import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Status;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -83,7 +82,7 @@ class ShipTravelProgressTest {
 
     @Test
     void revealTargetsOnlyTheExteriorAndWaitsForTerrainAndAnOpaqueFrame() {
-        var aridia = ResourceKey.create(Registries.DIMENSION, ShipTravelNetwork.ARIDIA);
+        var aridia = AridiaLevel.KEY;
         assertTrue(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.ARIDIA, aridia));
         assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.ARIDIA, NovalisLevel.LEVEL));
         assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, aridia));

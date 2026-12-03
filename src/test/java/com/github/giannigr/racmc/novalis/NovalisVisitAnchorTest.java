@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.novalis.NovalisVisitAnchor.Phase;
 import net.minecraft.world.phys.Vec3;
@@ -12,6 +13,20 @@ import org.junit.jupiter.api.Test;
 
 final class NovalisVisitAnchorTest {
     private static final NovalisReturnAnchor BERTH = new NovalisReturnAnchor(new Vec3(21.5, 65, -38.5), 65, 0, true);
+
+    @Test
+    void aridiaPersistsOnlyItsTypedVisitAndExactBerth() {
+        var visit = new NovalisVisitAnchor(BERTH, Phase.ARIDIA);
+        var saved = visit.save();
+        assertEquals(3, saved.getInt("version"));
+        assertEquals("aridia_landing", saved.getString("route"));
+        assertEquals(java.util.Set.of("version", "route", "overworld"), saved.getAllKeys());
+        assertEquals(AridiaLevel.KEY, visit.phase().level);
+        assertTrue(visit.phase().preparesBerthOnDemand());
+        assertEquals(visit, NovalisVisitAnchor.read(saved));
+        saved.put("overworld", new NovalisReturnAnchor(BERTH.feet(), BERTH.yaw(), BERTH.pitch()).save());
+        assertNull(NovalisVisitAnchor.read(saved));
+    }
 
     @Test
     void betaFormatsRemainDirectRoomReturnsEvenForShipBerths() {
