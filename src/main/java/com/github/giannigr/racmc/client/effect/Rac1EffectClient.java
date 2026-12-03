@@ -48,13 +48,14 @@ public final class Rac1EffectClient {
             if(type<0||type>=definitions.count())return null;
             byte[] bytes=definitions.bytes();int at=16+type*4;
             if((bytes[at]|bytes[at+1]|bytes[at+2]|bytes[at+3])==0)return null;
-            byte[] span=definitions.storedSpan(type);
-            return span.length==0?null:new EffectAssetRef(sha1,1,EffectAssetRef.Bank.PARTICLE,span[0]&255);
+            return new EffectAssetRef(sha1, 1, EffectAssetRef.Bank.PARTICLE, definitions.firstTexture(type));
         }
         public EffectAssetRef fx(int id){return new EffectAssetRef(sha1,1,EffectAssetRef.Bank.FX,id);}
     }
     private static LocalPresentation local;
-    public static LocalPresentation localPresentation(){return local;}
+    public static LocalPresentation localPresentation() {
+        return local != null && currentMedia() && !RacMcClient.media().isChecking() ? local : null;
+    }
     public static net.minecraft.client.renderer.RenderType localType(long token,EffectAssetRef ref,EffectMaterial material) {
         return catalog==null||token!=generation?null:catalog.type(ref,material);
     }

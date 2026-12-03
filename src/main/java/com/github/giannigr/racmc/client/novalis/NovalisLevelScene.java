@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.asset.Rac1Texture;
+import com.github.giannigr.racmc.asset.SwingshotMedia;
 import com.github.giannigr.racmc.asset.level.NovalisCrankArt;
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
@@ -8,11 +9,13 @@ import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Bounds;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Material;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Mesh;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.SceneryKind;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureKey;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Vertex;
 import com.github.giannigr.racmc.asset.level.Rac1LevelFog;
 import com.github.giannigr.racmc.asset.level.Rac1LevelVisibility;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelWaterRender.Surface;
+import com.github.giannigr.racmc.client.swingshot.SwingshotTargetGlint;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.novalis.terrain.NovalisWaterVolume;
 import com.github.giannigr.racmc.sound.NovalisCrankAudio;
@@ -42,7 +45,8 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
                          Map<Integer, NovalisPlatformRenderPose.Anchor> movingAnchors,
                          Map<Integer, Integer> staticCranks, Map<Integer, NovalisCrankRenderPose.Binding> crankParts,
                          NovalisCrankArt crankArt, NovalisCrankAudio crankAudio,
-                         Map<Integer, NovalisDryMotionDraw.Binding> dryMotion) {
+                          Map<Integer, NovalisDryMotionDraw.Binding> dryMotion,
+                          Map<Integer, SwingshotTargetGlint.Anchor> swingGlints) {
     static final int VERTEX_BYTES = 28;
     static final int MAX_VERTICES_PER_PAGE = 32760;
     static final int MAX_INDICES_PER_PAGE = 65532;
@@ -97,6 +101,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         var staticCranks = new HashMap<Integer, Integer>();
         var crankParts = new HashMap<Integer, NovalisCrankRenderPose.Binding>();
         var dryMotion = new HashMap<Integer, NovalisDryMotionDraw.Binding>();
+        var swingGlints = new HashMap<Integer, SwingshotTargetGlint.Anchor>();
         long bytes = 0;
         AABB originalPadBounds = null;
         var terrain = art.terrain().stream().sorted(Comparator.comparingInt(Rac1LevelArt.Fragment::id)).toList();
@@ -132,6 +137,12 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
             var localToWorld = instanceMatrix(sourceToWorld, m);
             if (hooks.isAcceptedRigidPart(instance)) {
                 crankParts.put(part.ordinal(), NovalisCrankRenderPose.Binding.accepted(instance.id(), mesh.bounds(), localToWorld));
+            }
+            if (instance.key().kind() == SceneryKind.MOBY && instance.key().id() == SwingshotMedia.SWING_TARGET) {
+                var center = localToWorld.getTranslation(new Vector3d());
+                var across = localToWorld.transformDirection(new Vector3d(0, 1, 0));
+                swingGlints.put(part.ordinal(), new SwingshotTargetGlint.Anchor(
+                        new Vec3(center.x, center.y, center.z), new Vec3(across.x, across.y, across.z).normalize()));
             }
             bytes = append(mesh, localToWorld, origin, instance.lightArgb(), part, bytes, packing);
             if (mesh.dryMotion() != null) {
@@ -194,7 +205,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         return new NovalisLevelScene(new Matrix4d(sourceToWorld).invert(), origin, blocksPerUnit, art.visibility(), art.fog(),
                 List.copyOf(parts), List.copyOf(pages), List.copyOf(textures), List.copyOf(water), framesPerTick, originalPadBounds,
                 Map.copyOf(movingAnchors), Map.copyOf(staticCranks), Map.copyOf(crankParts), crankArt, crankAudio,
-                Map.copyOf(dryMotion));
+                Map.copyOf(dryMotion), Map.copyOf(swingGlints));
     }
 
     private static Matrix4d instanceMatrix(Matrix4dc sourceToWorld, Rac1LevelArt.Transform m) {

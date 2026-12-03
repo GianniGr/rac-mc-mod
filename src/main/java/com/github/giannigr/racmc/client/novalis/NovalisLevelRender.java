@@ -18,6 +18,8 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import com.github.giannigr.racmc.client.swingshot.SwingshotTargetGlint;
+import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -55,6 +57,7 @@ final class NovalisLevelRender implements AutoCloseable {
     private final double sourceFramesPerTick;
     private final List<Part> parts;
     private final boolean[] visible;
+    private final Map<Integer, SwingshotTargetGlint.Anchor> swingGlints;
     private final NovalisDryMotionDraw dryMotion;
     private final NovalisPlatformRenderPose platforms;
     private final NovalisCrankRenderPose cranks;
@@ -85,6 +88,7 @@ final class NovalisLevelRender implements AutoCloseable {
         sourceFramesPerTick = scene.sourceFramesPerTick();
         parts = scene.parts();
         visible = new boolean[parts.size()];
+        swingGlints = scene.swingGlints();
         dryMotion = new NovalisDryMotionDraw(parts.size(), scene.dryMotion(), blocksPerUnit);
         platforms = new NovalisPlatformRenderPose(parts.size(), scene.movingAnchors());
         cranks = new NovalisCrankRenderPose(scene.staticCranks(), scene.crankParts(), origin);
@@ -264,6 +268,29 @@ final class NovalisLevelRender implements AutoCloseable {
                 RenderSystem.defaultBlendFunc();
             }
         }
+    }
+
+    void drawSwingGlints(RenderLevelStageEvent event, Minecraft client) {
+        if (swingGlints.isEmpty()) return;
+        var material = SwingshotTargetGlint.material();
+        if (material == null) return;
+        var camera = event.getCamera();
+        var buffers = client.renderBuffers().bufferSource();
+        double tick = client.level.getGameTime() + (double) event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        var pose = new PoseStack();
+        // AFTER_PARTICLES already has the camera view matrix; submit camera-relative world positions.
+        swingGlints.forEach((ordinal, anchor) -> {
+            if (!visible[ordinal]) return;
+            var offset = anchor.center().subtract(camera.getPosition());
+            pose.pushPose();
+            try {
+                pose.translate(offset.x, offset.y, offset.z);
+                SwingshotTargetGlint.render(pose, buffers, camera, material, anchor, blocksPerUnit, tick);
+            } finally {
+                pose.popPose();
+            }
+        });
+        buffers.endBatch(material.type());
     }
 
     private boolean drawOpaque(ShaderInstance shader, int departureTiles, Vec3 sceneOffset) {

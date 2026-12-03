@@ -192,6 +192,8 @@ public final class Rac1LevelDisplay {
                         LOAD.opaqueDrawn(level, generation);
                         presentation.hooks().opaqueDrawn(level, renderer, render);
                         NovalisTerrainAppearance.cover(level, renderer, presentation.nativeArtBounds());
+                    } else if (!opaque && current(level, media, generation)) {
+                        render.drawSwingGlints(event, client);
                     }
                 }
             }

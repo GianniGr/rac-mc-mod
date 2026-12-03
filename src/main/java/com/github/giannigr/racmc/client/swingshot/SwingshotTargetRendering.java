@@ -81,15 +81,29 @@ final class SwingshotTargetRendering<T extends BlockEntity> implements BlockEnti
                 var anim = SwingshotPose.pullTarget(art, tick, partial);
                 SwingshotItemRendering.draw(art, anim, PULL, pose, buffers, light, false);
             } else {
-                var player = Minecraft.getInstance().player;
+                var client = Minecraft.getInstance();
+                var player = client.player;
+                float yaw = 0;
                 if (player != null) {
                     var facing = FACINGS.computeIfAbsent(block, key -> new Facing());
-                    pose.mulPose(Axis.YP.rotationDegrees(facing.yaw(player.position().subtract(anchor), tick, partial)));
+                    yaw = facing.yaw(player.position().subtract(anchor), tick, partial);
                 }
                 var art = media.swingTarget();
                 var textures = SWING.get(art, Rac1ImportedItemDrawing.epoch(), art.textures())
                         .toArray(ResourceLocation[]::new);
-                Rac1MeshRenderer.render(pose, buffers, art.mesh(), textures, light, false);
+                pose.pushPose();
+                try {
+                    pose.mulPose(Axis.YP.rotationDegrees(yaw));
+                    Rac1MeshRenderer.render(pose, buffers, art.mesh(), textures, light, false);
+                } finally {
+                    pose.popPose();
+                }
+                var glint = SwingshotTargetGlint.material();
+                if (glint != null) {
+                    var across = new Vec3(0, 0, -1).yRot(yaw * Mth.DEG_TO_RAD);
+                    SwingshotTargetGlint.render(pose, buffers, client.gameRenderer.getMainCamera(), glint,
+                            new SwingshotTargetGlint.Anchor(anchor, across), 1, tick + (double) partial);
+                }
             }
         } finally {
             pose.popPose();

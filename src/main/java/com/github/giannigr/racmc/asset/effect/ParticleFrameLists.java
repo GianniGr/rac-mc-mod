@@ -35,6 +35,11 @@ public final class ParticleFrameLists {
     public int textureCount() { return textures; }
     public byte[] bytes() { return bytes.clone(); }
 
+    public int firstTexture(int type) {
+        if (type < 0 || type >= count) throw new IllegalArgumentException("Unknown particle type");
+        return Byte.toUnsignedInt(bytes[offset(type)]);
+    }
+
     public byte[] storedSpan(int type) {
         if (type < 0 || type >= count) throw new IllegalArgumentException("Unknown particle type");
         int start = offset(type), end = blob + size;

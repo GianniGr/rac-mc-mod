@@ -28,6 +28,25 @@ class NovalisLevelSceneTest {
     private static final Rac1LevelFog FOG = new Rac1LevelFog(0x697fb4, 0, 240, 255, 102);
 
     @Test
+    void onlySwingMobysBindGlintsToTheirTransformedPivotAndAcrossAxis() throws Exception {
+        var transform = new Matrix4d(.75, 0, 0, 0, 0, 0, -.75, 0, 0, .75, 0, 0, 2, 3, 4, 1);
+        var swing = new ClassKey(SceneryKind.MOBY, 803);
+        var pull = new ClassKey(SceneryKind.MOBY, 758);
+        var tie = new ClassKey(SceneryKind.TIE, 803);
+        var mesh = mesh(OPAQUE, -1);
+        var placement = new Transform(0, -2, 0, 8, 2, 0, 0, 12, 0, 0, 2, 16);
+        var packed = NovalisLevelScene.prepare(art(List.of(), Map.of(swing, mesh, pull, mesh, tie, mesh), List.of(
+                new Instance(1, swing, 1023, 20, placement, BOUNDS, List.of()),
+                new Instance(2, pull, 1023, 20, placement, BOUNDS, List.of()),
+                new Instance(3, tie, 1023, 20, placement, BOUNDS, List.of()))), transform, .75);
+
+        assertEquals(Set.of(1), packed.swingGlints().keySet(), "TIE sorts first and Pull sorts after Swing");
+        var anchor = packed.swingGlints().get(1);
+        assertEquals(new Vec3(8, 15, -5), anchor.center());
+        assertEquals(new Vec3(-1, 0, 0), anchor.across());
+    }
+
+    @Test
     void positionsAreComposedOnceAndPaletteAndNormalsSurvivePacking() throws Exception {
         var transform = new Matrix4d(.75, 0, 0, 0, 0, 0, -.75, 0, 0, .75, 0, 0, 2, 3, 4, 1);
         var mesh = mesh(OPAQUE, 0);

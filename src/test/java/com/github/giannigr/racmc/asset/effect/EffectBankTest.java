@@ -29,6 +29,8 @@ public class EffectBankTest {
         var definitions = new ParticleFrameLists(defs());
         assertArrayEquals(new byte[]{0}, definitions.storedSpan(0));
         assertArrayEquals(definitions.storedSpan(0), definitions.storedSpan(1));
+        assertEquals(0, definitions.firstTexture(0));
+        assertEquals(0, definitions.firstTexture(1));
     }
     @Test void definitionsAreOwnedAndDoNotInventFramesOrFps() throws Exception {
         byte[] source = defs();
