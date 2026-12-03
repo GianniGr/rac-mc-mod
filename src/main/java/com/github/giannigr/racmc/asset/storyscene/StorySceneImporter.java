@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
@@ -32,18 +33,32 @@ public final class StorySceneImporter {
 
     private StorySceneImporter() {}
 
+    /** Scene-start snapshot. Follow Minecraft is resolved to the current locale before loading. */
+    public record TrackSelection(boolean subtitlesEnabled, StorySceneLanguage subtitleLanguage,
+                                 boolean dialogueEnabled, StorySceneLanguage voiceLanguage) {
+        public TrackSelection {
+            Objects.requireNonNull(subtitleLanguage);
+            Objects.requireNonNull(voiceLanguage);
+        }
+    }
+
     public static StoryScene load(Rac1MediaLease lease, StorySceneDescriptor descriptor, StorySceneLanguage language)
             throws IOException {
+        return load(lease, descriptor, new TrackSelection(true, language, true, language));
+    }
+
+    public static StoryScene load(Rac1MediaLease lease, StorySceneDescriptor descriptor, TrackSelection selection)
+            throws IOException {
+        Objects.requireNonNull(selection);
         try {
-            return read(lease, descriptor, language);
+            return read(lease, descriptor, selection);
         } catch (DiscFormatException | WadFormatException failure) {
             throw new IOException("Invalid story scene disc data", failure);
         }
     }
 
-    private static StoryScene read(Rac1MediaLease lease, StorySceneDescriptor descriptor, StorySceneLanguage language)
+    private static StoryScene read(Rac1MediaLease lease, StorySceneDescriptor descriptor, TrackSelection selection)
             throws IOException, DiscFormatException, WadFormatException {
-        Objects.requireNonNull(language);
         lease.checkValid();
         require(lease.revision() == descriptor.revision(), "disc revision");
         long sector = Rac1DiscTables.read(lease).levelSector(descriptor.level());
@@ -66,8 +81,8 @@ public final class StorySceneImporter {
             byte[] decoded = WadDecoder.decode(wad, range.decodedBytes());
             chunks.add(new StorySceneChunkReader(decoded).read(descriptor, i, rigs));
         }
-        var speech = speech(speechRanges, language, descriptor.speechRate(), lease::readBytes);
-        StoryScene result = assemble(descriptor, lease.generation(), rigs, chunks, language, speech);
+        StoryScene result = assemble(descriptor, lease.generation(), rigs, chunks, selection, speechRanges,
+                lease::readBytes);
         lease.checkValid();
         return result;
     }
@@ -106,14 +121,28 @@ public final class StorySceneImporter {
     }
 
     static StoryScene assemble(StorySceneDescriptor descriptor, long generation, List<Rig> rigs, List<Chunk> chunks,
-                               StorySceneLanguage language, Speech speech) throws IOException {
+                               TrackSelection selection, List<StorySceneDescriptor.SpeechRange> speechRanges,
+                               ReadRange read) throws IOException {
         require(chunks.size() == descriptor.chunks().size(), "incomplete chunk list");
         for (int i = 1; i < chunks.size(); i++) {
             Chunk previous = chunks.get(i - 1), current = chunks.get(i);
             require(previous.cameras().getLast().equals(current.cameras().getFirst()), "camera seam");
             require(previous.audioTick() == current.audioTick(), "speech timing seam");
         }
-        return new StoryScene(descriptor, generation, rigs, chunks, language, speech);
+        var subtitleLanguages = EnumSet.noneOf(StorySceneLanguage.class);
+        var speechLanguages = EnumSet.noneOf(StorySceneLanguage.class);
+        for (var language : StorySceneLanguage.values()) {
+            if (chunks.stream().flatMap(chunk -> chunk.subtitles().stream())
+                    .anyMatch(row -> !row.text().get(language.ordinal()).isBlank())) {
+                subtitleLanguages.add(language);
+            }
+            if (speechRanges.get(language.ordinal()).sector() != 0) speechLanguages.add(language);
+        }
+        var subtitle = selection.subtitlesEnabled() ? selection.subtitleLanguage().availableOrEnglish(subtitleLanguages)
+                : null;
+        var voice = selection.dialogueEnabled() ? selection.voiceLanguage().availableOrEnglish(speechLanguages) : null;
+        var speech = voice == null ? null : speech(speechRanges.get(voice.ordinal()), voice, descriptor.speechRate(), read);
+        return new StoryScene(descriptor, generation, rigs, chunks, subtitleLanguages, speechLanguages, subtitle, speech);
     }
 
     @FunctionalInterface
@@ -121,14 +150,8 @@ public final class StorySceneImporter {
         byte[] read(long offset, int bytes) throws IOException;
     }
 
-    static Speech speech(List<StorySceneDescriptor.SpeechRange> ranges, StorySceneLanguage language, int rate,
-                         ReadRange read) throws IOException {
-        var range = ranges.get(language.ordinal());
-        if (range.sector() == 0) {
-            language = StorySceneLanguage.ENGLISH;
-            range = ranges.getFirst();
-        }
-        if (range.sector() == 0) return null;
+    private static Speech speech(StorySceneDescriptor.SpeechRange range, StorySceneLanguage language, int rate,
+                                 ReadRange read) throws IOException {
         long start = (long) range.sector() * SECTOR_BYTES;
         byte[] header = read.read(start, VAG_HEADER);
         require(header.length == VAG_HEADER, "short VAG header");

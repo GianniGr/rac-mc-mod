@@ -2,17 +2,20 @@ package com.github.giannigr.racmc.asset.storyscene;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.asset.storyscene.StorySceneImporter.TrackSelection;
 import com.github.giannigr.racmc.client.shop.Rac1ShopMetalGeometry;
-import com.github.giannigr.racmc.disc.Rac1DiscTables;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
+import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
@@ -84,16 +87,7 @@ class RealDiscStorySceneTest {
                 assertEquals(-6, scene.speechStartTick());
                 assertEquals(6 * 44056 / hz, scene.speechSampleAt(0));
                 assertEquals(speech.samples(), scene.speechSampleAt(end));
-                var header = lease.readSectors(Rac1DiscTables.read(lease).levelSector(descriptor.level()), 5);
-                var available = StorySceneImporter.directory(header, descriptor, lease.imageSizeBytes());
-                var languageHashes = new HashSet<Integer>();
-                for (var locale : StorySceneLanguage.values()) {
-                    var original = StorySceneImporter.speech(available, locale, descriptor.speechRate(),
-                            lease::readBytes);
-                    assertEquals(locale, original.language());
-                    assertEquals(1081584, original.samples());
-                    assertTrue(languageHashes.add(Arrays.hashCode(original.pcm())));
-                }
+                verifyIndependentTracks(lease, descriptor, subtitleStart);
                 var clank = scene.rigs().get(1);
                 var chrome = Rac1ShopMetalGeometry.fromGadget(clank.classId(), clank.metalSource(), clank.metal());
                 for (int tick = 0; tick < end; tick += 13) {
@@ -110,6 +104,31 @@ class RealDiscStorySceneTest {
                 assertFalse(stale.isCurrent());
                 assertThrows(IOException.class, () -> StorySceneImporter.load(stale, descriptor, language));
             }
+        }
+    }
+
+    private static void verifyIndependentTracks(Rac1MediaLease lease,
+                                                StorySceneDescriptor descriptor, int subtitleStart) throws IOException {
+        var languages = StorySceneLanguage.values();
+        var expected = EnumSet.allOf(StorySceneLanguage.class);
+        var voiceHashes = new HashSet<Integer>();
+        var subtitleHashes = new HashSet<Integer>();
+        for (int i = 0; i < languages.length; i++) {
+            var subtitle = languages[i];
+            var voice = languages[(i + 1) % languages.length];
+            var scene = StorySceneImporter.load(lease, descriptor, new TrackSelection(true, subtitle, true, voice));
+            assertEquals(expected, scene.subtitleLanguages());
+            assertEquals(expected, scene.speechLanguages());
+            assertEquals(subtitle, scene.subtitleLanguage().orElseThrow());
+            assertTrue(scene.subtitle(subtitleStart).isPresent());
+            int subtitleHash = IntStream.range(0, descriptor.endTick())
+                    .map(tick -> scene.subtitle(tick).hashCode())
+                    .reduce(1, (hash, row) -> 31 * hash + row);
+            assertTrue(subtitleHashes.add(subtitleHash), "Duplicate subtitle presentation for " + subtitle);
+            var speech = scene.speech().orElseThrow();
+            assertEquals(voice, speech.language());
+            assertEquals(1081584, speech.samples());
+            assertTrue(voiceHashes.add(Arrays.hashCode(speech.pcm())), "Duplicate voice presentation for " + voice);
         }
     }
 }

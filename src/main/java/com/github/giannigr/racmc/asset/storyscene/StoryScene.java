@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /** Detached, in-memory presentation. Positions and camera directions are in source Z-up axes. */
 public final class StoryScene {
@@ -57,22 +58,32 @@ public final class StoryScene {
     private final long generation;
     private final List<Rig> rigs;
     private final List<Chunk> chunks;
-    private final StorySceneLanguage language;
+    private final Set<StorySceneLanguage> subtitleLanguages;
+    private final Set<StorySceneLanguage> speechLanguages;
+    private final StorySceneLanguage subtitleLanguage;
     private final Speech speech;
 
     StoryScene(StorySceneDescriptor descriptor, long generation, List<Rig> rigs, List<Chunk> chunks,
-               StorySceneLanguage language, Speech speech) {
+               Set<StorySceneLanguage> subtitleLanguages, Set<StorySceneLanguage> speechLanguages,
+               StorySceneLanguage subtitleLanguage, Speech speech) {
         this.descriptor = descriptor;
         this.generation = generation;
         this.rigs = List.copyOf(rigs);
         this.chunks = List.copyOf(chunks);
-        this.language = language;
+        this.subtitleLanguages = Set.copyOf(subtitleLanguages);
+        this.speechLanguages = Set.copyOf(speechLanguages);
+        this.subtitleLanguage = subtitleLanguage;
         this.speech = speech;
     }
 
     public StorySceneDescriptor descriptor() { return descriptor; }
     public long generation() { return generation; }
     public List<Rig> rigs() { return rigs; }
+    /** Source languages with at least one nonblank line, independent of subtitle visibility. */
+    public Set<StorySceneLanguage> subtitleLanguages() { return subtitleLanguages; }
+    /** Source languages with a verified directory entry, independent of dialogue playback. */
+    public Set<StorySceneLanguage> speechLanguages() { return speechLanguages; }
+    public Optional<StorySceneLanguage> subtitleLanguage() { return Optional.ofNullable(subtitleLanguage); }
     public Optional<Speech> speech() { return Optional.ofNullable(speech); }
     public int speechStartTick() { return chunks.getFirst().audioTick(); }
     public int speechSampleAt(int tick) {
@@ -110,11 +121,13 @@ public final class StoryScene {
     }
 
     public Optional<String> subtitle(int tick) {
-        for (Subtitle row : chunk(tick).subtitles()) {
+        var subtitles = chunk(tick).subtitles();
+        if (subtitleLanguage == null) return Optional.empty();
+        for (Subtitle row : subtitles) {
             if (tick >= row.start() && tick <= row.end()) {
-                String text = row.text().get(language.ordinal());
-                if (text.isEmpty()) text = row.text().getFirst();
-                return text.isEmpty() ? Optional.empty() : Optional.of(text);
+                String text = row.text().get(subtitleLanguage.ordinal());
+                if (text.isBlank()) text = row.text().getFirst();
+                return text.isBlank() ? Optional.empty() : Optional.of(text);
             }
         }
         return Optional.empty();

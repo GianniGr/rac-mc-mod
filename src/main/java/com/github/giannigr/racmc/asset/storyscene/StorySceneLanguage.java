@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.asset.storyscene;
 
 import java.util.Locale;
+import java.util.Set;
 
 /** Subtitle order; speech has an unused slot after English. */
 public enum StorySceneLanguage {
@@ -8,6 +9,12 @@ public enum StorySceneLanguage {
 
     int speechSlot() {
         return this == ENGLISH ? 0 : ordinal() + 1;
+    }
+
+    /** A missing track falls back to English only, never to an unrelated translation. */
+    StorySceneLanguage availableOrEnglish(Set<StorySceneLanguage> available) {
+        if (available.contains(this)) return this;
+        return available.contains(ENGLISH) ? ENGLISH : null;
     }
 
     public static StorySceneLanguage fromLocale(String locale) {
