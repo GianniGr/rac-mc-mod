@@ -8,6 +8,10 @@ allprojects {
     if (!(stage in ['check', 'write', 'read', 'operator', 'originalRoom', 'oldOriginalRoom', 'platformCheck', 'platformWrite', 'platformRead',
                     'kerwanCheck', 'kerwanWrite', 'kerwanRead', 'kerwanOriginalApproach', 'kerwanOriginalApproachCreative',
                     'kerwanCableWiring',
+                    'kerwanOriginalHelgaFront', 'kerwanOriginalHelgaFrontCreative',
+                    'kerwanOriginalHelgaCourse', 'kerwanOriginalHelgaCourseCreative',
+                    'kerwanOriginalCable0', 'kerwanOriginalCable1',
+                    'kerwanOriginalCable0Creative', 'kerwanOriginalCable1Creative',
                     'rilgarCheck', 'rilgarRead', 'rilgarLegacyRead',
                     'rilgarUpgradeRead', 'rilgarOccupiedRead', 'aridiaWrite', 'aridiaRead',
                     'aridiaCheckpointWrite', 'aridiaCheckpointRead',
@@ -62,7 +66,7 @@ allprojects {
         neoForge.runs.gameTestServer.gameDirectory = new File(directory, 'runtime')
         neoForge.runs.gameTestServer.systemProperty('neoforge.enabledGameTestNamespaces', 'racmc_novalis_travel')
         neoForge.runs.gameTestServer.systemProperty('racmc.novalisTravelStage', stage)
-        if (!stage.startsWith('rilgar') && !stage.startsWith('aridia') && !stage.startsWith('kerwanOriginalApproach')) {
+        if (!stage.startsWith('rilgar') && !stage.startsWith('aridia') && !stage.startsWith('kerwanOriginal')) {
             neoForge.runs.gameTestServer.systemProperty('racmc.shipLegacyProfile', 'true')
         }
     }

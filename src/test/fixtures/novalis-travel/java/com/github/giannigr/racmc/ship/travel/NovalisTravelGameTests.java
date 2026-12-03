@@ -11,6 +11,7 @@ import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.kerwan.KerwanCableLayout;
 import com.github.giannigr.racmc.kerwan.KerwanCablePose;
 import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
+import com.github.giannigr.racmc.kerwan.KerwanHelgaCourseFixture;
 import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.loot.Rac1BoltLedger;
 import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork;
@@ -177,7 +178,7 @@ public final class NovalisTravelGameTests {
         String stage = System.getProperty("racmc.novalisTravelStage", "");
         if ("originalRoom".equals(stage) || "oldOriginalRoom".equals(stage)
                 || "planetWrite".equals(stage) || "planetRead".equals(stage) || "novalisSitesOriginal".equals(stage)
-                || stage.startsWith("kerwanOriginalApproach")) {
+                || stage.startsWith("kerwanOriginal")) {
             var storage = ((NovalisCollisionServerAccess) event.getServer()).racmc$novalisStorage();
             NovalisCollisionWorld.dedicatedLaunch(storage, storage.hasWorldData());
         }
@@ -894,13 +895,17 @@ public final class NovalisTravelGameTests {
             kerwanCableWiring(h, city);
             return;
         }
-        if (stage.startsWith("kerwanOriginalApproach")) {
+        if (stage.startsWith("kerwanOriginal")) {
             h.assertTrue(LevelTriangleMeshes.get(city).isPresent()
                             && NovalisCollisionWorld.identity(overworld.getServer(), KerwanLevel.LEVEL).original(),
                     "This fixture requires the admitted original Kerwan profile");
         }
         ServerPlayer pilot = login(overworld, KERWAN_VISITOR);
-        if (stage.equals("kerwanOriginalApproachCreative")) pilot.setGameMode(GameType.CREATIVE);
+        if (stage.startsWith("kerwanOriginal") && stage.endsWith("Creative")) pilot.setGameMode(GameType.CREATIVE);
+        if (stage.startsWith("kerwanOriginalHelga") || stage.startsWith("kerwanOriginalCable")) {
+            // Fixture starting equipment, equivalent to carrying the normal tool into Kerwan.
+            pilot.getInventory().setItem(17, new ItemStack(RacMcItems.OMNIWRENCH.get()));
+        }
         var arrivalChunks = travelHalo(pilot, KerwanLevel.ARRIVAL);
         if (stage.equals("kerwanRead")) {
             h.assertTrue(pilot.serverLevel() == city && "kerwan_landing".equals(context(pilot).getString("route")),
@@ -982,12 +987,13 @@ public final class NovalisTravelGameTests {
                             h.succeed();
                             return;
                         }
-                        checkKerwanTerrain(h, pilot, stage.startsWith("kerwanOriginalApproach"));
+                        checkKerwanTerrain(h, pilot, stage);
                     });
         });
     }
 
-    private static void checkKerwanTerrain(GameTestHelper h, ServerPlayer pilot, boolean original) {
+    private static void checkKerwanTerrain(GameTestHelper h, ServerPlayer pilot, String stage) {
+        boolean original = stage.startsWith("kerwanOriginal");
         var city = pilot.serverLevel();
         Set<ChunkPos> chunks = new HashSet<>();
         for (int x = -2; x <= 1; x++) {
@@ -1017,6 +1023,16 @@ public final class NovalisTravelGameTests {
                 var greeter = KerwanLevel.sourceToWorld(222.8500061, 142.9299927, 48.0289993);
                 h.assertTrue(pilot.position().distanceToSqr(greeter) < 1 && pilot.onGround(),
                         "Could not walk from the original landing to the course greeter's apron");
+                if (stage.startsWith("kerwanOriginalHelga")) {
+                    KerwanHelgaCourseFixture.verifyFront(h, pilot, stage.startsWith("kerwanOriginalHelgaCourse"));
+                    if (stage.startsWith("kerwanOriginalHelgaCourse")) return;
+                }
+                if (stage.startsWith("kerwanOriginalCable")) {
+                    chunks.forEach(pos -> city.getChunkSource().removeRegionTicket(FIXTURE_TICKET, pos, 0, pos));
+                    var witness = KerwanHelgaCourseFixture.prePurchaseCable(stage.startsWith("kerwanOriginalCable0") ? 0 : 1);
+                    isolatedOriginalCable(h, pilot, witness);
+                    return;
+                }
             }
             walkKerwan(h, pilot, route.reversed(), heightTolerance);
             walkKerwan(h, pilot, List.of(KerwanLevel.ARRIVAL, KerwanLevel.DEPARTURE), heightTolerance);
@@ -1081,6 +1097,80 @@ public final class NovalisTravelGameTests {
                             && pilot.getXRot() == saved.getCompound("overworld").getFloat("pitch")
                             && !pilot.getPersistentData().contains(ANCHOR),
                     "Original Kerwan return did not use and consume the exact saved berth");
+            logout(pilot);
+        }).thenSucceed();
+    }
+
+    private static void isolatedOriginalCable(GameTestHelper h, ServerPlayer pilot,
+                                               KerwanHelgaCourseFixture.CableWitness witness) {
+        var city = pilot.serverLevel();
+        var sink = (PacketSink) connection(pilot);
+        var span = new AABB(witness.entry(), witness.landing()).inflate(2);
+        var start = new ChunkPos(BlockPos.containing(span.minX, span.minY, span.minZ));
+        var end = new ChunkPos(BlockPos.containing(span.maxX, span.maxY, span.maxZ));
+        Set<ChunkPos> chunks = new HashSet<>();
+        for (int x = start.x; x <= end.x; x++) {
+            for (int z = start.z; z <= end.z; z++) {
+                var at = new ChunkPos(x, z);
+                city.getChunkSource().addRegionTicket(FIXTURE_TICKET, at, 0, at);
+                chunks.add(at);
+            }
+        }
+        h.startSequence().thenWaitUntil(() -> {
+            boolean ready = chunks.stream().allMatch(pos -> city.getChunkSource().getChunkNow(pos.x, pos.z) != null
+                    && city.areEntitiesLoaded(pos.toLong()));
+            if (!ready) allowBackgroundChunkTime();
+            h.assertTrue(ready, "Isolated cable corridor has not loaded");
+        }).thenExecute(() -> {
+            KerwanHelgaCourseFixture.verifyEquipment(h, pilot);
+            System.out.printf("P173_COURSE_ISOLATED_RELOCATION cable=%d reachedFrom=QWARK_APRON%n", witness.row());
+            pilot.teleportTo(witness.entry().x, witness.entry().y, witness.entry().z);
+            acknowledgeTeleport(pilot, sink);
+            pilot.setYRot(witness.yaw());
+            pilot.setOnGround(true);
+            pilot.jumpFromGround();
+            var wrench = pilot.getInventory().getItem(17);
+            int[] jumpSteps = {0};
+            boolean[] slid = {false};
+            h.startSequence().thenWaitUntil(() -> {
+                if (KerwanCablePose.of(pilot) == KerwanCablePose.IDLE && !slid[0] && jumpSteps[0] < 12) {
+                    var delta = pilot.getDeltaMovement();
+                    pilot.move(MoverType.SELF, new Vec3(0, delta.y, 0));
+                    pilot.setDeltaMovement(0, (delta.y - .08) * .98, 0);
+                    jumpSteps[0]++;
+                }
+                acknowledgeTeleport(pilot, sink);
+                pilot.doTick();
+                int phase = KerwanCablePose.of(pilot);
+                slid[0] |= phase == KerwanCablePose.SLIDE;
+                h.assertTrue(slid[0] && phase == KerwanCablePose.IDLE,
+                        "Isolated cable " + witness.row() + " has not released: " + pilot.position());
+            }).thenExecute(() -> {
+                h.assertTrue(pilot.position().distanceToSqr(witness.release()) < .25
+                                && pilot.getDeltaMovement().lengthSqr() > .001,
+                        "Isolated cable released outside its witnessed envelope or lost momentum");
+                verifyIsolatedCableLanding(h, pilot, witness, wrench, chunks);
+            });
+        });
+    }
+
+    private static void verifyIsolatedCableLanding(GameTestHelper h, ServerPlayer pilot,
+                                                   KerwanHelgaCourseFixture.CableWitness witness,
+                                                   ItemStack wrench, Set<ChunkPos> chunks) {
+        var city = pilot.serverLevel();
+        h.startSequence().thenWaitUntil(() -> {
+            pilot.doTick();
+            h.assertTrue(pilot.onGround() && NovalisTerrainSupport.hasSafeSupport(city, pilot, pilot.getBoundingBox()),
+                    "Isolated cable " + witness.row() + " has not landed on real support");
+        }).thenExecute(() -> {
+            h.assertTrue(pilot.position().distanceToSqr(witness.landing()) < 2.25,
+                    "Isolated cable missed its witnessed landing: " + pilot.position());
+            KerwanHelgaCourseFixture.verifyEquipment(h, pilot);
+            h.assertTrue(pilot.getInventory().getItem(17) == wrench && wrench.getCount() == 1
+                            && wrench.getDamageValue() == 0,
+                    "Isolated cable changed the carried wrench");
+            System.out.printf("P173_COURSE_ISOLATED_CABLE_PASS row=%d feet=%s%n", witness.row(), pilot.position());
+            chunks.forEach(pos -> city.getChunkSource().removeRegionTicket(FIXTURE_TICKET, pos, 0, pos));
             logout(pilot);
         }).thenSucceed();
     }
