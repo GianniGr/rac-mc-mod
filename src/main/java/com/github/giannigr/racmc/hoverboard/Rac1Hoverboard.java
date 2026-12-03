@@ -70,7 +70,6 @@ public final class Rac1Hoverboard extends Entity {
     private Vec3 trackingTarget;
     private float trackingYaw;
     private int trackingSteps;
-    private final RiderTracking riderTracking = new RiderTracking();
     private float priorBank;
     private float visualBank;
     private int visualAirTicks;
@@ -431,7 +430,6 @@ public final class Rac1Hoverboard extends Entity {
         trackingTarget = new Vec3(x, y, z);
         trackingYaw = yaw;
         trackingSteps = 2;
-        riderTracking.sample();
     }
 
     @Override public double lerpTargetX() { return trackingTarget == null ? getX() : trackingTarget.x; }
@@ -441,12 +439,9 @@ public final class Rac1Hoverboard extends Entity {
 
     @Override public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
         super.onSyncedDataUpdated(key);
-        if (level().isClientSide) {
-            if (INPUT_EPOCH.equals(key) || REBASE.equals(key)) riderTracking.reset();
-            if (REBASE.equals(key) && trackingTarget != null) {
-                snap(trackingTarget, trackingYaw);
-                trackingSteps = 0;
-            }
+        if (level().isClientSide && REBASE.equals(key) && trackingTarget != null) {
+            snap(trackingTarget, trackingYaw);
+            trackingSteps = 0;
         }
     }
 
@@ -454,13 +449,7 @@ public final class Rac1Hoverboard extends Entity {
         priorBank = visualBank;
         visualBank = entityData.get(BANK);
         visualAirTicks = isVehicle() && isReleased() && !isBoardGrounded() ? visualAirTicks + 1 : 0;
-        if (trackingSteps == 0) {
-            riderTracking.reset();
-            return;
-        }
-        boolean localReleasedRide = isReleased() && getFirstPassenger() instanceof Player rider && rider.isLocalPlayer();
-        if (riderTracking.advanceDirectly(localReleasedRide, position().distanceToSqr(trackingTarget),
-                Mth.wrapDegrees(trackingYaw - getYRot()))) trackingSteps = 1;
+        if (trackingSteps == 0) return;
         float weight = 1F / trackingSteps--;
         setPos(position().lerp(trackingTarget, weight));
         setYRot(Mth.rotLerp(weight, getYRot(), trackingYaw));
