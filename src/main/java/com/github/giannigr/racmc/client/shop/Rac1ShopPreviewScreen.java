@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.shop;
 
 import com.github.giannigr.racmc.block.Rac1VendorBlockEntity;
+import com.github.giannigr.racmc.novalis.NovalisNpc;
 import com.github.giannigr.racmc.client.Rac1BoltHudLayout;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.asset.pda.Rac1PdaRemoteAudio.Role;
@@ -22,7 +23,7 @@ import org.lwjgl.glfw.GLFW;
 /** Per-viewer original menu drawing/input; all commerce goes through server-issued quotes. */
 public final class Rac1ShopPreviewScreen extends Screen {
     private static final org.slf4j.Logger LOGGER=org.slf4j.LoggerFactory.getLogger(Rac1ShopPreviewScreen.class);
-    private final Rac1VendorBlockEntity vendor;
+    private final Object vendor;
     private final Rac1ShopFacing facing;
     private final Path path;
     private final Object cache;
@@ -65,14 +66,17 @@ public final class Rac1ShopPreviewScreen extends Screen {
     private final long clickNanos;
     private long sourceReadyNanos,gpuPreparationNanos,gpuPanelsReadyNanos,textureReadyNanos;
     private boolean preparedAtOpen,usableLogged;
-    Rac1ShopPreviewScreen(Rac1VendorBlockEntity vendor,Path path,Object cache,String discKey,UUID token,long clickNanos,
+    Rac1ShopPreviewScreen(Object vendor,Path path,Object cache,String discKey,UUID token,long clickNanos,
                           Rac1ShopFacing facing) {
         super(Component.literal("Gadgetron"));
         this.vendor=vendor; this.path=path; this.cache=cache; this.discKey=discKey;
         this.facing=facing;
         this.mediaGeneration=RacMcClient.media().generation();
         this.clickNanos=clickNanos;
-        commerce=new Rac1ShopScreenCommerce(token,Rac1ShopOffer.registered(false));
+        boolean landing=vendor instanceof NovalisNpc;
+        commerce=new Rac1ShopScreenCommerce(token,landing
+                ? Rac1ShopOffer.novalisLandingStock().stream().filter(Rac1ShopOffer::isRegistered).toList()
+                : Rac1ShopOffer.registered(false),landing);
         flow=commerce.flow(); catalog=commerce.catalog(); quantity=commerce.quantity();
         // Owner-accepted provisional clock; all sound stays owned by this private screen.
         this.presenterSession=new Rac1ShopPresenterSession(() -> minecraft!=null && minecraft.screen==this
@@ -110,12 +114,12 @@ public final class Rac1ShopPreviewScreen extends Screen {
             LOGGER.warn("Original Gadgetron {} cue unavailable",role,failure);
         }
     }
-    Rac1VendorBlockEntity animationTarget() { return valid() ? vendor:null; }
+    Object animationTarget() { return valid() ? vendor:null; }
     Rac1ShopFacing facing() { return facing; }
     private boolean compositionVisible() {
         return texture!=null && error==null && Rac1ShopObserverClient.unfolded(vendor,facing);
     }
-    public static boolean suppressesWorld(Rac1VendorBlockEntity drawn) {
+    public static boolean suppressesWorld(Object drawn) {
         var mc=net.minecraft.client.Minecraft.getInstance();
         return mc.screen instanceof Rac1ShopPreviewScreen shop
                 && Rac1ShopAudience.suppressWorld(drawn,shop.vendor,shop.compositionVisible());
@@ -381,11 +385,20 @@ public final class Rac1ShopPreviewScreen extends Screen {
     }
     private boolean valid() {
         if (minecraft==null || minecraft.player==null || minecraft.level==null) return false;
-        boolean loaded=minecraft.level.hasChunkAt(vendor.getBlockPos());
+        if (vendor instanceof NovalisNpc actor) {
+            boolean present=actor.level()==minecraft.level && minecraft.level.getEntity(actor.getId())==actor;
+            return lifetime(present,minecraft.level.hasChunkAt(actor.blockPosition()),present && !actor.isRemoved(),
+                    actor.canUse(minecraft.player));
+        }
+        var block=(Rac1VendorBlockEntity)vendor;
+        boolean loaded=minecraft.level.hasChunkAt(block.getBlockPos());
+        return lifetime(block.getLevel()==minecraft.level,loaded,
+                loaded && !block.isRemoved() && minecraft.level.getBlockEntity(block.getBlockPos())==block,
+                minecraft.player.canInteractWithBlock(block.getBlockPos(),0));
+    }
+    private boolean lifetime(boolean sameLevel,boolean loaded,boolean present,boolean reach) {
         return new Rac1ShopPreviewLifetime(minecraft.player.isAlive(),minecraft.player.isSpectator(),
-                vendor.getLevel()==minecraft.level,loaded,
-                loaded && !vendor.isRemoved() && minecraft.level.getBlockEntity(vendor.getBlockPos())==vendor,
-                minecraft.player.canInteractWithBlock(vendor.getBlockPos(),0),
+                sameLevel,loaded,present,reach,
                 RacMcClient.assets().isReady() && RacMcClient.assets().content().orElse(null)==cache,
                 RacMcClient.media().isReady() && !RacMcClient.media().isChecking() && RacMcClient.media().generation()==mediaGeneration
                         && RacMcClient.media().configuredPath().filter(path::equals).isPresent()).open();

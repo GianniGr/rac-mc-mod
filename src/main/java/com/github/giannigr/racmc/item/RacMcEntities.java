@@ -16,6 +16,7 @@ import com.github.giannigr.racmc.item.weapon.morph.MorphORayChicken;
 import com.github.giannigr.racmc.item.weapon.ryno.RynoMissile;
 import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonShot;
 import com.github.giannigr.racmc.item.weapon.visibomb.VisibombMissile;
+import com.github.giannigr.racmc.novalis.NovalisNpc;
 import com.github.giannigr.racmc.shifty.ShiftySalesman;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.entity.EntityType;
@@ -125,6 +126,11 @@ public final class RacMcEntities {
             ENTITIES.register("helga", () -> EntityType.Builder.<Helga>of(Helga::new, MobCategory.MISC)
                     .sized(2.8F, 2.0F).eyeHeight(1.6F).clientTrackingRange(8).updateInterval(1)
                     .fireImmune().noSummon().build("helga"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<NovalisNpc>> NOVALIS_NPC =
+            ENTITIES.register("novalis_npc", () -> EntityType.Builder.<NovalisNpc>of(NovalisNpc::new, MobCategory.MISC)
+                    .sized(.85F, 1.65F).eyeHeight(1.35F).clientTrackingRange(8)
+                    .fireImmune().noSave().noSummon().build("novalis_npc"));
 
     private RacMcEntities() {
         throw new UnsupportedOperationException("Utility class");

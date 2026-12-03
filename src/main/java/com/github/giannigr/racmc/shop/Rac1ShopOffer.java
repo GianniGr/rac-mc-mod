@@ -68,6 +68,11 @@ public enum Rac1ShopOffer {
                 .toList();
     }
 
+    /** First-visit L01 stock. The Bomb Glove row only sells ammo for a carried glove. */
+    public static List<Rac1ShopOffer> novalisLandingStock() {
+        return List.of(BOMB_AMMO, PYROCITOR);
+    }
+
     public boolean isRegistered() {
         return stock.weapon().isPresent() && (weaponOnly() || stock.ammo().isPresent());
     }

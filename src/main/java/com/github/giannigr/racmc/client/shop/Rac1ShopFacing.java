@@ -11,11 +11,21 @@ record Rac1ShopFacing(float radians) {
     private static final float FOLD_SECONDS=40/60f;
 
     static Rac1ShopFacing toward(int blockX,int blockZ,double playerX,double playerZ) {
-        double x=playerX-(blockX+ANCHOR),z=playerZ-(blockZ+ANCHOR);
+        return towardAnchor(blockX+ANCHOR,blockZ+ANCHOR,playerX,playerZ);
+    }
+
+    static Rac1ShopFacing towardAnchor(double anchorX,double anchorZ,double playerX,double playerZ) {
+        double x=playerX-anchorX,z=playerZ-anchorZ;
         if (!Double.isFinite(x) || !Double.isFinite(z) || Math.hypot(x,z)<1e-4)
             return new Rac1ShopFacing(0);
         // The import's (x,z,-y) leaves +X as front; positive MC Y rotation sends +X toward -Z.
         return new Rac1ShopFacing((float)-Math.atan2(z,x));
+    }
+
+    static Rac1ShopFacing towardActor(com.github.giannigr.racmc.novalis.NovalisNpc actor,double playerX,double playerZ) {
+        var absolute=towardAnchor(actor.getX(),actor.getZ(),playerX,playerZ);
+        return new Rac1ShopFacing(net.minecraft.util.Mth.wrapDegrees(
+                (float)Math.toDegrees(absolute.radians)+90+actor.getYRot())*net.minecraft.util.Mth.DEG_TO_RAD);
     }
 
     float yaw(Rac1ShopMotion.Frame frame) {

@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.*;
 import com.github.giannigr.racmc.asset.shop.Rac1ShopKioskPose;
 import com.github.giannigr.racmc.block.Rac1VendorBlockEntity;
+import com.github.giannigr.racmc.novalis.NovalisNpc;
 import com.github.giannigr.racmc.shop.*;
 import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.*;
@@ -25,7 +26,7 @@ public final class Rac1ShopObserverClient {
         Rac1ShopMotion.Stamp stamp;
         Rac1ShopKioskPose pose;
     }
-    private static final Map<Rac1VendorBlockEntity,Local> poses=new WeakHashMap<>();
+    private static final Map<Object,Local> poses=new WeakHashMap<>();
     private static Object world,assets;
     private static Rac1VendorAsset failedSource;
     private Rac1ShopObserverClient() {}
@@ -37,7 +38,7 @@ public final class Rac1ShopObserverClient {
         if (world!=mc.level) { poses.clear(); world=mc.level; }
         if (assets!=content) { poses.clear(); failedSource=null; assets=content; }
     }
-    public static PhysicalPose pose(Rac1VendorBlockEntity vendor,Rac1VendorAsset source,float partialTick) {
+    public static PhysicalPose pose(Object vendor,Rac1VendorAsset source,float partialTick) {
         var mc=Minecraft.getInstance(); generation(mc);
         if (source==null || source==failedSource) return null;
         long profile=Rac1ShopFrameProfile.begin();
@@ -50,14 +51,13 @@ public final class Rac1ShopObserverClient {
         }
         finally { Rac1ShopFrameProfile.end(Rac1ShopFrameProfile.Stage.KIOSK_POSE,profile); }
     }
-    static boolean unfolded(Rac1VendorBlockEntity vendor,Rac1ShopFacing facing) {
+    static boolean unfolded(Object vendor,Rac1ShopFacing facing) {
         var local=poses.get(vendor);
         return local!=null && local.motion.openedFor(facing);
     }
-    private static PhysicalPose sample(Rac1VendorBlockEntity vendor,Rac1VendorAsset source,float partialTick) {
-        var mc=Minecraft.getInstance();
+    private static PhysicalPose sample(Object vendor,Rac1VendorAsset source,float partialTick) {
         var local=poses.get(vendor);
-        if (local==null || local.stamp==null || source==null || vendor.getLevel()!=mc.level || mc.level==null) return null;
+        if (local==null || local.stamp==null || !present(Minecraft.getInstance(),vendor)) return null;
         var frame=local.motion.display(partialTick);
         if (frame.phase()==Rac1ShopMotion.Phase.CLOSED) return null;
         if (local.pose==null) local.pose=new Rac1ShopKioskPose(source.body());
@@ -86,14 +86,21 @@ public final class Rac1ShopObserverClient {
         while (entries.hasNext()) {
             var entry=entries.next();
             var vendor=entry.getKey();
-            if (vendor.isRemoved() || vendor.getLevel()!=mc.level
-                    || !mc.level.hasChunkAt(vendor.getBlockPos())
-                    || mc.level.getBlockEntity(vendor.getBlockPos())!=vendor) { entries.remove(); continue; }
+            if (!present(mc,vendor)) { entries.remove(); continue; }
             var local=entry.getValue();
             local.stamp=local.motion.tick(vendor==target ? shop.facing():null);
             if (vendor==target || target==null) Rac1ShopFrameProfile.phase(local.stamp.phase(),vendor!=target);
             if (local.stamp.phase()==Rac1ShopMotion.Phase.CLOSED) entries.remove();
         }
+    }
+    private static boolean present(Minecraft mc,Object target) {
+        if (mc.level==null) return false;
+        if (target instanceof NovalisNpc actor) {
+            return !actor.isRemoved() && actor.level()==mc.level && mc.level.getEntity(actor.getId())==actor;
+        }
+        var block=(Rac1VendorBlockEntity)target;
+        return !block.isRemoved() && block.getLevel()==mc.level && mc.level.hasChunkAt(block.getBlockPos())
+                && mc.level.getBlockEntity(block.getBlockPos())==block;
     }
     @SubscribeEvent public static void unload(ChunkEvent.Unload event) {
         if (!event.getLevel().isClientSide()) return;

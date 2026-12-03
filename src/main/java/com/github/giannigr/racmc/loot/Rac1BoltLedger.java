@@ -26,6 +26,7 @@ public final class Rac1BoltLedger extends SavedData {
     private final Map<UUID, Long> revisions = new HashMap<>();
     private final Map<UUID, Integer> goldBoltGrants = new HashMap<>();
     private final Map<UUID, Integer> goldWeapons = new HashMap<>();
+    private final Map<UUID, Set<ResourceLocation>> paidEntitlements = new HashMap<>();
     private final Map<UUID, Pickup> pickups = new LinkedHashMap<>();
     private final Set<UUID> rewarded = new HashSet<>();
     private final Map<RaceResult, RaceAward> raceAwards = new LinkedHashMap<>();
@@ -34,6 +35,7 @@ public final class Rac1BoltLedger extends SavedData {
     private record RaceAward(int amount, boolean paid) {}
 
     public enum RaceCredit { PAID, ALREADY_PAID, PENDING, NONE }
+    public enum EntitlementPurchase { PURCHASED, ALREADY_OWNED, INSUFFICIENT }
 
     public record Pickup(UUID id, ResourceKey<Level> dimension, double x, double y, double z,
                          int value, State motion) {}
@@ -166,7 +168,32 @@ public final class Rac1BoltLedger extends SavedData {
 
     /** Vendors use this account, never inventory cosmetic items. */
     public boolean tryDebit(ServerPlayer player, long amount) {
+        if (!debit(player.getUUID(), amount)) return false;
+        Rac1BoltNetwork.send(player, this, false);
+        return true;
+    }
+
+    public boolean ownsPaidEntitlement(UUID player, ResourceLocation entitlement) {
+        return paidEntitlements.getOrDefault(player, Set.of()).contains(entitlement);
+    }
+
+    /** A trusted offer supplies terms. The receipt and balance are saved in the same account. */
+    public EntitlementPurchase buyEntitlement(ServerPlayer player, ResourceLocation entitlement, long price) {
+        if (!player.server.isSameThread()) throw new IllegalStateException("Entitlement purchase off the server thread");
+        Objects.requireNonNull(entitlement);
+        if (price <= 0) throw new IllegalArgumentException("Invalid entitlement price");
         UUID id = player.getUUID();
+        if (ownsPaidEntitlement(id, entitlement)) return EntitlementPurchase.ALREADY_OWNED;
+        if (!debit(id, price)) return EntitlementPurchase.INSUFFICIENT;
+        paidEntitlements.computeIfAbsent(id, key -> new HashSet<>()).add(entitlement);
+        if (player.connection != null && player.connection.isAcceptingMessages()
+                && player.connection.hasChannel(Rac1BoltNetwork.Balance.TYPE)) {
+            Rac1BoltNetwork.send(player, this, false);
+        }
+        return EntitlementPurchase.PURCHASED;
+    }
+
+    private boolean debit(UUID id, long amount) {
         long balance = balance(id);
         if (amount < 0 || balance < amount) return false;
         balances.put(id, balance - amount);
@@ -178,7 +205,6 @@ public final class Rac1BoltLedger extends SavedData {
                 entry.setValue(new RaceAward(award.amount(), true));
             }
         }
-        Rac1BoltNetwork.send(player, this, false);
         return true;
     }
 
@@ -253,6 +279,12 @@ public final class Rac1BoltLedger extends SavedData {
             if (grant != 0) account.putInt("goldBoltGrants", grant);
             int paid = goldWeaponMask(id);
             if (paid != 0) account.putInt("goldWeapons", paid);
+            var entitlements = paidEntitlements.get(id);
+            if (entitlements != null) {
+                var ids = new ListTag();
+                entitlements.stream().sorted().forEach(key -> ids.add(StringTag.valueOf(key.toString())));
+                account.put("paidEntitlements", ids);
+            }
             accounts.add(account);
         });
         tag.put("accounts", accounts);
@@ -297,6 +329,10 @@ public final class Rac1BoltLedger extends SavedData {
                 paid |= mask & (1 << weapon.index());
             }
             if (paid != 0) ledger.goldWeapons.put(id, paid);
+            for (Tag entitlement : account.getList("paidEntitlements", Tag.TAG_STRING)) {
+                ledger.paidEntitlements.computeIfAbsent(id, key -> new HashSet<>())
+                        .add(ResourceLocation.parse(entitlement.getAsString()));
+            }
             // Legacy accounts may also contain shiftyPurchase. Sale eligibility now uses carried stock.
         }
         for (Tag entry : tag.getList("pickups", Tag.TAG_COMPOUND)) {

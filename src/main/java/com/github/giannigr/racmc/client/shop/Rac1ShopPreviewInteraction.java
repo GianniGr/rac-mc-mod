@@ -3,7 +3,10 @@ package com.github.giannigr.racmc.client.shop;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.block.Rac1VendorBlockEntity;
 import com.github.giannigr.racmc.client.RacMcClient;
+import com.github.giannigr.racmc.novalis.NovalisNpc;
+import com.github.giannigr.racmc.novalis.NovalisNpcSite;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -34,6 +37,21 @@ public final class Rac1ShopPreviewInteraction {
             return;
         }
         Rac1ShopClientPackets.expect(event.getPos()); // server accepts the vanilla interaction and issues the nonce
+    }
+
+    @SubscribeEvent public static void useActor(PlayerInteractEvent.EntityInteract event) {
+        var mc=Minecraft.getInstance();
+        if (!event.getLevel().isClientSide || event.getHand()!=InteractionHand.MAIN_HAND
+                || !(event.getTarget() instanceof NovalisNpc actor) || actor.site()!=NovalisNpcSite.GADGETRON
+                || mc.screen!=null || mc.player==null || event.getEntity()!=mc.player || !actor.canUse(mc.player)) return;
+        var media=RacMcClient.media();
+        if (RacMcClient.assets().isReady() && media.isReady() && !media.isChecking()
+                && media.configuredPath().isPresent()) {
+            Rac1ShopClientPackets.expect(actor);
+        } else {
+            mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                    "Gadgetron preview needs the validated selected disc and ready asset cache."),true);
+        }
     }
     @EventBusSubscriber(modid=RacMcConstants.MOD_ID,value=Dist.CLIENT,bus=EventBusSubscriber.Bus.MOD)
     public static final class Reload {
