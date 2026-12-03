@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.novalis.collision;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile.Footprint;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.NovalisRoomTerrainGenerator;
 import java.util.List;
 import java.util.Set;
 
@@ -13,7 +14,7 @@ final class OriginalCollisionProfiles {
             NovalisLevel.SOURCE_LEVEL_ID, NovalisLevel.EXTERIOR_COLLISION);
 
     // Include every supported version, most recent first for each dimension.
-    static final List<OriginalCollisionProfile> ALL = List.of(NOVALIS);
+    static final List<OriginalCollisionProfile> ALL = List.of(NOVALIS, NovalisRoomTerrainGenerator.ORIGINAL);
 
     private OriginalCollisionProfiles() {}
 }
