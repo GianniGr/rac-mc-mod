@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.asset.effect;
 
+import com.github.giannigr.racmc.asset.Rac1TextureReader;
 import com.github.giannigr.racmc.cache.effect.Rac1EffectCacheCodec;
 import com.github.giannigr.racmc.disc.Rac1LevelAssets;
 import com.github.giannigr.racmc.effect.*;
@@ -64,6 +65,18 @@ class RealEffectBankTest {
                 var mesh = Rac1EffectMeshImporter.read(assets, sha1, id);
                 assertTrue(mesh.mesh().indices().length > 0);
                 assertFalse(mesh.textures().isEmpty());
+                var index = assets.coreIndex();
+                var binding = index.mobyClass(id);
+                assertEquals(binding.textureCount(), mesh.textures().size());
+                byte[] slots = binding.textureSlots();
+                for (int slot = 0; slot < binding.textureCount(); slot++) {
+                    var entry = index.mobyTextures().get(Byte.toUnsignedInt(slots[slot]));
+                    var legacy = Rac1TextureReader.read(assets.coreData(), index.texturesBase(), assets.gsRam(), entry);
+                    var texture = mesh.textures().get(slot);
+                    assertEquals(legacy.width(), texture.width());
+                    assertEquals(legacy.height(), texture.height());
+                    assertArrayEquals(legacy.pixels(), texture.pixels(), "Effect class " + id + ", slot " + slot);
+                }
                 if (id == Rac1ProceduralEffects.CRATE_SHARD || id == Rac1ProceduralEffects.CRATE_CHIP) {
                     var positions = mesh.mesh().positions();
                     double radiusSquared = 0;

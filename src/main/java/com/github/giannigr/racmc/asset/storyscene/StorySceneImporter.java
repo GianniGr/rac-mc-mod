@@ -8,6 +8,9 @@ import com.github.giannigr.racmc.asset.Rac1Skeleton;
 import com.github.giannigr.racmc.asset.Rac1SkinnedMesh;
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.Rac1TextureReader;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureKey;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureTable;
+import com.github.giannigr.racmc.asset.level.Rac1LevelTextures;
 import com.github.giannigr.racmc.asset.storyscene.StoryScene.*;
 import com.github.giannigr.racmc.disc.DiscFormatException;
 import com.github.giannigr.racmc.disc.Rac1DiscTables;
@@ -188,9 +191,9 @@ public final class StorySceneImporter {
                 if (selector < 0 || materials.containsKey(selector)) continue;
                 require(selector < slots.length, "actor texture slot");
                 int texture = Byte.toUnsignedInt(slots[selector]);
+                // Keep invalid actor bindings on the scene-format IOException path.
                 require(texture < index.mobyTextures().size(), "actor texture index");
-                var pixels = Rac1TextureReader.read(assets.coreData(), index.texturesBase(), assets.gsRam(),
-                        index.mobyTextures().get(texture));
+                var pixels = Rac1LevelTextures.classTexture(assets, new TextureKey(TextureTable.MOBY, texture));
                 materials.put(selector, new Material(texture, pixels));
             }
             var metal = reader.readMetalPackets();

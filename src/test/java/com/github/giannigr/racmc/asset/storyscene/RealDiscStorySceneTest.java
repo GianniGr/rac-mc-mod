@@ -2,8 +2,10 @@ package com.github.giannigr.racmc.asset.storyscene;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.asset.Rac1TextureReader;
 import com.github.giannigr.racmc.asset.storyscene.StorySceneImporter.TrackSelection;
 import com.github.giannigr.racmc.client.shop.Rac1ShopMetalGeometry;
+import com.github.giannigr.racmc.disc.Rac1LevelAssets;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
@@ -56,6 +58,7 @@ class RealDiscStorySceneTest {
                 assertEquals(6, scene.rigs().get(1).metal().size());
                 assertNotNull(scene.rigs().get(1).chrome());
                 for (var rig : scene.rigs()) assertFalse(rig.materials().isEmpty());
+                verifyActorTextureBytes(lease, scene);
                 assertEquals(keys, scene.actorKeyCount(0, 0));
                 assertEquals(lastKeys, scene.actorKeyCount(end - 1, 3));
                 var actualCuts = new ArrayList<Integer>();
@@ -103,6 +106,26 @@ class RealDiscStorySceneTest {
                 manager.invalidateLeases();
                 assertFalse(stale.isCurrent());
                 assertThrows(IOException.class, () -> StorySceneImporter.load(stale, descriptor, language));
+            }
+        }
+    }
+
+    private static void verifyActorTextureBytes(Rac1MediaLease lease, StoryScene scene) throws Exception {
+        var assets = Rac1LevelAssets.load(lease, scene.descriptor().level());
+        var index = assets.coreIndex();
+        for (var rig : scene.rigs()) {
+            byte[] slots = index.mobyClass(rig.classId()).textureSlots();
+            for (var binding : rig.materials().entrySet()) {
+                int selector = binding.getKey();
+                var material = binding.getValue();
+                int id = Byte.toUnsignedInt(slots[selector]);
+                assertEquals(id, material.textureIndex());
+                var entry = index.mobyTextures().get(id);
+                var legacy = Rac1TextureReader.read(assets.coreData(), index.texturesBase(), assets.gsRam(), entry);
+                assertEquals(legacy.width(), material.texture().width());
+                assertEquals(legacy.height(), material.texture().height());
+                assertArrayEquals(legacy.pixels(), material.texture().pixels(),
+                        "Story rig class " + rig.classId() + ", selector " + selector);
             }
         }
     }
