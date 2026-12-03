@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.ship.travel;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.aridia.AridiaLevel;
+import com.github.giannigr.racmc.clank.Rac1ClankTravel;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.gold.GoldCaseFixtureFunds;
@@ -1264,6 +1265,14 @@ public final class NovalisTravelGameTests {
             int pose = KerwanCablePose.of(pilot);
             if (pose == KerwanCablePose.SLIDE) {
                 h.assertTrue(slid[0] || lastPose[0] == KerwanCablePose.GRAB, "Live slide skipped the grab pose");
+                var input = new ServerboundMovePlayerPacket.PosRot(pilot.getX() + 1, pilot.getY() + 1,
+                        pilot.getZ() + 1, 12, 16, true);
+                var accepted = KerwanCableTravel.authoritativePacket(pilot, input);
+                h.assertTrue(KerwanCableTravel.ownsTravel(pilot)
+                                && Rac1ClankTravel.replace(pilot) == Rac1ClankTravel.Result.OTHER_REPLACEMENT
+                                && accepted.getX(0) == pilot.getX() && accepted.getY(0) == pilot.getY()
+                                && accepted.getZ(0) == pilot.getZ() && accepted.getYRot(0) == 12,
+                        "A live cable must own shared travel and retain accepted feet");
                 slid[0] = true;
             }
             lastPose[0] = pose;
