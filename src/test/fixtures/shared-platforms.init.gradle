@@ -1,0 +1,23 @@
+// Use with novalis-travel.init.gradle for the existing disposable world preset and template.
+allprojects {
+    def stage = project.findProperty('sharedPlatformStage') ?: 'write'
+    if (!(stage in ['write', 'read'])) {
+        throw new GradleException('Supply sharedPlatformStage=write or read')
+    }
+    afterEvaluate {
+        def resources = new File(file(project.property('novalisTravelDirectory')), 'resources')
+        sourceSets.main.java.srcDirs('src/test/fixtures/shared-platforms/java', 'src/test/fixtures/novalis-terrain/java')
+        def template = tasks.register('generateSharedPlatformTemplate', Copy) {
+            dependsOn 'generateNovalisTravelFixture'
+            from new File(resources, 'data/racmc_novalis_travel/structure/empty.nbt')
+            into new File(resources, 'data/racmc_shared_platforms/structure')
+        }
+        tasks.named('processResources') { dependsOn template }
+        def run = neoForge.runs.gameTestServer
+        run.systemProperty('neoforge.enabledGameTestNamespaces', 'racmc_shared_platforms')
+        run.systemProperty('racmc.sharedPlatformStage', stage)
+        run.systemProperty('racmc.novalisTerrainTestStage', stage)
+        run.systemProperty('racmc.novalisMechanismRuntime',
+                (project.findProperty('sharedPlatformOriginal') == 'true').toString())
+    }
+}

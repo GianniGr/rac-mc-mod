@@ -56,7 +56,8 @@ record PlatformMotion(double progress, int direction, int ticksLeft, boolean arm
 
     PlatformMotion advance(PlatformRoute route) {
         double fullSpeed = 1.0 / route.travelTicks();
-        double nextSpeed = route.cyclic() ? fullSpeed : Math.min(fullSpeed, speed + fullSpeed / 20);
+        double nextSpeed = route.rampTicks() == 0 ? fullSpeed
+                : Math.min(fullSpeed, speed + fullSpeed / route.rampTicks());
         double next = Math.clamp(progress + direction * nextSpeed, 0, 1);
         if (next < 1E-9 || next > 1 - 1E-9) {
             return new PlatformMotion(Math.round(next), 0, route.dwellTicks(), armed, 0);

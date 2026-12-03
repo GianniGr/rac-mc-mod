@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.aridia;
 
+import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.platform.PlatformRoute;
+import com.github.giannigr.racmc.novalis.platform.PlatformRoute.Activation;
 import java.util.List;
 
 /** Unconditional class-651 factory lifts, using the original cylinder endpoints. */
@@ -13,14 +15,12 @@ public final class AridiaLiftRoutes {
 
     private static PlatformRoute lift(int row, double x, double y, double bottom, double top, int ticks) {
         // A 2-by-2 cap fits both shafts through the whole stroke; the broad visual rim clips the shaft corners.
-        return new PlatformRoute(row, 651, 1, .10, ticks, 18, 8,
-                List.of(AridiaLevel.sourceToWorld(x, y, bottom), AridiaLevel.sourceToWorld(x, y, top)));
+        return new PlatformRoute(row, 651, 1, .10, ticks, 18, 8, Activation.BOARD_OR_CALL, true, 20,
+                List.of(AridiaLevel.sourceToWorld(x, y, bottom), AridiaLevel.sourceToWorld(x, y, top)),
+                PlatformRoute.ENDPOINT_TIMES);
     }
 
     public static PlatformRoute byPlacement(int placement) {
-        for (var lift : ALL) {
-            if (placement == lift.placement()) return lift;
-        }
-        return null;
+        return NovalisPlatforms.registeredRoute(AridiaLevel.KEY, placement);
     }
 }

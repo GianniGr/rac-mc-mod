@@ -1,12 +1,14 @@
 package com.github.giannigr.racmc.novalis.platform;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import java.util.List;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -57,8 +59,7 @@ public final class NovalisPlatformEntity extends Entity {
     }
 
     public @Nullable PlatformRoute route() {
-        var route = PlatformRoute.byPlacement(level(), getEntityData().get(PLACEMENT));
-        return route == null ? null : route.forLevel(level());
+        return NovalisPlatforms.route(level(), getEntityData().get(PLACEMENT));
     }
 
     @Override
@@ -94,6 +95,17 @@ public final class NovalisPlatformEntity extends Entity {
         if (level().isClientSide && steps > 0) {
             setPos(position().lerp(target, 1.0 / steps));
             steps--;
+        }
+    }
+
+    /** Publish the admitted deck and carry each accepted rider in the same server tick. */
+    void publishAcceptedPose(Vec3 top, Vec3 step, List<Entity> riders) {
+        setPos(top);
+        for (var rider : riders) {
+            rider.setPos(rider.position().add(step));
+            rider.setOnGround(true);
+            rider.resetFallDistance();
+            if (rider instanceof ServerPlayer player) PlatformCarryNetwork.send(player, this, step);
         }
     }
 
