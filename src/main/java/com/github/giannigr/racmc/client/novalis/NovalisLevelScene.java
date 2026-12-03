@@ -39,7 +39,8 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
                          List<Surface> waterSurfaces, double sourceFramesPerTick, AABB originalPadBounds,
                          Map<Integer, NovalisPlatformRenderPose.Anchor> movingAnchors,
                          Map<Integer, Integer> staticCranks, Map<Integer, NovalisCrankRenderPose.Binding> crankParts,
-                         NovalisCrankArt crankArt, NovalisCrankAudio crankAudio) {
+                         NovalisCrankArt crankArt, NovalisCrankAudio crankAudio,
+                         Map<Integer, NovalisDryMotionDraw.Binding> dryMotion) {
     static final int VERTEX_BYTES = 28;
     static final int MAX_VERTICES_PER_PAGE = 32760;
     static final int MAX_INDICES_PER_PAGE = 65532;
@@ -54,7 +55,9 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
             .thenComparing(Material::clampT).thenComparingInt(Material::mipBias).thenComparing(Material::chrome);
 
     record Part(int ordinal, AABB bounds, int visibilityBit, double drawDistance) {}
-    record Span(Part part, int first, int count) {}
+    record Span(Part part, int first, int count, int dryFrame) {
+        Span(Part part, int first, int count) { this(part, first, count, 0); }
+    }
     record Page(Material material, byte[] vertices, byte[] indices, List<Span> spans) {
         int bytes() { return vertices.length + indices.length; }
     }
@@ -86,6 +89,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         var movingAnchors = new HashMap<Integer, NovalisPlatformRenderPose.Anchor>();
         var staticCranks = new HashMap<Integer, Integer>();
         var crankParts = new HashMap<Integer, NovalisCrankRenderPose.Binding>();
+        var dryMotion = new HashMap<Integer, NovalisDryMotionDraw.Binding>();
         long bytes = 0;
         AABB originalPadBounds = null;
         var terrain = art.terrain().stream().sorted(Comparator.comparingInt(Rac1LevelArt.Fragment::id)).toList();
@@ -117,6 +121,15 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
             }
             var localToWorld = instanceMatrix(sourceToWorld, m);
             bytes = append(mesh, localToWorld, origin, instance.lightArgb(), part, bytes, packing);
+            if (mesh.dryMotion() != null) {
+                var motion = mesh.dryMotion();
+                var pivot = sourceToWorld.transformPosition(new Vector3d(m.x(), m.y(), m.z()));
+                dryMotion.put(part.ordinal(), NovalisDryMotionDraw.Binding.from(new Vec3(pivot.x, pivot.y, pivot.z), motion));
+                for (int i = 0; i < motion.poses().size(); i++) {
+                    bytes = append(motion.poses().get(i).mesh(), localToWorld, origin, instance.lightArgb(),
+                            part, i + 1, bytes, packing);
+                }
+            }
         }
         if (crankArt != null) {
             for (var instance : crankArt.instances()) {
@@ -167,7 +180,8 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         double framesPerTick = art.revision() == Rac1DiscRevision.PAL_V2_00 ? 2.5 : 3;
         return new NovalisLevelScene(new Matrix4d(sourceToWorld).invert(), origin, blocksPerUnit, art.visibility(), art.fog(),
                 List.copyOf(parts), List.copyOf(pages), List.copyOf(textures), List.copyOf(water), framesPerTick, originalPadBounds,
-                Map.copyOf(movingAnchors), Map.copyOf(staticCranks), Map.copyOf(crankParts), crankArt, crankAudio);
+                Map.copyOf(movingAnchors), Map.copyOf(staticCranks), Map.copyOf(crankParts), crankArt, crankAudio,
+                Map.copyOf(dryMotion));
     }
 
     private static Matrix4d instanceMatrix(Matrix4dc sourceToWorld, Rac1LevelArt.Transform m) {
@@ -206,6 +220,12 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
 
     private static long append(Mesh mesh, Matrix4dc localToWorld, Vec3 origin, List<Integer> palette,
                                Part part, long bytes, Map<Material, PageBuilder> packing) throws InterruptedException {
+        return append(mesh, localToWorld, origin, palette, part, 0, bytes, packing);
+    }
+
+    private static long append(Mesh mesh, Matrix4dc localToWorld, Vec3 origin, List<Integer> palette,
+                               Part part, int dryFrame, long bytes, Map<Material, PageBuilder> packing)
+            throws InterruptedException {
         var linear = new Matrix3d(localToWorld);
         if (linear.determinant() == 0) {
             throw new IllegalArgumentException("Noninvertible level scenery placement.");
@@ -219,7 +239,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
                 throw new InterruptedException("Level preparation cancelled.");
             }
             var target = packing.computeIfAbsent(face.material(), PageBuilder::new);
-            target.beginFace(part, mesh.vertices().size());
+            target.beginFace(part, mesh.vertices().size(), dryFrame);
             int before = target.bytes();
             target.index(face.a(), mesh, localToWorld, normalMatrix, origin, palette, point, normal);
             target.index(face.b(), mesh, localToWorld, normalMatrix, origin, palette, point, normal);
@@ -256,6 +276,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         private ByteBuffer indices = buffer(1024);
         private int[] remap = new int[0];
         private Part current;
+        private int frame;
         private int start;
 
         PageBuilder(Material material) {
@@ -266,16 +287,17 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
             return vertices.position() + indices.position();
         }
 
-        void beginFace(Part part, int vertexCount) {
+        void beginFace(Part part, int vertexCount, int dryFrame) {
             int vertexLimit = MAX_VERTICES_PER_PAGE * VERTEX_BYTES;
             int indexLimit = MAX_INDICES_PER_PAGE * Short.BYTES;
             if (vertices.position() + 3 * VERTEX_BYTES > vertexLimit
                     || indices.position() + 3 * Short.BYTES > indexLimit) {
                 seal();
             }
-            if (part != current) {
+            if (part != current || frame != dryFrame) {
                 finishSpan();
                 current = part;
+                frame = dryFrame;
                 start = indices.position() / Short.BYTES;
                 if (remap.length < vertexCount) {
                     remap = new int[vertexCount];
@@ -306,7 +328,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
 
         private void finishSpan() {
             if (current != null) {
-                spans.add(new Span(current, start, indices.position() / Short.BYTES - start));
+                spans.add(new Span(current, start, indices.position() / Short.BYTES - start, frame));
             }
         }
 

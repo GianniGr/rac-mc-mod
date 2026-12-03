@@ -79,7 +79,9 @@ class RealNovalisMusicDiscTest {
                 var recreated = new NovalisMusicClient.Selection(lease.sourcePath(), lease.generation());
                 assertTrue(accepted.admits(accepted, media));
                 assertFalse(recreated.admits(accepted, media));
-                var score = NovalisMusicMedia.read(lease);
+                var visit = NovalisMusicMedia.readVisit(lease);
+                var score = visit.music();
+                assertAmbience(visit.ambience());
                 assertEquals(0, score.openingTrack());
                 assertEquals(9, score.pcm().size());
                 for (int slot = 0; slot < SAMPLES.length; slot++) {
@@ -102,6 +104,30 @@ class RealNovalisMusicDiscTest {
             }
         }
         assertFalse(Files.exists(unused));
+    }
+
+    private static void assertAmbience(List<NovalisDryAmbience.Emitter> emitters) {
+        assertEquals(List.of(0, 1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15, 16),
+                emitters.stream().map(NovalisDryAmbience.Emitter::row).toList());
+        var program = emitters.getFirst().program();
+        assertEquals(1800, program.initialDelay());
+        assertEquals(2400, program.randomDelay());
+        assertEquals(8, program.calls().size());
+        for (var clip : program.calls()) {
+            assertEquals(21, clip.cueId());
+            assertFalse(clip.repeat());
+            assertTrue(clip.gain() > 0 && clip.loopEnd() > 1000);
+        }
+        for (var emitter : emitters) {
+            assertSame(program, emitter.program());
+            assertTrue(emitter.admits(emitter.point(), false));
+            Vec3 edge = emitter.point().add(emitter.range() + 0.1, 0, 0);
+            assertFalse(emitter.admits(edge, false));
+            assertTrue(emitter.admits(edge, true));
+            assertFalse(emitter.admits(edge.add(1, 0, 0), true));
+        }
+        System.out.printf("Novalis local ambience: %d spheres; eight finite cue-21 samples: %s%n",
+                emitters.size(), program.calls().stream().map(clip -> clip.loopEnd()).toList());
     }
 
     private static void assertCrossings(List<NovalisMusicBox> boxes) {

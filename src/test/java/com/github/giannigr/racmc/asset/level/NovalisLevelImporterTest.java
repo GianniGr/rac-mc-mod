@@ -310,7 +310,24 @@ class NovalisLevelImporterTest {
         assertEquals(51, art.scenery().keySet().stream().filter(k -> k.kind() == SceneryKind.SHRUB).count());
         assertEquals(1508, instances.get(SceneryKind.TIE));
         assertEquals(1208, instances.get(SceneryKind.SHRUB));
-        assertEquals(85, instances.get(SceneryKind.MOBY));
+        assertEquals(214, instances.get(SceneryKind.MOBY));
+        for (var entry : Map.of(687, 1, 724, 89, 725, 36, 747, 3).entrySet()) {
+            var key = new ClassKey(SceneryKind.MOBY, entry.getKey());
+            assertEquals(entry.getValue().longValue(),
+                    art.instances().stream().filter(instance -> instance.key().equals(key)).count());
+            var mesh = art.scenery().get(key);
+            if (entry.getKey() == 687) {
+                assertNull(mesh.dryMotion());
+            } else {
+                var motion = mesh.dryMotion();
+                boolean grass = entry.getKey() != 747;
+                assertEquals(grass, motion.reactsToRunning());
+                assertEquals(grass ? 13 : 61, motion.poses().size());
+                assertEquals(grass ? 13 / 15f : 61 / 15f, motion.duration(), 0.00001);
+                assertNotEquals(motion.poses().getFirst().mesh().vertices(), motion.poses().get(6).mesh().vertices());
+                for (var pose : motion.poses()) checked(pose.mesh(), art, used);
+            }
+        }
         assertEquals(624_706, placedFaces.get(SceneryKind.TIE));
         assertEquals(430_644, placedFaces.get(SceneryKind.SHRUB));
         assertTrue(art.bounds().maxZ() >= 167.442825 && art.bounds().maxZ() < 200,

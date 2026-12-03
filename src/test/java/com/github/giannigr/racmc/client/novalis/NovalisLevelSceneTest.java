@@ -182,4 +182,32 @@ class NovalisLevelSceneTest {
         return new Rac1LevelArt(Rac1ArtLevel.NOVALIS, 7, Rac1DiscRevision.NTSC_U_V1_00, BOUNDS, terrain, scenery, instances,
                 Map.of(), null, FOG, List.of());
     }
+
+    @Test
+    void dryPoseSelectionUsesThePlayerForGrassAndAVisitClockForDecor() {
+        var grass = new NovalisLevelScene.Part(0, new AABB(0, 0, 0, 1, 1, 1), 0, 64);
+        var decor = new NovalisLevelScene.Part(1, grass.bounds(), 0, 64);
+        var motion = new NovalisDryMotionDraw(2, Map.of(
+                0, new NovalisDryMotionDraw.Binding(Vec3.ZERO, true, List.of(0f, .1f), .2),
+                1, new NovalisDryMotionDraw.Binding(Vec3.ZERO, false, List.of(0f, .1f), .2)), .75);
+        var idle = new NovalisLevelScene.Span(grass, 0, 3);
+        var touch = new NovalisLevelScene.Span(grass, 3, 3, 1);
+        var bent = new NovalisLevelScene.Span(grass, 6, 3, 2);
+        var loop = new NovalisLevelScene.Span(decor, 3, 3, 1);
+        Object player = new Object();
+        motion.sample(500, player, Vec3.ZERO, 0);
+        assertTrue(motion.selects(idle));
+        assertTrue(motion.selects(loop));
+        motion.sample(501, player, new Vec3(.8, 0, 0), .02);
+        assertTrue(motion.selects(idle));
+        motion.sample(502, player, new Vec3(.6, 0, 0), .02);
+        assertTrue(motion.selects(touch));
+        assertFalse(motion.selects(idle));
+        motion.sample(505, player, Vec3.ZERO, 0);
+        assertTrue(motion.selects(bent));
+        assertTrue(motion.selects(loop));
+        motion.sample(506, new Object(), Vec3.ZERO, 0);
+        assertTrue(motion.selects(idle));
+        assertFalse(motion.selects(bent));
+    }
 }

@@ -6,6 +6,7 @@ import static com.github.giannigr.racmc.asset.level.Rac1LevelDecode.*;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.MobyClassReader;
+import com.github.giannigr.racmc.asset.MobySequenceReader;
 import com.github.giannigr.racmc.asset.Rac1Animation;
 import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 import com.github.giannigr.racmc.asset.Rac1Skeleton;
@@ -44,7 +45,10 @@ final class Rac1LevelMobys {
                 var mesh = scenery.meshes().get(key);
                 if (mesh == null) {
                     var entry = source.coreIndex().mobyClass(clazz);
-                    mesh = mesh(scenery.blob(entry), entry, scenery, tint(placements, at), -1);
+                    var blob = scenery.blob(entry);
+                    var tint = tint(placements, at);
+                    mesh = profile.level() == Rac1ArtLevel.NOVALIS && NovalisDryMotion.includes(clazz)
+                            ? NovalisDryMotion.read(blob, entry, scenery, tint) : mesh(blob, entry, scenery, tint, -1);
                     scenery.meshes().put(key, mesh);
                 }
                 float distance = placements.getInt(at + 0x20);
@@ -64,13 +68,8 @@ final class Rac1LevelMobys {
 
     static Mesh mesh(ByteBuffer blob, Rac1ClassEntry entry, Rac1LevelScenery scenery,
                      Tint tint, int poseSequence) throws AssetFormatException {
-        require(fits(blob, 0, MobyClassReader.HEADER_SIZE), "missing moby class header");
-        byte[] raw = new byte[blob.limit()];
-        blob.get(0, raw);
-        var reader = MobyClassReader.of(raw);
+        var reader = reader(blob);
         var geometry = reader.readMesh();
-        var metadata = reader.readMaterialMetadata();
-        require(geometry.vertexCount() > 0 && geometry.triangleCount() > 0, "missing moby draw mesh");
         float[] positions = geometry.positions();
         float[] normals = geometry.normals();
         if (poseSequence >= 0) {
@@ -78,6 +77,20 @@ final class Rac1LevelMobys {
             normals = new float[normals.length];
             pose(reader, geometry, poseSequence, positions, normals);
         }
+        return mesh(reader, geometry, entry, scenery, tint, positions, normals);
+    }
+
+    static MobyClassReader reader(ByteBuffer blob) throws AssetFormatException {
+        require(fits(blob, 0, MobyClassReader.HEADER_SIZE), "missing moby class header");
+        byte[] raw = new byte[blob.limit()];
+        blob.get(0, raw);
+        return MobyClassReader.of(raw);
+    }
+
+    static Mesh mesh(MobyClassReader reader, MobyClassReader.Mesh geometry, Rac1ClassEntry entry,
+            Rac1LevelScenery scenery, Tint tint, float[] positions, float[] normals) throws AssetFormatException {
+        var metadata = reader.readMaterialMetadata();
+        require(geometry.vertexCount() > 0 && geometry.triangleCount() > 0, "missing moby draw mesh");
         var vertices = new ArrayList<Vertex>(geometry.vertexCount());
         var materials = new HashMap<Integer, Material>();
         require(((tint.r() | tint.g() | tint.b()) & ~255) == 0 && tint.set() <= 15,
@@ -130,15 +143,25 @@ final class Rac1LevelMobys {
         require(sequence > 0, "missing scenery pose");
         var keys = reader.readSequence(sequence);
         require(keys.times().length == 1, "scenery pose must have one key");
+        var animation = animation(keys);
+        float[] matrices = Rac1AnimationEvaluator.evaluate(skeleton(reader), animation, 0, reader.scale());
+        Rac1AnimationEvaluator.pose(skin(geometry), matrices, positions, normals);
+    }
+
+    static Rac1Skeleton skeleton(MobyClassReader reader) throws AssetFormatException {
         var rig = reader.readSkeleton();
-        var skeleton = new Rac1Skeleton(rig.inverseBind(), rig.parents(), rig.restTranslations());
-        var animation = new Rac1Animation("scenery_pose", keys.times(), false, keys.rotations(),
+        return new Rac1Skeleton(rig.inverseBind(), rig.parents(), rig.restTranslations());
+    }
+
+    static Rac1Animation animation(MobySequenceReader.Keys keys) {
+        return new Rac1Animation("scenery_pose", keys.times(), keys.loop(), keys.rotations(),
                 keys.translationKeys(), keys.translationJoints(), keys.translationValues(),
                 keys.scaleKeys(), keys.scaleJoints(), keys.scaleValues(), keys.scaleInherited());
-        var skin = new Rac1SkinnedMesh(geometry.positions(), geometry.normals(), geometry.uvs(), geometry.indices(),
+    }
+
+    static Rac1SkinnedMesh skin(MobyClassReader.Mesh geometry) {
+        return new Rac1SkinnedMesh(geometry.positions(), geometry.normals(), geometry.uvs(), geometry.indices(),
                 geometry.materials(), geometry.joints(), geometry.weights());
-        float[] matrices = Rac1AnimationEvaluator.evaluate(skeleton, animation, 0, reader.scale());
-        Rac1AnimationEvaluator.pose(skin, matrices, positions, normals);
     }
 
     private static int multiply(int color, byte[] factors, int at) {

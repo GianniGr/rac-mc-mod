@@ -55,10 +55,17 @@ class NovalisLevelRetailRenderTest {
             }
             assertTrue(media.isReady(), "Retail source failed complete media validation");
             try (var lease = media.lease(media.configuredPath().orElseThrow(), Rac1DiscIdentity.key(revision, profile))) {
+                long before = System.nanoTime();
                 var art = NovalisLevelImporter.load(lease);
+                long imported = System.nanoTime();
                 var scene = NovalisLevelScene.prepare(art, NovalisLevelDisplay.sourceToWorld(),
                         NovalisLevel.BLOCKS_PER_SOURCE_UNIT);
+                long packed = System.nanoTime();
                 lease.checkValid();
+                assertEquals(128, scene.dryMotion().size());
+                assertEquals(125, scene.dryMotion().values().stream().filter(NovalisDryMotionDraw.Binding::reactive).count());
+                assertTrue(scene.pages().stream().flatMap(page -> page.spans().stream())
+                        .anyMatch(span -> span.dryFrame() == 61));
                 assertEquals(art.terrain().size() + art.instances().size() - 4, scene.parts().size());
                 assertEquals(3, NovalisLevelScene.exteriorInstances(art).stream()
                         .filter(i -> i.parentPlacementId() == 961).count());
@@ -104,6 +111,8 @@ class NovalisLevelRetailRenderTest {
                 checkDepartureSurface(scene);
                 NovalisLevelBerthFit.verify(art, scene);
                 NovalisLevelVisibilitySweep.report(scene);
+                System.out.printf("%s verified CPU stages: %.1f ms decode/import; %.1f ms scene packing%n",
+                        revision, (imported - before) / 1e6, (packed - imported) / 1e6);
                 System.out.printf("%s CPU resident set: %,d parts, %,d pages, %,d textures, "
                                 + "%,d geometry bytes, %,d texture bytes%n",
                         revision, scene.parts().size(), scene.pages().size(), scene.textures().size(),
@@ -152,7 +161,7 @@ class NovalisLevelRetailRenderTest {
         for (var page : scene.pages()) {
             int visible = 0;
             for (var span : page.spans()) {
-                if (view.sees(span.part())) {
+                if (span.dryFrame() == 0 && view.sees(span.part())) {
                     visible++;
                     selectedFaces += span.count() / 3;
                 }

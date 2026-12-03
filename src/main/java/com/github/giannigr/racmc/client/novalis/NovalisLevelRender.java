@@ -54,6 +54,7 @@ final class NovalisLevelRender implements AutoCloseable {
     private final double sourceFramesPerTick;
     private final List<Part> parts;
     private final boolean[] visible;
+    private final NovalisDryMotionDraw dryMotion;
     private final NovalisPlatformRenderPose platforms;
     private final NovalisCrankRenderPose cranks;
     private final NovalisCrankRenderPose.Draw[] crankDraws;
@@ -83,6 +84,7 @@ final class NovalisLevelRender implements AutoCloseable {
         sourceFramesPerTick = scene.sourceFramesPerTick();
         parts = scene.parts();
         visible = new boolean[parts.size()];
+        dryMotion = new NovalisDryMotionDraw(parts.size(), scene.dryMotion(), blocksPerUnit);
         platforms = new NovalisPlatformRenderPose(parts.size(), scene.movingAnchors());
         cranks = new NovalisCrankRenderPose(scene.staticCranks(), scene.crankParts(), origin);
         crankDraws = new NovalisCrankRenderPose.Draw[parts.size()];
@@ -172,6 +174,13 @@ final class NovalisLevelRender implements AutoCloseable {
         var view = NovalisLevelView.from(eye, client.options.getEffectiveRenderDistance(),
                 worldToSource, visibility, modelView, projection);
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        var player = client.player;
+        if (player != null && player.level() == client.level && player.isAlive() && !player.isSpectator()) {
+            double displacement = player.position().distanceToSqr(player.xo, player.yo, player.zo);
+            dryMotion.sample(client.level.getGameTime() + (double) partial, player, player.position(), displacement);
+        } else {
+            dryMotion.sample(client.level.getGameTime() + (double) partial, null, null, 0);
+        }
         if (!platforms.originalPlacements().isEmpty()) {
             platforms.sample(hooks.trackedPoses(client.level, partial),
                     placement -> hooks.requiresTrackedPose(client.level, placement));
@@ -261,7 +270,8 @@ final class NovalisLevelRender implements AutoCloseable {
             offsets.clear();
             count.clear();
             for (Span span : page.spans()) {
-                if (visible[span.part().ordinal()] && !platforms.moves(span.part()) && !cranks.moves(span.part())) {
+                if (visible[span.part().ordinal()] && dryMotion.selects(span)
+                        && !platforms.moves(span.part()) && !cranks.moves(span.part())) {
                     offsets.put((long) span.first() * Short.BYTES);
                     count.put(span.count());
                 }
@@ -292,7 +302,7 @@ final class NovalisLevelRender implements AutoCloseable {
     private void drawBlended(ShaderInstance shader, NovalisLevelView view, int departureTiles, Vec3 sceneOffset) {
         visibleBlended.clear();
         for (SpanDraw draw : blended) {
-            if (visible[draw.span.part().ordinal()]) {
+            if (visible[draw.span.part().ordinal()] && dryMotion.selects(draw.span)) {
                 var crank = crankDraws[draw.span.part().ordinal()];
                 draw.depth = view.depth((crank == null ? platforms.atTrackedPose(draw.span.part()) : crank.part()).bounds());
                 visibleBlended.add(draw);

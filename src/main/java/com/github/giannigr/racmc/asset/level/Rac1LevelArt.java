@@ -55,12 +55,25 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
     }
 
     /** One authored mesh tier (highest detail); native lower tiers and geomorphing are unavailable. */
-    public record Mesh(List<Vertex> vertices, List<Face> faces, Bounds bounds) {
+    public record Mesh(List<Vertex> vertices, List<Face> faces, Bounds bounds, DryMotion dryMotion) {
+        public Mesh(List<Vertex> vertices, List<Face> faces, Bounds bounds) {
+            this(vertices, faces, bounds, null);
+        }
+
         public Mesh {
             vertices = List.copyOf(vertices);
             faces = List.copyOf(faces);
         }
     }
+
+    /** Sampled source keys for the non-colliding Novalis plants and the Waterworks decorative loop. */
+    public record DryMotion(boolean reactsToRunning, List<DryPose> poses, float duration) {
+        public DryMotion {
+            poses = List.copyOf(poses);
+        }
+    }
+
+    public record DryPose(float seconds, Mesh mesh) {}
 
     /** Native tfrag table ordinal; visibility bit is independent of the ordinal. */
     public record Fragment(int id, int visibilityBit, Mesh mesh) {}
