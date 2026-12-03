@@ -6,7 +6,8 @@ allprojects {
     }
     def stage = project.findProperty('novalisTravelStage') ?: 'check'
     if (!(stage in ['check', 'write', 'read', 'operator', 'originalRoom', 'oldOriginalRoom', 'platformCheck', 'platformWrite', 'platformRead',
-                    'kerwanCheck', 'kerwanWrite', 'kerwanRead', 'rilgarCheck', 'rilgarRead', 'rilgarLegacyRead',
+                    'kerwanCheck', 'kerwanWrite', 'kerwanRead', 'kerwanOriginalApproach', 'kerwanOriginalApproachCreative',
+                    'rilgarCheck', 'rilgarRead', 'rilgarLegacyRead',
                     'rilgarUpgradeRead', 'rilgarOccupiedRead', 'aridiaWrite', 'aridiaRead',
                     'aridiaCheckpointWrite', 'aridiaCheckpointRead',
                     'planetInventory', 'planetWrite', 'planetRead', 'novalisSitesNative', 'novalisSitesOriginal'])) {
@@ -60,7 +61,7 @@ allprojects {
         neoForge.runs.gameTestServer.gameDirectory = new File(directory, 'runtime')
         neoForge.runs.gameTestServer.systemProperty('neoforge.enabledGameTestNamespaces', 'racmc_novalis_travel')
         neoForge.runs.gameTestServer.systemProperty('racmc.novalisTravelStage', stage)
-        if (!stage.startsWith('rilgar') && !stage.startsWith('aridia')) {
+        if (!stage.startsWith('rilgar') && !stage.startsWith('aridia') && !stage.startsWith('kerwanOriginalApproach')) {
             neoForge.runs.gameTestServer.systemProperty('racmc.shipLegacyProfile', 'true')
         }
     }

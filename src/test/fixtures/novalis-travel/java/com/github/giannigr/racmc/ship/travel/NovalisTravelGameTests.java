@@ -46,6 +46,7 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.util.ReferenceCountUtil;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -167,9 +168,10 @@ public final class NovalisTravelGameTests {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void originalRoomLaunch(ServerAboutToStartEvent event) {
-        String stage = System.getProperty("racmc.novalisTravelStage");
+        String stage = System.getProperty("racmc.novalisTravelStage", "");
         if ("originalRoom".equals(stage) || "oldOriginalRoom".equals(stage)
-                || "planetWrite".equals(stage) || "planetRead".equals(stage) || "novalisSitesOriginal".equals(stage)) {
+                || "planetWrite".equals(stage) || "planetRead".equals(stage) || "novalisSitesOriginal".equals(stage)
+                || stage.startsWith("kerwanOriginalApproach")) {
             var storage = ((NovalisCollisionServerAccess) event.getServer()).racmc$novalisStorage();
             NovalisCollisionWorld.dedicatedLaunch(storage, storage.hasWorldData());
         }
@@ -882,7 +884,13 @@ public final class NovalisTravelGameTests {
         ServerLevel overworld = h.getLevel();
         ServerLevel city = overworld.getServer().getLevel(KerwanLevel.LEVEL);
         h.assertTrue(city != null, "Missing production Kerwan dimension");
+        if (stage.startsWith("kerwanOriginalApproach")) {
+            h.assertTrue(LevelTriangleMeshes.get(city).isPresent()
+                            && NovalisCollisionWorld.identity(overworld.getServer(), KerwanLevel.LEVEL).original(),
+                    "This fixture requires the admitted original Kerwan profile");
+        }
         ServerPlayer pilot = login(overworld, KERWAN_VISITOR);
+        if (stage.equals("kerwanOriginalApproachCreative")) pilot.setGameMode(GameType.CREATIVE);
         var arrivalChunks = travelHalo(pilot, KerwanLevel.ARRIVAL);
         if (stage.equals("kerwanRead")) {
             h.assertTrue(pilot.serverLevel() == city && "kerwan_landing".equals(context(pilot).getString("route")),
@@ -964,12 +972,12 @@ public final class NovalisTravelGameTests {
                             h.succeed();
                             return;
                         }
-                        checkKerwanTerrain(h, pilot);
+                        checkKerwanTerrain(h, pilot, stage.startsWith("kerwanOriginalApproach"));
                     });
         });
     }
 
-    private static void checkKerwanTerrain(GameTestHelper h, ServerPlayer pilot) {
+    private static void checkKerwanTerrain(GameTestHelper h, ServerPlayer pilot, boolean original) {
         var city = pilot.serverLevel();
         Set<ChunkPos> chunks = new HashSet<>();
         for (int x = -2; x <= 1; x++) {
@@ -984,14 +992,28 @@ public final class NovalisTravelGameTests {
             if (!ready) allowBackgroundChunkTime();
             h.assertTrue(ready, "Kerwan traversal fixture chunks are still loading");
         }).thenExecute(() -> {
-            List<Vec3> route = List.of(KerwanLevel.ARRIVAL, new Vec3(.5, 65, -17.5),
+            var route = new ArrayList<>(List.of(KerwanLevel.ARRIVAL, new Vec3(.5, 65, -17.5),
                     new Vec3(.5, 64.25, -20.5), new Vec3(.5, 62.75, -23.5), new Vec3(.5, 61.5, -28.5),
                     new Vec3(-1.5, 61.5, -32.5), new Vec3(.5, 61.5, -28.5), new Vec3(-9.5, 61, -28.5),
                     new Vec3(-15.5, 60.25, -29.5), new Vec3(-18.5, 60.25, -30.5),
-                    new Vec3(-20.5, 60.5, -30.5), new Vec3(-23.5, 60.75, -30.5), new Vec3(-28.5, 60.25, -30.5));
-            walkKerwan(h, pilot, route);
-            walkKerwan(h, pilot, route.reversed());
-            walkKerwan(h, pilot, List.of(KerwanLevel.ARRIVAL, KerwanLevel.DEPARTURE));
+                    new Vec3(-20.5, 60.5, -30.5), new Vec3(-23.5, 60.75, -30.5), new Vec3(-28.5, 60.25, -30.5)));
+            if (original) {
+                // R42's last supported point is in front of course greeter #942 / UID 870.
+                route.add(KerwanLevel.sourceToWorld(224, 143, 48));
+            }
+            double heightTolerance = original ? .85 : .75;
+            walkKerwan(h, pilot, route, heightTolerance);
+            if (original) {
+                var greeter = KerwanLevel.sourceToWorld(222.8500061, 142.9299927, 48.0289993);
+                h.assertTrue(pilot.position().distanceToSqr(greeter) < 1 && pilot.onGround(),
+                        "Could not walk from the original landing to the course greeter's apron");
+            }
+            walkKerwan(h, pilot, route.reversed(), heightTolerance);
+            walkKerwan(h, pilot, List.of(KerwanLevel.ARRIVAL, KerwanLevel.DEPARTURE), heightTolerance);
+            if (original) {
+                returnFromOriginalKerwanApproach(h, pilot, chunks);
+                return;
+            }
             for (var mode : new ClipContext.Block[]{ClipContext.Block.COLLIDER, ClipContext.Block.OUTLINE,
                     ClipContext.Block.VISUAL}) {
                 var gate = city.clip(new ClipContext(new Vec3(.5, 66, -4.5), new Vec3(4.5, 66, -4.5),
@@ -1027,8 +1049,37 @@ public final class NovalisTravelGameTests {
         });
     }
 
-    private static void walkKerwan(GameTestHelper h, ServerPlayer pilot, List<Vec3> path) {
-        place(pilot, path.getFirst(), 0);
+    private static void returnFromOriginalKerwanApproach(GameTestHelper h, ServerPlayer pilot, Set<ChunkPos> chunks) {
+        var city = pilot.serverLevel();
+        var overworld = h.getLevel();
+        var saved = context(pilot).copy();
+        var berth = berth(pilot);
+        pilot.setXRot(90);
+        Vec3 eye = pilot.getEyePosition();
+        var hit = city.clip(new ClipContext(eye, eye.add(pilot.getLookAngle().scale(3)),
+                ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, pilot));
+        h.assertTrue(hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(KerwanLevel.DEPARTURE_FLOOR)
+                        && pilot.gameMode.useItemOn(pilot, city, pilot.getMainHandItem(), InteractionHand.MAIN_HAND, hit)
+                        .consumesAction(), "Walked to the original Kerwan return marker but could not use it");
+        chunks.forEach(pos -> city.getChunkSource().removeRegionTicket(FIXTURE_TICKET, pos, 0, pos));
+        h.startSequence().thenWaitUntil(() -> {
+            if (pilot.serverLevel() != overworld) allowBackgroundChunkTime();
+            h.assertTrue(pilot.serverLevel() == overworld, "Original Kerwan return did not reach the Overworld");
+        }).thenExecute(() -> {
+            h.assertTrue(pilot.position().equals(berth)
+                            && pilot.getYRot() == saved.getCompound("overworld").getFloat("yaw")
+                            && pilot.getXRot() == saved.getCompound("overworld").getFloat("pitch")
+                            && !pilot.getPersistentData().contains(ANCHOR),
+                    "Original Kerwan return did not use and consume the exact saved berth");
+            logout(pilot);
+        }).thenSucceed();
+    }
+
+    private static void walkKerwan(GameTestHelper h, ServerPlayer pilot, List<Vec3> path, double heightTolerance) {
+        var initial = path.getFirst();
+        h.assertTrue(pilot.position().subtract(initial).horizontalDistanceSqr() < 1E-10
+                        && Math.abs(pilot.getY() - initial.y) < heightTolerance,
+                "Kerwan walk must begin at the arrived pose or end of the last leg");
         for (int i = 1; i < path.size(); i++) {
             var start = path.get(i - 1);
             var end = path.get(i);
@@ -1038,7 +1089,7 @@ public final class NovalisTravelGameTests {
                 pilot.move(MoverType.SELF, new Vec3(expected.x - pilot.getX(), -.08, expected.z - pilot.getZ()));
                 pilot.move(MoverType.SELF, new Vec3(0, -1.125, 0));
                 h.assertTrue(pilot.position().subtract(expected).horizontalDistanceSqr() < 1E-10
-                                && Math.abs(pilot.getY() - expected.y) < .75 && pilot.onGround(),
+                                && Math.abs(pilot.getY() - expected.y) < heightTolerance && pilot.onGround(),
                         "Dry walk stalled or lacked footing at " + expected + ": " + pilot.position());
             }
         }
