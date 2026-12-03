@@ -202,8 +202,8 @@ final class NovalisLevelRender implements AutoCloseable {
         shader.safeGetUniform("SceneTransform").set(IDENTITY);
         shader.safeGetUniform("SourceUnitsPerBlock").set((float) (1 / blocksPerUnit));
         boolean submerged = NovalisExteriorWater.contains(client.level, eye)
-                && !(event.getCamera().getEntity() instanceof net.minecraft.world.entity.player.Player player
-                        && com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide.suppressBasinContact(player));
+                && !(event.getCamera().getEntity() instanceof net.minecraft.world.entity.player.Player cameraPlayer
+                        && com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide.suppressBasinContact(cameraPlayer));
         shader.safeGetUniform("LevelFogDistance").set(submerged ? 0 : fog.near(),
                 submerged ? (float) (18 / blocksPerUnit) : fog.far());
         shader.safeGetUniform("LevelFogIntensity").set(submerged ? 0 : fog.nearIntensity() / 255,
