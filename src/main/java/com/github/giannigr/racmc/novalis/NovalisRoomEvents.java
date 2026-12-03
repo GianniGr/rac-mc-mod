@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -29,15 +30,16 @@ public final class NovalisRoomEvents {
     public static void register(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("racmc_novalis")
                 .requires(source -> source.hasPermission(2))
-                .then(Commands.literal("enter").executes(context -> {
-                    var source = context.getSource();
-                    var result = NovalisRoomVisit.tryEnter(source.getPlayerOrException());
-                    if (result != NovalisRoomVisit.Result.OK) {
-                        source.sendFailure(Component.literal(result.message));
-                        return 0;
-                    }
-                    return 1;
-                })));
+                .then(Commands.literal("enter").executes(context -> reportEntry(context.getSource(),
+                        NovalisRoomVisit.tryEnterExterior(context.getSource().getPlayerOrException()))))
+                .then(Commands.literal("enter_gold_room").executes(context -> reportEntry(context.getSource(),
+                        NovalisRoomVisit.tryEnter(context.getSource().getPlayerOrException())))));
+    }
+
+    private static int reportEntry(CommandSourceStack source, NovalisRoomVisit.Result result) {
+        if (result == NovalisRoomVisit.Result.OK) return 1;
+        source.sendFailure(Component.literal(result.message));
+        return 0;
     }
 
     @SubscribeEvent

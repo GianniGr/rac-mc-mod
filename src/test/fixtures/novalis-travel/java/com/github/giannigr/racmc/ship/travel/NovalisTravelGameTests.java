@@ -142,6 +142,10 @@ public final class NovalisTravelGameTests {
         }
         ServerLevel overworld = h.getLevel();
         h.assertTrue(overworld.getServer().getLevel(NovalisLevel.LEVEL) != null, "Missing Novalis dimension");
+        if (stage.equals("operator")) {
+            operatorLifecycle(h, overworld);
+            return;
+        }
         if (stage.startsWith("platform")) {
             platformLifecycle(h, overworld, stage);
             return;
@@ -1023,6 +1027,85 @@ public final class NovalisTravelGameTests {
         if (sink.teleportId != sink.acceptedTeleport) {
             sink.acceptedTeleport = sink.teleportId;
             player.connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(sink.teleportId));
+        }
+    }
+
+    private static void operatorLifecycle(GameTestHelper h, ServerLevel overworld) {
+        var player = login(overworld, fresh("NovalisOperator"));
+        var stand = new BlockPos(34, 65, 34);
+        var feet = new Vec3(34.4375, 65, 34.5625);
+        var yaw = 132.25F;
+        var pitch = -17.5F;
+        overworld.getChunk(stand);
+        overworld.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+        place(player, feet, pitch);
+        player.setYRot(yaw);
+        h.assertTrue(operatorCommand(player, "enter") == 0 && player.serverLevel() == overworld,
+                "The entry command admitted a non-operator");
+        player.server.getPlayerList().getOps().add(new ServerOpListEntry(player.getGameProfile(), 2, false));
+
+        var vetoCount = new int[1];
+        Consumer<EntityTravelToDimensionEvent> veto = event -> {
+            if (event.getEntity() == player && event.getDimension().equals(NovalisLevel.LEVEL)) {
+                vetoCount[0]++;
+                event.setCanceled(true);
+            }
+        };
+        NeoForge.EVENT_BUS.addListener(veto);
+        try {
+            h.assertTrue(operatorCommand(player, "enter") == 0 && vetoCount[0] == 1
+                            && player.serverLevel() == overworld && player.position().equals(feet)
+                            && !player.getPersistentData().contains(ANCHOR),
+                    "Canceled operator entry changed the player or recorded a visit");
+        } finally {
+            NeoForge.EVENT_BUS.unregister(veto);
+        }
+        var exterior = player.server.getLevel(NovalisLevel.LEVEL);
+        var landing = BlockPos.containing(NovalisLevel.WORLD_ORIGIN);
+        var previous = exterior.getBlockState(landing);
+        exterior.setBlockAndUpdate(landing, Blocks.STONE.defaultBlockState());
+        h.assertTrue(operatorCommand(player, "enter") == 0 && player.serverLevel() == overworld
+                        && !player.getPersistentData().contains(ANCHOR),
+                "The entry command used a blocked landing");
+        exterior.setBlockAndUpdate(landing, previous);
+
+        h.assertTrue(operatorCommand(player, "enter") == 1 && player.serverLevel() == exterior
+                        && player.position().equals(NovalisLevel.WORLD_ORIGIN)
+                        && "novalis_landing".equals(context(player).getString("route")) && berth(player).equals(feet),
+                "The entry command did not land an on-foot operator on Novalis");
+        var other = login(overworld, fresh("NovalisOperator2"));
+        var otherFeet = feet.add(0, 0, 2);
+        overworld.setBlockAndUpdate(BlockPos.containing(otherFeet).below(), Blocks.STONE.defaultBlockState());
+        place(other, otherFeet, 0);
+        player.server.getPlayerList().getOps().add(new ServerOpListEntry(other.getGameProfile(), 2, false));
+        h.assertTrue(operatorCommand(other, "enter") == 0 && other.serverLevel() == overworld
+                        && !other.getPersistentData().contains(ANCHOR),
+                "The entry command used the occupied landing");
+        logout(other);
+
+        use(h, player, EXTERIOR_PAD);
+        assertLinkedRoom(h, player);
+        blockPartnerAndRetry(h, player);
+        depart(h, player);
+        assertOverworld(h, player, feet);
+        h.assertTrue(player.position().equals(feet) && player.getYRot() == yaw && player.getXRot() == pitch,
+                "Operator round trip did not restore the exact saved pose");
+
+        h.assertTrue(operatorCommand(player, "enter_gold_room") == 1 && player.serverLevel().dimension().equals(NovalisGoldRoom.LEVEL),
+                "The explicit operator shortcut did not go directly to the Gold Room");
+        use(h, player, GOLD_PAD);
+        assertOverworld(h, player, feet);
+        logout(player);
+        System.out.println("NOVALIS_OPERATOR_ROUND_TRIP_PASS");
+        h.succeed();
+    }
+
+    private static int operatorCommand(ServerPlayer player, String literal) {
+        try {
+            return player.server.getCommands().getDispatcher().execute("racmc_novalis " + literal,
+                    player.createCommandSourceStack());
+        } catch (CommandSyntaxException denied) {
+            return 0;
         }
     }
 

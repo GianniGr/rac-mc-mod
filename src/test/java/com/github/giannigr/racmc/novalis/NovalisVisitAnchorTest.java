@@ -72,7 +72,20 @@ final class NovalisVisitAnchorTest {
         tag.getCompound("overworld").putDouble("y", Double.POSITIVE_INFINITY);
         assertNull(NovalisVisitAnchor.read(tag));
         assertThrows(IllegalArgumentException.class, () -> new NovalisVisitAnchor(
-                new NovalisReturnAnchor(Vec3.ZERO, 0, 0), Phase.EXTERIOR));
+                new NovalisReturnAnchor(Vec3.ZERO, 0, 0), Phase.KERWAN));
+    }
+
+    @Test
+    void operatorPhasesKeepTheOnFootPoseAndRejectShipOnlyRoutes() {
+        var origin = new NovalisReturnAnchor(new Vec3(2.75, 65, -5.25), 27, -16);
+        for (var phase : new Phase[]{Phase.EXTERIOR, Phase.LINKED_ROOM}) {
+            var visit = new NovalisVisitAnchor(origin, phase);
+            assertEquals(4, visit.save().getInt("version"));
+            assertEquals(visit, NovalisVisitAnchor.read(visit.save()));
+        }
+        var tag = new NovalisVisitAnchor(origin, Phase.EXTERIOR).save();
+        tag.putString("route", "rilgar_landing");
+        assertNull(NovalisVisitAnchor.read(tag));
     }
 
     @Test

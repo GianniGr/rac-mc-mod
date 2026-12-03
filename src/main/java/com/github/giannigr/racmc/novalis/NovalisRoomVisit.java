@@ -278,7 +278,38 @@ public final class NovalisRoomVisit {
         return false;
     }
 
-    /** Legacy operator seam; it deliberately creates a direct-to-room Overworld return. */
+    static Result tryEnterExterior(ServerPlayer player) {
+        ServerLevel source = player.serverLevel();
+        if (!player.server.isSameThread() || source != player.server.overworld()
+                || !player.hasPermissions(2) || !canStand(player)) return Result.ENTRY_DENIED;
+        if (PENDING_PREPARATIONS.containsKey(player) || !BUSY.add(player)) return Result.BUSY;
+        try {
+            var origin = new NovalisReturnAnchor(player.position(), player.getYRot(), player.getXRot());
+            if (!origin.isValid() || !safeReturn(player, source, origin)) return Result.UNSAFE_ORIGIN;
+            var landing = NovalisExteriorRoute.point(Arrival.LANDING);
+            try (var lease = reserveExterior(player, Arrival.LANDING, UUID.randomUUID())) {
+                if (lease == null || !lease.prepare()) return Result.ROOM_UNAVAILABLE;
+                var body = standingBody(player, landing.feet());
+                try (var reservation = ArrivalOccupancy.reserve(lease.level, player, body)) {
+                    if (reservation == null) return Result.BLOCKED_LANDING;
+                    return transfer(player, lease.level, landing.feet(), landing.yaw(), 0, anchor(player),
+                            new NovalisVisitAnchor(origin, Phase.EXTERIOR), null, () -> {
+                                if (player.serverLevel() != source || !player.hasPermissions(2) || !canStand(player)
+                                        || !body.equals(standingBody(player, landing.feet()))) return Result.ENTRY_DENIED;
+                                if (!player.position().equals(origin.feet()) || !safeReturn(player, source, origin)) {
+                                    return Result.UNSAFE_ORIGIN;
+                                }
+                                if (!ArrivalOccupancy.clear(lease.level, player, body)) return Result.BLOCKED_LANDING;
+                                return checkExterior(player, Arrival.LANDING);
+                            });
+                }
+            }
+        } finally {
+            BUSY.remove(player);
+        }
+    }
+
+    /** Legacy operator shortcut; it deliberately creates a direct-to-room Overworld return. */
     public static Result tryEnter(ServerPlayer player) {
         ServerLevel source = player.serverLevel();
         if (!player.server.isSameThread() || source != player.server.overworld()
