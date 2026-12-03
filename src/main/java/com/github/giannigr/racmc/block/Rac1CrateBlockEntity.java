@@ -11,9 +11,11 @@ import net.minecraft.world.level.block.state.BlockState;
  * as well as providing the original imported visual. Falling transfers this data unchanged.
  */
 public class Rac1CrateBlockEntity extends BlockEntity {
+    public static final String AUTHORED_KEY_TAG = "RacAuthoredKey";
     private java.util.UUID rewardId;
     private int rewardBase;
     private boolean rewardConsumed;
+    private String authoredKey = "";
 
     @Override
     public void onLoad() {
@@ -34,6 +36,13 @@ public class Rac1CrateBlockEntity extends BlockEntity {
     public java.util.UUID rewardId() { return rewardId; }
     public int rewardBase() { return rewardBase; }
     public boolean rewardConsumed() { return rewardConsumed; }
+    public String authoredKey() { return authoredKey; }
+    public void bindAuthoredKey(String key) {
+        if (!authoredKey.isEmpty() || key.isEmpty()) throw new IllegalStateException("Invalid authored crate binding");
+        authoredKey = key;
+        setChanged();
+    }
+
     public boolean consumeReward() {
         if (rewardConsumed) return false;
         rewardConsumed = true;
@@ -113,6 +122,7 @@ public class Rac1CrateBlockEntity extends BlockEntity {
             tag.putInt("BoltRewardBase", rewardBase);
             tag.putBoolean("BoltRewardConsumed", rewardConsumed);
         }
+        if (!authoredKey.isEmpty()) tag.putString(AUTHORED_KEY_TAG, authoredKey);
         fuse.save(tag);
     }
 
@@ -125,6 +135,7 @@ public class Rac1CrateBlockEntity extends BlockEntity {
             rewardBase = Math.max(0, tag.getInt("BoltRewardBase"));
             rewardConsumed = tag.getBoolean("BoltRewardConsumed");
         }
+        authoredKey = tag.getString(AUTHORED_KEY_TAG);
         fuse.load(tag);
     }
 
@@ -133,6 +144,7 @@ public class Rac1CrateBlockEntity extends BlockEntity {
             net.minecraft.core.HolderLookup.Provider registries) {
         var tag=saveWithoutMetadata(registries);
         tag.remove("RacBombFuseOwner");
+        tag.remove(AUTHORED_KEY_TAG);
         return tag;
     }
 
