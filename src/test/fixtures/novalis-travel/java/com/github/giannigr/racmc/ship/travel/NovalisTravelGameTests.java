@@ -621,11 +621,21 @@ public final class NovalisTravelGameTests {
     @GameTest(template = "empty", timeoutTicks = 1400)
     public static void aridiaLifecycle(GameTestHelper h) {
         String stage = System.getProperty("racmc.novalisTravelStage", "check");
+        var server = h.getLevel().getServer();
         if (!stage.startsWith("aridia")) {
+            if (stage.equals("check") && !NovalisCollisionWorld.identity(server, AridiaLevel.KEY).original()) {
+                var pilot = login(h.getLevel(), fresh("AridiaNoMedia"));
+                try (var lease = NovalisRoomVisit.reserveShipArrival(pilot, ShipTravelNetwork.ARIDIA, UUID.randomUUID())) {
+                    h.assertTrue(lease == null && NovalisRoomVisit.checkShipArrival(pilot, ShipTravelNetwork.ARIDIA)
+                                    == NovalisRoomVisit.Result.ROOM_UNAVAILABLE,
+                            "Aridia travel must refuse a world without admitted original collision");
+                } finally {
+                    logout(pilot);
+                }
+            }
             h.succeed();
             return;
         }
-        var server = h.getLevel().getServer();
         var aridia = server.getLevel(AridiaLevel.KEY);
         h.assertTrue(aridia != null && NovalisCollisionWorld.identity(server, AridiaLevel.KEY).original()
                         && LevelTriangleMeshes.get(aridia).isPresent(),

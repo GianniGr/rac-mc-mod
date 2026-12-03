@@ -1,8 +1,6 @@
 package com.github.giannigr.racmc.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.aridia.AridiaLevel;
-import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -57,25 +55,20 @@ public final class NovalisRoomEvents {
         if (event.getHand() != InteractionHand.MAIN_HAND || event.getUseBlock() == TriState.FALSE
                 || !(event.getEntity() instanceof ServerPlayer player)) return;
         var source = player.serverLevel();
-        boolean aridia = source.dimension().equals(AridiaLevel.KEY);
-        boolean kerwan = source.dimension().equals(KerwanLevel.LEVEL);
-        if (!aridia && !kerwan && !source.dimension().equals(NovalisLevel.LEVEL)) return;
+        var pad = NovalisRoomVisit.departurePad(source.dimension());
+        if (pad == null) return;
         var pos = event.getPos();
         var chunk = new ChunkPos(pos);
         var loaded = source.getChunkSource().getChunkNow(chunk.x, chunk.z);
         if (loaded == null || !source.isInWorldBounds(pos)) return;
         var state = loaded.getBlockState(pos);
-        var use = aridia
-                ? (AridiaLevel.isDeparture(pos, state) ? NovalisExteriorRoute.UsePoint.OVERWORLD_DEPARTURE : null)
-                : kerwan
-                ? (KerwanLevel.isDeparture(pos, state) ? NovalisExteriorRoute.UsePoint.OVERWORLD_DEPARTURE : null)
-                : NovalisExteriorRoute.usePoint(pos, state);
+        var use = pad.use(pos, state);
         if (use == null) return;
         event.setCanceled(true);
         event.setCancellationResult(InteractionResult.CONSUME);
         var result = NovalisRoomVisit.useExteriorPad(player, pos, state, use);
         if (result != NovalisRoomVisit.Result.OK) {
-            player.displayClientMessage(Component.literal(aridia ? result.message("Aridia") : result.message(!kerwan)), true);
+            player.displayClientMessage(Component.literal(result.message(pad.destinationName())), true);
         }
     }
 
