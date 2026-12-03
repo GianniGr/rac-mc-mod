@@ -3,7 +3,6 @@ package com.github.giannigr.racmc.client.novalis;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
-import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionMedia;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionNetwork;
 import java.util.Collections;
@@ -15,6 +14,8 @@ import net.minecraft.Util;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -24,9 +25,9 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
 public final class NovalisCollisionClient {
-    private static final Map<Connection, NovalisCollisionMedia.Prepared> READY =
+    private static final Map<Connection, Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared>> READY =
             Collections.synchronizedMap(new WeakHashMap<>());
-    private static final Map<Connection, CompletableFuture<NovalisCollisionMedia.Prepared>> LOADING =
+    private static final Map<Connection, CompletableFuture<Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared>>> LOADING =
             new WeakHashMap<>(); // accessed on the client thread
 
     private NovalisCollisionClient() {}
@@ -40,15 +41,15 @@ public final class NovalisCollisionClient {
         var connection = context.connection();
         cancel(connection);
         READY.remove(connection);
-        if (!offer.identity().original()) {
-            context.reply(new NovalisCollisionNetwork.Confirm(offer.identity()));
+        if (offer.identities().isEmpty()) {
+            context.reply(new NovalisCollisionNetwork.Confirm(Map.of()));
             return;
         }
-        var loaded = new CompletableFuture<NovalisCollisionMedia.Prepared>();
+        var loaded = new CompletableFuture<Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared>>();
         LOADING.put(connection, loaded);
         var worker = Util.backgroundExecutor().submit(() -> {
             try {
-                loaded.complete(NovalisCollisionMedia.load(RacMcClient.media()::leaseCurrent));
+                loaded.complete(NovalisCollisionMedia.loadMatching(RacMcClient.media()::leaseCurrent, offer.identities()));
             } catch (Exception failed) {
                 loaded.completeExceptionally(failed);
             }
@@ -57,19 +58,18 @@ public final class NovalisCollisionClient {
             worker.cancel(true);
             context.enqueueWork(() -> {
                 if (!LOADING.remove(connection, loaded) || !connection.isConnected()) return;
-                if (failure != null || !offer.identity().equals(prepared.identity())) {
-                    context.disconnect(Component.literal("A matching verified local disc is required for original Novalis collision"));
+                if (failure != null) {
+                    context.disconnect(Component.literal("A matching verified local disc is required for original collision"));
                 } else {
                     READY.put(connection, prepared);
-                    context.reply(new NovalisCollisionNetwork.Confirm(prepared.identity()));
+                    context.reply(new NovalisCollisionNetwork.Confirm(offer.identities()));
                 }
             });
         });
     }
 
     public static void attach(ClientLevel level, Connection connection) {
-        if (!level.dimension().equals(NovalisLevel.LEVEL)) return;
-        var prepared = READY.get(connection);
+        var prepared = READY.getOrDefault(connection, Map.of()).get(level.dimension());
         if (prepared != null) LevelTriangleMeshes.register(level, prepared.mesh());
     }
 

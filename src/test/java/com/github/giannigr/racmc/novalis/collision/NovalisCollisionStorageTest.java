@@ -87,15 +87,28 @@ class NovalisCollisionStorageTest {
     void configurationPayloadContainsOnlyBoundedIdentity() {
         var buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
-            var offer = new NovalisCollisionNetwork.Offer(ORIGINAL);
+            var offer = new NovalisCollisionNetwork.Offer(java.util.Map.of(NovalisLevel.LEVEL, ORIGINAL));
             NovalisCollisionNetwork.Offer.CODEC.encode(buffer, offer);
-            assertEquals(66, buffer.readableBytes());
+            assertEquals(68 + NovalisLevel.LEVEL.location().toString().length(), buffer.readableBytes());
             assertEquals(offer, NovalisCollisionNetwork.Offer.CODEC.decode(buffer));
             assertEquals(0, buffer.readableBytes());
-            NovalisCollisionNetwork.Confirm.CODEC.encode(buffer, new NovalisCollisionNetwork.Confirm(NATIVE));
-            assertEquals(2, buffer.readableBytes());
-            assertEquals(NATIVE, NovalisCollisionNetwork.Confirm.CODEC.decode(buffer).identity());
-            buffer.writeVarInt(2).writeUtf(DIGEST);
+            NovalisCollisionNetwork.Confirm.CODEC.encode(buffer, new NovalisCollisionNetwork.Confirm(java.util.Map.of()));
+            assertEquals(1, buffer.readableBytes());
+            assertEquals(java.util.Map.of(), NovalisCollisionNetwork.Confirm.CODEC.decode(buffer).identities());
+            buffer.writeVarInt(33);
+            assertThrows(IllegalArgumentException.class, () -> NovalisCollisionNetwork.Offer.CODEC.decode(buffer));
+            buffer.clear();
+            var other = com.github.giannigr.racmc.kerwan.KerwanLevel.LEVEL;
+            var secondVersion = new NovalisCollisionIdentity(2, DIGEST);
+            var paired = new NovalisCollisionNetwork.Offer(java.util.Map.of(
+                    NovalisLevel.LEVEL, ORIGINAL, other, secondVersion));
+            NovalisCollisionNetwork.Offer.CODEC.encode(buffer, paired);
+            assertEquals(paired, NovalisCollisionNetwork.Offer.CODEC.decode(buffer));
+            assertEquals(0, buffer.readableBytes());
+            buffer.writeVarInt(2);
+            for (int i = 0; i < 2; i++) {
+                buffer.writeResourceLocation(other.location()).writeVarInt(2).writeUtf(DIGEST);
+            }
             assertThrows(IllegalArgumentException.class, () -> NovalisCollisionNetwork.Offer.CODEC.decode(buffer));
         } finally {
             buffer.release();

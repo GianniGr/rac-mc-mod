@@ -11,12 +11,12 @@ public record NovalisCollisionIdentity(int profile, String digest) {
 
     public NovalisCollisionIdentity {
         Objects.requireNonNull(digest);
-        if (profile == 0 ? !digest.isEmpty() : profile != ORIGINAL || !SHA256.matcher(digest).matches()) {
-            throw new IllegalArgumentException("Invalid Novalis collision identity");
+        if (profile == 0 ? !digest.isEmpty() : profile < 0 || !SHA256.matcher(digest).matches()) {
+            throw new IllegalArgumentException("Invalid original collision identity");
         }
     }
 
     public boolean original() {
-        return profile == ORIGINAL;
+        return profile != 0;
     }
 }

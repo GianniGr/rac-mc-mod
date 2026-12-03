@@ -1,7 +1,7 @@
 package com.github.giannigr.racmc.novalis.collision;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.mojang.serialization.Codec;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -11,15 +11,19 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.function.Supplier;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.dimension.DimensionType;
-import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.attachment.AttachmentHolder;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.bus.api.IEventBus;
@@ -28,19 +32,37 @@ import net.neoforged.neoforge.registries.NeoForgeRegistries;
 
 /** The record is durable before generation. A stamp is serialized in the chunk that owns its blocks. */
 public final class NovalisCollisionStorage {
-    private static final String FILE = "racmc_novalis_collision";
-    private static final String HEADER = "racmc-novalis-collision-v1\n";
-    private static final String STAMP_ID = "novalis_collision_profile";
-    private static final int MIN_X = -8;
-    private static final int MAX_X = 8;
-    private static final int MIN_Z = -13;
-    private static final int MAX_Z = 5;
     private static final long MAX_METADATA = 128;
     private static final long MAX_CHUNK_NBT = 32L * 1024 * 1024;
     private static final DeferredRegister<AttachmentType<?>> ATTACHMENTS =
             DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, RacMcConstants.MOD_ID);
-    private static final java.util.function.Supplier<AttachmentType<String>> STAMP = ATTACHMENTS.register(STAMP_ID,
-            () -> AttachmentType.builder(() -> "").serialize(Codec.STRING).build());
+    static final Map<ResourceKey<Level>, Storage> LEVELS = registerLevels();
+    private static final Storage NOVALIS = LEVELS.get(OriginalCollisionProfiles.NOVALIS.level());
+
+    private static Map<ResourceKey<Level>, Storage> registerLevels() {
+        Map<ResourceKey<Level>, Storage> levels = new LinkedHashMap<>();
+        for (var profile : OriginalCollisionProfiles.ALL) {
+            levels.computeIfAbsent(profile.level(), level -> {
+                String name = level.location().getPath();
+                String stamp = name + "_collision_profile";
+                return new Storage(level, "racmc_" + name + "_collision", "racmc-" + name + "-collision-v",
+                        RacMcConstants.MOD_ID + ":" + stamp,
+                        ATTACHMENTS.register(stamp, () -> AttachmentType.builder(() -> "").serialize(Codec.STRING).build()));
+            });
+        }
+        return java.util.Collections.unmodifiableMap(levels);
+    }
+
+    record Storage(ResourceKey<Level> level, String file, String prefix, String stampKey,
+                   Supplier<AttachmentType<String>> attachment) {
+        String header(int version) {
+            return prefix + version + "\n";
+        }
+
+        Path regionDirectory(Path world) {
+            return DimensionType.getStorageFolder(level, world).resolve("region");
+        }
+    }
 
     private NovalisCollisionStorage() {}
 
@@ -49,17 +71,20 @@ public final class NovalisCollisionStorage {
     }
 
     public static boolean owns(ChunkPos pos) {
-        return pos.x >= MIN_X && pos.x <= MAX_X && pos.z >= MIN_Z && pos.z <= MAX_Z;
-    }
-
-    static boolean contains(AABB bounds) {
-        return bounds.minX >= (MIN_X + 1) * 16 && bounds.maxX < MAX_X * 16
-                && bounds.minZ >= (MIN_Z + 1) * 16 && bounds.maxZ < MAX_Z * 16
-                && bounds.minY >= 16 && bounds.maxY < 144;
+        return OriginalCollisionProfiles.NOVALIS.footprint().owns(pos);
     }
 
     public static void stamp(ChunkAccess chunk, NovalisCollisionIdentity identity) {
-        chunk.setData(STAMP.get(), stamp(identity));
+        stamp(OriginalCollisionProfiles.NOVALIS, chunk, identity);
+    }
+
+    public static void stamp(OriginalCollisionProfile profile, ChunkAccess chunk, NovalisCollisionIdentity identity) {
+        if (profile.version() != identity.profile() || !profile.digests().contains(identity.digest())) {
+            throw new IllegalArgumentException("Collision identity does not belong to this terrain profile");
+        }
+        if (profile.footprint().owns(chunk.getPos())) {
+            chunk.setData(LEVELS.get(profile.level()).attachment().get(), stamp(identity));
+        }
     }
 
     private static String stamp(NovalisCollisionIdentity identity) {
@@ -67,47 +92,64 @@ public final class NovalisCollisionStorage {
     }
 
     static NovalisCollisionIdentity read(Path world) throws IOException {
-        Path file = world.resolve(FILE);
+        return read(world, NOVALIS);
+    }
+
+    static NovalisCollisionIdentity read(Path world, Storage storage) throws IOException {
+        Path file = world.resolve(storage.file());
         if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) return NovalisCollisionIdentity.NATIVE;
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_METADATA) {
             throw new IOException("Invalid Novalis collision activation record");
         }
         String text = Files.readString(file, StandardCharsets.US_ASCII);
-        if (!text.startsWith(HEADER) || !text.endsWith("\n")) {
+        int newline = text.indexOf('\n');
+        if (!text.startsWith(storage.prefix()) || newline <= storage.prefix().length() || !text.endsWith("\n")) {
             throw new IOException("Unrecognized Novalis collision activation record");
         }
         try {
-            return new NovalisCollisionIdentity(NovalisCollisionIdentity.ORIGINAL,
-                    text.substring(HEADER.length(), text.length() - 1));
+            int version = Integer.parseInt(text.substring(storage.prefix().length(), newline));
+            if (version < 1 || !text.startsWith(storage.header(version))) {
+                throw new IllegalArgumentException("Invalid collision activation version");
+            }
+            return new NovalisCollisionIdentity(version, text.substring(newline + 1, text.length() - 1));
         } catch (IllegalArgumentException invalid) {
             throw new IOException("Invalid Novalis collision activation identity", invalid);
         }
     }
 
     static void activate(Path world, NovalisCollisionIdentity identity) throws IOException {
-        if (!identity.original() || !Files.notExists(world.resolve(FILE), LinkOption.NOFOLLOW_LINKS)) {
+        activate(world, NOVALIS, identity);
+    }
+
+    static void activate(Path world, Storage storage, NovalisCollisionIdentity identity) throws IOException {
+        Path marker = world.resolve(storage.file());
+        if (!identity.original() || !Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("Novalis collision activation already exists or is invalid");
         }
-        Path temporary = Files.createTempFile(world, FILE, ".tmp");
+        Path temporary = Files.createTempFile(world, storage.file(), ".tmp");
         try {
             try (var channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
-                var bytes = StandardCharsets.US_ASCII.encode(HEADER + identity.digest() + "\n");
+                var bytes = StandardCharsets.US_ASCII.encode(storage.header(identity.profile()) + identity.digest() + "\n");
                 while (bytes.hasRemaining()) channel.write(bytes);
                 channel.force(true);
             }
-            Files.move(temporary, world.resolve(FILE), StandardCopyOption.ATOMIC_MOVE);
-            if (!identity.equals(read(world))) throw new IOException("Novalis activation could not be verified");
+            Files.move(temporary, marker, StandardCopyOption.ATOMIC_MOVE);
+            if (!identity.equals(read(world, storage))) throw new IOException("Collision activation could not be verified");
         } finally {
             Files.deleteIfExists(temporary);
         }
     }
 
     static Path regionDirectory(Path world) {
-        return DimensionType.getStorageFolder(NovalisLevel.LEVEL, world).resolve("region");
+        return NOVALIS.regionDirectory(world);
     }
 
     static boolean hasRegionStorage(Path world) throws IOException {
-        Path region = regionDirectory(world);
+        return hasRegionStorage(world, NOVALIS);
+    }
+
+    static boolean hasRegionStorage(Path world, Storage storage) throws IOException {
+        Path region = storage.regionDirectory(world);
         if (Files.notExists(region, LinkOption.NOFOLLOW_LINKS)) return false;
         try (var entries = Files.list(region)) {
             return entries.findAny().isPresent();
@@ -116,17 +158,31 @@ public final class NovalisCollisionStorage {
 
     /** Check the bounded exterior under the world lock, before vanilla opens chunk storage for writing. */
     static void checkOwnership(Path world, NovalisCollisionIdentity identity) throws IOException {
-        Path region = regionDirectory(world);
-        for (int rx = MIN_X >> 5; rx <= MAX_X >> 5; rx++) {
-            for (int rz = MIN_Z >> 5; rz <= MAX_Z >> 5; rz++) {
+        checkOwnership(world, NOVALIS, identity, OriginalCollisionProfiles.NOVALIS);
+    }
+
+    static void checkOwnership(Path world, Storage storage, NovalisCollisionIdentity identity,
+            OriginalCollisionProfile profile) throws IOException {
+        Path region = storage.regionDirectory(world);
+        var footprints = OriginalCollisionProfiles.ALL.stream().filter(p -> p.level().equals(storage.level()))
+                .map(OriginalCollisionProfile::footprint).distinct().toList();
+        int minX = footprints.stream().mapToInt(OriginalCollisionProfile.Footprint::minChunkX).min().orElseThrow();
+        int maxX = footprints.stream().mapToInt(OriginalCollisionProfile.Footprint::maxChunkX).max().orElseThrow();
+        int minZ = footprints.stream().mapToInt(OriginalCollisionProfile.Footprint::minChunkZ).min().orElseThrow();
+        int maxZ = footprints.stream().mapToInt(OriginalCollisionProfile.Footprint::maxChunkZ).max().orElseThrow();
+        for (int rx = minX >> 5; rx <= maxX >> 5; rx++) {
+            for (int rz = minZ >> 5; rz <= maxZ >> 5; rz++) {
                 Path path = region.resolve("r." + rx + "." + rz + ".mca");
                 if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) continue;
                 try (var chunks = new NovalisRegionReader(path, region)) {
-                    for (int x = Math.max(MIN_X, rx << 5); x <= Math.min(MAX_X, (rx << 5) + 31); x++) {
-                        for (int z = Math.max(MIN_Z, rz << 5); z <= Math.min(MAX_Z, (rz << 5) + 31); z++) {
+                    for (int x = Math.max(minX, rx << 5); x <= Math.min(maxX, (rx << 5) + 31); x++) {
+                        for (int z = Math.max(minZ, rz << 5); z <= Math.min(maxZ, (rz << 5) + 31); z++) {
                             ChunkPos pos = new ChunkPos(x, z);
                             try (var stream = chunks.read(pos)) {
-                                if (stream != null) checkChunk(pos, NbtIo.read(stream, NbtAccounter.create(MAX_CHUNK_NBT)), identity);
+                                if (stream == null) continue;
+                                var expected = profile != null && profile.footprint().owns(pos)
+                                        ? identity : NovalisCollisionIdentity.NATIVE;
+                                checkChunk(pos, NbtIo.read(stream, NbtAccounter.create(MAX_CHUNK_NBT)), storage, expected);
                             }
                         }
                     }
@@ -136,9 +192,14 @@ public final class NovalisCollisionStorage {
     }
 
     static void checkChunk(ChunkPos pos, CompoundTag root, NovalisCollisionIdentity identity) throws IOException {
+        checkChunk(pos, root, NOVALIS, identity);
+    }
+
+    private static void checkChunk(ChunkPos pos, CompoundTag root, Storage storage, NovalisCollisionIdentity identity)
+            throws IOException {
         // Pre-1.18 vanilla encodes the status inside Level. Preserve unmarked legacy data.
         CompoundTag tag = root.contains("Level", Tag.TAG_COMPOUND) ? root.getCompound("Level") : root;
-        String key = RacMcConstants.MOD_ID + ":" + STAMP_ID;
+        String key = storage.stampKey();
         var attachments = tag.getCompound(AttachmentHolder.ATTACHMENTS_NBT_KEY);
         boolean marked = attachments.contains(key);
         var status = ChunkStatus.byName(tag.getString("Status"));
@@ -150,7 +211,7 @@ public final class NovalisCollisionStorage {
                         && attachments.getString(key).equals(stamp(identity)))
                         || (status != null && !generated && !marked && !hasBlocks(tag)))
                 : !marked;
-        if (!compatible) throw new IOException("Novalis collision ownership mismatch at chunk " + pos);
+        if (!compatible) throw new IOException(storage.level().location() + " collision ownership mismatch at chunk " + pos);
     }
 
     private static boolean hasBlocks(CompoundTag tag) {

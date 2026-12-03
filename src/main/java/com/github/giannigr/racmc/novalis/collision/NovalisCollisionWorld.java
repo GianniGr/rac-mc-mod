@@ -2,6 +2,8 @@ package com.github.giannigr.racmc.novalis.collision;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.OriginalCollisionGenerator;
+import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
@@ -13,12 +15,17 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess;
@@ -32,10 +39,11 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 /** Launch data is scoped to the exact locked LevelStorageAccess, never a global current profile. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class NovalisCollisionWorld {
-    private record Launch(NovalisCollisionIdentity saved, NovalisCollisionMedia.Prepared prepared, boolean fresh) {}
+    private record Launch(Map<ResourceKey<Level>, NovalisCollisionIdentity> saved,
+                          Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared> prepared, boolean fresh) {}
     private static final String OPT_IN = "novalis-original-collision.path";
     private static final Map<LevelStorageAccess, Launch> LAUNCHES = Collections.synchronizedMap(new WeakHashMap<>());
-    private static final Map<MinecraftServer, NovalisCollisionMedia.Prepared> ACTIVE =
+    private static final Map<MinecraftServer, Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared>> ACTIVE =
             Collections.synchronizedMap(new WeakHashMap<>());
 
     private NovalisCollisionWorld() {}
@@ -49,22 +57,48 @@ public final class NovalisCollisionWorld {
     }
 
     public static NovalisCollisionIdentity identity(MinecraftServer server) {
-        var prepared = ACTIVE.get(server);
+        return identity(server, NovalisLevel.LEVEL);
+    }
+
+    public static NovalisCollisionIdentity identity(MinecraftServer server, ResourceKey<Level> level) {
+        var prepared = ACTIVE.getOrDefault(server, Map.of()).get(level);
         return prepared == null ? NovalisCollisionIdentity.NATIVE : prepared.identity();
+    }
+
+    static Map<ResourceKey<Level>, NovalisCollisionIdentity> identities(MinecraftServer server) {
+        Map<ResourceKey<Level>, NovalisCollisionIdentity> result = new LinkedHashMap<>();
+        ACTIVE.getOrDefault(server, Map.of()).forEach((level, prepared) -> result.put(level, prepared.identity()));
+        return Map.copyOf(result);
     }
 
     /** Both vanilla entry points can write level.dat before the server startup event. */
     private static void prepare(LevelStorageAccess storage, boolean newlyCreated, NovalisCollisionMedia.Source integrated) {
         try {
             Path world = storage.getLevelPath(LevelResource.ROOT);
-            var saved = NovalisCollisionStorage.read(world);
-            NovalisCollisionStorage.checkOwnership(world, saved);
-            boolean fresh = newlyCreated && !NovalisCollisionStorage.hasRegionStorage(world);
-            NovalisCollisionMedia.Prepared prepared = null;
-            if (saved.original() || fresh) {
-                prepared = integrated == null ? dedicatedMedia(saved.original()) : NovalisCollisionMedia.await(integrated);
-                if (saved.original() && (prepared == null || !saved.equals(prepared.identity()))) {
-                    throw new IOException("Verified collision does not match the saved Novalis exterior");
+            var saved = readIdentities(world);
+            boolean fresh = newlyCreated;
+            Map<ResourceKey<Level>, OriginalCollisionProfile> requested = new LinkedHashMap<>();
+            for (var dimension : NovalisCollisionStorage.LEVELS.values()) {
+                var identity = saved.get(dimension.level());
+                var profile = identity.original() ? NovalisCollisionMedia.requireProfile(dimension.level(), identity) : null;
+                NovalisCollisionStorage.checkOwnership(world, dimension, identity, profile);
+                if (profile != null) requested.put(dimension.level(), profile);
+                if (fresh && NovalisCollisionStorage.hasRegionStorage(world, dimension)) fresh = false;
+            }
+            boolean required = !requested.isEmpty();
+            if (fresh) {
+                for (var profile : OriginalCollisionProfiles.ALL) requested.putIfAbsent(profile.level(), profile);
+            }
+            Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared> prepared = Map.of();
+            if (!requested.isEmpty()) {
+                prepared = integrated == null ? dedicatedMedia(required, requested.values())
+                        : NovalisCollisionMedia.await(integrated, requested.values());
+                for (var entry : saved.entrySet()) {
+                    if (!entry.getValue().original()) continue;
+                    var local = prepared.get(entry.getKey());
+                    if (local == null || !entry.getValue().equals(local.identity())) {
+                        throw new IOException("Verified collision does not match the saved identity for " + entry.getKey().location());
+                    }
                 }
             }
             LAUNCHES.put(storage, new Launch(saved, prepared, fresh));
@@ -83,32 +117,59 @@ public final class NovalisCollisionWorld {
         var storage = ((NovalisCollisionServerAccess) server).racmc$novalisStorage();
         Launch launch = LAUNCHES.remove(storage);
         try {
-            var saved = NovalisCollisionStorage.read(world);
+            var saved = readIdentities(world);
             if (launch == null) {
-                if (saved.original()) throw new IOException("Original Novalis collision was not prepared for this launch");
-                NovalisCollisionStorage.checkOwnership(world, saved);
+                for (var storageEntry : NovalisCollisionStorage.LEVELS.entrySet()) {
+                    var identity = saved.get(storageEntry.getKey());
+                    if (identity.original()) throw new IOException("Original collision was not prepared for this launch");
+                    NovalisCollisionStorage.checkOwnership(world, storageEntry.getValue(), identity, null);
+                }
                 return;
             }
-            if (!saved.equals(launch.saved)) throw new IOException("Novalis collision activation changed during startup");
-            var prepared = launch.prepared;
-            if (prepared == null) {
-                activateCranks(server, world, launch.fresh);
-                return;
+            if (!saved.equals(launch.saved)) throw new IOException("Collision activation changed during startup");
+            var stems = server.registryAccess().registryOrThrow(Registries.LEVEL_STEM);
+            Map<ResourceKey<Level>, ChunkGenerator> generators = new LinkedHashMap<>();
+            for (var entry : launch.prepared.entrySet()) {
+                var stem = stems.get(Registries.levelToLevelStem(entry.getKey()));
+                var generator = stem == null ? null : stem.generator();
+                var prepared = entry.getValue();
+                if (generator instanceof OriginalCollisionGenerator original) {
+                    original.validateOriginal(prepared.profile(), prepared.collision());
+                } else if (prepared.profile() == OriginalCollisionProfiles.NOVALIS
+                        && generator instanceof NovalisTerrainGenerator novalis) {
+                    novalis.validateOriginal(prepared.mesh());
+                    NovalisPlatforms.validateOriginal(prepared.mesh());
+                } else {
+                    throw new IOException("Original collision requires the standard terrain generator for " + entry.getKey().location());
+                }
+                generators.put(entry.getKey(), generator);
             }
-            LevelStem stem = server.registryAccess().registryOrThrow(Registries.LEVEL_STEM)
-                    .get(Registries.levelToLevelStem(NovalisLevel.LEVEL));
-            if (stem == null || !(stem.generator() instanceof NovalisTerrainGenerator generator)) {
-                throw new IOException("The original Novalis exterior requires the standard terrain generator");
+            for (var entry : launch.prepared.entrySet()) {
+                var level = entry.getKey();
+                var prepared = entry.getValue();
+                var generator = generators.get(level);
+                if (!saved.get(level).original()) {
+                    NovalisCollisionStorage.activate(world, NovalisCollisionStorage.LEVELS.get(level), prepared.identity());
+                }
+                if (generator instanceof OriginalCollisionGenerator original) {
+                    original.enableOriginal(prepared.profile(), prepared.identity());
+                } else {
+                    ((NovalisTerrainGenerator) generator).enableOriginal(prepared.identity());
+                }
             }
-            generator.validateOriginal(prepared.mesh());
-            NovalisPlatforms.validateOriginal(prepared.mesh());
-            if (!saved.original()) NovalisCollisionStorage.activate(world, prepared.identity());
-            generator.enableOriginal(prepared.identity());
-            ACTIVE.put(server, prepared);
+            ACTIVE.put(server, launch.prepared);
             activateCranks(server, world, launch.fresh);
         } catch (Exception failure) {
             throw startupFailure(failure);
         }
+    }
+
+    private static Map<ResourceKey<Level>, NovalisCollisionIdentity> readIdentities(Path world) throws IOException {
+        Map<ResourceKey<Level>, NovalisCollisionIdentity> result = new LinkedHashMap<>();
+        for (var storage : NovalisCollisionStorage.LEVELS.values()) {
+            result.put(storage.level(), NovalisCollisionStorage.read(world, storage));
+        }
+        return result;
     }
 
     private static void activateCranks(MinecraftServer server, Path world, boolean fresh) throws IOException {
@@ -128,31 +189,32 @@ public final class NovalisCollisionWorld {
         return new IllegalStateException("Novalis collision startup refused: " + reason);
     }
 
-    private static NovalisCollisionMedia.Prepared dedicatedMedia(boolean required) throws Exception {
+    private static Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared> dedicatedMedia(boolean required,
+            Collection<OriginalCollisionProfile> profiles) throws Exception {
         Path config = FMLPaths.CONFIGDIR.get().resolve(RacMcConstants.MOD_ID).resolve(OPT_IN);
         if (Files.notExists(config, LinkOption.NOFOLLOW_LINKS)) {
             if (required) throw new IOException("This world requires dedicated original Novalis collision media");
-            return null;
+            return Map.of();
         }
         if (!Files.isRegularFile(config, LinkOption.NOFOLLOW_LINKS) || Files.size(config) > 8192) {
             throw new IOException("Invalid dedicated Novalis collision opt-in");
         }
         String selection = Files.readString(config).strip();
-        if (selection.isEmpty() && !required) return null;
+        if (selection.isEmpty() && !required) return Map.of();
         if (selection.isEmpty() || selection.contains("\n") || selection.contains("\r")) {
             throw new IOException("Dedicated Novalis collision requires one local ISO path");
         }
         Path image = config.getParent().resolve(selection);
         try (var manager = new Rac1MediaManager(new Rac1DiscValidator(), config)) {
             manager.verifyTemporarily(image).get(NovalisCollisionMedia.LOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            return NovalisCollisionMedia.await(manager::leaseCurrent);
+            return NovalisCollisionMedia.await(manager::leaseCurrent, profiles);
         }
     }
 
     @SubscribeEvent
     public static void loaded(LevelEvent.Load event) {
-        if (event.getLevel() instanceof ServerLevel level && level.dimension().equals(NovalisLevel.LEVEL)) {
-            var prepared = ACTIVE.get(level.getServer());
+        if (event.getLevel() instanceof ServerLevel level) {
+            var prepared = ACTIVE.getOrDefault(level.getServer(), Map.of()).get(level.dimension());
             if (prepared != null) LevelTriangleMeshes.register(level, prepared.mesh());
         }
     }
