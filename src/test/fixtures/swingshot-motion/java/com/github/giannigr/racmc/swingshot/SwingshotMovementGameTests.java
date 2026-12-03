@@ -2,6 +2,8 @@ package com.github.giannigr.racmc.swingshot;
 
 import com.github.giannigr.racmc.block.RacMcBlocks;
 import com.github.giannigr.racmc.item.RacMcItems;
+import com.github.giannigr.racmc.kerwan.KerwanCableFixture;
+import com.github.giannigr.racmc.kerwan.KerwanCableGameTest;
 import com.github.giannigr.racmc.swingshot.SwingshotFrame.Phase;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.Channel;
@@ -41,6 +43,17 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class SwingshotMovementGameTests {
     private SwingshotMovementGameTests() {}
+
+    @GameTest(template = "empty", batch = "kerwan_cable", timeoutTicks = 80)
+    public static void kerwanCableConsequence(GameTestHelper h) {
+        BlockPos start = course(h, 1408);
+        Vec3 line = Vec3.atBottomCenterOf(start).add(0, 12, 0);
+        var rig = player(h, line);
+        KerwanCableGameTest.verify(h, rig.player, line, GameType.SURVIVAL);
+        rig.player.getInventory().clearContent();
+        KerwanCableGameTest.verify(h, rig.player, line, GameType.CREATIVE);
+        finish(h, rig, start);
+    }
 
     @GameTest(template = "empty", batch = "swingshot_raised_lip", timeoutTicks = 80)
     public static void survivalPullClearsTheCourseLip(GameTestHelper h) {
@@ -173,6 +186,8 @@ public final class SwingshotMovementGameTests {
             h.runAtTickTime(now, () -> {
                 step(rig, probeTick[0] < 0);
                 if (probeTick[0] < 0 && SwingshotServer.ownsTravel(rig.player)) {
+                    h.assertTrue(!KerwanCableFixture.sharedTraversalFree(rig.player),
+                            "Kerwan cable did not defer to real Swingshot travel ownership");
                     Vec3 feet = rig.player.position();
                     rig.player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.PosRot(
                             feet.x - 3, feet.y + 2, feet.z + 2, -89, -12, false));
