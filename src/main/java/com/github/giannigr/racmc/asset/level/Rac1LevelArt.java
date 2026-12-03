@@ -91,9 +91,9 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
         }
     }
 
-    public enum WaterMotion { STATIC, RAPIDS_BOB, DARK_POOL_BOB }
+    public enum WaterMotion { STATIC, RAPIDS_BOB, DARK_POOL_BOB, FLAT_RIPPLE }
 
-    public enum WaterCoverage { AUTHORED_STRIPS, UNSUPPORTED_RIPPLE_SIMULATION, UNSUPPORTED_LIQUID_GRID }
+    public enum WaterCoverage { AUTHORED_STRIPS, MASKED_RIPPLE_SURFACES, UNSUPPORTED_LIQUID_GRID }
 
     /** Coverage by original controller class; availability of live graphics also requires verified media. */
     public Map<Integer, WaterCoverage> waterCoverage() {
@@ -106,8 +106,8 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
     public record WaterLayer(TextureKey texture, int fix, float speed, float directionS, float directionT) {}
 
     /**
-     * One native overlay triangle strip, in source level units and vertex order. ID is zero-based
-     * within the controller class. Vertex RGB is GS-modulation data; use the layer's FIX for blend.
+     * One authored water surface in source level units and triangle strip order. ID is the
+     * original strip or patch index. Vertex RGB is GS-modulation data; use the layer's FIX for blend.
      * Positions are interpolated as {@code z0 * zBlend + z1 * (1 - zBlend)}.
      */
     public record Water(int classId, int id, Bounds bounds, List<WaterVertex> vertices, List<WaterLayer> layers,

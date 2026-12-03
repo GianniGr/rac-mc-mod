@@ -62,8 +62,9 @@ class NovalisLevelRetailRenderTest {
                         .filter(i -> i.parentPlacementId() == 961).count());
                 assertEquals(0, NovalisLevelScene.exteriorInstances(art).stream()
                         .filter(i -> i.parentPlacementId() == 962).count());
-                assertEquals(17, scene.waterSurfaces().size());
-                assertEquals(2, scene.textures().stream()
+                assertEquals(35, scene.waterSurfaces().size());
+                assertEquals(art.waters().stream().flatMap(water -> water.layers().stream())
+                        .map(Rac1LevelArt.WaterLayer::texture).distinct().count(), scene.textures().stream()
                         .filter(t -> t.key() != null && t.key().table() == TextureTable.FX).count());
                 assertTrue(scene.pages().stream().allMatch(page -> page.bytes() <= NovalisLevelScene.PAGE_BYTES));
                 assertTrue(scene.parts().stream().anyMatch(part -> part.bounds().maxY > 145.5));
