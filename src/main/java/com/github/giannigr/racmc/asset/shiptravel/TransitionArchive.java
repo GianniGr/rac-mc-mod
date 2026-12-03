@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.asset.shiptravel;
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.hud.Rac1HudBankDecoder;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.disc.DiscFormatException;
 import com.github.giannigr.racmc.disc.Rac1DiscTables;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
@@ -14,6 +15,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.List;
 
 /** Global TOC 0x13b8, transition header and its original shared-flight sections. */
@@ -21,7 +23,7 @@ final class TransitionArchive {
     static final int VARIANTS = 5;
     private static final int TOC_TRANSITION = 0x13b8;
     private static final int DECODED_BYTES = 2_863_552;
-    private static final int PICTURE_COUNT = 19 * 7;
+    private static final int PICTURE_COUNT = Rac1DiscTables.LEVEL_COUNT * 7;
 
     private TransitionArchive() {}
 
@@ -62,9 +64,19 @@ final class TransitionArchive {
         Rac1Texture canopy = effect(fxRows, fx, 1, 64);
         var sky = TransitionSky.decode(data.slice(skyStart, picturesStart));
         var pictures = data.slice(picturesStart, header.word(20));
-        int captionEntry = 20 + 19 * Math.max(language - 1, 0);
-        ShipTravelMedia.Novalis novalis = new ShipTravelMedia.Novalis(
-                picture(pictures, 1, 128, 128), picture(pictures, captionEntry, 256, 32), captionEntry);
+        var arrivals = new EnumMap<Rac1ArtLevel, ShipTravelMedia.ArrivalArtwork>(Rac1ArtLevel.class);
+        for (var destination : Rac1ArtLevel.values()) {
+            int planetEntry = destination.number();
+            int captionEntry = Rac1DiscTables.LEVEL_COUNT * Math.max(language, 1) + planetEntry;
+            // Retail flight approach quad scale table, indexed by destination level.
+            float scale = switch (destination) {
+                case NOVALIS -> 1f;
+                case KERWAN -> 1.4f;
+                case RILGAR_RACE_COURSE -> 1.1f;
+            };
+            arrivals.put(destination, new ShipTravelMedia.ArrivalArtwork(picture(pictures, planetEntry, 128, 128),
+                    picture(pictures, captionEntry, 256, 32), captionEntry, scale));
+        }
 
         var rigs = new ArrayList<FlightRig>(3);
         var pixels = data.slice(0, header.word(13));
@@ -95,7 +107,7 @@ final class TransitionArchive {
                     rigs, cues.get(id), rate));
         }
         return new ShipTravelMedia(generation, rate, variants, rigs.stream().map(FlightRig::publicRig).toList(),
-                sky, novalis, trail, canopy, canopies);
+                sky, arrivals, trail, canopy, canopies);
     }
 
     private static Rac1Texture effect(Data rows, Data data, int slot, int size) throws IOException {

@@ -6,15 +6,17 @@ import com.github.giannigr.racmc.asset.Rac1Mesh;
 import com.github.giannigr.racmc.asset.Rac1Skeleton;
 import com.github.giannigr.racmc.asset.Rac1SkinnedMesh;
 import com.github.giannigr.racmc.asset.Rac1Texture;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Detached CPU assets for the ordinary retail Novalis flight. All sample positions and directions
+ * Detached CPU assets for the ordinary retail planet flight. All sample positions and directions
  * use RAC's Z-up scene axes. The renderer can rotate them once as {@code (x,y,z) -> (x,z,-y)}.
  */
 public final class ShipTravelMedia {
@@ -27,20 +29,20 @@ public final class ShipTravelMedia {
     private final List<Variant> variants;
     private final List<Rig> rigs;
     private final List<SkyShell> sky;
-    private final Novalis novalis;
+    private final Map<Rac1ArtLevel, ArrivalArtwork> arrivals;
     private final Rac1Texture trailTexture;
     private final Rac1Texture canopyTexture;
     private final List<CanopyGeometry> canopies;
 
     ShipTravelMedia(long generation, int ticksPerSecond, List<Variant> variants, List<Rig> rigs,
-                    List<SkyShell> sky, Novalis novalis, Rac1Texture trailTexture, Rac1Texture canopyTexture,
-                    List<CanopyGeometry> canopies) {
+                    List<SkyShell> sky, Map<Rac1ArtLevel, ArrivalArtwork> arrivals,
+                    Rac1Texture trailTexture, Rac1Texture canopyTexture, List<CanopyGeometry> canopies) {
         this.generation = generation;
         this.ticksPerSecond = ticksPerSecond;
         this.variants = List.copyOf(variants);
         this.rigs = List.copyOf(rigs);
         this.sky = List.copyOf(sky);
-        this.novalis = novalis;
+        this.arrivals = Map.copyOf(arrivals);
         this.trailTexture = trailTexture;
         this.canopyTexture = canopyTexture;
         this.canopies = List.copyOf(canopies);
@@ -77,7 +79,7 @@ public final class ShipTravelMedia {
     public Variant variant(int id) { return variants.get(id); }
     public Rig rig(int classId) { return rigs.get(classIndex(classId)); }
     public List<SkyShell> sky() { return sky; }
-    public Novalis novalis() { return novalis; }
+    public ArrivalArtwork arrival(Rac1ArtLevel destination) { return arrivals.get(destination); }
     public Rac1Texture trailTexture() { return copy(trailTexture); }
     public Rac1Texture canopyTexture() { return copy(canopyTexture); }
 
@@ -258,20 +260,32 @@ public final class ShipTravelMedia {
         public Scenery { skyTransforms = List.copyOf(skyTransforms); }
     }
 
-    public static final class Novalis {
+    public static final class ArrivalArtwork {
         private final Rac1Texture planet;
         private final Rac1Texture caption;
         private final int captionEntry;
+        private final float planetScale;
 
-        Novalis(Rac1Texture planet, Rac1Texture caption, int captionEntry) {
+        ArrivalArtwork(Rac1Texture planet, Rac1Texture caption, int captionEntry, float planetScale) {
             this.planet = planet;
             this.caption = caption;
             this.captionEntry = captionEntry;
+            this.planetScale = planetScale;
         }
 
         public Rac1Texture planet() { return copy(planet); }
         public Rac1Texture caption() { return copy(caption); }
         public int captionEntry() { return captionEntry; }
+
+        /** The approach track supplies a shared, unit-scale quad and a moving center. */
+        public Quad approachQuad(Quad quad) {
+            if (planetScale == 1) return quad;
+            Vec3 offset = quad.topLeft().add(quad.bottomRight()).multiply((1 - planetScale) * .5f);
+            return new Quad(quad.topLeft().multiply(planetScale).add(offset),
+                    quad.topRight().multiply(planetScale).add(offset),
+                    quad.bottomLeft().multiply(planetScale).add(offset),
+                    quad.bottomRight().multiply(planetScale).add(offset));
+        }
     }
 
     public static final class Cue {

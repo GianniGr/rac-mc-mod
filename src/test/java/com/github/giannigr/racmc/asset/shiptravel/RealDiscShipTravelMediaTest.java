@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 import com.github.giannigr.racmc.asset.Rac1Texture;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Vec4;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
@@ -12,6 +13,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -56,9 +58,10 @@ class RealDiscShipTravelMediaTest {
                 assertEquals(archiveHash, sha256(TransitionArchive.read(lease)));
                 assertThrows(IllegalArgumentException.class, () -> ShipTravelMedia.load(lease, 7));
                 media = ShipTravelMedia.load(lease, 4);
-                var defaultCaption = ShipTravelMedia.load(lease, 1).novalis();
-                assertEquals(20, defaultCaption.captionEntry());
-                assertEquals("b7b7c9964479f302", originalGsDigest(defaultCaption.caption()));
+                var defaultMedia = ShipTravelMedia.load(lease, 1);
+                verifyArrivals(defaultMedia, 19);
+                assertEquals("b7b7c9964479f302", originalGsDigest(
+                        defaultMedia.arrival(Rac1ArtLevel.NOVALIS).caption()));
                 assertTrue(lease.isCurrent(), "Loader borrows rather than closes the lease");
             }
             assertEquals(manager.generation(), media.generation());
@@ -134,11 +137,23 @@ class RealDiscShipTravelMediaTest {
             assertEquals(vertices[i], shell.vertexArgb().length);
             assertEquals(i > 0, shell.texture().isPresent());
         }
-        assertEquals(77, media.novalis().captionEntry());
-        assertEquals("be6bbcbf5582be2f", originalGsDigest(media.novalis().planet()));
-        assertEquals(captionHash, originalGsDigest(media.novalis().caption()));
+        verifyArrivals(media, 76);
+        var novalis = media.arrival(Rac1ArtLevel.NOVALIS);
+        assertEquals("be6bbcbf5582be2f", originalGsDigest(novalis.planet()));
+        assertEquals(captionHash, originalGsDigest(novalis.caption()));
         assertEquals(32, media.trailTexture().width());
         assertEquals(64, media.canopyTexture().width());
+    }
+
+    private static void verifyArrivals(ShipTravelMedia media, int languageBase) throws Exception {
+        var planets = new HashSet<String>();
+        var captions = new HashSet<String>();
+        for (var destination : Rac1ArtLevel.values()) {
+            var arrival = media.arrival(destination);
+            assertEquals(languageBase + destination.number(), arrival.captionEntry());
+            assertTrue(planets.add(originalGsDigest(arrival.planet())), destination + " reused a planet");
+            assertTrue(captions.add(originalGsDigest(arrival.caption())), destination + " reused a caption");
+        }
     }
 
     private static void verifyCanopy(ShipTravelMedia media) throws Exception {

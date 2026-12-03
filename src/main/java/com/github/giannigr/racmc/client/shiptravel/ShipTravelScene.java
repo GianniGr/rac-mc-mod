@@ -3,8 +3,10 @@ package com.github.giannigr.racmc.client.shiptravel;
 import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 import com.github.giannigr.racmc.asset.Rac1Mesh;
 import com.github.giannigr.racmc.asset.Rac1SkinnedMesh;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Actor;
+import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.ArrivalArtwork;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.CanopyGeometry;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Transform;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Vec3;
@@ -33,15 +35,17 @@ final class ShipTravelScene implements AutoCloseable {
     private final int trail;
     private final Optional<CanopyGeometry> canopy;
     private final int canopyTexture;
+    private final ArrivalArtwork arrival;
     private final int planet;
     private final int caption;
     private final float projectionAspect;
     private int posedVariant = -1;
     private int posedKey = -1;
 
-    ShipTravelScene(ShipTravelMedia media, int shipClass, boolean showNovalis) throws IOException {
+    ShipTravelScene(ShipTravelMedia media, int shipClass, Rac1ArtLevel destination) throws IOException {
         this.media = media;
         this.shipClass = shipClass;
+        arrival = media.arrival(destination);
         projectionAspect = ShipTravelCamera.projectionAspect(media.ticksPerSecond());
         var rig = media.rig(shipClass);
         mesh = rig.mesh();
@@ -59,8 +63,8 @@ final class ShipTravelScene implements AutoCloseable {
             trail = graphics.upload(media.trailTexture(), false);
             canopy = media.canopyGeometry(shipClass);
             canopyTexture = canopy.isPresent() ? graphics.upload(media.canopyTexture(), false) : 0;
-            planet = showNovalis ? graphics.upload(media.novalis().planet(), false) : 0;
-            caption = showNovalis ? graphics.upload(media.novalis().caption(), false) : 0;
+            planet = graphics.upload(arrival.planet(), false);
+            caption = graphics.upload(arrival.caption(), false);
         } catch (RuntimeException | Error failure) {
             graphics.close();
             throw failure;
@@ -89,12 +93,12 @@ final class ShipTravelScene implements AutoCloseable {
         graphics.frame(() -> {
             drawSky(camera.project(projectionAspect, true), scenery.skyTransforms());
             Matrix4f view = camera.project(projectionAspect, false);
-            if (planet != 0) scenery.planetQuad().ifPresent(quad -> drawPlanet(view, quad));
+            scenery.planetQuad().ifPresent(quad -> drawPlanet(view, arrival.approachQuad(quad)));
             drawHull(view, actor);
             effects.trail(graphics, view, trail, shipClass == 533, Math.round(scenery.trailAlpha() * 128));
             canopy.ifPresent(geometry -> effects.canopy(graphics, view, canopyTexture,
                     matrix(actor.canopy()), camera.eye(), geometry));
-            if (caption != 0 && scenery.captionAlpha() > 0) drawCaption(scenery.captionAlpha());
+            if (scenery.captionAlpha() > 0) drawCaption(scenery.captionAlpha());
             if (frame.black() > 0) {
                 rectangle(-1, 1, 1, -1, alpha(frame.black()));
                 graphics.draw(new Matrix4f(), 0, ShipTravelGraphics.Pass.OVER);
