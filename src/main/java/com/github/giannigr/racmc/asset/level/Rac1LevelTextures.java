@@ -30,13 +30,20 @@ final class Rac1LevelTextures {
 
     Material material(TextureKey key, boolean clampS, boolean clampT, int mipBias, boolean chrome)
             throws AssetFormatException {
-        if (key != null && !textures.containsKey(key)) {
-            List<Rac1Texture> chain = read(key);
-            textures.put(key, chain);
-            alpha.put(key, classify(chain.getFirst()));
+        if (key != null && !alpha.containsKey(key)) {
+            alpha.put(key, classify(lookup(key).getFirst()));
         }
         var material = new Material(key, clampS, clampT, mipBias, alpha.getOrDefault(key, Alpha.OPAQUE), chrome);
         return materials.computeIfAbsent(material, value -> value);
+    }
+
+    List<Rac1Texture> lookup(TextureKey key) throws AssetFormatException {
+        var chain = textures.get(key);
+        if (chain == null) {
+            chain = read(key);
+            textures.put(key, chain);
+        }
+        return chain;
     }
 
     private List<Rac1Texture> read(TextureKey key) throws AssetFormatException {
