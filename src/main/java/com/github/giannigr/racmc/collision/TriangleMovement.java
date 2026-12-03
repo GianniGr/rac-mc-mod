@@ -15,6 +15,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 /** Collision for a static mesh composed with the actual vanilla Y/major/minor axis path. */
 public final class TriangleMovement {
     private static final double CONTACT_DEPTH = 1e-4;
+    private static final double MIN_SUPPORT_NORMAL_Y = 1e-7;
     private static final double MIN_WALKABLE_NORMAL_Y = Math.sqrt(0.5) - 1e-7;
     private static final double POSITION_EPSILON = 2e-6;
 
@@ -33,11 +34,31 @@ public final class TriangleMovement {
 
     public static boolean supported(TriangleMesh mesh, AABB box, double depth) {
         return hasVolume(box) && depth > 0
-                && mesh.sweep(box, new Vec3(0, -depth, 0)).contact().filter(hit -> hit.normal().y > 1e-7).isPresent();
+                && mesh.sweep(box, new Vec3(0, -depth, 0)).contact()
+                        .filter(hit -> hit.normal().y > MIN_SUPPORT_NORMAL_Y).isPresent();
     }
 
     public static boolean supported(TriangleMesh mesh, AABB box) {
         return supported(mesh, box, CONTACT_DEPTH);
+    }
+
+    /**
+     * Shortens the native floor distance only for an upward mesh contact. Starting overlap
+     * produces no contact; support inside the caller's grounding tolerance counts as zero.
+     */
+    public static double floorDistance(TriangleMesh mesh, AABB box, double limit, double contactDepth) {
+        if (!hasVolume(box) || limit <= 0 || limit < contactDepth) return limit;
+        if (supported(mesh, box, contactDepth)) return 0;
+        return mesh.sweep(box, new Vec3(0, -limit, 0)).contact()
+                .filter(hit -> hit.normal().y > MIN_SUPPORT_NORMAL_Y)
+                .map(hit -> limit * hit.fraction()).orElse(limit);
+    }
+
+    /** An embedded body or a collision along this exact sweep blocks the proposed clearance. */
+    public static boolean blocksSweep(TriangleMesh mesh, AABB box, Vec3 displacement) {
+        if (!hasVolume(box)) return false;
+        var sweep = mesh.sweep(box, displacement);
+        return sweep.embedded() || sweep.contact().isPresent();
     }
 
     public static boolean supportedByReceiver(Entity entity, AABB box) {

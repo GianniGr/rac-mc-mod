@@ -1,12 +1,16 @@
 package com.github.giannigr.racmc.clank;
 
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.TriangleMovement;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.effect.MobEffects;
 
-/** Native hitbox/voxel/entity probes. No block-center height guesses or alternate collision body. */
+/** Observes vanilla and admitted terrain against the same player hitbox used by movement. */
 public final class Rac1ClankNativeCollision {
+    private static final double GROUND_EPSILON = 1e-5;
+
     private Rac1ClankNativeCollision() {}
     public static boolean compatible(Player player) {
         return player.isAlive()&&!player.isRemoved()&&!player.isSpectator()&&!player.isPassenger()
@@ -24,7 +28,12 @@ public final class Rac1ClankNativeCollision {
         double yaw=Math.toRadians(player.getYRot());
         Vec3 ahead=new Vec3(-Math.sin(yaw)*2.5,0,Math.cos(yaw)*2.5);
         boolean blocked=!player.level().noCollision(player,box.expandTowards(ahead).deflate(1e-6));
-        return new Rac1ClankMotion.Observation(ground<1e-5,Math.max(0,ground),blocked,
+        var mesh = LevelTriangleMeshes.get(player.level()).orElse(null);
+        if (mesh != null) {
+            ground = TriangleMovement.floorDistance(mesh, box, ground, GROUND_EPSILON);
+            blocked |= TriangleMovement.blocksSweep(mesh, box, ahead);
+        }
+        return new Rac1ClankMotion.Observation(ground<GROUND_EPSILON,Math.max(0,ground),blocked,
                 compatible(player),player.hurtTime>0,2,initialVelocity);
     }
     public static Vec3 minecraftDelta(Rac1ClankMotion.Vector velocity) {

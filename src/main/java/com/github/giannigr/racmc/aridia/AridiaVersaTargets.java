@@ -3,15 +3,10 @@ package com.github.giannigr.racmc.aridia;
 import static com.github.giannigr.racmc.swingshot.SwingshotTarget.Kind.PULL;
 import static com.github.giannigr.racmc.swingshot.SwingshotTarget.Kind.SWING;
 
-import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.swingshot.SwingshotTarget;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 
 /** Unconditional gameplay placements from both verified L02 revisions. No support blocks are generated. */
@@ -42,24 +37,5 @@ public final class AridiaVersaTargets {
         var identity = new SwingshotTarget.Identity(AridiaLevel.KEY, BlockPos.containing(anchor),
                 new UUID(0xa21d1a02L, row));
         return new SwingshotTarget(identity, kind, anchor);
-    }
-
-    public static Stream<SwingshotTarget> loaded(ServerLevel level, Vec3 origin, double radiusSquared) {
-        return active(level) ? ALL.stream().filter(target -> target.anchor().distanceToSqr(origin) <= radiusSquared)
-                .filter(target -> loaded(level, target)) : Stream.empty();
-    }
-
-    public static Optional<SwingshotTarget> resolve(ServerLevel level, SwingshotTarget.Identity identity) {
-        return active(level) ? ALL.stream().filter(target -> target.identity().equals(identity))
-                .filter(target -> loaded(level, target)).findFirst() : Optional.empty();
-    }
-
-    private static boolean active(ServerLevel level) {
-        return AridiaLevel.KEY.equals(level.dimension()) && LevelTriangleMeshes.get(level).isPresent();
-    }
-
-    private static boolean loaded(ServerLevel level, SwingshotTarget target) {
-        var chunk = new ChunkPos(target.identity().pos());
-        return level.getChunkSource().getChunkNow(chunk.x, chunk.z) != null;
     }
 }

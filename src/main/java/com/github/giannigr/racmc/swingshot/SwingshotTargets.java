@@ -1,10 +1,11 @@
 package com.github.giannigr.racmc.swingshot;
 
-import com.github.giannigr.racmc.aridia.AridiaVersaTargets;
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
@@ -12,9 +13,17 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
 
-/** Server-thread, loaded-only lookup of native Versa-Targets. Selection and line of sight belong to the gadget. */
+/** Server-thread, loaded-only lookup of native and admitted authored Versa-Targets. */
 public final class SwingshotTargets {
     public static final double MAX_QUERY_RADIUS = 30.0;
+
+    /**
+     * The level generator supplies immutable, blockless world-space anchors for its admitted
+     * terrain. Each placement has a stable, unique identity in the block cell of its anchor.
+     */
+    public interface AuthoredProvider {
+        List<SwingshotTarget> authoredSwingshotTargets();
+    }
 
     private SwingshotTargets() {}
 
@@ -43,7 +52,9 @@ public final class SwingshotTargets {
                 }
             }
         }
-        AridiaVersaTargets.loaded(level, origin, radiusSquared).forEach(targets::add);
+        authored(level).filter(target -> target.anchor().distanceToSqr(origin) <= radiusSquared)
+                .filter(target -> loadedChunk(level, target.identity().pos()) != null)
+                .forEach(targets::add);
         targets.sort(Comparator.comparing(target -> target.identity().pos()));
         return List.copyOf(targets);
     }
@@ -51,12 +62,27 @@ public final class SwingshotTargets {
     public static Optional<SwingshotTarget> resolve(ServerLevel level, SwingshotTarget.Identity identity) {
         BlockPos pos = identity.pos();
         if (!level.dimension().equals(identity.dimension()) || !level.isInWorldBounds(pos)) return Optional.empty();
-        LevelChunk chunk = level.getChunkSource().getChunkNow(
-                SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()));
+        LevelChunk chunk = loadedChunk(level, pos);
         if (chunk == null) return Optional.empty();
         SwingshotTarget target = read(level, chunk, pos);
-        return target != null && target.identity().equals(identity)
-                ? Optional.of(target) : AridiaVersaTargets.resolve(level, identity);
+        if (target != null && target.identity().equals(identity)) return Optional.of(target);
+        return authored(level).filter(candidate -> candidate.identity().equals(identity)).findFirst();
+    }
+
+    private static Stream<SwingshotTarget> authored(ServerLevel level) {
+        if (!(level.getChunkSource().getGenerator() instanceof AuthoredProvider provider)
+                || LevelTriangleMeshes.get(level).isEmpty()) return Stream.empty();
+        return provider.authoredSwingshotTargets().stream().filter(target -> {
+            var identity = target.identity();
+            return level.dimension().equals(identity.dimension()) && level.isInWorldBounds(identity.pos())
+                    && SwingshotFrame.validPoint(target.anchor())
+                    && identity.pos().equals(BlockPos.containing(target.anchor()));
+        });
+    }
+
+    private static LevelChunk loadedChunk(ServerLevel level, BlockPos pos) {
+        return level.getChunkSource().getChunkNow(
+                SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()));
     }
 
     private static SwingshotTarget read(ServerLevel level, LevelChunk chunk, BlockPos pos) {

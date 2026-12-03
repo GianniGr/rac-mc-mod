@@ -1,9 +1,8 @@
 package com.github.giannigr.racmc.swingshot;
 
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
-import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.collision.TriangleMovement;
-import com.github.giannigr.racmc.aridia.AridiaLevel;
+import com.github.giannigr.racmc.collision.TriangleRays;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
@@ -13,7 +12,6 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.Shapes;
 
@@ -41,8 +39,7 @@ final class SwingshotSpace {
         var level = player.serverLevel();
         if (!loaded(level, new AABB(from, to))) return false;
         var context = new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player);
-        var hit = AridiaLevel.KEY.equals(level.dimension()) ? TriangleRays.clip(level, context) : level.clip(context);
-        return hit.getType() == HitResult.Type.MISS;
+        return TriangleRays.misses(TriangleRays.clip(level, context));
     }
 
     static boolean swept(ServerPlayer player, Vec3 displacement) {
@@ -55,9 +52,8 @@ final class SwingshotSpace {
         var box = player.getBoundingBox();
         AABB below = box.expandTowards(0, -height, 0);
         return loaded(player.serverLevel(), below)
-                && (!AridiaLevel.KEY.equals(player.level().dimension())
-                        || LevelTriangleMeshes.get(player.level())
-                                .filter(mesh -> TriangleMovement.supported(mesh, box, height)).isEmpty())
+                && LevelTriangleMeshes.get(player.level())
+                        .filter(mesh -> TriangleMovement.supported(mesh, box, height)).isEmpty()
                 && Shapes.collide(Direction.Axis.Y, box, player.level().getBlockCollisions(player, below), -height)
                     == -height;
     }

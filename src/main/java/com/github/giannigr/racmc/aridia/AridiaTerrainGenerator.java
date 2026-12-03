@@ -9,10 +9,13 @@ import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionStorage;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
+import com.github.giannigr.racmc.swingshot.SwingshotTarget;
+import com.github.giannigr.racmc.swingshot.SwingshotTargets;
 import com.github.giannigr.racmc.world.NativeTerrainGenerator;
 import com.mojang.serialization.MapCodec;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.List;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
@@ -29,7 +32,8 @@ import net.neoforged.neoforge.registries.RegisterEvent;
 
 /** Original-only L02 generator. Its sole owned block is the independent return marker. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
-public final class AridiaTerrainGenerator extends NativeTerrainGenerator implements OriginalCollisionGenerator {
+public final class AridiaTerrainGenerator extends NativeTerrainGenerator
+        implements OriginalCollisionGenerator, SwingshotTargets.AuthoredProvider {
     private static final ResourceLocation ID = ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "aridia_terrain");
     private static final MapCodec<AridiaTerrainGenerator> CODEC =
             Biome.CODEC.fieldOf("biome").xmap(AridiaTerrainGenerator::new, generator -> generator.biome).stable();
@@ -95,5 +99,10 @@ public final class AridiaTerrainGenerator extends NativeTerrainGenerator impleme
 
     TriangleMesh quicksand() {
         return activation == null ? null : quicksand;
+    }
+
+    @Override
+    public List<SwingshotTarget> authoredSwingshotTargets() {
+        return activation == null ? List.of() : AridiaVersaTargets.ALL;
     }
 }
