@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.clank.mixin;
 
 import com.github.giannigr.racmc.clank.Rac1ClankConnectionAccess;
 import com.github.giannigr.racmc.clank.Rac1ClankRuntime;
+import com.github.giannigr.racmc.crank.CrankServer;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import com.github.giannigr.racmc.swingshot.SwingshotServer;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
@@ -27,6 +28,7 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
         Rac1GoldBoltStage.teleport(player);
         Rac1ClankRuntime.teleport(player);
         SwingshotServer.invalidate(player);
+        CrankServer.invalidate(player);
     }
 
     // Vanilla tests coordinate NaN but clamps infinity. Strengthen only controlled Clank packets.
@@ -35,7 +37,8 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
                     target="Lnet/minecraft/server/network/ServerGamePacketListenerImpl;containsInvalidValues(DDDFF)Z"),
             cancellable=true,require=1)
     private void racmc$rejectInfiniteClankPosition(ServerboundMovePlayerPacket packet,CallbackInfo callback) {
-        if((Rac1GoldBoltStage.blocks(player)||Rac1ClankRuntime.ownsTravel(player)||SwingshotServer.ownsTravel(player))
+        if((Rac1GoldBoltStage.blocks(player)||Rac1ClankRuntime.ownsTravel(player)||SwingshotServer.ownsTravel(player)
+                ||CrankServer.ownsTravel(player))
                 &&(Double.isInfinite(packet.getX(0))
                 ||Double.isInfinite(packet.getY(0))||Double.isInfinite(packet.getZ(0)))) {
             player.connection.disconnect(Component.translatable("multiplayer.disconnect.invalid_player_movement"));
@@ -52,7 +55,8 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
         if (anchor != null) {
             return Rac1GoldBoltStage.pinPosition(packet, anchor, player.getYRot(), player.getXRot());
         }
-        return SwingshotServer.authoritativePacket(player, Rac1ClankRuntime.authoritativePacket(player,packet));
+        return CrankServer.authoritativePacket(player,
+                SwingshotServer.authoritativePacket(player, Rac1ClankRuntime.authoritativePacket(player,packet)));
     }
     @Inject(method="handleMovePlayer(Lnet/minecraft/network/protocol/game/ServerboundMovePlayerPacket;)V",
             at=@At("RETURN"),require=1)

@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.NovalisCrankWorld;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainGenerator;
 import java.io.IOException;
@@ -31,7 +32,7 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 /** Launch data is scoped to the exact locked LevelStorageAccess, never a global current profile. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class NovalisCollisionWorld {
-    private record Launch(NovalisCollisionIdentity saved, NovalisCollisionMedia.Prepared prepared) {}
+    private record Launch(NovalisCollisionIdentity saved, NovalisCollisionMedia.Prepared prepared, boolean fresh) {}
     private static final String OPT_IN = "novalis-original-collision.path";
     private static final Map<LevelStorageAccess, Launch> LAUNCHES = Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<MinecraftServer, NovalisCollisionMedia.Prepared> ACTIVE =
@@ -66,7 +67,7 @@ public final class NovalisCollisionWorld {
                     throw new IOException("Verified collision does not match the saved Novalis exterior");
                 }
             }
-            LAUNCHES.put(storage, new Launch(saved, prepared));
+            LAUNCHES.put(storage, new Launch(saved, prepared, fresh));
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Novalis collision startup was interrupted");
@@ -90,7 +91,10 @@ public final class NovalisCollisionWorld {
             }
             if (!saved.equals(launch.saved)) throw new IOException("Novalis collision activation changed during startup");
             var prepared = launch.prepared;
-            if (prepared == null) return;
+            if (prepared == null) {
+                activateCranks(server, world, launch.fresh);
+                return;
+            }
             LevelStem stem = server.registryAccess().registryOrThrow(Registries.LEVEL_STEM)
                     .get(Registries.levelToLevelStem(NovalisLevel.LEVEL));
             if (stem == null || !(stem.generator() instanceof NovalisTerrainGenerator generator)) {
@@ -101,8 +105,17 @@ public final class NovalisCollisionWorld {
             if (!saved.original()) NovalisCollisionStorage.activate(world, prepared.identity());
             generator.enableOriginal(prepared.identity());
             ACTIVE.put(server, prepared);
+            activateCranks(server, world, launch.fresh);
         } catch (Exception failure) {
             throw startupFailure(failure);
+        }
+    }
+
+    private static void activateCranks(MinecraftServer server, Path world, boolean fresh) throws IOException {
+        LevelStem stem = server.registryAccess().registryOrThrow(Registries.LEVEL_STEM)
+                .get(Registries.levelToLevelStem(NovalisLevel.LEVEL));
+        if (stem != null && stem.generator() instanceof NovalisTerrainGenerator) {
+            NovalisCrankWorld.launch(server, world, fresh);
         }
     }
 
