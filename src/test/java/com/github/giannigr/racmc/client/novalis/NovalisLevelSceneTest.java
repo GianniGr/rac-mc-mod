@@ -95,6 +95,33 @@ class NovalisLevelSceneTest {
     }
 
     @Test
+    void originalNovalisPacksNoStaticChairmanBridgeHalves() throws Exception {
+        var bridge = new ClassKey(SceneryKind.MOBY, 746);
+        var tie = new ClassKey(SceneryKind.TIE, 746);
+        var shrub = new ClassKey(SceneryKind.SHRUB, 746);
+        var otherMoby = new ClassKey(SceneryKind.MOBY, 747);
+        var stone = new ClassKey(SceneryKind.MOBY, 701);
+        var instances = List.of(instance(869, bridge, 10), instance(870, bridge, 11),
+                instance(871, bridge, 12), instance(869, tie, 13), instance(870, shrub, 14),
+                instance(870, otherMoby, 15), instance(711, stone, 16));
+        var mesh = mesh(OPAQUE, -1);
+        var scenery = Map.of(bridge, mesh, tie, mesh, shrub, mesh, otherMoby, mesh, stone, mesh);
+        var packed = NovalisLevelScene.prepare(art(List.of(), scenery, instances), new Matrix4d(), 1);
+        var visibleBits = Set.of(12, 13, 14, 15, 16);
+        assertEquals(5, packed.parts().size());
+        assertEquals(visibleBits, Set.copyOf(packed.parts().stream().map(NovalisLevelScene.Part::visibilityBit).toList()));
+        assertEquals(visibleBits, Set.copyOf(packed.pages().stream().flatMap(page -> page.spans().stream())
+                .map(span -> span.part().visibilityBit()).toList()));
+        assertEquals(List.of(711), packed.movingAnchors().values().stream()
+                .map(NovalisPlatformRenderPose.Anchor::placement).toList());
+
+        var aridia = new Rac1LevelArt(Rac1ArtLevel.ARIDIA, 7, Rac1DiscRevision.NTSC_U_V1_00,
+                BOUNDS, List.of(), scenery, instances, Map.of(), null, FOG, List.of());
+        assertEquals(instances.size(), NovalisLevelScene.prepare(aridia, new Matrix4d(), 1,
+                AridiaLevelPresentation.PROFILE.hooks()).parts().size());
+    }
+
+    @Test
     void cullingUsesTheNearestExtentAndTheUnmodifiedRenderDistance() {
         var view = NovalisLevelView.from(Vec3.ZERO, new Vec3(1, 0, 0), 2,
                 new Matrix4d(), null, box -> box.minY <= 10);
@@ -168,6 +195,11 @@ class NovalisLevelSceneTest {
 
     private static NovalisLevelScene.Part part(AABB bounds, double drawDistance) {
         return new NovalisLevelScene.Part(0, bounds, 1023, drawDistance);
+    }
+
+    private static Instance instance(int row, ClassKey key, int visibilityBit) {
+        return new Instance(row, key, visibilityBit, 0,
+                new Transform(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0), BOUNDS, List.of());
     }
 
     private static Mesh mesh(Material material, int firstLightSlot) {
