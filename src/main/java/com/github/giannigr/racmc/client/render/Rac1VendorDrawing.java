@@ -12,7 +12,6 @@ import net.minecraft.resources.ResourceLocation;
 public final class Rac1VendorDrawing {
     private static Rac1VendorAsset source;
     private static Rac1VendorPose.Mesh closed;
-    private static Rac1VendorPose.Mesh approach;
     private static Rac1VendorFit fit;
     private static Rac1VendorFit itemFit;
 
@@ -49,7 +48,6 @@ public final class Rac1VendorDrawing {
         }
         if (source != vendor) {
             closed = Rac1VendorPose.closed(vendor);
-            approach = null;
             fit = Rac1VendorFit.of(closed.positions());
             itemFit = Rac1VendorFit.forItem(vendor.body().mesh(), closed.positions());
             source = vendor;
@@ -61,10 +59,6 @@ public final class Rac1VendorDrawing {
             place(pose, placement!=null ? placement : inWorld ? fit.inWorld() : itemFit);
             boolean close = buffers instanceof MultiBufferSource.BufferSource;
             var body=inWorld && physical!=null ? physical:closed;
-            if (placement!=null && physical==null && growth>0) {
-                if (approach==null) approach=Rac1VendorPose.approach(vendor);
-                body=approach;
-            }
             Rac1MeshRenderer.render(pose, buffers, vendor.body().mesh(), body.positions(),
                     body.normals(), textures.body().toArray(ResourceLocation[]::new), light, close);
             if (growth > 0) {
@@ -84,7 +78,6 @@ public final class Rac1VendorDrawing {
     public static void clear() {
         source = null;
         closed = null;
-        approach = null;
         fit = null;
         itemFit = null;
         Rac1VendorTextures.SHARED.clear();

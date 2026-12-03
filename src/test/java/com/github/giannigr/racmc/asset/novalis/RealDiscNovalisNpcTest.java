@@ -77,8 +77,16 @@ class RealDiscNovalisNpcTest {
         var assets = Rac1LevelAssets.load(lease, 1);
         var vendor = new Rac1VendorAsset(Rac1AssetExtractor.readAnimatedAsset(assets, 11),
                 Rac1AssetExtractor.readAnimatedAsset(assets, 1143));
-        assertFalse(java.util.Arrays.equals(Rac1VendorPose.closed(vendor).positions(),
-                Rac1VendorPose.approach(vendor).positions()));
+        var body = vendor.body();
+        var near = java.util.Arrays.stream(body.animations()).filter(clip -> clip.name().equals("sequence_1"))
+                .findFirst().orElseThrow();
+        assertEquals(1, near.keyCount());
+        var mesh = body.mesh();
+        var nearPositions = new float[mesh.positions().length];
+        Rac1AnimationEvaluator.pose(mesh, Rac1AnimationEvaluator.evaluate(body.skeleton(), near, 0, 1),
+                nearPositions, new float[nearPositions.length]);
+        // The installed geometry is identical at rest; the spawned logo distinguishes the approach.
+        assertArrayEquals(Rac1VendorPose.closed(vendor).positions(), nearPositions);
     }
 
     private static void sceneEvidence(Rac1MediaLease lease, boolean pal) throws Exception {

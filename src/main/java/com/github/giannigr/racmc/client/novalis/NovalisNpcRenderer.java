@@ -90,12 +90,11 @@ public final class NovalisNpcRenderer extends EntityRenderer<NovalisNpc> {
             return;
         }
         var current = Rac1ShopObserverClient.pose(npc, content.vendor(), partialTick);
-        var camera = mc.gameRenderer.getMainCamera().getPosition().subtract(npc.position());
-        boolean near = camera.horizontalDistanceSqr() <= 12 * 12 && Math.abs(camera.y) <= 6;
         poses.mulPose(Axis.YP.rotationDegrees(-90 - npc.getYRot()));
         if (current != null) poses.mulPose(Axis.YP.rotation(current.yaw()));
         float seconds = (float) (((npc.level().getGameTime() + (double) partialTick) / 20) % (2 * Math.PI / .6));
-        Rac1VendorDrawing.drawPlaced(content, poses, buffers, light, SCALE, current == null && near ? 1 : 0,
+        Rac1VendorDrawing.drawPlaced(content, poses, buffers, light, SCALE,
+                current == null ? npc.vendorLogoGrowth(partialTick) : 0,
                 seconds, current == null ? null : current.mesh());
     }
 

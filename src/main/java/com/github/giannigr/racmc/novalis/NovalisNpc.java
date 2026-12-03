@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.novalis;
 
+import com.github.giannigr.racmc.block.Rac1VendorVisualState;
 import com.github.giannigr.racmc.item.RacMcEntities;
 import com.github.giannigr.racmc.shop.Rac1ShopNetwork;
 import com.github.giannigr.racmc.shop.Rac1ShopTransactionServer;
@@ -25,9 +26,11 @@ public final class NovalisNpc extends Entity {
     private static final NovalisNpcSite[] SITES = NovalisNpcSite.values();
     private static final EntityDataAccessor<Integer> SITE =
             SynchedEntityData.defineId(NovalisNpc.class, EntityDataSerializers.INT);
+    private final Rac1VendorVisualState vendorVisual;
 
     public NovalisNpc(EntityType<? extends NovalisNpc> type, Level level) {
         super(type, level);
+        vendorVisual = level.isClientSide ? new Rac1VendorVisualState() : null;
         setNoGravity(true);
     }
 
@@ -55,6 +58,25 @@ public final class NovalisNpc extends Entity {
     @Override public boolean isPickable() { return isAlive(); }
     @Override public boolean hurt(DamageSource source, float amount) { return false; }
     @Override public PushReaction getPistonPushReaction() { return PushReaction.IGNORE; }
+
+    @Override public void tick() {
+        super.tick();
+        if (vendorVisual == null || site() != NovalisNpcSite.GADGETRON) return;
+        // The vendor animation measures distances in the source level, rather than the
+        // fitted placeable kiosk's coordinate scale used by Rac1VendorVisualState.
+        double scale = Rac1VendorVisualState.REFERENCE_SCALE / NovalisLevel.BLOCKS_PER_SOURCE_UNIT;
+        double nearest = Double.POSITIVE_INFINITY;
+        for (Player player : level().players()) {
+            Vec3 offset = player.position().subtract(position()).scale(scale);
+            nearest = Math.min(nearest, vendorVisual.playerDistanceSquared(player.isAlive(),
+                    player.isSpectator(), offset.x, offset.y, offset.z));
+        }
+        vendorVisual.tick(vendorVisual.contains(nearest, 0));
+    }
+
+    public float vendorLogoGrowth(float partialTick) {
+        return vendorVisual == null ? 0 : vendorVisual.growth(partialTick);
+    }
 
     public boolean canUse(Player player) {
         return isAlive() && player.isAlive() && !player.isRemoved() && !player.isSpectator()

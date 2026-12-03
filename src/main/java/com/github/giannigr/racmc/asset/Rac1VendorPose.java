@@ -15,13 +15,6 @@ public final class Rac1VendorPose {
         return pose(vendor.body(), Rac1VendorAsset.closedSequence(vendor.body()));
     }
 
-    public static Mesh approach(Rac1VendorAsset vendor) {
-        for (var animation : vendor.body().animations()) {
-            if (animation.name().equals("sequence_1")) return pose(vendor.body(), animation);
-        }
-        return closed(vendor);
-    }
-
     public static Mesh hologram(Rac1VendorAsset vendor, float seconds) {
         int joints = vendor.hologram().skeleton().jointCount();
         float[] rotations = new float[joints * 4];
