@@ -9,7 +9,6 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import javax.annotation.Nullable;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -196,7 +195,7 @@ public final class Rac1GoldWeaponNetwork {
             Rac1GoldWeapon main = null;
             Rac1GoldWeapon off = null;
             if (actor.isAlive() && !actor.isRemoved() && !actor.isSpectator()
-                    && ledger.goldWeaponMask(actor.getUUID()) != 0) {
+                    && (actor.isCreative() || ledger.goldWeaponMask(actor.getUUID()) != 0)) {
                 main = displayedFamily(actor, actor.getMainHandItem(), ledger);
                 off = displayedFamily(actor, actor.getOffhandItem(), ledger);
             }
@@ -205,9 +204,8 @@ public final class Rac1GoldWeaponNetwork {
 
         @Nullable
         private static Rac1GoldWeapon displayedFamily(ServerPlayer actor, ItemStack stack, Rac1BoltLedger ledger) {
-            if (stack.isEmpty()) return null;
-            return Rac1GoldWeapon.byBaseItemId(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString())
-                    .filter(weapon -> ledger.ownsGoldWeapon(actor.getUUID(), weapon)).orElse(null);
+            var family = Rac1GoldWeaponVariants.family(stack);
+            return family != null && Rac1GoldWeaponVariants.hasAccess(actor, family, stack, ledger) ? family : null;
         }
     }
 }

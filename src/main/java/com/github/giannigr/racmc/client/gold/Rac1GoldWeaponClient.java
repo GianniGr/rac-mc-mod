@@ -1,17 +1,16 @@
 package com.github.giannigr.racmc.client.gold;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponNetwork;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponNetwork.Hands;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponNetwork.Self;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.player.RemotePlayer;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -40,8 +39,11 @@ public final class Rac1GoldWeaponClient {
 
     /** For presentation of the local player's own inventory (e.g. hotbar or GUI). */
     public static boolean isGold(Player player, ItemStack stack) {
-        if (player == null || player != owner || player != Minecraft.getInstance().player || self == null) return false;
-        var family = family(stack);
+        var mc = Minecraft.getInstance();
+        if (player == null || mc == null || player != mc.player) return false;
+        if (player.isCreative() && Rac1GoldWeaponVariants.isCreativeGold(stack)) return true;
+        if (player != owner || self == null) return false;
+        var family = Rac1GoldWeaponVariants.family(stack);
         return family != null && self.owns(family);
     }
 
@@ -54,7 +56,7 @@ public final class Rac1GoldWeaponClient {
         var hands = TRACKED.get(player);
         if (hands == null) return false;
         var shown = hand == InteractionHand.MAIN_HAND ? hands.mainHand() : hands.offHand();
-        return shown != null && family(stack) == shown;
+        return shown != null && Rac1GoldWeaponVariants.family(stack) == shown;
     }
 
     private static void receiveSelf(Self packet, IPayloadContext context) {
@@ -81,12 +83,6 @@ public final class Rac1GoldWeaponClient {
                 || player.connection.getConnection() != context.connection()
                 || !context.connection().isConnected()) return null;
         return player;
-    }
-
-    @Nullable
-    private static Rac1GoldWeapon family(ItemStack stack) {
-        return stack.isEmpty() ? null : Rac1GoldWeapon.byBaseItemId(
-                BuiltInRegistries.ITEM.getKey(stack.getItem()).toString()).orElse(null);
     }
 
     @SubscribeEvent

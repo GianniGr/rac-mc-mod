@@ -66,6 +66,7 @@
   "command.racmc.rilgar.ship.returned": "Returned to your saved Overworld ship berth.",
   "item.racmc.blaster": "Blaster",
   "item.racmc.gold_weapon": "Gold %s",
+  "item.racmc.gold_weapon.creative": "Gold effects work in Creative or after purchasing this upgrade.",
   "item.racmc.blaster_ammo": "Blaster Ammo",
   "item.racmc.pda": "Gadgetron PDA",
   "item.racmc.pda.visual_hint": "Original-disc PDA visuals; provisional Minecraft fitting. No substitute artwork.",

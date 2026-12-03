@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.item;
 
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy;
 import com.google.gson.JsonParser;
 import java.nio.file.Files;
@@ -10,6 +12,7 @@ import java.util.List;
 import java.util.stream.Stream;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.item.CreativeModeTab;
@@ -65,12 +68,13 @@ class RacMcCreativeWeaponRowsTest {
         }
     }
 
-    @Test void creativeDisplayAndSearchHaveOneEntryPerItemWithContiguousGroups() {
+    @Test void creativeDisplayAndSearchKeepNormalAndGoldWeaponsInSeparateGroups() {
         var tab = RacMcCreativeTabs.RACMC.get();
         tab.buildContents(new CreativeModeTab.ItemDisplayParameters(
                 FeatureFlags.DEFAULT_FLAGS, false, HolderLookup.Provider.create(Stream.empty())));
 
         var expected = new ArrayList<>(WEAPONS);
+        for (var family : Rac1GoldWeapon.values()) expected.add(family.id());
         expected.addAll(AMMO);
         expected.addAll(List.of("pda", "gadgetron_vendor", "shifty_salesman_placement", "gold_bolt"));
         expected.addAll(RacMcItems.BOLTS.keySet());
@@ -79,12 +83,23 @@ class RacMcCreativeWeaponRowsTest {
         expected.addAll(RacMcItems.crates().keySet());
         expected.addAll(List.of("swingshot_pull_target", "swingshot_swing_target", "big_al_spawn_egg", "helga_spawn_egg"));
         var ids = expected.stream().map(id -> "racmc:" + id).toList();
-        assertEquals(ids, tab.getDisplayItems().stream().map(stack ->
+        var display = List.copyOf(tab.getDisplayItems());
+        assertEquals(ids, display.stream().map(stack ->
                 BuiltInRegistries.ITEM.getKey(stack.getItem()).toString()).toList());
-        var searchable = tab.getSearchTabDisplayItems().stream().map(stack ->
-                BuiltInRegistries.ITEM.getKey(stack.getItem()).toString()).toList();
+        var gold = display.stream().filter(Rac1GoldWeaponVariants::isCreativeGold).toList();
+        assertEquals(List.of(Rac1GoldWeapon.values()),
+                gold.stream().map(Rac1GoldWeaponVariants::family).toList());
+        assertEquals(gold, display.subList(WEAPONS.size(), WEAPONS.size() + gold.size()));
+        for (var stack : gold) {
+            var name = assertInstanceOf(TranslatableContents.class, stack.getHoverName().getContents());
+            assertEquals("item.racmc.gold_weapon", name.getKey());
+            var base = new ItemStack(stack.getItem());
+            assertFalse(ItemStack.isSameItemSameComponents(base, stack));
+        }
+        var searchable = tab.getSearchTabDisplayItems();
         assertEquals(ids.size(), searchable.size());
-        assertEquals(java.util.Set.copyOf(ids), java.util.Set.copyOf(searchable));
+        assertTrue(display.stream().allMatch(item -> searchable.stream()
+                .anyMatch(result -> ItemStack.isSameItemSameComponents(item, result))));
         assertEquals(1, new ItemStack(RacMcItems.HOVERBOARD.get()).getMaxStackSize());
     }
 }

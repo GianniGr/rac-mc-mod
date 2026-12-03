@@ -10,6 +10,8 @@ import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponCommerce;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponNetwork;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponNetwork.Hands;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponNetwork.Self;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
+import com.github.giannigr.racmc.item.RacMcCreativeTabs;
 import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.loot.Rac1BoltLedger;
 import com.github.giannigr.racmc.loot.Rac1BoltNetwork.Balance;
@@ -30,11 +32,14 @@ import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.game.ClientboundChunkBatchFinishedPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.flag.FeatureFlags;
+import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -57,6 +62,41 @@ public final class Rac1GoldWeaponCommerceGameTests {
             UUID.fromString("f954658b-88e8-47d1-9875-2d888b7209e9"), "gold_legacy");
 
     private Rac1GoldWeaponCommerceGameTests() {}
+
+    @GameTest(template = "empty", batch = "gold_creative")
+    public static void creativeTabStacksWorkWithoutPurchasing(GameTestHelper h) {
+        var level = h.getLevel();
+        var site = h.absolutePos(new BlockPos(2, 2, 2));
+        try (var actor = new Actor(level, new GameProfile(UUID.randomUUID(), "gold_creative"), site)) {
+            var player = actor.player;
+            player.setGameMode(GameType.CREATIVE);
+            var tab = RacMcCreativeTabs.RACMC.get();
+            tab.buildContents(new CreativeModeTab.ItemDisplayParameters(FeatureFlags.DEFAULT_FLAGS, false,
+                    level.registryAccess()));
+            var entries = tab.getDisplayItems().stream().filter(Rac1GoldWeaponVariants::isCreativeGold).toList();
+            h.assertTrue(entries.size() == 10, "Creative tab is missing Gold entries");
+            for (var entry : entries) {
+                var family = Rac1GoldWeaponVariants.family(entry);
+                player.connection.handleSetCreativeModeSlot(new ServerboundSetCreativeModeSlotPacket(36, entry.copy()));
+                var held = player.getMainHandItem();
+                h.assertTrue(ItemStack.isSameItemSameComponents(entry, held)
+                                && Rac1GoldWeaponVariants.isGoldForUse(player, family, held)
+                                && !Rac1GoldWeaponVariants.isGoldForUse(player, family, held.copy()),
+                        "Creative slot did not equip the exact playable Gold " + family);
+                player.getInventory().setItem(40, new ItemStack(held.getItem()));
+                h.assertTrue(!Rac1GoldWeaponVariants.isGoldForUse(player, family, player.getOffhandItem()),
+                        "A normal Creative stack unexpectedly became Gold");
+            }
+            var ledger = Rac1BoltLedger.get(level);
+            h.assertTrue(ledger.goldWeaponMask(player.getUUID()) == 0 && ledger.balance(player.getUUID()) == 0,
+                    "Creative stacks altered the paid account");
+            var held = player.getMainHandItem();
+            player.setGameMode(GameType.SURVIVAL);
+            h.assertTrue(!Rac1GoldWeaponVariants.isGoldForUse(player, Rac1GoldWeaponVariants.family(held), held),
+                    "Creative stack bypassed the Survival purchase requirement");
+        }
+        h.succeed();
+    }
 
     @GameTest(template = "empty", batch = "gold_transaction", timeoutTicks = 300)
     public static void liveFundsPossessionReplayAndPrivacy(GameTestHelper h) {
