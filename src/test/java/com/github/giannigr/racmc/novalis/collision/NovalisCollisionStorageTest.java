@@ -93,10 +93,18 @@ class NovalisCollisionStorageTest {
     }
 
     @Test
-    void freshCatalogKeepsItsOrderAndNativeFallbackDimensions() {
-        var order = List.of(NovalisLevel.LEVEL, NovalisGoldRoom.LEVEL, AridiaLevel.KEY);
+    void freshCatalogKeepsItsOrderAndNativeFallbackDimensions() throws IOException {
+        var order = List.of(NovalisLevel.LEVEL, NovalisGoldRoom.LEVEL, AridiaLevel.KEY, KerwanLevel.LEVEL);
         assertEquals(order, List.copyOf(OriginalCollisionProfiles.BY_LEVEL.keySet()));
         assertEquals(order, List.copyOf(NovalisCollisionStorage.LEVELS.keySet()));
+        var kerwan = List.of(KerwanLevel.ORIGINAL_COLLISION, KerwanLevel.BAKED_COLLISION);
+        assertEquals(kerwan, OriginalCollisionProfiles.BY_LEVEL.get(KerwanLevel.LEVEL));
+        for (var profile : kerwan) {
+            for (String digest : profile.digests()) {
+                var identity = new NovalisCollisionIdentity(profile.version(), digest);
+                assertSame(profile, OriginalCollisionProfiles.require(KerwanLevel.LEVEL, identity));
+            }
+        }
         assertThrows(IOException.class, () -> OriginalCollisionProfiles.require(KerwanLevel.LEVEL, ORIGINAL));
         assertThrows(IOException.class, () -> OriginalCollisionProfiles.require(RilgarRaceCourse.LEVEL, ORIGINAL));
     }
