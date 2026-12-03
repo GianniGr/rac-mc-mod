@@ -35,6 +35,9 @@ public final class Rac1StaticCollision {
     /** A surface marker, in block coordinates; does not describe liquid depth, volume or flow. */
     public record WaterFace(TriangleMesh.Triangle triangle, int surfaceType) {}
 
+    /** A verified, separately placed solid face, already transformed to block coordinates. */
+    public record PlacedFace(TriangleMesh.Triangle triangle, int surfaceType) {}
+
     /** Counts of split, typed faces. The histogram excludes degenerate and repeated occurrences. */
     public record Census(int blockBytes, int cells, int storedFaces, int quads, int degenerateSplits,
             int heroGroups, Map<Integer, Integer> uniqueByType) {
@@ -58,12 +61,19 @@ public final class Rac1StaticCollision {
      */
     public static Result load(Rac1MediaLease lease, int level, Rac1CollisionProfile profile)
             throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
+        return load(lease, level, profile, null, List.of());
+    }
+
+    /** Select whole baked faces within a world-space region, then append verified world-space placements in order. */
+    public static Result load(Rac1MediaLease lease, int level, Rac1CollisionProfile profile, AABB region,
+            List<PlacedFace> placedSolids)
+            throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
         lease.checkValid();
         boolean supported = Rac1DiscCatalog.supported().profiles().stream().anyMatch(disc ->
                 disc.revision() == lease.revision() && disc.matchesImageSize(lease.imageSizeBytes())
                         && Rac1DiscIdentity.key(disc.revision(), disc).equals(lease.discKey()));
         require(supported, "Unsupported baked collision disc identity");
-        Result result = read(lease, level, profile);
+        Result result = decode(lease, level, profile, region, placedSolids);
         lease.checkValid();
         return result;
     }
@@ -71,9 +81,15 @@ public final class Rac1StaticCollision {
     // Shared by the verified lease entry point and the in-memory archive fixture.
     static Result read(Rac1DiscImage image, int level, Rac1CollisionProfile profile)
             throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
+        return decode(image, level, profile, null, List.of());
+    }
+
+    private static Result decode(Rac1DiscImage image, int level, Rac1CollisionProfile profile, AABB region,
+            List<PlacedFace> placedSolids)
+            throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
         Objects.requireNonNull(profile, "profile");
         require(level >= 0 && level < Rac1DiscTables.LEVEL_COUNT, "Invalid baked collision level ID");
-        return Rac1CollisionTree.decode(readBlock(image, level), profile);
+        return Rac1CollisionTree.decode(readBlock(image, level), profile, region, placedSolids);
     }
 
     private static ByteBuffer readBlock(Rac1DiscImage image, int level)

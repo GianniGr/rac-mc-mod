@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.BooleanOp;
@@ -23,6 +24,8 @@ final class NovalisRoomLayout {
     static final double PAD_TOP = FLOOR + 0.125;
     static final double PAD_RADIUS = 0.58;
     static final Vec3 ARRIVAL = NovalisGoldRoom.sourceToWorld(250.33, 135.40, 54.468517);
+    // The verified shell is slightly above the rounded native floor (Y 65.0001165).
+    static final Vec3 ORIGINAL_ARRIVAL = ARRIVAL.add(0, .001, 0);
     static final float ARRIVAL_YAW = (float) Math.toDegrees(Math.atan2(
             ARRIVAL.x - NovalisGoldRoom.PAD_POSITION.x, NovalisGoldRoom.PAD_POSITION.z - ARRIVAL.z));
     private static final List<AABB> LEGACY_LANE = List.of(
@@ -35,6 +38,7 @@ final class NovalisRoomLayout {
     static final List<Piece> PIECES;
     static final Map<BlockPos, Integer> LEGACY_CELLS;
     static final Map<BlockPos, Integer> CELLS;
+    static final Map<BlockPos, Integer> ORIGINAL_PAD_CELLS;
     static final Set<ChunkPos> CHUNKS;
 
     static {
@@ -58,12 +62,27 @@ final class NovalisRoomLayout {
                 chunks.add(new ChunkPos(x >> 4, z >> 4));
             }
         }
-        PIECES = List.copyOf(pieces);
         CELLS = Collections.unmodifiableMap(cells);
         CHUNKS = Collections.unmodifiableSet(chunks);
+        // Append pad-only shapes after every persisted native and legacy state.
+        Map<BlockPos, Integer> pad = new LinkedHashMap<>();
+        for (BlockPos pos : CELLS.keySet()) {
+            var boxes = padAt(pos);
+            if (!boxes.isEmpty()) pad.put(pos, pieceIndex(new PieceBoxes(List.of(), boxes), indexes, pieces));
+        }
+        ORIGINAL_PAD_CELLS = Collections.unmodifiableMap(pad);
+        PIECES = List.copyOf(pieces);
     }
 
     private NovalisRoomLayout() {}
+
+    static Map<BlockPos, Integer> cells(Level level) {
+        return NovalisGoldRoom.original(level) ? ORIGINAL_PAD_CELLS : CELLS;
+    }
+
+    static Vec3 arrival(Level level) {
+        return NovalisGoldRoom.original(level) ? ORIGINAL_ARRIVAL : ARRIVAL;
+    }
 
     private static int pieceIndex(PieceBoxes boxes, Map<PieceBoxes, Integer> indexes, List<Piece> pieces) {
         return indexes.computeIfAbsent(boxes, key -> {

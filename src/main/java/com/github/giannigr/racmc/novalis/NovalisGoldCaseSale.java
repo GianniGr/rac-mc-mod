@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponCommerce;
 import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork.Decision;
 import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork.Offer;
@@ -46,12 +47,24 @@ public final class NovalisGoldCaseSale {
 
     // Called after NeoForge's native main-hand block-use permission hook.
     static void open(ServerPlayer buyer, BlockHitResult clicked) {
-        if (!buyer.server.isSameThread() || !NovalisGoldCaseNetwork.supported(buyer)) return;
+        if (!buyer.server.isSameThread() || NovalisGoldRoom.original(buyer.serverLevel())) return;
         var visit = NovalisRoomVisit.goldRoomVisit(buyer);
         var target = authorizedTarget(buyer, visit);
         if (target == null || !target.hit().getBlockPos().equals(clicked.getBlockPos())
                 || target.hit().getDirection() != clicked.getDirection()) return;
+        offer(buyer, visit, target);
+    }
 
+    static void openOriginal(ServerPlayer buyer, Rac1GoldWeapon requested) {
+        if (!buyer.server.isSameThread() || !NovalisGoldRoom.original(buyer.serverLevel())) return;
+        var visit = NovalisRoomVisit.goldRoomVisit(buyer);
+        var target = authorizedTarget(buyer, visit);
+        if (target == null || target.weapon() != requested || !allowed(buyer, target.hit())) return;
+        var checked = authorizedTarget(buyer, visit);
+        if (sameContact(target, checked)) offer(buyer, visit, checked);
+    }
+
+    private static void offer(ServerPlayer buyer, NovalisVisitAnchor visit, NovalisGoldCaseGeometry.Target target) {
         var quote = Rac1GoldWeaponCommerce.quote(buyer, target.weapon());
         var level = buyer.serverLevel();
         var offer = new Offer(UUID.randomUUID(), target.weapon(), target.hit().getBlockPos().immutable(),
@@ -87,14 +100,11 @@ public final class NovalisGoldCaseSale {
         var target = authorizedTarget(buyer, active.visit);
         if (target == null || target.weapon() != weapon) return Status.BLOCKED;
 
-        var hit = target.hit();
-        var permission = CommonHooks.onRightClickBlock(buyer, InteractionHand.MAIN_HAND, hit.getBlockPos(), hit);
-        if (permission.isCanceled() || permission.getUseBlock() == TriState.FALSE) return Status.BLOCKED;
+        if (!allowed(buyer, target.hit())) return Status.BLOCKED;
 
         // Hooks can change the world or move the player. Revalidate the authorized contact before spending.
         var checked = authorizedTarget(buyer, active.visit);
-        if (checked == null || checked.weapon() != weapon || !checked.hit().getBlockPos().equals(hit.getBlockPos())
-                || checked.hit().getDirection() != hit.getDirection() || ACTIVE.get(buyer) != active
+        if (!sameContact(target, checked) || ACTIVE.get(buyer) != active
                 || active.level.getGameTime() >= active.offer.expiresAt()) return Status.BLOCKED;
 
         var blocking = active.offer.blockingStatus();
@@ -111,6 +121,18 @@ public final class NovalisGoldCaseSale {
             case SHORT_GOLD -> Status.SHORT_GOLD;
             case INVALID_BUYER -> Status.INVALID_BUYER;
         };
+    }
+
+    private static boolean allowed(ServerPlayer buyer, BlockHitResult hit) {
+        var permission = CommonHooks.onRightClickBlock(buyer, InteractionHand.MAIN_HAND, hit.getBlockPos(), hit);
+        return !permission.isCanceled() && permission.getUseBlock() != TriState.FALSE;
+    }
+
+    private static boolean sameContact(NovalisGoldCaseGeometry.Target target,
+                                       @Nullable NovalisGoldCaseGeometry.Target checked) {
+        return checked != null && checked.weapon() == target.weapon()
+                && checked.hit().getBlockPos().equals(target.hit().getBlockPos())
+                && checked.hit().getDirection() == target.hit().getDirection();
     }
 
     @Nullable

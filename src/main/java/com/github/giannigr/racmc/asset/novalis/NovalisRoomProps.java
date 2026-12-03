@@ -206,7 +206,7 @@ public final class NovalisRoomProps {
         }
     }
 
-    private record Placement(double x, double y, double z, double scale, int r, int g, int b, double[] rows) {
+    record Placement(double x, double y, double z, double scale, int r, int g, int b, double[] rows) {
         static Placement read(ByteBuffer placements, int id, int clazz) throws AssetFormatException {
             var bytes = slice(placements, id * PLACEMENT_BYTES, PLACEMENT_BYTES);
             require(bytes.getInt(0) == PLACEMENT_BYTES && bytes.getInt(0x18) == clazz

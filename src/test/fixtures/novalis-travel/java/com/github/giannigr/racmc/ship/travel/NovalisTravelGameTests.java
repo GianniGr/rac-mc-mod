@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.ship.travel;
 
 import com.github.giannigr.racmc.gold.GoldCaseFixtureFunds;
+import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltProgress;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
@@ -11,6 +13,8 @@ import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork.Offer;
 import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.NovalisRoomVisit;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionServerAccess;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionWorld;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatformEntity;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryNetwork.Carry;
@@ -90,10 +94,14 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityMountEvent;
 import net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
@@ -101,6 +109,7 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
 /** Actual levels, dedicated travel handlers, native interaction, player NBT and seat lifecycle; no listening socket. */
 @GameTestHolder("racmc_novalis_travel")
 @PrefixGameTestTemplate(false)
+@EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class NovalisTravelGameTests {
     private static final String ANCHOR = "racmc:novalis_test_return";
     private static final GameProfile SAVED = new GameProfile(
@@ -133,6 +142,15 @@ public final class NovalisTravelGameTests {
 
     private NovalisTravelGameTests() {}
 
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void originalRoomLaunch(ServerAboutToStartEvent event) {
+        String stage = System.getProperty("racmc.novalisTravelStage");
+        if ("originalRoom".equals(stage) || "oldOriginalRoom".equals(stage)) {
+            var storage = ((NovalisCollisionServerAccess) event.getServer()).racmc$novalisStorage();
+            NovalisCollisionWorld.dedicatedLaunch(storage, storage.hasWorldData());
+        }
+    }
+
     @GameTest(template = "empty", timeoutTicks = 560)
     public static void routeLifecycle(GameTestHelper h) {
         String stage = System.getProperty("racmc.novalisTravelStage", "check");
@@ -142,8 +160,14 @@ public final class NovalisTravelGameTests {
         }
         ServerLevel overworld = h.getLevel();
         h.assertTrue(overworld.getServer().getLevel(NovalisLevel.LEVEL) != null, "Missing Novalis dimension");
-        if (stage.equals("operator")) {
-            operatorLifecycle(h, overworld);
+        if (stage.equals("operator") || stage.equals("originalRoom") || stage.equals("oldOriginalRoom")) {
+            if (stage.equals("oldOriginalRoom")) {
+                var server = overworld.getServer();
+                h.assertTrue(LevelTriangleMeshes.get(server.getLevel(NovalisLevel.LEVEL)).isPresent()
+                                && !NovalisGoldRoom.original(server.getLevel(NovalisGoldRoom.LEVEL)),
+                        "A saved original exterior must not activate original collision in its native room");
+            }
+            operatorLifecycle(h, overworld, stage.equals("originalRoom"));
             return;
         }
         if (stage.startsWith("platform")) {
@@ -1030,7 +1054,7 @@ public final class NovalisTravelGameTests {
         }
     }
 
-    private static void operatorLifecycle(GameTestHelper h, ServerLevel overworld) {
+    private static void operatorLifecycle(GameTestHelper h, ServerLevel overworld, boolean original) {
         var player = login(overworld, fresh("NovalisOperator"));
         var stand = new BlockPos(34, 65, 34);
         var feet = new Vec3(34.4375, 65, 34.5625);
@@ -1085,7 +1109,9 @@ public final class NovalisTravelGameTests {
 
         use(h, player, EXTERIOR_PAD);
         assertLinkedRoom(h, player);
+        if (original) verifyOriginalRoom(h, player);
         blockPartnerAndRetry(h, player);
+        if (original) verifyRoomEdits(h, player);
         depart(h, player);
         assertOverworld(h, player, feet);
         h.assertTrue(player.position().equals(feet) && player.getYRot() == yaw && player.getXRot() == pitch,
@@ -1098,6 +1124,108 @@ public final class NovalisTravelGameTests {
         logout(player);
         System.out.println("NOVALIS_OPERATOR_ROUND_TRIP_PASS");
         h.succeed();
+    }
+
+    private static void verifyOriginalRoom(GameTestHelper h, ServerPlayer player) {
+        var room = player.serverLevel();
+        var mesh = LevelTriangleMeshes.get(room).orElseThrow();
+        h.assertTrue(mesh.size() == 1152, "Wrong room mesh size");
+        long blocks = BlockPos.betweenClosedStream(-16, 63, -16, 15, 70, 15)
+                .filter(pos -> !room.getBlockState(pos).isAir()).count();
+        h.assertTrue(blocks == 5, "Generated room blocks: " + blocks);
+        var origin = player.position();
+        h.assertTrue(origin.y > 65 && origin.y < 65.01 && !mesh.overlaps(player.getBoundingBox()),
+                "The entry is not clear over the baked center floor");
+
+        walkOriginalRoom(h, player, new Vec3(6.4375, 65, 1));
+        walkOriginalRoom(h, player, new Vec3(6.4375, 65, -1.25));
+        h.assertTrue(player.getY() > 65.04, "North route did not reach the raised rim across Z=0");
+        walkOriginalRoom(h, player, new Vec3(6.4375, 65, 1));
+        walkOriginalRoom(h, player, origin);
+        walkOriginalRoom(h, player, new Vec3(8.5, 65, 4.05));
+        walkOriginalRoom(h, player, new Vec3(12.85, 65, 4.05));
+        h.assertTrue(player.getY() > 65.04, "East route did not reach the raised rim");
+        walkOriginalRoom(h, player, new Vec3(8.5, 65, 4.05));
+        walkOriginalRoom(h, player, origin);
+
+        for (var weapon : GOLD_CASE_ORDER) {
+            var offer = openOriginalCase(h, player, weapon);
+            h.assertTrue(offer.normalPrice() == weapon.normalBoltPrice() && offer.goldPrice() == 4
+                            && offer.blockingStatus() == NovalisGoldCaseNetwork.Status.MISSING_BASE,
+                    "Wrong original case quote: " + offer);
+        }
+        var survival = Rac1GoldWeapon.BLASTER;
+        var creative = Rac1GoldWeapon.MORPH_O_RAY;
+        fundGoldCase(player, survival);
+        aimGoldCase(player, survival, 2.2, 0);
+        useOriginalCase(player, creative);
+        h.assertTrue(sink(player).goldOffer == null, "A request selected a case different from the first hit");
+        var denied = openOriginalCase(h, player, survival);
+        var eye = player.getEyePosition();
+        var obstruction = BlockPos.containing(eye.add(player.getLookAngle().scale(.8)));
+        var previous = room.getBlockState(obstruction);
+        room.setBlockAndUpdate(obstruction, Blocks.STONE.defaultBlockState());
+        expectGoldResult(h, player, denied, NovalisGoldCaseNetwork.Status.BLOCKED);
+        room.setBlockAndUpdate(obstruction, previous);
+        assertGoldState(h, player, survival, false, survival.normalBoltPrice(), 4);
+
+        var first = openOriginalCase(h, player, survival);
+        expectGoldResult(h, player, first, NovalisGoldCaseNetwork.Status.PURCHASED);
+        expectGoldResult(h, player, first, NovalisGoldCaseNetwork.Status.STALE);
+        assertGoldState(h, player, survival, true, 0, 0);
+
+        player.setGameMode(GameType.CREATIVE);
+        fundGoldCase(player, creative);
+        expectGoldResult(h, player, openOriginalCase(h, player, creative), NovalisGoldCaseNetwork.Status.PURCHASED);
+        assertGoldState(h, player, creative, true, 0, 0);
+        System.out.println("NOVALIS_ORIGINAL_ROOM_PASS routes=2x2 cases=10 survival=1 creative=1 padBlocks=" + blocks);
+    }
+
+    private static void verifyRoomEdits(GameTestHelper h, ServerPlayer player) {
+        var room = player.server.getLevel(NovalisGoldRoom.LEVEL);
+        var pad = BlockPos.containing(NovalisGoldRoom.PAD_POSITION).east();
+        var marker = room.getBlockState(pad);
+        h.assertTrue(!marker.isAir(), "Missing generated edge of the pad");
+        var edit = new BlockPos(-1, 66, -2);
+        room.setBlockAndUpdate(pad, Blocks.AIR.defaultBlockState());
+        room.setBlockAndUpdate(edit, Blocks.STONE.defaultBlockState());
+        use(h, player, EXTERIOR_PAD);
+        h.assertTrue(player.serverLevel().dimension().equals(NovalisLevel.LEVEL) && room.getBlockState(pad).isAir()
+                        && room.getBlockState(edit).is(Blocks.STONE),
+                "Room admission overwrote an edit or used a removed pad");
+        room.setBlockAndUpdate(pad, marker);
+        use(h, player, EXTERIOR_PAD);
+        assertLinkedRoom(h, player);
+        h.assertTrue(room.getBlockState(edit).is(Blocks.STONE), "Room entry overwrote an unrelated edit");
+        room.setBlockAndUpdate(edit, Blocks.AIR.defaultBlockState());
+        use(h, player, GOLD_PAD);
+        h.assertTrue(player.serverLevel().dimension().equals(NovalisLevel.LEVEL), "Edited room did not return after retry");
+    }
+
+    private static Offer openOriginalCase(GameTestHelper h, ServerPlayer player, Rac1GoldWeapon weapon) {
+        // The real block picker finds no display block here; use the non-block case payload.
+        var hit = aimGoldCase(player, weapon, 1.8, .25);
+        h.assertTrue(hit.getType() == HitResult.Type.MISS, "A removed case proxy is still pickable");
+        useOriginalCase(player, weapon);
+        var offer = sink(player).goldOffer;
+        sink(player).goldOffer = null;
+        h.assertTrue(offer != null && offer.weapon() == weapon, "No original case offer for " + weapon);
+        return offer;
+    }
+
+    private static void useOriginalCase(ServerPlayer player, Rac1GoldWeapon weapon) {
+        NetworkRegistry.handleModdedPayload(player.connection,
+                new ServerboundCustomPayloadPacket(new NovalisGoldCaseNetwork.Use(weapon)));
+    }
+
+    private static void walkOriginalRoom(GameTestHelper h, ServerPlayer player, Vec3 point) {
+        var displacement = point.subtract(player.position()).multiply(1, 0, 1);
+        int ticks = Math.max(1, (int) Math.ceil(displacement.length() / .055));
+        var step = displacement.scale(1.0 / ticks).add(0, -.09, 0);
+        for (int tick = 0; tick < ticks; tick++) player.move(MoverType.SELF, step);
+        var error = player.position().subtract(point).multiply(1, 0, 1);
+        h.assertTrue(error.lengthSqr() < .025 * .025 && player.onGround(),
+                "Room route did not reach " + point + " on foot. Actual: " + player.position());
     }
 
     private static int operatorCommand(ServerPlayer player, String literal) {
@@ -1320,7 +1448,8 @@ public final class NovalisTravelGameTests {
     private static BlockHitResult aimGoldCase(ServerPlayer player, Rac1GoldWeapon weapon, double distance, double offset) {
         Vec3 center = GOLD_CASE_CENTERS.get(GOLD_CASE_ORDER.indexOf(weapon));
         Vec3 inward = new Vec3(6.78 - center.x, 0, 4.875 - center.z).normalize();
-        Vec3 feet = center.add(inward.scale(distance)).add(new Vec3(-inward.z, 0, inward.x).scale(offset)).add(0, -.75, 0);
+        double height = NovalisGoldRoom.original(player.serverLevel()) ? -.749 : -.75;
+        Vec3 feet = center.add(inward.scale(distance)).add(new Vec3(-inward.z, 0, inward.x).scale(offset)).add(0, height, 0);
         place(player, feet, 0);
         player.lookAt(EntityAnchorArgument.Anchor.EYES, center);
         Vec3 eye = player.getEyePosition();

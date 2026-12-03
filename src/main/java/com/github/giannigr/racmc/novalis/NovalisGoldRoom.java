@@ -2,6 +2,8 @@ package com.github.giannigr.racmc.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.Rac1CoordinateTransform;
+import com.github.giannigr.racmc.asset.level.Rac1CollisionProfile;
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -19,8 +21,14 @@ public final class NovalisGoldRoom {
     private static final double SOURCE_PAD_Y = 128.129501;
     private static final double SOURCE_PAD_Z = 54.468517;
     private static final Rac1CoordinateTransform AXES = new Rac1CoordinateTransform(0.5f);
+    public static final Rac1CollisionProfile.Transform COLLISION_TRANSFORM = new Rac1CollisionProfile.Transform(
+            new Vec3(SOURCE_PAD_X, SOURCE_PAD_Y, SOURCE_PAD_Z), PAD_POSITION, 0.5, 0);
 
     private NovalisGoldRoom() {}
+
+    public static boolean original(Level level) {
+        return LEVEL.equals(level.dimension()) && LevelTriangleMeshes.get(level).isPresent();
+    }
 
     public static Vec3 sourceToWorld(double x, double y, double z) {
         float[] offset = AXES.convert((float) (x - SOURCE_PAD_X), (float) (y - SOURCE_PAD_Y),

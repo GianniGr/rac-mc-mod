@@ -76,15 +76,8 @@ class NovalisRoomTest {
         var level = resource("/data/racmc/dimension/novalis_gold_room.json");
         assertEquals(NovalisGoldRoom.LEVEL.location().toString(), level.get("type").getAsString());
         var generator = level.getAsJsonObject("generator");
-        assertEquals("minecraft:flat", generator.get("type").getAsString());
-        var settings = generator.getAsJsonObject("settings");
-        assertEquals("minecraft:the_void", settings.get("biome").getAsString());
-        assertFalse(settings.get("features").getAsBoolean());
-        assertFalse(settings.get("lakes").getAsBoolean());
-        assertTrue(settings.getAsJsonArray("structure_overrides").isEmpty());
-        assertEquals(1, settings.getAsJsonArray("layers").size());
-        assertEquals("minecraft:air", settings.getAsJsonArray("layers").get(0).getAsJsonObject()
-                .get("block").getAsString());
+        assertEquals("racmc:novalis_gold_room", generator.get("type").getAsString());
+        assertEquals("minecraft:the_void", generator.get("biome").getAsString());
     }
 
     @Test

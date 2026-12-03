@@ -34,6 +34,7 @@ final class Rac1CollisionTree {
 
     private final ByteBuffer tree;
     private final Rac1CollisionProfile profile;
+    private final AABB region;
     private final TreeMap<Integer, Span> spans = new TreeMap<>();
     private final Set<FaceKey> seen = new HashSet<>();
     private final Map<Integer, Integer> types = new HashMap<>();
@@ -45,12 +46,19 @@ final class Rac1CollisionTree {
     private int visitedEntries, cells, faces, quads, degenerateSplits;
     private AABB solidBounds;
 
-    private Rac1CollisionTree(ByteBuffer tree, Rac1CollisionProfile profile) {
+    private Rac1CollisionTree(ByteBuffer tree, Rac1CollisionProfile profile, AABB region) {
         this.tree = tree;
         this.profile = profile;
+        this.region = region;
     }
 
     static Rac1StaticCollision.Result decode(ByteBuffer block, Rac1CollisionProfile profile)
+            throws AssetFormatException, InterruptedIOException {
+        return decode(block, profile, null, List.of());
+    }
+
+    static Rac1StaticCollision.Result decode(ByteBuffer block, Rac1CollisionProfile profile, AABB region,
+            List<Rac1StaticCollision.PlacedFace> placedSolids)
             throws AssetFormatException, InterruptedIOException {
         require(fits(block, 0, 8), "Truncated baked collision header");
         int meshAt = block.getInt(0);
@@ -65,8 +73,12 @@ final class Rac1CollisionTree {
             require(heroGroups >= 0 && fits(block, heroAt, HERO_HEADER + 16L * heroGroups),
                     "Invalid hero collision group count");
         }
-        var decoder = new Rac1CollisionTree(slice(block, meshAt, meshEnd - meshAt), profile);
+        var decoder = new Rac1CollisionTree(slice(block, meshAt, meshEnd - meshAt), profile, region);
         decoder.walk();
+        for (var face : placedSolids) {
+            require(region != null && decoder.insideRegion(face.triangle()), "Placed collision outside its region");
+            decoder.accept(face.triangle(), face.surfaceType(), 2);
+        }
         return decoder.finish(block.limit(), heroGroups);
     }
 
@@ -173,12 +185,20 @@ final class Rac1CollisionTree {
         if (!isWater && !profile.isSolid(type)) return;
 
         Triangle triangle = new Triangle(world(key.a), world(key.b), world(key.c));
-        hashFace.clear().put((byte) (isWater ? 0 : 1)).put((byte) type);
+        if (region == null || insideRegion(triangle)) accept(triangle, type, isWater ? 0 : 1);
+    }
+
+    private boolean insideRegion(Triangle triangle) {
+        return region.contains(triangle.a()) && region.contains(triangle.b()) && region.contains(triangle.c());
+    }
+
+    private void accept(Triangle triangle, int type, int role) {
+        hashFace.clear().put((byte) role).put((byte) type);
         hashPoint(triangle.a());
         hashPoint(triangle.b());
         hashPoint(triangle.c());
         digest.update(hashFace.array());
-        if (isWater) {
+        if (role == 0) {
             water.add(new Rac1StaticCollision.WaterFace(triangle, type));
         } else {
             solid.add(triangle);

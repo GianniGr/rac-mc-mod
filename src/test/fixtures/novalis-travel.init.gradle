@@ -5,10 +5,10 @@ allprojects {
         throw new GradleException('Supply -PnovalisTravelDirectory=<absolute isolated directory>')
     }
     def stage = project.findProperty('novalisTravelStage') ?: 'check'
-    if (!(stage in ['check', 'write', 'read', 'operator', 'platformCheck', 'platformWrite', 'platformRead',
+    if (!(stage in ['check', 'write', 'read', 'operator', 'originalRoom', 'oldOriginalRoom', 'platformCheck', 'platformWrite', 'platformRead',
                     'kerwanCheck', 'kerwanWrite', 'kerwanRead', 'rilgarCheck', 'rilgarRead', 'rilgarLegacyRead',
                     'rilgarUpgradeRead', 'rilgarOccupiedRead'])) {
-        throw new GradleException('Use check/write/read, operator, platformCheck/Write/Read, kerwanCheck/Write/Read or rilgarCheck/Read/LegacyRead/UpgradeRead/OccupiedRead')
+        throw new GradleException('Use check/write/read, operator, originalRoom/oldOriginalRoom, platformCheck/Write/Read, kerwanCheck/Write/Read or rilgarCheck/Read/LegacyRead/UpgradeRead/OccupiedRead')
     }
     def directory = file(requested)
     layout.buildDirectory.set(new File(directory, 'build'))

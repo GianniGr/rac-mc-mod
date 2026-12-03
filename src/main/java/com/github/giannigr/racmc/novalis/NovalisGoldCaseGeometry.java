@@ -1,5 +1,8 @@
 package com.github.giannigr.racmc.novalis;
 
+import com.github.giannigr.racmc.asset.novalis.NovalisRoomCollision;
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -7,10 +10,12 @@ import java.util.List;
 import java.util.Map;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -42,20 +47,37 @@ public final class NovalisGoldCaseGeometry {
     }
 
     @Nullable
-    static Target firstHit(BlockGetter level, Player player) {
+    public static Target firstHit(Level level, Player player) {
         if (!NovalisRoomLayout.admits(player.getBoundingBox())) return null;
         Vec3 eye = player.getEyePosition();
         double reach = Math.min(6.0, player.blockInteractionRange());
         if (!(reach > 0)) return null;
         Vec3 end = eye.add(player.getLookAngle().scale(reach));
-        Target target = firstHit(level, new ClipContext(eye, end, ClipContext.Block.COLLIDER,
-                ClipContext.Fluid.NONE, player));
+        var ray = new ClipContext(eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player);
+        boolean original = NovalisGoldRoom.original(level);
+        if (original
+                && LevelTriangleMeshes.get(level).orElseThrow().overlaps(player.getBoundingBox())) return null;
+        Target target = original ? originalHit(level, ray) : firstHit(level, ray);
         if (target == null || !player.canInteractWithBlock(target.hit().getBlockPos(), 0)) return null;
         Vec3 contact = target.hit().getLocation();
         var intervening = ProjectileUtil.getEntityHitResult(player, eye, contact,
                 player.getBoundingBox().expandTowards(contact.subtract(eye)).inflate(1.0),
                 entity -> !entity.isSpectator() && entity.isPickable(), eye.distanceToSqr(contact));
         return intervening == null ? target : null;
+    }
+
+    @Nullable
+    private static Target originalHit(Level level, ClipContext ray) {
+        if (!(TriangleRays.clip(level, ray) instanceof TriangleRays.MeshHit hit)) return null;
+        var triangle = hit.triangle();
+        int weaponIndex = NovalisRoomCollision.offerIndex(triangle.triangleId());
+        var weapon = Rac1GoldWeapon.byIndex(weaponIndex).orElse(null);
+        if (weapon == null) return null;
+        var point = triangle.point();
+        var normal = triangle.normal();
+        var pos = BlockPos.containing(point.subtract(normal.scale(1e-5)));
+        var direction = Direction.getNearest(normal.x, normal.y, normal.z);
+        return new Target(weapon, new BlockHitResult(point, direction, pos, false));
     }
 
     @Nullable

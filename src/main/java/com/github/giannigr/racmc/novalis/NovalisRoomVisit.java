@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.novalis;
 
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.collision.TriangleRays;
 
 import com.github.giannigr.racmc.RacMcConstants;
@@ -152,7 +154,8 @@ public final class NovalisRoomVisit {
         ServerLevel level = server.getLevel(NovalisGoldRoom.LEVEL);
         NovalisCollisionBlock block = NovalisCollisionBlock.registeredBlock();
         return level != null && block != null && !PREPARING.contains(level)
-                && NovalisRoomInstallation.ready(block, chunk -> loaded(level, chunk), level::getBlockState);
+                && NovalisRoomInstallation.ready(block, chunk -> loaded(level, chunk), level::getBlockState,
+                        NovalisRoomLayout.cells(level));
     }
 
     /** A case may be used on either the legacy direct route or the current linked visit. */
@@ -321,7 +324,7 @@ public final class NovalisRoomVisit {
             if (!prepareRoom(target)) return Result.ROOM_UNAVAILABLE;
             var origin = new NovalisReturnAnchor(player.position(), player.getYRot(), player.getXRot());
             if (!origin.isValid()) return Result.UNSAFE_ORIGIN;
-            return transfer(player, target, NovalisRoomLayout.ARRIVAL, NovalisRoomLayout.ARRIVAL_YAW, 0,
+            return transfer(player, target, NovalisRoomLayout.arrival(target), NovalisRoomLayout.ARRIVAL_YAW, 0,
                     anchor(player), new NovalisVisitAnchor(origin, Phase.LEGACY_ROOM), null, () -> {
                         if (player.serverLevel() != source || !player.hasPermissions(2) || !canStand(player)) {
                             return Result.ENTRY_DENIED;
@@ -364,7 +367,7 @@ public final class NovalisRoomVisit {
             if (visit.phase() == Phase.EXTERIOR) {
                 ServerLevel room = player.server.getLevel(NovalisGoldRoom.LEVEL);
                 if (!prepareRoom(room)) return Result.ROOM_UNAVAILABLE;
-                return transfer(player, room, NovalisRoomLayout.ARRIVAL, NovalisRoomLayout.ARRIVAL_YAW, 0,
+                return transfer(player, room, NovalisRoomLayout.arrival(room), NovalisRoomLayout.ARRIVAL_YAW, 0,
                         visit, new NovalisVisitAnchor(visit.overworld(), Phase.LINKED_ROOM), null,
                         () -> checkBoth(verify, () -> checkRoomArrival(player)));
             }
@@ -558,7 +561,7 @@ public final class NovalisRoomVisit {
         boolean onPad;
         if (use.exteriorUse == null && source.dimension().equals(NovalisGoldRoom.LEVEL)) {
             NovalisCollisionBlock block = NovalisCollisionBlock.registeredBlock();
-            Integer piece = NovalisRoomLayout.CELLS.get(use.pos);
+            Integer piece = NovalisRoomLayout.cells(source).get(use.pos);
             if (block == null || piece == null || use.state != block.stateFor(piece)) return Result.WRONG_USE;
             shape = NovalisRoomLayout.PIECES.get(piece).pad();
             onPad = NovalisRoomLayout.supportedOnPad(player.getBoundingBox());
@@ -602,8 +605,8 @@ public final class NovalisRoomVisit {
     private static Result checkRoomArrival(ServerPlayer player) {
         if (!isReady(player.server)) return Result.ROOM_UNAVAILABLE;
         ServerLevel room = player.server.getLevel(NovalisGoldRoom.LEVEL);
-        AABB body = standingBody(player, NovalisRoomLayout.ARRIVAL);
-        return NovalisRoomLayout.admits(body) && isSafeDestination(player, room, NovalisRoomLayout.ARRIVAL)
+        Vec3 feet = NovalisRoomLayout.arrival(room);
+        return NovalisRoomLayout.admits(standingBody(player, feet)) && isSafeDestination(player, room, feet)
                 ? Result.OK : Result.BLOCKED_LANDING;
     }
 
@@ -675,8 +678,12 @@ public final class NovalisRoomVisit {
             return false;
         }
         try (var lease = new ArrivalLease(level, List.copyOf(NovalisRoomLayout.CHUNKS), UUID.randomUUID())) {
-            return lease.prepare()
-                    && NovalisRoomInstallation.install(block, chunk -> loaded(level, chunk), level::getBlockState,
+            if (!lease.prepare()) return false;
+            if (NovalisGoldRoom.original(level)) {
+                return NovalisRoomInstallation.ready(block, chunk -> loaded(level, chunk), level::getBlockState,
+                        NovalisRoomLayout.ORIGINAL_PAD_CELLS);
+            }
+            return NovalisRoomInstallation.install(block, chunk -> loaded(level, chunk), level::getBlockState,
                     (pos, state) -> level.setBlock(pos, state, Block.UPDATE_CLIENTS));
         } finally {
             PREPARING.remove(level);
@@ -714,8 +721,12 @@ public final class NovalisRoomVisit {
             return false;
         }
         List<ChunkPos> chunks = chunksCovering(body.inflate(1));
+        var mesh = level instanceof ServerLevel world && NovalisGoldRoom.original(world)
+                ? LevelTriangleMeshes.get(world).orElseThrow() : null;
         return !chunks.isEmpty() && chunks.stream().allMatch(loaded)
-                && level.noCollision(player, body) && level.getBlockCollisions(player, support).iterator().hasNext()
+                && level.noCollision(player, body) && (mesh == null || !mesh.overlaps(body))
+                && (level.getBlockCollisions(player, support).iterator().hasNext()
+                        || mesh != null && TriangleMovement.supported(mesh, body, SUPPORT_DEPTH))
                 && BlockPos.betweenClosedStream(body.expandTowards(0, -SUPPORT_DEPTH, 0).deflate(1e-7))
                         .noneMatch(pos -> EntityType.PLAYER.isBlockDangerous(level.getBlockState(pos))
                                 || !level.getFluidState(pos).isEmpty());
@@ -820,6 +831,7 @@ public final class NovalisRoomVisit {
         return NovalisRoomLayout.admits(player.getBoundingBox()) && prepareRoom(level)
                 && player.serverLevel() == level && !player.isRemoved() && isReady(player.server)
                 && NovalisRoomLayout.admits(player.getBoundingBox()) && level.noCollision(player)
+                && LevelTriangleMeshes.get(level).map(mesh -> !mesh.overlaps(player.getBoundingBox())).orElse(true)
                 && !overlapsLiving(player, level, player.getBoundingBox());
     }
 
