@@ -15,7 +15,9 @@ import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainGenerator;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.function.ToDoubleBiFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -39,8 +41,16 @@ public final class NovalisMechanismCollision {
     private static final List<Target> TARGETS = NovalisMechanismTracks.RECEIVERS.stream().map(receiver ->
             new Target(receiver, receiver.track().sweep(0, 1).stream().map(MechanismTrack.SweptPiece::bounds)
                     .reduce(AABB::minmax).orElseThrow())).toList();
+    private static final List<Integer> CRANK_PLACEMENTS = TARGETS.stream()
+            .map(target -> target.receiver.crankPlacement()).distinct().toList();
+    private static volatile ToDoubleBiFunction<Level, Integer> clientProgress = (level, placement) -> Double.NaN;
 
     private NovalisMechanismCollision() {}
+
+    /** Client initialization only. NaN means the level has no accepted frame for this installation. */
+    public static void installClientProgress(ToDoubleBiFunction<Level, Integer> progress) {
+        clientProgress = Objects.requireNonNull(progress);
+    }
 
     @SubscribeEvent
     public static void register(FMLCommonSetupEvent event) {
@@ -58,20 +68,26 @@ public final class NovalisMechanismCollision {
     }
 
     public static boolean active(Level level) {
-        return level instanceof ServerLevel serverLevel && level.dimension().equals(NovalisLevel.LEVEL)
-                && serverLevel.getServer().isSameThread() && NovalisCrankWorld.active(serverLevel.getServer());
+        if (!NovalisLevel.LEVEL.equals(level.dimension())) return false;
+        if (level instanceof ServerLevel serverLevel) {
+            return serverLevel.getServer().isSameThread() && NovalisCrankWorld.active(serverLevel.getServer());
+        }
+        return level.isClientSide() && CRANK_PLACEMENTS.stream()
+                .anyMatch(placement -> MechanismTrack.validProgress(clientProgress.applyAsDouble(level, placement)));
     }
 
     public static List<MechanismBox> pieces(Level level, AABB query) {
-        if (!active(level)) {
+        var server = level instanceof ServerLevel serverLevel ? serverLevel : null;
+        if (server != null ? !active(server) : !level.isClientSide() || !NovalisLevel.LEVEL.equals(level.dimension())) {
             return List.of();
         }
-        ServerLevel server = (ServerLevel) level;
         var result = new ArrayList<MechanismBox>();
         for (Target target : TARGETS) {
             if (target.bounds.intersects(query)) {
                 var receiver = target.receiver;
-                double progress = CrankServer.progress(server, NovalisCranks.id(receiver.crankPlacement()));
+                double progress = server == null ? clientProgress.applyAsDouble(level, receiver.crankPlacement())
+                        : CrankServer.progress(server, NovalisCranks.id(receiver.crankPlacement()));
+                if (!MechanismTrack.validProgress(progress)) continue;
                 receiver.track().pieces(progress).stream().filter(piece -> piece.bounds().intersects(query))
                         .forEach(result::add);
             }

@@ -17,7 +17,11 @@ final class CrankFrames {
 
     record Seen(CrankSnapshot frame, CrankSnapshot prior, long receipt, CrankAudioPlan audio,
                 CrankAudioPlan.Cues cues, CrankPoseClock clock, CrankPoseClock.Sample pose,
-                boolean knownOperator, boolean liveCompletion) {
+                boolean knownOperator, boolean liveCompletion, boolean retiredOperator) {
+        boolean controlsLocal() {
+            return frame.phase().operating() && !retiredOperator;
+        }
+
         float fraction(float partial, long now) {
             return now == receipt ? Math.clamp(partial, 0, 1) : 1;
         }
@@ -57,14 +61,17 @@ final class CrankFrames {
         var audio = continuous ? old.audio() : new CrankAudioPlan();
         var cues = changed || !continuous ? audio.accept(next.change(), next.progress(), next.progress() != next.previousProgress(),
                 next.phase() == CrankSnapshot.Phase.COMPLETE) : CrankAudioPlan.QUIET;
-        boolean sameActor = continuous && next.actor() != null && next.actor().equals(previous.actor())
+        boolean sameLatch = previous != null && next.actor() != null && next.actor().equals(previous.actor())
                 && next.latchTick() == previous.latchTick() && next.entityId() == previous.entityId();
+        boolean sameActor = continuous && sameLatch;
+        // A delayed heartbeat can update the world pose, but cannot revive an expired local latch.
+        boolean retiredOperator = sameLatch && (!continuous || old.retiredOperator());
         var clock = sameActor ? old.clock() : new CrankPoseClock();
         float dt = sameActor ? (next.tick() - previous.tick()) / 20f : 0;
         var pose = clock.advance(next.phase() == CrankSnapshot.Phase.LATCH, (float) (next.speed() / (3.7 * .75)), dt);
         boolean liveCompletion = continuous && (cues.complete() || old.liveCompletion());
         var seen = new Seen(next, continuous && changed ? previous : null, now, audio, cues, clock, pose,
-                sameActor, liveCompletion);
+                sameActor, liveCompletion, retiredOperator);
         frames.put(next.placement(), seen);
         return seen;
     }

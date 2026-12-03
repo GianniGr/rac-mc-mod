@@ -8,6 +8,7 @@ import com.github.giannigr.racmc.crank.CrankSnapshot;
 import com.github.giannigr.racmc.item.Rac1WrenchItem;
 import com.github.giannigr.racmc.novalis.NovalisCranks;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import java.util.Objects;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -25,6 +26,7 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /** Client association for one exact attached level. Travel and input are local-operator only. */
@@ -45,6 +47,10 @@ public final class CrankClient {
         @SubscribeEvent public static void setup(FMLClientSetupEvent event) {
             CrankNetwork.installClient(CrankClient::receive, CrankClient::attack);
             CrankNetwork.installClientTravel(CrankClient::ownsTravel);
+            NovalisMechanismCollision.installClientProgress((level, placement) -> {
+                var accepted = level instanceof ClientLevel target ? frame(target, placement) : null;
+                return accepted == null ? Double.NaN : accepted.progress();
+            });
         }
     }
 
@@ -53,10 +59,12 @@ public final class CrankClient {
         associate(mc);
         if (world == null || local == null) return;
         long now = world.getGameTime();
+        var previous = FRAMES.get(frame.placement());
         var seen = FRAMES.accept(frame, world.dimension().location(), now);
         if (seen == null) return;
-        CrankPlayback.accept(world, seen);
-        if (actorMatches(local, frame) && local.isAlive()
+        boolean localActor = actorMatches(local, frame);
+        CrankPlayback.accept(world, seen, localActor && seen.retiredOperator());
+        if (localActor && seen.controlsLocal() && local.isAlive()
                 && local.getMainHandItem().getItem() instanceof Rac1WrenchItem
                 && frame.latchTick() != releasedLatch && local.position().distanceToSqr(frame.feet()) < 4) {
             if (!seen.knownOperator() && frame.phase() == CrankSnapshot.Phase.LATCH) {
@@ -65,7 +73,8 @@ public final class CrankClient {
             }
             local.setPos(frame.feet());
             local.setDeltaMovement(Vec3.ZERO);
-        } else if (seen.prior() != null && actorMatches(local, seen.prior())
+        } else if (seen.prior() != null && previous.controlsLocal() && actorMatches(local, seen.prior())
+                && seen.prior().latchTick() != releasedLatch
                 && frame.phase() == CrankSnapshot.Phase.COMPLETE && local.isAlive()
                 && local.position().distanceToSqr(frame.feet()) < 1) {
             local.setPos(frame.feet());
@@ -92,6 +101,14 @@ public final class CrankClient {
     @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         clear(Minecraft.getInstance());
         sequence = 0;
+    }
+
+    @SubscribeEvent public static void unload(LevelEvent.Unload event) {
+        if (event.getLevel() == world) clear(Minecraft.getInstance());
+    }
+
+    @SubscribeEvent public static void reattach(ClientPlayerNetworkEvent.Clone event) {
+        clear(Minecraft.getInstance());
     }
 
     @SubscribeEvent public static void shutdown(GameShuttingDownEvent event) {
@@ -177,7 +194,8 @@ public final class CrankClient {
 
     private static CrankSnapshot operator(Minecraft mc) {
         var seen = attached(mc) && CrankEngagement.onFoot(local) ? actor(local) : null;
-        return seen != null && local.position().distanceToSqr(seen.frame().feet()) < 4 ? seen.frame() : null;
+        return seen != null && seen.controlsLocal() && local.position().distanceToSqr(seen.frame().feet()) < 4
+                ? seen.frame() : null;
     }
 
     public static boolean localOperating() {

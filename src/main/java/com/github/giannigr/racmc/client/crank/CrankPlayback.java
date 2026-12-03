@@ -23,7 +23,7 @@ final class CrankPlayback {
 
     private CrankPlayback() {}
 
-    static void accept(ClientLevel level, CrankFrames.Seen seen) {
+    static void accept(ClientLevel level, CrankFrames.Seen seen, boolean retiredLocalLatch) {
         var mc = Minecraft.getInstance();
         refresh(mc);
         var audio = Rac1LevelDisplay.crankAudio(level);
@@ -33,7 +33,8 @@ final class CrankPlayback {
             if (receiver.sourceClass() != 665
                     || !NovalisCranks.id(receiver.crankPlacement()).equals(frame.placement())) continue;
             Vec3 point = receiver.track().sample(frame.progress()).pivot();
-            if (cues.stopTravel()) stop(receiver.placement());
+            if (cues.stopTravel() || retiredLocalLatch) stop(receiver.placement());
+            if (retiredLocalLatch) continue;
             if (!audible(mc, point)) continue;
             if (audio != null && cues.startTravel()) {
                 stop(receiver.placement());

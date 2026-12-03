@@ -80,6 +80,26 @@ class CrankFramesTest {
         assertNull(frames.accept(frame(RUN, 297, 4, 41, Phase.ROLLBACK, .1, Double.NaN), NOVALIS, 41));
     }
 
+    @Test
+    void expiredLocalLatchKeepsItsAcceptedPoseButCannotRenewControl() {
+        var frames = new CrankFrames();
+        var first = frame(RUN, 296, 1, 21, Phase.TURN, .2, .4);
+        assertTrue(frames.accept(first, NOVALIS, 21).controlsLocal());
+        var delayed = frame(RUN, 296, 1, 22, Phase.TURN, .2, .4);
+        var renewed = frames.accept(delayed, NOVALIS, 34);
+        assertSame(delayed, frames.get(delayed.placement()).frame());
+        assertEquals(.4, renewed.progress(0, 34));
+        assertEquals(CrankAudioPlan.QUIET, renewed.cues());
+        assertFalse(renewed.controlsLocal());
+        assertFalse(frames.accept(frame(RUN, 296, 2, 23, Phase.HOLD, .4, .4), NOVALIS, 35).controlsLocal());
+
+        var newLatch = new CrankSnapshot(NOVALIS, first.placement(), RUN, 3, 44, 44, 44,
+                Phase.LATCH, .4, .4, ACTOR, 7, first.feet(), 0, 0, 0, 0, 0);
+        assertTrue(frames.accept(newLatch, NOVALIS, 44).controlsLocal());
+        frames.clear();
+        assertTrue(frames.accept(first, NOVALIS, 45).controlsLocal());
+    }
+
     private static CrankSnapshot frame(UUID run, int placement, long change, long tick,
             Phase phase, double before, double progress) {
         boolean held = phase.operating();

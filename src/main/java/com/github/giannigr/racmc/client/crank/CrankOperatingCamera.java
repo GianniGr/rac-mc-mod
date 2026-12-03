@@ -6,6 +6,7 @@ import com.github.giannigr.racmc.client.visibomb.VisibombClient;
 import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.crank.CrankSnapshot;
 import com.github.giannigr.racmc.novalis.NovalisCranks;
+import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -138,7 +139,8 @@ public final class CrankOperatingCamera {
                 mc.level.hasChunkAt(BlockPos.containing(a)) && mc.level.hasChunkAt(BlockPos.containing(b))
                         && mc.level.hasChunkAt(BlockPos.containing(a.x, b.y, b.z))
                         && mc.level.hasChunkAt(BlockPos.containing(b.x, b.y, a.z))
-                        && (a.distanceToSqr(b) < 1e-10 || TriangleRays.misses(TriangleRays.clip(mc.level,
+                        && (a.distanceToSqr(b) < 1e-10 || !NovalisMechanismCollision.blocksRay(mc.level, a, b)
+                        && TriangleRays.misses(TriangleRays.clip(mc.level,
                         new ClipContext(a, b, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, mc.player)))));
     }
 
