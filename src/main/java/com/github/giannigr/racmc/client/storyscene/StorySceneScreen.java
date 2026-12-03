@@ -4,9 +4,11 @@ import com.github.giannigr.racmc.RacMcMod;
 import com.github.giannigr.racmc.asset.storyscene.StoryScene;
 import com.github.giannigr.racmc.asset.storyscene.StorySceneDescriptor;
 import com.github.giannigr.racmc.asset.storyscene.StorySceneImporter;
+import com.github.giannigr.racmc.asset.storyscene.StorySceneImporter.TrackSelection;
 import com.github.giannigr.racmc.asset.storyscene.StorySceneLanguage;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
+import com.github.giannigr.racmc.client.settings.CutscenePreferences;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
@@ -46,7 +48,6 @@ final class StorySceneScreen extends Screen {
     private final ClientPacketListener connection;
     private final CameraType cameraType;
     private final long generation, epoch;
-    private final StorySceneLanguage language;
     private final Function<Rac1DiscRevision, Optional<StorySceneDescriptor>> selection;
     private FutureTask<StoryScene> pending;
     private FutureTask<Void> mediaCheck;
@@ -70,7 +71,6 @@ final class StorySceneScreen extends Screen {
         connection = client.getConnection();
         cameraType = client.options.getCameraType();
         epoch = Rac1ImportedItemDrawing.epoch();
-        language = StorySceneLanguage.fromLocale(client.getLanguageManager().getSelected());
         this.selection = selection;
     }
 
@@ -153,11 +153,12 @@ final class StorySceneScreen extends Screen {
 
     private boolean prepare() throws ExecutionException, InterruptedException {
         if (pending == null) {
+            var tracks = selectTracks(CutscenePreferences.snapshot(), client.getLanguageManager().getSelected());
             pending = new FutureTask<>(() -> {
                 try (var lease = generationLease()) {
                     var descriptor = selection.apply(lease.revision())
                             .orElseThrow(() -> new IOException("Story scene revision unavailable"));
-                    return StorySceneImporter.load(lease, descriptor, language);
+                    return StorySceneImporter.load(lease, descriptor, tracks);
                 }
             });
             LOADER.execute(pending);
@@ -170,6 +171,14 @@ final class StorySceneScreen extends Screen {
         clock.start(now, scene.descriptor(), scene.speechStartTick());
         nextMediaCheck = now + TimeUnit.SECONDS.toNanos(1);
         return true;
+    }
+
+    static TrackSelection selectTracks(CutscenePreferences.Snapshot preferences, String minecraftLanguage) {
+        var subtitles = preferences.subtitleLanguage().requestedLanguageCode(minecraftLanguage)
+                .map(StorySceneLanguage::fromLocale).orElse(StorySceneLanguage.ENGLISH);
+        var voice = preferences.voiceLanguage().requestedLanguageCode(minecraftLanguage)
+                .map(StorySceneLanguage::fromLocale).orElse(StorySceneLanguage.ENGLISH);
+        return new TrackSelection(preferences.subtitlesEnabled(), subtitles, preferences.dialogueEnabled(), voice);
     }
 
     private Rac1MediaLease generationLease() throws IOException {
