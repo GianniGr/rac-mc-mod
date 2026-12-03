@@ -10,6 +10,6 @@ import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 public final class RacSettingsRegistration {
     public RacSettingsRegistration(ModContainer container) {
         container.registerExtensionPoint(IConfigScreenFactory.class, (mod, parent) ->
-                new RacSettingsScreen(parent, CutscenePreferences.store()));
+                new RacSettingsScreen(parent, RacClientPreferences.store()));
     }
 }

@@ -19,23 +19,23 @@ class CutscenePreferencesTest {
     void missingFileUsesDefaultsWithoutWriting() {
         Path file = directory.resolve("racmc").resolve("racmc-cutscenes.properties");
         assertEquals(new Snapshot(true, FOLLOW_MINECRAFT, true, FOLLOW_MINECRAFT),
-                new CutscenePreferenceStore(file).snapshot());
+                new RacPreferenceStore(file).snapshot().cutscenes());
         assertFalse(Files.exists(file.getParent()));
     }
 
     @Test
     void independentChoicesSurviveRestartAndPreviousSnapshotStaysFixed() throws IOException {
         Path file = directory.resolve("racmc").resolve("racmc-cutscenes.properties");
-        CutscenePreferenceStore store = new CutscenePreferenceStore(file);
-        Snapshot defaults = store.snapshot();
+        RacPreferenceStore store = new RacPreferenceStore(file);
+        Snapshot defaults = store.snapshot().cutscenes();
         Snapshot first = new Snapshot(false, FRENCH, true, ITALIAN);
-        store.save(first);
-        assertEquals(first, new CutscenePreferenceStore(file).snapshot());
+        store.save(withDefaultPresentation(first));
+        assertEquals(first, new RacPreferenceStore(file).snapshot().cutscenes());
 
         Snapshot second = new Snapshot(true, GERMAN, false, SPANISH);
-        store.save(second);
-        assertEquals(second, store.snapshot());
-        assertEquals(second, new CutscenePreferenceStore(file).snapshot());
+        store.save(withDefaultPresentation(second));
+        assertEquals(second, store.snapshot().cutscenes());
+        assertEquals(second, new RacPreferenceStore(file).snapshot().cutscenes());
         assertEquals(new Snapshot(true, FOLLOW_MINECRAFT, true, FOLLOW_MINECRAFT), defaults);
     }
 
@@ -45,16 +45,16 @@ class CutscenePreferencesTest {
         String old = "\uFEFFsubtitlesEnabled= false\nvoiceLanguage=de\nunknownOldKey=true\n";
         Files.writeString(file, old);
         assertEquals(new Snapshot(false, FOLLOW_MINECRAFT, true, GERMAN),
-                new CutscenePreferenceStore(file).snapshot());
+                new RacPreferenceStore(file).snapshot().cutscenes());
         assertEquals(old, Files.readString(file));
 
         String invalid = "subtitlesEnabled=maybe\nsubtitleLanguage=xx\ndialogueEnabled=FALSE\nvoiceLanguage=\n";
         Files.writeString(file, invalid);
-        CutscenePreferenceStore store = new CutscenePreferenceStore(file);
-        assertEquals(new Snapshot(true, FOLLOW_MINECRAFT, false, FOLLOW_MINECRAFT), store.snapshot());
+        RacPreferenceStore store = new RacPreferenceStore(file);
+        assertEquals(new Snapshot(true, FOLLOW_MINECRAFT, false, FOLLOW_MINECRAFT), store.snapshot().cutscenes());
         assertEquals(invalid, Files.readString(file));
-        store.save(Snapshot.DEFAULTS);
-        assertEquals(Snapshot.DEFAULTS, new CutscenePreferenceStore(file).snapshot());
+        store.save(RacClientPreferences.Snapshot.DEFAULTS);
+        assertEquals(RacClientPreferences.Snapshot.DEFAULTS, new RacPreferenceStore(file).snapshot());
         assertNotEquals(invalid, Files.readString(file));
     }
 
@@ -63,26 +63,64 @@ class CutscenePreferencesTest {
         Path file = directory.resolve("racmc-cutscenes.properties");
         String malformed = "voiceLanguage=\\uZZZZ\n";
         Files.writeString(file, malformed);
-        CutscenePreferenceStore store = new CutscenePreferenceStore(file);
-        assertEquals(Snapshot.DEFAULTS, store.snapshot());
+        RacPreferenceStore store = new RacPreferenceStore(file);
+        assertEquals(RacClientPreferences.Snapshot.DEFAULTS, store.snapshot());
         assertEquals(malformed, Files.readString(file));
         Snapshot choices = new Snapshot(true, ENGLISH, false, ITALIAN);
-        store.save(choices);
-        assertEquals(choices, new CutscenePreferenceStore(file).snapshot());
+        store.save(withDefaultPresentation(choices));
+        assertEquals(choices, new RacPreferenceStore(file).snapshot().cutscenes());
     }
 
     @Test
     void failedReplacementKeepsTheLastSnapshotAndCleansUpTemporaryFile() throws IOException {
         Path file = directory.resolve("racmc-cutscenes.properties");
-        CutscenePreferenceStore store = new CutscenePreferenceStore(file);
+        RacPreferenceStore store = new RacPreferenceStore(file);
         Files.createDirectory(file);
         Files.writeString(file.resolve("block-replacement"), "keep");
-        assertThrows(IOException.class, () -> store.save(new Snapshot(false, GERMAN, false, FRENCH)));
-        assertEquals(Snapshot.DEFAULTS, store.snapshot());
+        var choices = new RacClientPreferences.Snapshot(new Snapshot(false, GERMAN, false, FRENCH), true, false);
+        assertThrows(IOException.class, () -> store.save(choices));
+        assertEquals(RacClientPreferences.Snapshot.DEFAULTS, store.snapshot());
         assertEquals("keep", Files.readString(file.resolve("block-replacement")));
         try (var files = Files.list(directory)) {
             assertEquals(1, files.count());
         }
+    }
+
+    @Test
+    void presentationChoicesDefaultIndependentlyAndPublishOnSave() throws IOException {
+        Path file = directory.resolve("racmc-cutscenes.properties");
+        String old = "\uFEFFsubtitlesEnabled=false\nvoiceLanguage=de\n";
+        Files.writeString(file, old);
+        RacPreferenceStore store = new RacPreferenceStore(file);
+        var original = store.snapshot();
+        assertFalse(original.reducedCameraMotion());
+        assertTrue(original.boltHudVisible());
+        assertEquals(old, Files.readString(file));
+
+        var hidden = new RacClientPreferences.Snapshot(original.cutscenes(), original.reducedCameraMotion(), false);
+        store.save(hidden);
+        assertEquals(hidden, store.snapshot());
+        assertEquals(hidden, new RacPreferenceStore(file).snapshot());
+        var reduced = new RacClientPreferences.Snapshot(hidden.cutscenes(), true, false);
+        store.save(reduced);
+        assertEquals(reduced, store.snapshot());
+        assertEquals(reduced, new RacPreferenceStore(file).snapshot());
+        assertTrue(original.boltHudVisible());
+        assertFalse(original.cutscenes().subtitlesEnabled());
+        assertEquals(GERMAN, reduced.cutscenes().voiceLanguage());
+
+        Files.writeString(file, "reducedCameraMotion=invalid\nboltHudVisible= FALSE\n");
+        var validHud = new RacPreferenceStore(file).snapshot();
+        assertFalse(validHud.reducedCameraMotion());
+        assertFalse(validHud.boltHudVisible());
+        Files.writeString(file, "reducedCameraMotion= TRUE\nboltHudVisible=invalid\n");
+        var validCamera = new RacPreferenceStore(file).snapshot();
+        assertTrue(validCamera.reducedCameraMotion());
+        assertTrue(validCamera.boltHudVisible());
+    }
+
+    private static RacClientPreferences.Snapshot withDefaultPresentation(Snapshot cutscenes) {
+        return new RacClientPreferences.Snapshot(cutscenes, false, true);
     }
 
     @Test

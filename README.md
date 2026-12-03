@@ -51,6 +51,19 @@ The [Shifty Salesman](docs/ryno.md#acquisition-and-ammo) is a persistent NPC pla
 Creative spawn egg. In Survival and Creative, his confirmed offer costs 150,000 bolts for
 one R.Y.N.O. and 25 rounds when the buyer is not carrying a launcher.
 
+## RaC Settings
+
+Open **Mods → Ratchet & Clank: Getting Wood → Config** to reach **RaC Settings**.
+Under **Camera & Accessibility**, **Reduced Camera Motion** levels crank camera roll and
+stops the Visibomb camera's static from scrolling. It is off by default. Under **HUD**,
+**Show Bolt HUD** is on by default. Turning it off hides the pickup and Tab displays and
+the brief display after leaving the shop or PDA. Balances still appear inside the shop and PDA.
+
+**Save** applies the camera and HUD choices immediately and keeps them across restarts in
+`config/racmc/racmc-cutscenes.properties` in your Minecraft instance, alongside the cutscene
+preferences. **Reset Defaults** changes the current section's draft; **Cancel** or **Esc**
+discards unsaved edits across all sections.
+
 ## Vision
 
 Build a Minecraft experience featuring Ratchet & Clank-inspired gameplay, with a focus on importing

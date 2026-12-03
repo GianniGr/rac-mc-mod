@@ -8,6 +8,7 @@ import com.github.giannigr.racmc.client.effect.EffectGpuCatalog;
 import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
+import com.github.giannigr.racmc.client.settings.RacClientPreferences;
 import com.github.giannigr.racmc.effect.EffectMaterial;
 import com.github.giannigr.racmc.item.weapon.visibomb.VisibombGunItem;
 import com.github.giannigr.racmc.item.weapon.visibomb.VisibombMissile;
@@ -182,8 +183,10 @@ final class VisibombEffects {
             com.mojang.blaze3d.systems.RenderSystem.enableBlend();
             float fringe = (float) Math.max(0, VisibombClient.distanceFraction() - .68) * .8F;
             com.mojang.blaze3d.systems.RenderSystem.setShaderColor(.45F, .70F, .54F, .12F + fringe);
-            int x = (int) (VisibombClient.ticks() * 7 % 16);
-            int y = (int) (VisibombClient.ticks() * 3 % 16);
+            boolean reducedMotion = RacClientPreferences.snapshot().reducedCameraMotion();
+            long tick = VisibombClient.ticks();
+            int x = staticScroll(tick, 7, reducedMotion);
+            int y = staticScroll(tick, 3, reducedMotion);
             int tile = Math.max(32, Math.max((width + 15) / 16, (height + 12) / 13));
             for (int row = -y; row < height; row += tile) {
                 for (int col = -x; col < width; col += tile) gui.blit(texture, col, row, 0, 0, tile, tile, tile, tile);
@@ -194,6 +197,10 @@ final class VisibombEffects {
             com.mojang.blaze3d.systems.RenderSystem.disableBlend();
             render.popPose();
         }
+    }
+
+    static int staticScroll(long tick, int speed, boolean reducedMotion) {
+        return reducedMotion ? 0 : (int) (tick * speed % 16);
     }
 
     @SubscribeEvent public static void render(RenderLevelStageEvent event) {

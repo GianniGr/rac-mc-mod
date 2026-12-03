@@ -97,6 +97,11 @@ public final class CrankCameraCurve {
 
     /** World position and Minecraft yaw/pitch/roll in radians. */
     public record Pose(Vec3 eye, double yaw, double pitch, double roll) {
+        /** Render-only horizon roll in degrees; steering still uses the sampled yaw. */
+        public float displayRoll(boolean reducedMotion) {
+            return reducedMotion ? 0 : (float) Math.toDegrees(roll);
+        }
+
         private Pose lerp(Pose to, double weight) {
             return new Pose(eye.lerp(to.eye, weight), angle(yaw, to.yaw, weight),
                     angle(pitch, to.pitch, weight), angle(roll, to.roll, weight));

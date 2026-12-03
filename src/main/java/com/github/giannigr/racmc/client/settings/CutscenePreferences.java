@@ -1,10 +1,8 @@
 package com.github.giannigr.racmc.client.settings;
 
-import com.github.giannigr.racmc.RacMcConstants;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
-import net.neoforged.fml.loading.FMLPaths;
 
 /** Client-local preferences to capture once at the start of each cutscene. */
 public final class CutscenePreferences {
@@ -12,17 +10,7 @@ public final class CutscenePreferences {
 
     /** Returns the last successfully saved choices, or the startup defaults for missing values. */
     public static Snapshot snapshot() {
-        return store().snapshot();
-    }
-
-    static CutscenePreferenceStore store() {
-        return ClientStore.INSTANCE;
-    }
-
-    // Neither loading a snapshot value type nor registering the screen accesses the file.
-    private static class ClientStore {
-        private static final CutscenePreferenceStore INSTANCE = new CutscenePreferenceStore(
-                FMLPaths.CONFIGDIR.get().resolve(RacMcConstants.MOD_ID).resolve("racmc-cutscenes.properties"));
+        return RacClientPreferences.snapshot().cutscenes();
     }
 
     public record Snapshot(boolean subtitlesEnabled, LanguagePreference subtitleLanguage,

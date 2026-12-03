@@ -59,25 +59,25 @@ class RacSettingsEntryTest {
     @Test
     void vanillaControlsExposeIndependentDraftChoicesAndResetDoesNotSave() {
         Path file = directory.resolve("racmc-cutscenes.properties");
-        CutscenePreferenceStore store = new CutscenePreferenceStore(file);
+        RacPreferenceStore store = new RacPreferenceStore(file);
         RacSettingsScreen screen = new RacSettingsScreen(null, store);
         screen.width = 320;
         screen.height = 240;
         screen.init();
         var widgets = screen.children();
-        assertEquals(7, widgets.size());
-        CycleButton<?> subtitles = assertInstanceOf(CycleButton.class, widgets.get(0));
-        CycleButton<?> textLanguage = assertInstanceOf(CycleButton.class, widgets.get(1));
-        CycleButton<?> dialogue = assertInstanceOf(CycleButton.class, widgets.get(2));
-        CycleButton<?> voiceLanguage = assertInstanceOf(CycleButton.class, widgets.get(3));
-        Button reset = assertInstanceOf(Button.class, widgets.get(4));
+        assertEquals(10, widgets.size());
+        CycleButton<?> subtitles = assertInstanceOf(CycleButton.class, widgets.get(3));
+        CycleButton<?> textLanguage = assertInstanceOf(CycleButton.class, widgets.get(4));
+        CycleButton<?> dialogue = assertInstanceOf(CycleButton.class, widgets.get(5));
+        CycleButton<?> voiceLanguage = assertInstanceOf(CycleButton.class, widgets.get(6));
+        Button reset = assertInstanceOf(Button.class, widgets.get(7));
         assertCycleLabel("subtitles", "options.on", subtitles);
         assertCycleLabel("subtitle_language", "screen.racmc.settings.language.follow_minecraft", textLanguage);
         assertCycleLabel("dialogue", "options.on", dialogue);
         assertCycleLabel("voice_language", "screen.racmc.settings.language.follow_minecraft", voiceLanguage);
         assertLabelKey("screen.racmc.settings.reset", reset.getMessage());
-        assertLabelKey("screen.racmc.settings.save", assertInstanceOf(Button.class, widgets.get(5)).getMessage());
-        assertLabelKey("gui.cancel", assertInstanceOf(Button.class, widgets.get(6)).getMessage());
+        assertLabelKey("screen.racmc.settings.save", assertInstanceOf(Button.class, widgets.get(8)).getMessage());
+        assertLabelKey("gui.cancel", assertInstanceOf(Button.class, widgets.get(9)).getMessage());
 
         advance(subtitles);
         assertEquals(false, subtitles.getValue());
@@ -104,8 +104,59 @@ class RacSettingsEntryTest {
         assertEquals(true, dialogue.getValue());
         assertEquals(LanguagePreference.FOLLOW_MINECRAFT, textLanguage.getValue());
         assertEquals(LanguagePreference.FOLLOW_MINECRAFT, voiceLanguage.getValue());
-        assertEquals(CutscenePreferences.Snapshot.DEFAULTS, store.snapshot());
+        assertEquals(RacClientPreferences.Snapshot.DEFAULTS, store.snapshot());
         assertFalse(Files.exists(file));
+    }
+
+    @Test
+    void cameraAndHudSectionsRetainIndependentDraftsAndSaveTogether() {
+        Path file = directory.resolve("racmc-cutscenes.properties");
+        RacPreferenceStore store = new RacPreferenceStore(file);
+        RacSettingsScreen screen = new RacSettingsScreen(null, store);
+        screen.width = 320;
+        screen.height = 240;
+        screen.init();
+        advance(assertInstanceOf(CycleButton.class, screen.children().get(3)));
+
+        pressSection(screen, 1, "camera");
+        var camera = assertInstanceOf(CycleButton.class, screen.children().get(3));
+        assertCycleLabel("reduced_camera_motion", "options.off", camera);
+        advance(camera);
+
+        pressSection(screen, 2, "hud");
+        var hud = assertInstanceOf(CycleButton.class, screen.children().get(3));
+        assertCycleLabel("bolt_hud_visible", "options.on", hud);
+        advance(hud);
+        assertFalse(Files.exists(file));
+        assertEquals(RacClientPreferences.Snapshot.DEFAULTS, store.snapshot());
+
+        pressSection(screen, 1, "camera");
+        camera = assertInstanceOf(CycleButton.class, screen.children().get(3));
+        assertCycleLabel("reduced_camera_motion", "options.on", camera);
+        assertTrue(screen.saveDraft());
+        var saved = new RacPreferenceStore(file).snapshot();
+        assertTrue(saved.reducedCameraMotion());
+        assertFalse(saved.boltHudVisible());
+        assertFalse(saved.cutscenes().subtitlesEnabled());
+
+        assertInstanceOf(Button.class, screen.children().get(4)).onPress();
+        assertEquals(saved, store.snapshot());
+        assertTrue(screen.saveDraft());
+        var reset = new RacPreferenceStore(file).snapshot();
+        assertFalse(reset.reducedCameraMotion());
+        assertFalse(reset.boltHudVisible());
+        assertEquals(saved.cutscenes(), reset.cutscenes());
+    }
+
+    private static void pressSection(RacSettingsScreen screen, int index, String label) {
+        Button section = assertInstanceOf(Button.class, screen.children().get(index));
+        assertTrue(section.active);
+        assertLabelKey("screen.racmc.settings." + label, section.getMessage());
+        section.onPress();
+        assertFalse(assertInstanceOf(Button.class, screen.children().get(index)).active);
+        assertEquals(7, screen.children().size());
+        screen.setFocused(section); // ContainerEventHandler writes focus after the mouse press returns.
+        assertSame(screen.children().get(3), screen.getFocused());
     }
 
     @Test
@@ -116,6 +167,10 @@ class RacSettingsEntryTest {
             String prefix = "screen.racmc.settings.";
             assertEquals("RaC Settings", labels.get(prefix + "title").getAsString());
             assertEquals("Cutscenes", labels.get(prefix + "cutscenes").getAsString());
+            assertEquals("Camera & Accessibility", labels.get(prefix + "camera").getAsString());
+            assertEquals("Reduced Camera Motion", labels.get(prefix + "reduced_camera_motion").getAsString());
+            assertEquals("HUD", labels.get(prefix + "hud").getAsString());
+            assertEquals("Show Bolt HUD", labels.get(prefix + "bolt_hud_visible").getAsString());
             assertEquals("Subtitles", labels.get(prefix + "subtitles").getAsString());
             assertEquals("Subtitle Language", labels.get(prefix + "subtitle_language").getAsString());
             assertEquals("Cutscene Dialogue", labels.get(prefix + "dialogue").getAsString());

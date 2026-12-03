@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.actions.mixin;
 
 import com.github.giannigr.racmc.client.crank.CrankOperatingCamera;
+import com.github.giannigr.racmc.client.settings.RacClientPreferences;
 import net.minecraft.client.Camera;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.BlockGetter;
@@ -25,6 +26,6 @@ abstract class CrankCameraMixin {
         detached = true;
         setPosition(pose.eye());
         setRotation((float) Math.toDegrees(pose.yaw()), (float) Math.toDegrees(pose.pitch()),
-                (float) Math.toDegrees(pose.roll()));
+                pose.displayRoll(RacClientPreferences.snapshot().reducedCameraMotion()));
     }
 }

@@ -62,7 +62,7 @@ class NovalisCrankPresentationTest {
     @Test
     void curveKeepsItsAcceptedClockAndReturnsByTheSourceRate() {
         var initial = new CrankCameraCurve.Pose(new Vec3(4, 66, 0), 0, 0, 0);
-        var target = new NovalisCrankArt.Camera(165, 137, 64, 0, .1, -1.5, 1, 0);
+        var target = new NovalisCrankArt.Camera(165, 137, 64, -.2, .1, -1.5, 1, 0);
         var feet = new Vec3(0, 65, 0);
         var camera = new CrankCameraCurve(initial, feet, target);
         assertEquals(initial, camera.acceptedPose());
@@ -80,6 +80,12 @@ class NovalisCrankPresentationTest {
         assertEquals(goal, camera.sample(.3));
         var returning = CrankCameraCurve.returning(goal, initial, 50.0 / 60);
         assertTrue(returning.eye().distanceTo(goal.eye().lerp(initial.eye(), .5)) < 1e-8);
+        assertEquals((float) Math.toDegrees(-.2), goal.displayRoll(false), 1e-6F);
+        assertEquals((float) Math.toDegrees(-.1), returning.displayRoll(false), 1e-6F);
+        assertEquals(0F, goal.displayRoll(true));
+        assertEquals(0F, returning.displayRoll(true));
+        assertEquals((float) Math.toDegrees(-.2), goal.displayRoll(false), 1e-6F);
+        assertEquals(goal, camera.sample(.3));
         assertEquals(initial, CrankCameraCurve.returning(goal, initial, 100.0 / 60));
     }
 
