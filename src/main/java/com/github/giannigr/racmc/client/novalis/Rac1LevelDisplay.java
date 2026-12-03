@@ -18,8 +18,10 @@ import java.nio.file.Path;
 import java.util.concurrent.ExecutionException;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
@@ -27,6 +29,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
 
@@ -34,6 +37,8 @@ import net.neoforged.neoforge.event.GameShuttingDownEvent;
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
 public final class Rac1LevelDisplay {
     private static final NovalisLevelLoad<NovalisLevelScene> LOAD = new NovalisLevelLoad<>();
+    private static final NovalisReturnPresentation RETURN = new NovalisReturnPresentation();
+    private static final Component RETURNING = Component.translatable("screen.racmc.novalis_return.loading");
     private static NovalisLevelRender render;
 
     private Rac1LevelDisplay() {}
@@ -85,8 +90,10 @@ public final class Rac1LevelDisplay {
         if (LOAD.isClosed()) {
             return;
         }
-        ClientLevel level = Minecraft.getInstance().level;
+        var client = Minecraft.getInstance();
+        ClientLevel level = client.level;
         var media = RacMcClient.media();
+        observeReturn(client, media, System.nanoTime());
         var presentation = presentation(level);
         if (presentation == null || !mediaAvailable(media)) {
             retire();
@@ -100,6 +107,33 @@ public final class Rac1LevelDisplay {
         }
     }
 
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onGui(RenderGuiEvent.Post event) {
+        if (LOAD.isClosed()) return;
+        var client = Minecraft.getInstance();
+        var media = RacMcClient.media();
+        long now = System.nanoTime();
+        observeReturn(client, media, now);
+        if (!RETURN.covers(client.level, status(client.level, media.generation()), now)) return;
+        var graphics = event.getGuiGraphics();
+        var pose = graphics.pose();
+        pose.pushPose();
+        try {
+            pose.translate(0, 0, 500);
+            graphics.fill(0, 0, graphics.guiWidth(), graphics.guiHeight(), 0xff12151b);
+            graphics.drawCenteredString(client.font, RETURNING, graphics.guiWidth() / 2,
+                    graphics.guiHeight() / 2 - 4, 0xffeeeeee);
+        } finally {
+            pose.popPose();
+        }
+    }
+
+    private static void observeReturn(Minecraft client, Rac1MediaManager media, long now) {
+        ClientLevel level = client.level;
+        RETURN.observe(client.getConnection(), level, level == null ? null : level.dimension(),
+                media.generation(), mediaAvailable(media), now);
+    }
+
     @SubscribeEvent
     public static void onRender(RenderLevelStageEvent event) {
         if (LOAD.isClosed()) {
@@ -109,7 +143,8 @@ public final class Rac1LevelDisplay {
         if (!opaque && event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
             return;
         }
-        ClientLevel level = Minecraft.getInstance().level;
+        var client = Minecraft.getInstance();
+        ClientLevel level = client.level;
         var media = RacMcClient.media();
         long generation = media.generation();
         var presentation = presentation(level);
@@ -117,6 +152,10 @@ public final class Rac1LevelDisplay {
             retire();
             return;
         }
+        var renderer = event.getLevelRenderer();
+        if (renderer != client.levelRenderer) return;
+        var view = ((NovalisLevelViewAccess) renderer).racmc$novalisViewArea();
+        if (view == null || view.getLevelHeightAccessor() != level) return;
         if (LOAD.status(level, generation) == Status.UNAVAILABLE) {
             return;
         }
@@ -142,7 +181,6 @@ public final class Rac1LevelDisplay {
                 } else if (render.ready()) {
                     if (render.draw(event, shader, !opaque) && current(level, media, generation)) {
                         LOAD.opaqueDrawn(level, generation);
-                        var renderer = event.getLevelRenderer();
                         presentation.hooks().opaqueDrawn(level, renderer, render);
                         NovalisTerrainAppearance.cover(level, renderer, presentation.nativeArtBounds());
                     }
@@ -166,6 +204,7 @@ public final class Rac1LevelDisplay {
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+        RETURN.clear();
         retire();
     }
 
@@ -175,6 +214,7 @@ public final class Rac1LevelDisplay {
             return;
         }
         try {
+            RETURN.clear();
             LOAD.close();
         } finally {
             releaseRender();
@@ -200,7 +240,7 @@ public final class Rac1LevelDisplay {
 
         @SubscribeEvent public static void reload(RegisterClientReloadListenersEvent event) {
             if (!LOAD.isClosed()) {
-                event.registerReloadListener((ResourceManagerReloadListener) resources -> retire());
+                event.registerReloadListener((ResourceManagerReloadListener) resources -> logout(null));
             }
         }
     }
