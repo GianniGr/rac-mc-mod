@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.clank.Rac1ClankRuntime;
 import com.github.giannigr.racmc.crank.CrankServer;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
+import com.github.giannigr.racmc.novalis.traversal.WallJumpTraversal;
 import com.github.giannigr.racmc.swingshot.SwingshotServer;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundSwingPacket;
@@ -33,6 +34,7 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
         SwingshotServer.invalidate(player);
         CrankServer.invalidate(player);
         KerwanCableTravel.teleport(player);
+        WallJumpTraversal.invalidate(player);
     }
 
     @Inject(method = "handleAnimate", at = @At(value = "INVOKE",
@@ -50,7 +52,7 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
             cancellable=true,require=1)
     private void racmc$rejectInfiniteClankPosition(ServerboundMovePlayerPacket packet,CallbackInfo callback) {
         if((Rac1GoldBoltStage.blocks(player)||Rac1ClankRuntime.ownsTravel(player)||SwingshotServer.ownsTravel(player)
-                ||CrankServer.ownsTravel(player)||KerwanCableTravel.ownsTravel(player))
+                ||CrankServer.ownsTravel(player)||KerwanCableTravel.ownsTravel(player)||WallJumpTraversal.ownsTravel(player))
                 &&(Double.isInfinite(packet.getX(0))
                 ||Double.isInfinite(packet.getY(0))||Double.isInfinite(packet.getZ(0)))) {
             player.connection.disconnect(Component.translatable("multiplayer.disconnect.invalid_player_movement"));
@@ -68,7 +70,7 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
             return Rac1GoldBoltStage.pinPosition(packet, anchor, player.getYRot(), player.getXRot());
         }
         return KerwanCableTravel.authoritativePacket(player, CrankServer.authoritativePacket(player,
-                SwingshotServer.authoritativePacket(player, Rac1ClankRuntime.authoritativePacket(player,packet))));
+                SwingshotServer.authoritativePacket(player, Rac1ClankRuntime.authoritativePacket(player, WallJumpTraversal.authoritativePacket(player,packet)))));
     }
     @Inject(method="handleMovePlayer(Lnet/minecraft/network/protocol/game/ServerboundMovePlayerPacket;)V",
             at=@At("RETURN"),require=1)
@@ -77,6 +79,6 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
                 ||!Double.isFinite(packet.getZ(0))||!Float.isFinite(packet.getYRot(0))
                 ||!Float.isFinite(packet.getXRot(0)))return;
         if(Rac1ClankRuntime.floatingCredit(player)||SwingshotServer.floatingCredit(player)
-                ||KerwanCableTravel.ownsTravel(player))clientIsFloating=false;
+                ||KerwanCableTravel.ownsTravel(player)||WallJumpTraversal.ownsTravel(player))clientIsFloating=false;
     }
 }

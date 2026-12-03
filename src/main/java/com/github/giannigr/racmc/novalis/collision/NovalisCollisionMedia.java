@@ -9,6 +9,7 @@ import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.kerwan.KerwanCableLayout;
 import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
+import com.github.giannigr.racmc.kerwan.KerwanWallJumpEnrollment;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import java.io.IOException;
 import java.util.Collection;
@@ -33,6 +34,7 @@ public final class NovalisCollisionMedia {
             LevelTriangleMeshes.register(level, mesh());
             NovalisExteriorProfile.attach(level, profile, collision, waterworks);
             if (!cables.isEmpty()) KerwanCableTravel.attach(level, mesh(), cables);
+            KerwanWallJumpEnrollment.attach(level, profile, identity, mesh());
         }
     }
 

@@ -1,0 +1,162 @@
+package com.github.giannigr.racmc.novalis.traversal;
+
+import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.clank.Rac1ClankNativeCollision;
+import com.github.giannigr.racmc.client.gold.Rac1GoldBoltClient;
+import com.github.giannigr.racmc.collision.TriangleMovement;
+import com.github.giannigr.racmc.crank.CrankNetwork;
+import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
+import com.github.giannigr.racmc.swingshot.SwingshotNetwork;
+import java.util.ArrayList;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+/** Mirrors only server-confirmed arcs. Local input/contact cannot start an authoritative kick. */
+@EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
+public final class WallJumpClient {
+    private static LocalPlayer local;
+    private static WallJumpRoutes.Route route;
+    private static final NovalisWallJump mirror = new NovalisWallJump();
+    private static long epoch = -1;
+    private static long serial = -1;
+    private static long lastFrame = -1;
+    private static int receivedTick;
+    private static int mirroredTick = -1;
+    private static boolean moved;
+    private static boolean serverArc;
+    private static boolean competingTravel;
+    private static Vec3 expectedFeet;
+
+    static {
+        WallJumpTraversal.installPrediction(WallJumpClient::travel);
+        WallJumpNetwork.receiver = WallJumpClient::frame;
+    }
+
+    private WallJumpClient() {}
+
+    @SubscribeEvent
+    public static void tick(ClientTickEvent.Pre event) {
+        sync();
+    }
+
+    @SubscribeEvent
+    public static void input(MovementInputUpdateEvent event) {
+        sync();
+        if (epoch < 0 || event.getEntity() != local || !channelReady()) return;
+        var game = Minecraft.getInstance();
+        boolean enabled = game.screen == null && game.isWindowActive();
+        PacketDistributor.sendToServer(new WallJumpNetwork.Input(epoch, ++serial,
+                enabled && game.options.keyJump.isDown(), enabled));
+    }
+
+    private static boolean channelReady() {
+        var connection = Minecraft.getInstance().getConnection();
+        return connection != null && connection.hasChannel(WallJumpNetwork.Input.TYPE)
+                && connection.hasChannel(WallJumpNetwork.Frame.TYPE);
+    }
+
+    private static boolean travel(Player player, boolean blocked) {
+        if (player != local || route == null) return false;
+        competingTravel = blocked || competing(local);
+        if (competingTravel || !serverArc || !route.area().intersects(player.getBoundingBox())
+                || local.tickCount - receivedTick > WallJumpTraversal.INPUT_TIMEOUT) {
+            clearMirror();
+            return false;
+        }
+        if (mirroredTick == player.tickCount) return moved;
+        if (expectedFeet == null || !TriangleMovement.reaches(player.position(), expectedFeet)) {
+            clearMirror();
+            return false;
+        }
+        mirroredTick = player.tickCount;
+        // The shared controller may end an arc locally, but false cannot initiate a new takeoff.
+        moved = NovalisWallJumpActor.step(player, mirror, route.surfaces(), false, false);
+        expectedFeet = player.position();
+        return moved;
+    }
+
+    private static boolean competing(LocalPlayer player) {
+        var client = Minecraft.getInstance();
+        return !channelReady() || client.screen != null || !client.isWindowActive()
+                || !player.level().tickRateManager().runsNormally()
+                || !Rac1ClankNativeCollision.compatible(player) || player.noPhysics || player.hurtTime > 0
+                || Rac1GoldBoltClient.movementLocked(player) || WaterworksSlide.suppressBasinContact(player)
+                || SwingshotNetwork.ownsClientTravel(player) || CrankNetwork.ownsClientTravel(player)
+                || route.competing().test(player);
+    }
+
+    private static void frame(WallJumpNetwork.Frame update) {
+        sync();
+        if (local == null || route == null || !update.dimension().equals(local.level().dimension().location())
+                || update.actorId() != local.getId() || !update.actor().equals(local.getUUID())
+                || !update.valid(route) || update.epoch() < epoch) return;
+        if (update.epoch() > epoch) {
+            epoch = update.epoch();
+            serial = -1;
+            lastFrame = -1;
+            clearMirror();
+        }
+        if (update.tick() <= lastFrame || update.acknowledged() > serial) return;
+        lastFrame = update.tick();
+        receivedTick = local.tickCount;
+        boolean controlled = serverArc || update.active();
+        if (!controlled || competingTravel || competing(local) || !reconcile(update)) {
+            clearMirror();
+            return;
+        }
+        mirror.restore(update.state(), route);
+        expectedFeet = local.position();
+        serverArc = update.active();
+    }
+
+    private static boolean reconcile(WallJumpNetwork.Frame update) {
+        var level = local.level();
+        var body = local.getBoundingBox();
+        var delta = update.feet().subtract(local.position());
+        var destination = body.move(delta);
+        var bounds = body.expandTowards(delta).inflate(.01);
+        if (delta.lengthSqr() > 9 || !NovalisWallJumpActor.loaded(local, bounds.inflate(1))
+                || route.mesh().overlaps(destination) || !level.noCollision(local, destination)
+                || level.containsAnyLiquid(destination.deflate(1e-4))) return false;
+        var receivers = NovalisMechanismCollision.pieces(level, bounds);
+        if (receivers.stream().anyMatch(piece -> piece.overlaps(destination))) return false;
+        var shapes = new ArrayList<>(level.getEntityCollisions(local, bounds));
+        level.getBlockCollisions(local, bounds).forEach(shapes::add);
+        var swept = TriangleMovement.resolve(route.mesh(), receivers, body, delta, shapes, false, 0).displacement();
+        if (!TriangleMovement.reaches(swept, delta)) return false;
+        local.setPos(update.feet());
+        local.setDeltaMovement(update.velocity());
+        local.setOnGround(update.grounded());
+        return true;
+    }
+
+    private static void clearMirror() {
+        mirror.input(null, true, false, false);
+        serverArc = false;
+        moved = false;
+        expectedFeet = null;
+    }
+
+    private static void sync() {
+        var player = Minecraft.getInstance().player;
+        var current = player == null ? null : WallJumpRoutes.get(player.level());
+        if (local == player && route == current) return;
+        local = player;
+        route = current;
+        epoch = -1;
+        serial = -1;
+        lastFrame = -1;
+        mirroredTick = -1;
+        competingTravel = false;
+        clearMirror();
+    }
+}
