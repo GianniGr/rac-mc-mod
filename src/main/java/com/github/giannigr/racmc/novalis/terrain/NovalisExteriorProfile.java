@@ -6,8 +6,8 @@ import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile.Footprint;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
-import com.github.giannigr.racmc.novalis.waterworks.WaterworksRoute;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksStones;
 import java.util.Set;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
@@ -27,15 +27,17 @@ public final class NovalisExteriorProfile {
                 NovalisLevel.SOURCE_LEVEL_ID, NovalisLevel.EXTERIOR_COLLISION);
     }
 
-    public static @Nullable WaterworksRoute prepare(OriginalCollisionProfile profile, Rac1MediaLease lease) throws Exception {
+    public static @Nullable NovalisWaterworksMedia.Ready prepare(OriginalCollisionProfile profile, Rac1MediaLease lease) throws Exception {
         return profile == MARKERS_ONLY ? NovalisWaterworksMedia.read(lease) : null;
     }
 
     public static void attach(Level level, OriginalCollisionProfile profile, Rac1StaticCollision.Result collision,
-                              @Nullable WaterworksRoute waterworks) {
+                              @Nullable NovalisWaterworksMedia.Ready waterworks) {
         if (profile == MARKERS_ONLY) {
             NovalisExteriorWater.attach(level, new NovalisWaterVolume(collision));
-            WaterworksSlide.attach(level, collision, java.util.Objects.requireNonNull(waterworks));
+            var ready = java.util.Objects.requireNonNull(waterworks);
+            WaterworksSlide.attach(level, collision, ready.route());
+            WaterworksStones.attach(level, ready.stones());
         }
     }
 }

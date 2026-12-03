@@ -173,7 +173,8 @@ final class NovalisLevelRender implements AutoCloseable {
                 worldToSource, visibility, modelView, projection);
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         if (!platforms.originalPlacements().isEmpty()) {
-            platforms.sample(hooks.trackedPoses(client.level, partial));
+            platforms.sample(hooks.trackedPoses(client.level, partial),
+                    placement -> hooks.requiresTrackedPose(client.level, placement));
         }
         for (Part part : parts) {
             Part tracked;

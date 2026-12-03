@@ -13,6 +13,7 @@ import com.github.giannigr.racmc.novalis.NovalisCranks;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainGenerator;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksStones;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -79,9 +80,9 @@ public final class NovalisMechanismCollision {
     public static List<MechanismBox> pieces(Level level, AABB query) {
         var server = level instanceof ServerLevel serverLevel ? serverLevel : null;
         if (server != null ? !active(server) : !level.isClientSide() || !NovalisLevel.LEVEL.equals(level.dimension())) {
-            return List.of();
+            return WaterworksStones.pieces(level, query);
         }
-        var result = new ArrayList<MechanismBox>();
+        var result = new ArrayList<>(WaterworksStones.pieces(level, query));
         for (Target target : TARGETS) {
             if (target.bounds.intersects(query)) {
                 var receiver = target.receiver;

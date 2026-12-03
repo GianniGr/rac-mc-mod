@@ -1,12 +1,12 @@
 package com.github.giannigr.racmc.novalis.collision;
 
 import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
+import com.github.giannigr.racmc.asset.level.NovalisWaterworksMedia;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
-import com.github.giannigr.racmc.novalis.waterworks.WaterworksRoute;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -19,7 +19,7 @@ import net.minecraft.world.level.Level;
 public final class NovalisCollisionMedia {
     public static final long LOAD_TIMEOUT_SECONDS = 90;
     public record Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
-                           Rac1StaticCollision.Result collision, WaterworksRoute waterworks) {
+                           Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks) {
         public TriangleMesh mesh() {
             return collision.mesh();
         }

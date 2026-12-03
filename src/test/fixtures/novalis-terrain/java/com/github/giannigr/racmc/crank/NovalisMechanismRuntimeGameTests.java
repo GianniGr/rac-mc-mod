@@ -15,6 +15,7 @@ import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismTracks;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlideFixture;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksStoneFixture;
 import com.mojang.authlib.GameProfile;
 import java.nio.file.Path;
 import java.util.UUID;
@@ -64,10 +65,12 @@ public final class NovalisMechanismRuntimeGameTests {
         ServerLevel level = server.getLevel(NovalisLevel.LEVEL);
         test.assertTrue(level != null, "Private Novalis fixture missing");
         boolean read = "read".equals(System.getProperty("racmc.novalisTerrainTestStage"));
+        boolean duringStones = Boolean.getBoolean("racmc.novalisWaterworksDuring");
         int expectedVersion = System.getenv("RACMC_P146_ORIGINAL_ISO") == null
                 ? 0 : NovalisExteriorProfile.MARKERS_ONLY.version();
         test.assertTrue(NovalisCollisionWorld.identity(server).profile() == expectedVersion,
                 "The production startup path did not select the expected Novalis profile");
+        if (expectedVersion == 2) WaterworksStoneFixture.verifyUnloaded(test, level);
         var registration = CrankRegistry.get(level);
         test.assertTrue(registration != null, "Production crank group did not register");
         var mechanism = registration.mechanism();
@@ -88,6 +91,7 @@ public final class NovalisMechanismRuntimeGameTests {
             load(level, remoteBounds);
             test.assertTrue(before.equals(NovalisMechanismCollision.pieces(level, remoteBounds)),
                     "Receiver pose changed on re-tracking at accepted progress");
+            if (expectedVersion == 2) WaterworksStoneFixture.reopen(test, level, duringStones);
             test.succeed();
             return;
         }
@@ -154,6 +158,10 @@ public final class NovalisMechanismRuntimeGameTests {
             durable.accept(second.id(), .5);
             level.setBlockAndUpdate(added, Blocks.OBSIDIAN.defaultBlockState());
             CrankServer.unload(new LevelEvent.Unload(level));
+            if (expectedVersion == 2) {
+                WaterworksStoneFixture.verify(test, level, duringStones);
+                WaterworksSlideFixture.verify(test, level);
+            }
             test.succeed();
         });
     }
@@ -330,7 +338,6 @@ public final class NovalisMechanismRuntimeGameTests {
     }
 
     private static void checkVirtualWater(GameTestHelper test, ServerLevel level) {
-        WaterworksSlideFixture.verify(test, level);
         var swimmer = player(level);
         for (var feet : java.util.List.of(new Vec3(-6.775, 62, 33.870), new Vec3(8, 45.75, -29),
                 new Vec3(-65.148, 45.75, -74.475))) {

@@ -42,12 +42,13 @@ final class NovalisPlatformRenderPose {
         return originalPlacements;
     }
 
-    void sample(Map<Integer, Vec3> tracking) {
+    void sample(Map<Integer, Vec3> tracking, java.util.function.IntPredicate requiresTrackedPose) {
         for (int ordinal : movingOrdinals) {
             Vec3 offset = anchors[ordinal].translation(tracking);
             if (offset != null) trackedOnce[ordinal] = true;
             // The authored rest art covers first tracking. Losing a known body must not restore a stale rest pose.
-            offsets[ordinal] = offset == null && !trackedOnce[ordinal] ? Vec3.ZERO : offset;
+            offsets[ordinal] = offset == null && !trackedOnce[ordinal]
+                    && !requiresTrackedPose.test(anchors[ordinal].placement()) ? Vec3.ZERO : offset;
         }
     }
 
