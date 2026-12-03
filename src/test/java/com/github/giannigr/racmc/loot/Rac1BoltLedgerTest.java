@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.loot;
 
+import com.github.giannigr.racmc.novalis.NovalisGoldBoltSites;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.nio.file.Path;
 import net.minecraft.nbt.*;
@@ -9,6 +11,16 @@ import static com.github.giannigr.racmc.loot.Rac1BoltLedger.RaceCredit.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Rac1BoltLedgerTest {
+    @Test void authoredReceiptsRetainSavedIds() {
+        assertEquals(legacyNovalisId(550), NovalisAmmoCrate.RECEIPT);
+        for (var site : NovalisLooseBolts.SITES) assertEquals(legacyNovalisId(site.row()), site.receipt());
+        for (var site : NovalisGoldBoltSites.SITES) assertEquals(legacyNovalisId(site.row()), site.receipt());
+    }
+
+    private static UUID legacyNovalisId(int row) {
+        return UUID.nameUUIDFromBytes(("racmc:novalis/1/moby/" + row).getBytes(StandardCharsets.UTF_8));
+    }
+
     @Test void goldGrantsPersistWithoutNormalCreditsAndRejectOverflow() {
         UUID player = UUID.randomUUID();
         var ledger = new Rac1BoltLedger();

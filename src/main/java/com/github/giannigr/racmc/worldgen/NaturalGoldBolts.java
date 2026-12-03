@@ -24,7 +24,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.StaticCache2D;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -257,7 +256,6 @@ public final class NaturalGoldBolts {
     static boolean write(ServerLevel level, LevelChunk chunk, Cell cell) {
         if (cell == null) return false;
         var pos = chunk.getPos().getBlockAt(cell.x(), cell.y(), cell.z());
-        return chunk.getBlockState(pos).isAir() && level.setBlock(pos, RacMcBlocks.GOLD_BOLT.get().defaultBlockState(),
-                Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        return Rac1AuthoredObjects.placeInAir(level, chunk, pos, RacMcBlocks.GOLD_BOLT.get().defaultBlockState());
     }
 }

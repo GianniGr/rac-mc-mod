@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.novalis;
 
-import java.nio.charset.StandardCharsets;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.worldgen.Rac1AuthoredObjects;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.world.phys.AABB;
@@ -27,7 +28,7 @@ public final class NovalisGoldBoltSites {
     }
 
     private static Site site(int row, double x, double y, double z) {
-        var id = UUID.nameUUIDFromBytes(("racmc:novalis/1/moby/" + row).getBytes(StandardCharsets.UTF_8));
-        return new Site(row, id, NovalisLevel.sourceToWorld(x, y, z));
+        var key = new Rac1AuthoredObjects.Key(Rac1ArtLevel.NOVALIS.number(), row);
+        return new Site(row, key.receiptId(NovalisLevel.LEVEL.location()), NovalisLevel.sourceToWorld(x, y, z));
     }
 }

@@ -1,14 +1,13 @@
 package com.github.giannigr.racmc.loot;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.worldgen.Rac1AuthoredObjects;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -38,8 +37,8 @@ public final class NovalisLooseBolts {
     }
 
     private static Site site(int row, Vec3 origin) {
-        return new Site(row, origin,
-                UUID.nameUUIDFromBytes(("racmc:novalis/1/moby/" + row).getBytes(StandardCharsets.UTF_8)));
+        var key = new Rac1AuthoredObjects.Key(Rac1ArtLevel.NOVALIS.number(), row);
+        return new Site(row, origin, key.receiptId(NovalisLevel.LEVEL.location()));
     }
 
     @SubscribeEvent
@@ -54,9 +53,7 @@ public final class NovalisLooseBolts {
             var idle = site.idlePosition();
             var clearance = site.idleClearance();
             if (!Rac1AuthoredObjects.clearOriginal(level, clearance)
-                    || level.players().stream().anyMatch(player -> !player.isSpectator()
-                            && player.getBoundingBox().intersects(clearance))
-                    || !level.getEntitiesOfClass(Entity.class, clearance, entity -> !entity.isSpectator()).isEmpty()
+                    || !Rac1AuthoredObjects.unoccupiedIncludingPlayers(level, clearance, null)
                     || mesh.clip(idle, site.origin().add(0, -.05, 0))
                             .filter(hit -> hit.normal().y > .7).isEmpty()) continue;
             ledger.enrollLoose(id, level, idle);

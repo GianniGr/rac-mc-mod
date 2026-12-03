@@ -1,13 +1,13 @@
 package com.github.giannigr.racmc.loot;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.worldgen.Rac1AuthoredObjects;
-import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -39,7 +39,8 @@ public final class NovalisAmmoCrate extends Entity {
     public static final Vec3 ORIGIN = NovalisLevel.sourceToWorld(169.1108856201172, 88.57377624511719,
             62.01508331298828);
     public static final float SIZE = .75F;
-    static final UUID RECEIPT = UUID.nameUUIDFromBytes("racmc:novalis/1/moby/550".getBytes(StandardCharsets.UTF_8));
+    static final UUID RECEIPT = new Rac1AuthoredObjects.Key(Rac1ArtLevel.NOVALIS.number(), ROW)
+            .receiptId(NovalisLevel.LEVEL.location());
     private static final ResourceLocation ID = ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID,
             "novalis_ammo_crate");
     private static final AABB BODY = new AABB(ORIGIN.add(-SIZE / 2, 0, -SIZE / 2),
@@ -80,21 +81,14 @@ public final class NovalisAmmoCrate extends Entity {
             if (!clear || !crate.position().equals(ORIGIN)) crate.discard();
             return;
         }
-        if (!clear || existing != null || occupied(level, null)) return;
+        if (!clear || existing != null || !Rac1AuthoredObjects.unoccupiedIncludingPlayers(level, BODY, null)) return;
         var crate = new NovalisAmmoCrate(type, level);
         crate.setUUID(RECEIPT);
         crate.setPos(ORIGIN);
         if (level.addFreshEntity(crate) && (!crate.position().equals(ORIGIN)
-                || !supportedClearSite(level) || occupied(level, crate))) {
+                || !supportedClearSite(level) || !Rac1AuthoredObjects.unoccupiedIncludingPlayers(level, BODY, crate))) {
             crate.discard();
         }
-    }
-
-    private static boolean occupied(ServerLevel level, Entity admitted) {
-        return level.players().stream().anyMatch(player -> !player.isSpectator()
-                        && player.getBoundingBox().intersects(BODY))
-                || !level.getEntitiesOfClass(Entity.class, BODY,
-                        entity -> entity != admitted && !entity.isSpectator()).isEmpty();
     }
 
     private static boolean supportedClearSite(ServerLevel level) {

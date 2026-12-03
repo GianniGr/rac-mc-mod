@@ -6,6 +6,7 @@ import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -20,14 +21,17 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.phys.AABB;
+import org.jetbrains.annotations.Nullable;
 
 /** Explicit, server-thread enrollment. Each save and dimension owns its own placement keys. */
 public final class Rac1AuthoredObjects extends SavedData {
@@ -52,6 +56,11 @@ public final class Rac1AuthoredObjects extends SavedData {
 
         // The table name is part of the persisted key; this slice admits MOBY rows only.
         String storageKey() { return level + "/moby/" + row; }
+
+        /** Stable ID used by the existing non-block ledgers; the ledgers still own their policies. */
+        public UUID receiptId(ResourceLocation dimension) {
+            return UUID.nameUUIDFromBytes((dimension + "/" + storageKey()).getBytes(StandardCharsets.UTF_8));
+        }
     }
 
     /** One native body plus its reserved local clearance, including the body cell. */
@@ -143,17 +152,19 @@ public final class Rac1AuthoredObjects extends SavedData {
             var mesh = LevelTriangleMeshes.get(level).orElse(null);
             for (var cell : site.cells()) {
                 var bounds = new AABB(cell);
-                if (!loaded(level, cell) || !level.getBlockState(cell).isAir()
+                var chunk = loadedChunk(level, cell);
+                if (chunk == null || !chunk.getBlockState(cell).isAir()
                         || mesh != null && mesh.overlaps(bounds.deflate(1e-6))
-                        || !level.getEntitiesOfClass(Entity.class, bounds, entity -> !entity.isSpectator()).isEmpty()) {
+                        || !unoccupied(level, bounds, null)) {
                     return false;
                 }
             }
             var floor = anchor.below();
-            if (!loaded(level, floor)) return false;
-            var support = level.getBlockState(floor);
+            var floorChunk = loadedChunk(level, floor);
+            if (floorChunk == null) return false;
+            var support = floorChunk.getBlockState(floor);
             if (support.getBlock() instanceof FallingBlock || !support.isFaceSturdy(level, floor, Direction.UP)
-                    || !level.setBlock(anchor, site.body(), UPDATES)) return false;
+                    || !placeInAir(level, loadedChunk(level, anchor), anchor, site.body())) return false;
             var entity = level.getBlockEntity(anchor);
             if (entity == null || level.getBlockState(anchor) != site.body()) {
                 // A reentrant native replacement won the cell. Never overwrite it or adopt it.
@@ -241,8 +252,27 @@ public final class Rac1AuthoredObjects extends SavedData {
     }
 
     static boolean loaded(ServerLevel level, BlockPos pos) {
-        return !level.isOutsideBuildHeight(pos) && level.getWorldBorder().isWithinBounds(pos)
-                && level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null;
+        return loadedChunk(level, pos) != null;
+    }
+
+    private static @Nullable LevelChunk loadedChunk(ServerLevel level, BlockPos pos) {
+        return level.isOutsideBuildHeight(pos) || !level.getWorldBorder().isWithinBounds(pos) ? null
+                : level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+    }
+
+    /** Writes a checked cell in its resident chunk without replacing a block or its data. */
+    static boolean placeInAir(ServerLevel level, @Nullable LevelChunk chunk, BlockPos pos, BlockState body) {
+        return chunk != null && chunk.getBlockState(pos).isAir() && level.setBlock(pos, body, UPDATES);
+    }
+
+    public static boolean unoccupied(ServerLevel level, AABB bounds, @Nullable Entity admitted) {
+        return level.getEntities(admitted, bounds, entity -> !entity.isSpectator()).isEmpty();
+    }
+
+    /** Include players whose bounding boxes have moved ahead of the entity section index. */
+    public static boolean unoccupiedIncludingPlayers(ServerLevel level, AABB bounds, @Nullable Entity admitted) {
+        return level.players().stream().noneMatch(player -> player != admitted && !player.isSpectator()
+                && player.getBoundingBox().intersects(bounds)) && unoccupied(level, bounds, admitted);
     }
 
     /** Continuous authored sites reserve an exact volume without placing block carriers. */
@@ -252,7 +282,8 @@ public final class Rac1AuthoredObjects extends SavedData {
         for (var cell : BlockPos.betweenClosed(BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ),
                 BlockPos.containing(bounds.maxX, bounds.maxY, bounds.maxZ))) {
             // Even non-colliding player edits are deliberate. Never hide them under an authored object.
-            if (!level.getBlockState(cell).isAir()) return false;
+            var chunk = loadedChunk(level, cell);
+            if (chunk == null || !chunk.getBlockState(cell).isAir()) return false;
         }
         return true;
     }

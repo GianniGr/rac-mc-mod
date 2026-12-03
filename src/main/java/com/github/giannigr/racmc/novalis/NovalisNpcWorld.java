@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainGenerator;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.worldgen.Rac1AuthoredObjects;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.Map;
@@ -85,6 +86,6 @@ public final class NovalisNpcWorld {
         if (support + CLEARANCE > above.minY) return false;
         actor.standAt(new Vec3(anchor.x, support + CLEARANCE, anchor.z));
         return NovalisTerrainSupport.hasSafeSupport(level, actor, actor.getBoundingBox())
-                && level.getEntities(actor, actor.getBoundingBox(), entity -> !entity.isSpectator()).isEmpty();
+                && Rac1AuthoredObjects.unoccupied(level, actor.getBoundingBox(), actor);
     }
 }
