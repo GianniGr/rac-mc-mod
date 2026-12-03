@@ -144,7 +144,8 @@ public final class NovalisRoomVisit {
             (player, level, berth) -> safePreparedBerth(player, level, berth, true), null);
     private static final ShipRoute ARIDIA_SHIP = new ShipRoute(ShipTravelNetwork.ARIDIA, Phase.ARIDIA,
             new RoutePoint(AridiaLevel.ENTRY, AridiaLevel.ENTRY_YAW), NovalisRoomVisit::aridiaAdmitted, NO_EXTRA_READINESS,
-            AridiaLevel::canStandLoaded, (player, level, body) -> ArrivalOccupancy.clear(level, player, body),
+            (player, level, body) -> AridiaLevel.canStandLoaded(level, player, body),
+            (player, level, body) -> ArrivalOccupancy.clear(level, player, body),
             NovalisRoomVisit::safeAridiaBerth,
             returnMarker(AridiaLevel::isDeparture, NovalisRoomVisit::standingOnAridiaMarker, "Aridia"));
     private static final List<ShipRoute> SHIP_ROUTES = List.of(NOVALIS_SHIP, KERWAN_SHIP, RILGAR_SHIP, ARIDIA_SHIP);
