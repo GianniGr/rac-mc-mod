@@ -117,6 +117,8 @@ public final class Rac1LevelMedia {
 
     Rac1LevelProfile profile() { return profile; }
 
+    Rac1LevelAssets assets() { return assets; }
+
     public ByteBuffer index() { return index; }
 
     public Rac1CoreIndex coreIndex() { return assets.coreIndex(); }

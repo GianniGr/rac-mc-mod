@@ -17,6 +17,10 @@ public final class Rac1GoldBoltHeroRig {
         Joint(int index) {
             this.index = index;
         }
+
+        int index() {
+            return index;
+        }
     }
 
     private static final Joint[] LANDMARKS = Joint.values();

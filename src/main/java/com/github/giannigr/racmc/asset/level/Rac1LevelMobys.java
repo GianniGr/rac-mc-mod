@@ -44,9 +44,7 @@ final class Rac1LevelMobys {
                 var mesh = scenery.meshes().get(key);
                 if (mesh == null) {
                     var entry = source.coreIndex().mobyClass(clazz);
-                    var tint = new Tint(placements.getInt(at + 0x64), placements.getInt(at + 0x68),
-                            placements.getInt(at + 0x6c), u8(placements, at + 0x70));
-                    mesh = mesh(scenery.blob(entry), entry, scenery, tint, -1);
+                    mesh = mesh(scenery.blob(entry), entry, scenery, tint(placements, at), -1);
                     scenery.meshes().put(key, mesh);
                 }
                 float distance = placements.getInt(at + 0x20);
@@ -152,7 +150,12 @@ final class Rac1LevelMobys {
         return result;
     }
 
-    private static Transform transform(ByteBuffer data, int at) throws AssetFormatException {
+    static Tint tint(ByteBuffer placements, int at) {
+        return new Tint(placements.getInt(at + 0x64), placements.getInt(at + 0x68),
+                placements.getInt(at + 0x6c), u8(placements, at + 0x70));
+    }
+
+    static Transform transform(ByteBuffer data, int at) throws AssetFormatException {
         double scale = data.getFloat(at + 0x1c);
         double x = data.getFloat(at + 0x30), y = data.getFloat(at + 0x34), z = data.getFloat(at + 0x38);
         double ax = data.getFloat(at + 0x3c), ay = data.getFloat(at + 0x40), az = data.getFloat(at + 0x44);
