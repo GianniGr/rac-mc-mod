@@ -40,6 +40,10 @@ public final class Rac1GoldBoltProgress extends SavedData {
         return consumed.contains(placement);
     }
 
+    boolean owns(UUID profile, UUID placement) {
+        return owned.getOrDefault(profile, Set.of()).contains(placement);
+    }
+
     /** Server thread only; also serializes synchronous callbacks during veto and removal. */
     Reservation reserve(UUID placement) {
         return reserved.add(placement) ? new Reservation(placement) : null;
@@ -75,6 +79,14 @@ public final class Rac1GoldBoltProgress extends SavedData {
         boolean commit(UUID player) {
             if (closed || !consumed.add(placement)) return false;
             owned.computeIfAbsent(player, ignored -> new HashSet<>()).add(placement);
+            setDirty();
+            return true;
+        }
+
+        /** Authored collectibles are shared sites with independent receipts for each profile. */
+        boolean commitPersonal(UUID player) {
+            if (closed || !owned.computeIfAbsent(player, ignored -> new HashSet<>()).add(placement)) return false;
+            consumed.add(placement);
             setDirty();
             return true;
         }

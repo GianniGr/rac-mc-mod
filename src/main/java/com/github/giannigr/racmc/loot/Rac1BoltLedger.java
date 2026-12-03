@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.phys.Vec3;
 import com.github.giannigr.racmc.loot.Rac1BoltMotion.State;
 import com.github.giannigr.racmc.loot.Rac1BoltMotion.V;
 
@@ -45,6 +46,16 @@ public final class Rac1BoltLedger extends SavedData {
     public long balance(UUID player) { return balances.getOrDefault(player, 0L); }
     public long revision(UUID player) { return revisions.getOrDefault(player, 0L); }
     public Pickup pickup(UUID id) { return pickups.get(id); }
+
+    boolean rewarded(UUID id) { return rewarded.contains(id); }
+
+    /** A fixed level pickup joins the ordinary one-bolt collection path without a synthetic drop. */
+    void enrollLoose(UUID id, ServerLevel level, Vec3 at) {
+        if (!rewarded.add(id)) return;
+        var motion = Rac1BoltMotion.legacy(new V(at.x, at.y, at.z));
+        pickups.put(id, new Pickup(id, level.dimension(), at.x, at.y, at.z, 1, motion));
+        setDirty();
+    }
 
     public boolean ownsGoldWeapon(UUID player, Rac1GoldWeapon weapon) {
         return (goldWeaponMask(player) & (1 << weapon.index())) != 0;
@@ -208,7 +219,8 @@ public final class Rac1BoltLedger extends SavedData {
 
     public void emit(ServerLevel level) {
         emitPending(level.dimension(),
-                p -> level.hasChunkAt(BlockPos.containing(p.x(), p.y(), p.z())),
+                p -> level.hasChunkAt(BlockPos.containing(p.x(), p.y(), p.z()))
+                        && !NovalisLooseBolts.idleObstructed(level, p),
                 id -> level.getEntity(id) != null, pickup -> {
             Rac1BoltEntity entity = new Rac1BoltEntity(RacMcEntities.BOLT.get(), level);
             entity.setUUID(pickup.id());

@@ -5,7 +5,10 @@ import com.github.giannigr.racmc.RacMcMod;
 import com.github.giannigr.racmc.asset.Rac1GoldBoltArt;
 import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
+import com.github.giannigr.racmc.gold.NovalisGoldBolts;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltBlockEntity;
+import com.github.giannigr.racmc.novalis.NovalisGoldBoltSites;
+import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import java.util.UUID;
@@ -18,14 +21,17 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
 /** Idle block/item art and the detached, depth-tested original joint tracks. */
@@ -34,6 +40,17 @@ public final class Rac1GoldBoltRendering implements BlockEntityRenderer<Rac1Gold
     private static final ItemStack FALLBACK = new ItemStack(Items.GOLD_NUGGET);
     private static Rac1GoldBoltArt source;
     private static ResourceLocation[] textures;
+    private static Player originalRecipient;
+    private static Level originalLevel;
+    private static int originalMask;
+
+    static {
+        NovalisGoldBolts.setClientSink((player, mask) -> {
+            originalRecipient = player;
+            originalLevel = player.level();
+            originalMask = mask;
+        });
+    }
 
     public Rac1GoldBoltRendering(BlockEntityRendererProvider.Context context) {}
 
@@ -100,12 +117,57 @@ public final class Rac1GoldBoltRendering implements BlockEntityRenderer<Rac1Gold
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
         var mc = Minecraft.getInstance();
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        originalSites(event, mc, partial);
         var moment = Rac1GoldBoltClient.moment(mc.player, partial);
         if (moment != null && drawDetached(event, mc, moment, mc.player.getScale())) {
             Rac1GoldBoltPlayerRendering.firstPersonArms(event, moment);
         }
         Rac1GoldBoltClient.observedMoments(partial,
                 (remote, observed) -> drawDetached(event, mc, observed, remote.getScale()));
+    }
+
+    private static void originalSites(RenderLevelStageEvent event, Minecraft mc, float partial) {
+        if (mc.player == null || mc.player != originalRecipient || mc.level != originalLevel) {
+            clearOriginalSites();
+            return;
+        }
+        if (!mc.level.dimension().equals(NovalisLevel.LEVEL) || originalMask == 0) return;
+        var art = Rac1GoldBoltClient.art();
+        if (art == null || !textures(art)) return;
+        var pose = event.getPoseStack();
+        var camera = event.getCamera().getPosition();
+        long tick = mc.level.getGameTime();
+        double seconds = Rac1GoldBoltScene.idleSeconds(tick, partial);
+        for (int i = 0; i < NovalisGoldBoltSites.SITES.size(); i++) {
+            if ((originalMask & 1 << i) == 0) continue;
+            var site = NovalisGoldBoltSites.SITES.get(i);
+            if (!Rac1GoldBoltClient.loaded(BlockPos.containing(site.pickupPoint()))
+                    || !event.getFrustum().isVisible(site.clearance().inflate(.5))) continue;
+            var position = site.pickupPoint().subtract(camera);
+            pose.pushPose();
+            try {
+                pose.translate(position.x, position.y + .08 * Math.sin(seconds * Math.PI / 2), position.z);
+                pose.mulPose(Axis.XP.rotationDegrees((float) ((120 * seconds) % 360)));
+                pose.mulPose(Axis.ZN.rotationDegrees((float) ((40 * seconds) % 360)));
+                pose.mulPose(Axis.YP.rotationDegrees((float) ((20 * seconds) % 360)));
+                float scale = (float) NovalisLevel.BLOCKS_PER_SOURCE_UNIT;
+                pose.scale(scale, scale, scale);
+                draw(art, art.idle(), pose, mc.renderBuffers().bufferSource(), textures, Rac1MeshRenderer.FULL_LIGHT);
+            } finally {
+                pose.popPose();
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public static void originalLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        clearOriginalSites();
+    }
+
+    private static void clearOriginalSites() {
+        originalRecipient = null;
+        originalLevel = null;
+        originalMask = 0;
     }
 
     private static boolean drawDetached(RenderLevelStageEvent event, Minecraft mc,

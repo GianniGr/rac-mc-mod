@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.gold;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.novalis.NovalisGoldBoltSites;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.UUID;
@@ -79,6 +80,36 @@ class Rac1GoldBoltProgressTest {
         assertTrue(savedAgain.consumed(onlySecond));
         assertFalse(savedAgain.consumed(invalidOwnerBolt));
         assertEquals(legacy.getAllKeys(), savedAgain.save(new CompoundTag(), REGISTRIES).getAllKeys());
+    }
+
+    @Test
+    void originalSiteAddsOneReceiptPerProfileToAnExistingWorld() throws Exception {
+        var first = UUID.randomUUID();
+        var second = UUID.randomUUID();
+        var legacySite = UUID.randomUUID();
+        var originalSite = NovalisGoldBoltSites.SITES.getFirst().receipt();
+        var owners = new ListTag();
+        owners.add(owner(first, legacySite));
+        var legacy = new CompoundTag();
+        legacy.put("Owners", owners);
+        var progress = Rac1GoldBoltProgress.load(legacy, REGISTRIES);
+        for (var player : new UUID[] {first, second}) {
+            try (var receipt = progress.reserve(originalSite)) {
+                assertTrue(receipt.commitPersonal(player));
+                assertFalse(receipt.commitPersonal(player));
+            }
+        }
+        var loaded = roundtrip(progress);
+        assertEquals(2, loaded.count(first));
+        assertEquals(1, loaded.count(second));
+        assertTrue(loaded.owns(first, originalSite));
+        assertTrue(loaded.owns(second, originalSite));
+        try (var oldSite = loaded.reserve(legacySite); var receipt = loaded.reserve(originalSite)) {
+            assertFalse(oldSite.commit(second));
+            assertFalse(receipt.commitPersonal(first));
+            assertFalse(receipt.commitPersonal(second));
+        }
+        assertFalse(loaded.isDirty());
     }
 
     @Test

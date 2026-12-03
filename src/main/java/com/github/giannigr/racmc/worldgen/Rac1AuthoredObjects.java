@@ -16,6 +16,7 @@ import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
@@ -242,6 +243,30 @@ public final class Rac1AuthoredObjects extends SavedData {
     static boolean loaded(ServerLevel level, BlockPos pos) {
         return !level.isOutsideBuildHeight(pos) && level.getWorldBorder().isWithinBounds(pos)
                 && level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null;
+    }
+
+    /** Continuous authored sites reserve an exact volume without placing block carriers. */
+    public static boolean clearOriginal(ServerLevel level, AABB bounds) {
+        var mesh = LevelTriangleMeshes.get(level).orElse(null);
+        if (mesh == null || !loadedArea(level, bounds) || mesh.overlaps(bounds)) return false;
+        for (var cell : BlockPos.betweenClosed(BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ),
+                BlockPos.containing(bounds.maxX, bounds.maxY, bounds.maxZ))) {
+            // Even non-colliding player edits are deliberate. Never hide them under an authored object.
+            if (!level.getBlockState(cell).isAir()) return false;
+        }
+        return true;
+    }
+
+    public static boolean loadedArea(ServerLevel level, AABB area) {
+        var min = BlockPos.containing(area.minX, area.minY, area.minZ);
+        var max = BlockPos.containing(area.maxX, area.maxY, area.maxZ);
+        if (!loaded(level, min) || !loaded(level, max)) return false;
+        for (int x = SectionPos.blockToSectionCoord(min.getX()); x <= SectionPos.blockToSectionCoord(max.getX()); x++) {
+            for (int z = SectionPos.blockToSectionCoord(min.getZ()); z <= SectionPos.blockToSectionCoord(max.getZ()); z++) {
+                if (level.getChunkSource().getChunkNow(x, z) == null) return false;
+            }
+        }
+        return true;
     }
 
     private Receipt store(String id, Site site, Phase phase, UUID incarnation) {
