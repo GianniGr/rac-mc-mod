@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.gold;
 
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.CountSnapshot;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.PickupFeedback;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.SpendableSnapshot;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.StageEnded;
 import java.util.OptionalLong;
 import java.util.function.BiConsumer;
@@ -28,10 +29,10 @@ public final class GoldBoltClientSync {
         clear();
     }
 
-    /** Empty until the server supplies a total for the current player/world. */
-    public static OptionalLong count() {
+    /** Legacy servers still provide their collectible counter via the original protocol. */
+    public static OptionalLong walletCount() {
         refreshContext();
-        return recipient.count();
+        return recipient.walletCount();
     }
 
     public static void clear() {
@@ -41,6 +42,11 @@ public final class GoldBoltClientSync {
     static void snapshot(Player receiver, CountSnapshot packet) {
         refreshContext();
         recipient.snapshot(receiver, packet);
+    }
+
+    static void spendable(Player receiver, SpendableSnapshot packet) {
+        refreshContext();
+        recipient.spendable(receiver, packet);
     }
 
     static void pickup(Player receiver, PickupFeedback packet) {
@@ -64,6 +70,7 @@ public final class GoldBoltClientSync {
         private Object world;
         private ResourceLocation dimension;
         private long count = -1;
+        private int spendable = -1;
 
         void context(Object actor, Object world, ResourceLocation dimension) {
             if (this.actor == actor && this.world == world) return;
@@ -71,10 +78,15 @@ public final class GoldBoltClientSync {
             this.world = world;
             this.dimension = dimension;
             count = -1;
+            spendable = -1;
         }
 
         OptionalLong count() {
             return count < 0 ? OptionalLong.empty() : OptionalLong.of(count);
+        }
+
+        OptionalLong walletCount() {
+            return spendable < 0 ? count() : OptionalLong.of(spendable);
         }
 
         boolean matches(Object receiver, ResourceLocation dimension) {
@@ -83,6 +95,10 @@ public final class GoldBoltClientSync {
 
         void snapshot(Object receiver, CountSnapshot packet) {
             if (matches(receiver, packet.dimension()) && packet.revision() >= count) count = packet.count();
+        }
+
+        void spendable(Object receiver, SpendableSnapshot packet) {
+            if (matches(receiver, packet.dimension())) spendable = packet.balance();
         }
 
         boolean pickup(Object receiver, PickupFeedback packet) {

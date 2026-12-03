@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.gold;
 
+import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.SpendableSnapshot;
 import static com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon.BLASTER;
 import static com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon.BOMB_GLOVE;
 import static com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponCommerce.Status.*;
@@ -220,10 +221,12 @@ public final class Rac1GoldWeaponCommerceGameTests {
                 var oldAccount = Rac1GoldWeaponCommerce.quote(legacy.player, BOMB_GLOVE);
                 h.assertTrue(quote.owned() && quote.hasBase() && quote.normalBalance() == 1 && quote.goldAvailable() == 1
                                 && ledger.revision(PAID.getId()) == 2 && Rac1GoldBoltProgress.collected(level, PAID.getId()) == 1
+                                && only(h, paid.loginTraffic, SpendableSnapshot.class).balance() == 1
                                 && only(h, paid.loginTraffic, Self.class).owns(BOMB_GLOVE),
                         "Restart lost the durable owner mask, normal debit, Gold grant or untouched collection");
                 h.assertTrue(!oldAccount.owned() && oldAccount.hasBase() && oldAccount.normalBalance() == 7
                                 && oldAccount.goldAvailable() == 0
+                                && only(h, legacy.loginTraffic, SpendableSnapshot.class).balance() == 0
                                 && only(h, legacy.loginTraffic, Self.class).ownedMask() == 0,
                         "Legacy account without paid flags failed to load empty");
                 h.assertTrue(Rac1GoldWeaponCommerce.confirmAuthorized(paid.player, BOMB_GLOVE) == ALREADY_OWNED
@@ -240,19 +243,34 @@ public final class Rac1GoldWeaponCommerceGameTests {
                 var id = paid.player.getUUID();
                 commands.performPrefixedCommand(source.withPermission(0), "goldbolts 4");
                 commands.performPrefixedCommand(source.withPermission(2), "goldbolts 0");
-                h.assertTrue(ledger.availableGoldBolts(id, 0) == 0, "Invalid command granted Gold Bolts");
+                h.assertTrue(ledger.availableGoldBolts(id, 0) == 0
+                                && paid.drain().stream().noneMatch(SpendableSnapshot.class::isInstance),
+                        "Invalid command granted Gold Bolts or sent a wallet update");
                 commands.performPrefixedCommand(source.withPermission(2), "goldbolts 2");
-                h.assertTrue(ledger.availableGoldBolts(id, 0) == 2, "Self command did not grant exactly two Gold Bolts");
+                var selfGrant = paid.drain();
+                h.assertTrue(ledger.availableGoldBolts(id, 0) == 2
+                                && only(h, selfGrant, SpendableSnapshot.class).balance() == 2
+                                && selfGrant.stream().noneMatch(Rac1GoldBoltNetwork.PickupFeedback.class::isInstance),
+                        "Self command did not quietly sync exactly two Gold Bolts");
                 commands.performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
                         "goldbolts " + PAID.getName() + " 2");
+                var targetGrant = paid.drain();
                 h.assertTrue(ledger.availableGoldBolts(id, 0) == 4
                                 && ledger.availableGoldBolts(LEGACY.getId(), 0) == 0
                                 && Rac1GoldBoltProgress.collected(level, id) == 0 && ledger.revision(id) == 1
-                                && paid.drain().stream().noneMatch(Rac1GoldBoltNetwork.PickupFeedback.class::isInstance),
+                                && only(h, targetGrant, SpendableSnapshot.class).balance() == 4
+                                && targetGrant.stream().noneMatch(Rac1GoldBoltNetwork.PickupFeedback.class::isInstance)
+                                && legacy.drain().stream().noneMatch(SpendableSnapshot.class::isInstance),
                         "Targeted grant was not private spendable currency independent of pickup progress");
                 collect(h, paid, site, 1);
+                var pickup = paid.drain();
+                h.assertTrue(only(h, pickup, SpendableSnapshot.class).balance() == 5
+                                && only(h, pickup, Rac1GoldBoltNetwork.PickupFeedback.class).count() == 1,
+                        "World pickup did not sync both the wallet and collectible progress");
                 h.assertTrue(Rac1GoldWeaponCommerce.confirmAuthorized(paid.player, BOMB_GLOVE) == PURCHASED,
-                        "Writer failed to purchase with granted Gold Bolts");
+                         "Writer failed to purchase with granted Gold Bolts");
+                h.assertTrue(only(h, paid.drain(), SpendableSnapshot.class).balance() == 1,
+                        "Purchase did not refresh the wallet after spending four Gold Bolts");
             }
         }
         System.out.println("P135 NATIVE RESTART " + (reader ? "READ" : "WRITE") + " PASS");

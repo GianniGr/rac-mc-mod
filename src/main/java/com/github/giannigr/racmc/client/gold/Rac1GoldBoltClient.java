@@ -161,11 +161,11 @@ public final class Rac1GoldBoltClient {
                 && !player.isRemoved() && player.isAlive() && !player.isSpectator();
     }
 
-    /** Absolute trusted Gold count for the current client actor, or empty before confirmation. */
+    /** Trusted Gold Bolt wallet count for the current client actor, or empty before confirmation. */
     public static OptionalLong trustedCount() {
         var mc = Minecraft.getInstance();
         return mc.player != null && mc.level != null && mc.player.level() == mc.level && mc.getConnection() != null
-                && mc.player.isAlive() && !mc.player.isSpectator() ? GoldBoltClientSync.count() : OptionalLong.empty();
+                && mc.player.isAlive() && !mc.player.isSpectator() ? GoldBoltClientSync.walletCount() : OptionalLong.empty();
     }
 
     static Rac1GoldBoltArt art() {

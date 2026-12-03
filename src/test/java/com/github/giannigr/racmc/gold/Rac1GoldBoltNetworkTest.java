@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.CountSnapshot;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.PickupFeedback;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.SpendableSnapshot;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.StageEnded;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.StagedPickup;
 import io.netty.buffer.Unpooled;
@@ -25,11 +26,12 @@ class Rac1GoldBoltNetworkTest {
     private static final ResourceLocation NETHER = ResourceLocation.withDefaultNamespace("the_nether");
 
     @Test
-    void runtimeRegistersOnlyThreeClientboundPlayPayloads() throws Exception {
+    void runtimeRegistersOnlyClientboundPlayPayloads() throws Exception {
         var root = Path.of(System.getProperty("racmc.projectDir"));
         var network = Files.readString(root.resolve(
                 "src/main/java/com/github/giannigr/racmc/gold/Rac1GoldBoltNetwork.java"));
-        assertEquals(3, network.split("\\.playToClient\\(", -1).length - 1);
+        assertEquals(4, network.split("\\.playToClient\\(", -1).length - 1);
+        assertTrue(network.contains("registrar(\"gold-bolt-spendable-1\").optional()"));
         assertFalse(network.contains(".playToServer("));
         assertFalse(network.contains(".playBidirectional("));
         assertFalse(network.contains("gold_bolt_ownership"));
@@ -63,6 +65,7 @@ class Rac1GoldBoltNetworkTest {
     @Test
     void rejectsMisScopedAndInvalidWireFields() {
         assertThrows(IllegalArgumentException.class, () -> new CountSnapshot(-1, OVERWORLD));
+        assertThrows(IllegalArgumentException.class, () -> new SpendableSnapshot(-1, OVERWORLD));
         assertThrows(IllegalArgumentException.class, () -> new PickupFeedback(0, OVERWORLD, null));
         UUID id = UUID.randomUUID();
         assertThrows(IllegalArgumentException.class, () -> new StagedPickup(
@@ -87,6 +90,7 @@ class Rac1GoldBoltNetworkTest {
         assertTrue(network.contains(".optional()"));
         assertFalse(Rac1GoldBoltObserverNetwork.ObserverPacket.class.isAssignableFrom(PickupFeedback.class));
         assertFalse(Rac1GoldBoltObserverNetwork.ObserverPacket.class.isAssignableFrom(CountSnapshot.class));
+        assertFalse(Rac1GoldBoltObserverNetwork.ObserverPacket.class.isAssignableFrom(SpendableSnapshot.class));
         assertFalse(Rac1GoldBoltObserverNetwork.ObserverPacket.class.isAssignableFrom(StageEnded.class));
 
         var key = new Rac1GoldBoltObserverNetwork.Key(OVERWORLD, 35, UUID.randomUUID(), UUID.randomUUID(), 100);
@@ -138,6 +142,31 @@ class Rac1GoldBoltNetworkTest {
         assertFalse(recipient.pickup(firstPlayer, pickup));
         recipient.snapshot(secondPlayer, new CountSnapshot(12, OVERWORLD));
         assertEquals(OptionalLong.of(12), recipient.count());
+    }
+
+    @Test
+    void walletShowsSpendableChangesWithoutAdvancingPickupRevision() {
+        var recipient = new GoldBoltClientSync.Recipient();
+        var player = new Object();
+        recipient.context(player, new Object(), OVERWORLD);
+        recipient.snapshot(player, new CountSnapshot(1, OVERWORLD));
+        assertEquals(OptionalLong.of(1), recipient.walletCount(), "Legacy server fallback");
+
+        var credited = new SpendableSnapshot(5, OVERWORLD);
+        assertEquals(credited, roundtrip(SpendableSnapshot.CODEC, credited));
+        recipient.spendable(new Object(), credited);
+        recipient.spendable(player, new SpendableSnapshot(5, NETHER));
+        assertEquals(OptionalLong.of(1), recipient.walletCount());
+        recipient.spendable(player, credited);
+        assertEquals(OptionalLong.of(5), recipient.walletCount());
+        assertEquals(OptionalLong.of(1), recipient.count());
+
+        assertTrue(recipient.pickup(player, new PickupFeedback(2, OVERWORLD, null)));
+        recipient.spendable(player, new SpendableSnapshot(0, OVERWORLD));
+        assertEquals(OptionalLong.of(0), recipient.walletCount());
+        assertEquals(OptionalLong.of(2), recipient.count());
+        recipient.context(player, new Object(), OVERWORLD);
+        assertTrue(recipient.walletCount().isEmpty(), "A replacement world must not inherit the previous balance");
     }
 
     private static <T> T roundtrip(StreamCodec<RegistryFriendlyByteBuf, T> codec, T value) {

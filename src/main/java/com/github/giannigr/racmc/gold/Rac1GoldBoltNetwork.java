@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.gold;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.RacMcMod;
+import com.github.giannigr.racmc.loot.Rac1BoltLedger;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -40,6 +41,21 @@ public final class Rac1GoldBoltNetwork {
         public long revision() { return count; }
 
         @Override public Type<CountSnapshot> type() { return TYPE; }
+    }
+
+    public record SpendableSnapshot(int balance, ResourceLocation dimension) implements CustomPacketPayload {
+        private static final Type<SpendableSnapshot> TYPE = new Type<>(id("gold_bolt_spendable"));
+        static final StreamCodec<RegistryFriendlyByteBuf, SpendableSnapshot> CODEC = StreamCodec.ofMember(
+                (packet, buf) -> {
+                    buf.writeVarInt(packet.balance);
+                    buf.writeResourceLocation(packet.dimension);
+                }, buf -> new SpendableSnapshot(buf.readVarInt(), buf.readResourceLocation()));
+
+        public SpendableSnapshot {
+            if (balance < 0) throw new IllegalArgumentException("Invalid spendable Gold Bolt balance");
+        }
+
+        @Override public Type<SpendableSnapshot> type() { return TYPE; }
     }
 
     public record StagedPickup(long token, ResourceLocation dimension, BlockPos pos, UUID incarnation, long startTick,
@@ -130,10 +146,25 @@ public final class Rac1GoldBoltNetwork {
         current.playToClient(StageEnded.TYPE, StageEnded.CODEC, (packet, context) -> {
             if (context.connection().isConnected()) GoldBoltClientSync.ended(context.player(), packet);
         });
+        event.registrar("gold-bolt-spendable-1").optional()
+                .playToClient(SpendableSnapshot.TYPE, SpendableSnapshot.CODEC, (packet, context) -> {
+                    if (context.connection().isConnected()) GoldBoltClientSync.spendable(context.player(), packet);
+                });
     }
 
     static void pickup(ServerPlayer player, long count, ResourceLocation dimension, @Nullable StagedPickup stage) {
+        syncSpendable(player);
         send(player, new PickupFeedback(count, dimension, stage));
+    }
+
+    /** Quiet wallet update, independent of collectible progress and pickup feedback. */
+    public static void syncSpendable(ServerPlayer player) {
+        if (player.connection == null || !player.connection.hasChannel(SpendableSnapshot.TYPE)) return;
+        var level = player.serverLevel();
+        var id = player.getUUID();
+        int collected = Rac1GoldBoltProgress.collected(level, id);
+        int balance = Rac1BoltLedger.get(level).availableGoldBolts(id, collected);
+        send(player, new SpendableSnapshot(balance, level.dimension().location()));
     }
 
     static void ended(ServerPlayer player, StagedPickup stage) {
@@ -143,6 +174,7 @@ public final class Rac1GoldBoltNetwork {
     private static void sendSnapshot(PlayerEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             long count = Rac1GoldBoltProgress.get(player.serverLevel()).count(player.getUUID());
+            syncSpendable(player);
             send(player, new CountSnapshot(count, player.level().dimension().location()));
         }
     }
