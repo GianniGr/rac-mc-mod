@@ -49,6 +49,29 @@ final class TriangleMeshTest {
     }
 
     @Test
+    void walksOntoABakedStepOnlyWithClearanceAndSupport() {
+        var faces = new ArrayList<>(floor(Vec3.ZERO, 2));
+        var frontBottom = new Vec3(2, 0, 0);
+        var frontTop = new Vec3(2, .375, 0);
+        var backTop = new Vec3(2, .375, 2);
+        faces.add(new TriangleMesh.Triangle(frontBottom, frontTop, backTop));
+        faces.add(new TriangleMesh.Triangle(frontBottom, backTop, new Vec3(2, 0, 2)));
+        var start = new AABB(.7, 0, .7, 1.3, 1.8, 1.3);
+        var move = new Vec3(1.5, -.08, 0);
+        var wallOnly = new TriangleMesh(faces);
+        assertTrue(TriangleMovement.resolve(wallOnly, start, move, List.of(), true, .6).displacement().x < 1);
+        faces.addAll(floor(frontTop, 2));
+        var step = new TriangleMesh(faces);
+        var climbed = TriangleMovement.resolve(step, start, move, List.of(), true, .6).displacement();
+        assertEquals(1.5, climbed.x, 1e-8);
+        assertEquals(.375, climbed.y, 1e-8);
+        assertTrue(TriangleMovement.supported(step, start.move(climbed)));
+        faces.addAll(floor(new Vec3(0, 2, 0), 4));
+        var lowCeiling = new TriangleMesh(faces);
+        assertTrue(TriangleMovement.resolve(lowCeiling, start, move, List.of(), true, .6).displacement().x < 1);
+    }
+
+    @Test
     void twoSidedSegmentEndpointsAndSharedEdge() {
         TriangleMesh mesh = new TriangleMesh(floor(Vec3.ZERO, 4));
         Vec3 shared = new Vec3(2, 0, 2);

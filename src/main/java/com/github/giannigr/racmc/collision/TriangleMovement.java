@@ -130,6 +130,7 @@ public final class TriangleMovement {
         boolean zFirst = Math.abs(requested.x) < Math.abs(requested.z);
         Axis first = zFirst ? Axis.Z : Axis.X;
         Axis second = zFirst ? Axis.X : Axis.Z;
+        AABB stepStart = box;
 
         Horizontal major = horizontal(mesh, pieces, box, shapes, first, requested.get(first), riseBudget);
         box = box.move(vector(first, major.distance)).move(0, major.rise, 0);
@@ -149,7 +150,30 @@ public final class TriangleMovement {
                 y += down.distance;
             }
         }
-        return new Path(new Vec3(x, y, z), vertical.distance);
+        var movement = new Vec3(x, y, z);
+        if (mesh != null && follow && movement.horizontalDistanceSqr() + 1e-10 < requested.horizontalDistanceSqr()) {
+            var step = meshStep(mesh, pieces, shapes, stepStart, requested, first, second, maxRise);
+            if (step.horizontalDistanceSqr() > movement.horizontalDistanceSqr() + 1e-10) {
+                movement = step.add(0, vertical.distance, 0);
+            }
+        }
+        return new Path(movement, vertical.distance);
+    }
+
+    private static Vec3 meshStep(TriangleMesh mesh, List<MechanismBox> pieces, List<VoxelShape> shapes,
+            AABB start, Vec3 wanted, Axis first, Axis second, double maxRise) {
+        double rise = clip(mesh, pieces, start, shapes, Axis.Y, maxRise).distance;
+        if (rise <= 0) return Vec3.ZERO;
+        var raised = start.move(0, rise, 0);
+        var major = vector(first, clip(mesh, pieces, raised, shapes, first, wanted.get(first)).distance);
+        var minor = vector(second, clip(mesh, pieces, raised.move(major), shapes, second, wanted.get(second)).distance);
+        var horizontal = major.add(minor);
+        // A riser is only a step if the swept, raised path settles on a higher walkable triangle.
+        var land = clip(mesh, pieces, raised.move(horizontal), shapes, Axis.Y, -rise - CONTACT_DEPTH);
+        if (land.contact == null || !walkable(land.contact) || rise + land.distance <= POSITION_EPSILON) {
+            return Vec3.ZERO;
+        }
+        return horizontal.add(0, rise + land.distance, 0);
     }
 
     private static Horizontal horizontal(TriangleMesh mesh, List<MechanismBox> pieces, AABB box, List<VoxelShape> shapes,
