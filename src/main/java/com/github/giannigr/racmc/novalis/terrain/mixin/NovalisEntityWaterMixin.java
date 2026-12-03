@@ -1,7 +1,9 @@
 package com.github.giannigr.racmc.novalis.terrain.mixin;
 
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorWater;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.vehicle.Boat;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.NeoForgeMod;
@@ -21,6 +23,7 @@ abstract class NovalisEntityWaterMixin {
     @Inject(method = "updateFluidHeightAndDoFluidPushing()V", at = @At("TAIL"))
     private void racmc$fillFromNovalisBasin(CallbackInfo callback) {
         Entity entity = (Entity) (Object) this;
+        if (entity instanceof Player player && WaterworksSlide.suppressBasinContact(player)) return;
         var contact = NovalisExteriorWater.contact(entity.level(), entity.getBoundingBox().deflate(.001));
         if (contact == null) return;
         var water = NeoForgeMod.WATER_TYPE.value();
@@ -33,6 +36,7 @@ abstract class NovalisEntityWaterMixin {
     @Inject(method = "updateFluidOnEyes", at = @At("TAIL"))
     private void racmc$checkNovalisWaterAtEye(CallbackInfo callback) {
         Entity entity = (Entity) (Object) this;
+        if (entity instanceof Player player && WaterworksSlide.suppressBasinContact(player)) return;
         var eye = entity.getEyePosition();
         if (forgeFluidTypeOnEyes.isAir() && NovalisExteriorWater.contains(entity.level(), eye)
                 && !(entity.getVehicle() instanceof Boat boat && !boat.isUnderWater()
@@ -44,6 +48,7 @@ abstract class NovalisEntityWaterMixin {
     @Inject(method = "isFree(Lnet/minecraft/world/phys/AABB;)Z", at = @At("RETURN"), cancellable = true)
     private void racmc$checkNovalisWaterAtSwimExit(AABB box, CallbackInfoReturnable<Boolean> callback) {
         Entity entity = (Entity) (Object) this;
+        if (entity instanceof Player player && WaterworksSlide.suppressBasinContact(player)) return;
         if (callback.getReturnValueZ() && NovalisExteriorWater.contact(entity.level(), box) != null) {
             callback.setReturnValue(false);
         }

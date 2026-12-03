@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatformEntity;
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryNetwork;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
 import java.util.Set;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -60,7 +61,9 @@ public final class NovalisPlatformClient {
             return;
         }
         var step = frame.displacement();
-        if (player.level().getEntity(frame.entityId()) instanceof NovalisPlatformEntity platform) {
+        if (frame.entityId() == PlatformCarryNetwork.GROUND_FLOW) {
+            WaterworksSlide.acceptLocalFrame(player);
+        } else if (player.level().getEntity(frame.entityId()) instanceof NovalisPlatformEntity platform) {
             platform.alignLocalRider(frame.top(), step);
         }
         // Keep local walking/jumping input; this applies only the displacement accepted by the server.

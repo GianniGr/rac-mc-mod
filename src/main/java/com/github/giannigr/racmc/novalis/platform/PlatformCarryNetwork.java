@@ -17,6 +17,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
 public final class PlatformCarryNetwork {
+    public static final int GROUND_FLOW = -1;
     private static volatile BiConsumer<Player, Carry> clientSink;
 
     private PlatformCarryNetwork() {}
@@ -59,10 +60,18 @@ public final class PlatformCarryNetwork {
     }
 
     static void send(ServerPlayer player, NovalisPlatformEntity platform, Vec3 step) {
+        send(player, platform.getId(), platform.position(), step);
+    }
+
+    public static void sendGroundFlow(ServerPlayer player, Vec3 step) {
+        send(player, GROUND_FLOW, player.position(), step);
+    }
+
+    private static void send(ServerPlayer player, int entityId, Vec3 position, Vec3 step) {
         long sequence = ((PlatformMovement) player.connection).recordPlatformStep(step);
         player.connection.resetPosition();
         player.serverLevel().getChunkSource().move(player);
-        PacketDistributor.sendToPlayer(player, new Carry(platform.getId(), sequence, platform.position(), step));
+        PacketDistributor.sendToPlayer(player, new Carry(entityId, sequence, position, step));
     }
 
     private static ResourceLocation id(String path) {

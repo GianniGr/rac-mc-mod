@@ -6,6 +6,7 @@ import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksRoute;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -18,14 +19,14 @@ import net.minecraft.world.level.Level;
 public final class NovalisCollisionMedia {
     public static final long LOAD_TIMEOUT_SECONDS = 90;
     public record Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
-                           Rac1StaticCollision.Result collision) {
+                           Rac1StaticCollision.Result collision, WaterworksRoute waterworks) {
         public TriangleMesh mesh() {
             return collision.mesh();
         }
 
         public void attach(Level level) {
             LevelTriangleMeshes.register(level, mesh());
-            NovalisExteriorProfile.attach(level, profile, collision);
+            NovalisExteriorProfile.attach(level, profile, collision, waterworks);
         }
     }
 
@@ -77,7 +78,7 @@ public final class NovalisCollisionMedia {
                     throw new IOException("Verified collision is not supported for " + profile.level().location());
                 }
                 var identity = new NovalisCollisionIdentity(profile.version(), digest);
-                prepared.put(profile.level(), new Prepared(profile, identity, collision));
+                prepared.put(profile.level(), new Prepared(profile, identity, collision, NovalisExteriorProfile.prepare(profile, lease)));
             }
             lease.checkValid();
         }
