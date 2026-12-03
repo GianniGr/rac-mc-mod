@@ -65,7 +65,7 @@ public final class NovalisTerrainSupport {
             return false;
         }
         CollisionGetter blocks = loadedBlocks(level, body.expandTowards(0, -CONTACT_DEPTH, 0));
-        return blocks != null && safePose(blocks, entity, body,
+        return blocks != null && NovalisExteriorWater.contact(level, body) == null && safePose(blocks, entity, body,
                 NovalisMeshContacts.clear(level, body), NovalisMeshContacts.supports(level, body, CONTACT_DEPTH));
     }
 

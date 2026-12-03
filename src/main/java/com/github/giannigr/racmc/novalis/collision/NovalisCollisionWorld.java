@@ -1,14 +1,12 @@
 package com.github.giannigr.racmc.novalis.collision;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.OriginalCollisionGenerator;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.NovalisCrankWorld;
-import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainGenerator;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -25,7 +23,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess;
@@ -128,34 +125,24 @@ public final class NovalisCollisionWorld {
             }
             if (!saved.equals(launch.saved)) throw new IOException("Collision activation changed during startup");
             var stems = server.registryAccess().registryOrThrow(Registries.LEVEL_STEM);
-            Map<ResourceKey<Level>, ChunkGenerator> generators = new LinkedHashMap<>();
+            Map<ResourceKey<Level>, OriginalCollisionGenerator> generators = new LinkedHashMap<>();
             for (var entry : launch.prepared.entrySet()) {
                 var stem = stems.get(Registries.levelToLevelStem(entry.getKey()));
                 var generator = stem == null ? null : stem.generator();
                 var prepared = entry.getValue();
-                if (generator instanceof OriginalCollisionGenerator original) {
-                    original.validateOriginal(prepared.profile(), prepared.collision());
-                } else if (prepared.profile() == OriginalCollisionProfiles.NOVALIS
-                        && generator instanceof NovalisTerrainGenerator novalis) {
-                    novalis.validateOriginal(prepared.mesh());
-                    NovalisPlatforms.validateOriginal(prepared.mesh());
-                } else {
+                if (!(generator instanceof OriginalCollisionGenerator original)) {
                     throw new IOException("Original collision requires the standard terrain generator for " + entry.getKey().location());
                 }
-                generators.put(entry.getKey(), generator);
+                original.validateOriginal(prepared.profile(), prepared.collision());
+                generators.put(entry.getKey(), original);
             }
             for (var entry : launch.prepared.entrySet()) {
                 var level = entry.getKey();
                 var prepared = entry.getValue();
-                var generator = generators.get(level);
                 if (!saved.get(level).original()) {
                     NovalisCollisionStorage.activate(world, NovalisCollisionStorage.LEVELS.get(level), prepared.identity());
                 }
-                if (generator instanceof OriginalCollisionGenerator original) {
-                    original.enableOriginal(prepared.profile(), prepared.identity());
-                } else {
-                    ((NovalisTerrainGenerator) generator).enableOriginal(prepared.identity());
-                }
+                generators.get(level).enableOriginal(prepared.profile(), prepared.identity());
             }
             ACTIVE.put(server, launch.prepared);
             activateCranks(server, world, launch.fresh);
@@ -215,7 +202,7 @@ public final class NovalisCollisionWorld {
     public static void loaded(LevelEvent.Load event) {
         if (event.getLevel() instanceof ServerLevel level) {
             var prepared = ACTIVE.getOrDefault(level.getServer(), Map.of()).get(level.dimension());
-            if (prepared != null) LevelTriangleMeshes.register(level, prepared.mesh());
+            if (prepared != null) prepared.attach(level);
         }
     }
 

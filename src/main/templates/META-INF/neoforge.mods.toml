@@ -62,6 +62,9 @@ config="racmc.novalis-platform.mixins.json"
 config="racmc.novalis-collision.mixins.json"
 
 [[mixins]]
+config="racmc.novalis-water.mixins.json"
+
+[[mixins]]
 config="racmc.triangle-movement.mixins.json"
 
 [[mixins]]

@@ -6,6 +6,7 @@ import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Material;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureKey;
 import com.github.giannigr.racmc.asset.level.Rac1LevelFog;
 import com.github.giannigr.racmc.asset.level.Rac1LevelVisibility;
+import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorWater;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Page;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Part;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Span;
@@ -25,6 +26,7 @@ import java.util.Map;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -189,9 +191,12 @@ final class NovalisLevelRender implements AutoCloseable {
         setSceneOffset(shader, sceneOffset);
         shader.safeGetUniform("SceneTransform").set(IDENTITY);
         shader.safeGetUniform("SourceUnitsPerBlock").set((float) (1 / blocksPerUnit));
-        shader.safeGetUniform("LevelFogDistance").set(fog.near(), fog.far());
-        shader.safeGetUniform("LevelFogIntensity").set(fog.nearIntensity() / 255, fog.farIntensity() / 255);
-        int rgb = fog.rgb();
+        boolean submerged = NovalisExteriorWater.contains(client.level, eye);
+        shader.safeGetUniform("LevelFogDistance").set(submerged ? 0 : fog.near(),
+                submerged ? (float) (18 / blocksPerUnit) : fog.far());
+        shader.safeGetUniform("LevelFogIntensity").set(submerged ? 0 : fog.nearIntensity() / 255,
+                submerged ? 1 : fog.farIntensity() / 255);
+        int rgb = submerged ? client.level.getBiome(BlockPos.containing(eye)).value().getWaterFogColor() : fog.rgb();
         shader.safeGetUniform("LevelFogColor").set((rgb >>> 16 & 255) / 255f, (rgb >>> 8 & 255) / 255f, (rgb & 255) / 255f);
         int departureTiles = 0;
         var departure = hooks.departureMarker();

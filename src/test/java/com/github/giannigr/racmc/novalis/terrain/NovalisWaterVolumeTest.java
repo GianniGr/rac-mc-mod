@@ -1,0 +1,45 @@
+package com.github.giannigr.racmc.novalis.terrain;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.github.giannigr.racmc.collision.TriangleMesh;
+import com.github.giannigr.racmc.collision.TriangleMesh.Triangle;
+import java.util.List;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.Test;
+
+class NovalisWaterVolumeTest {
+    @Test
+    void markerFillsOnlyAboveTheNearestWitnessedBedAndWithinItsShore() {
+        var volume = new NovalisWaterVolume(new TriangleMesh(List.of(plane(2), plane(-1))),
+                List.of(plane(5)));
+        assertTrue(volume.contains(new Vec3(.5, 4, .5)));
+        assertFalse(volume.contains(new Vec3(.5, 5, .5)));
+        assertFalse(volume.contains(new Vec3(.5, 1, .5)), "dry space below the basin bed");
+        assertFalse(volume.contains(new Vec3(3.1, 4, 3.1)), "off the marker footprint");
+        assertEquals(1, volume.contact(new AABB(.25, 4, .25, .75, 6, .75)).depth(), 1e-9);
+    }
+
+    @Test
+    void dryVoidAndWaterfallDoNotBecomeDeepSwimmingColumns() {
+        var fall = new Triangle(new Vec3(1, 1, 1), new Vec3(1, 10, 1), new Vec3(1, 1, 2));
+        var volume = new NovalisWaterVolume(new TriangleMesh(List.of(plane(0))), List.of(plane(9), fall));
+        assertFalse(volume.contains(new Vec3(1, 8, 1)));
+        assertFalse(volume.contains(new Vec3(1, 1.5, 1.5)));
+    }
+
+    @Test
+    void slopedCeilingProducesBoundedDownhillCurrent() {
+        var slope = new Triangle(new Vec3(0, 3, 0), new Vec3(4, 4, 0), new Vec3(0, 3, 4));
+        var volume = new NovalisWaterVolume(new TriangleMesh(List.of(plane(1))), List.of(slope));
+        var contact = volume.contact(new AABB(.4, 2, .4, .6, 3.5, .6));
+        assertNotNull(contact);
+        assertTrue(contact.current().x < 0 && contact.current().length() < .014);
+        assertEquals(0, contact.current().y);
+    }
+
+    private static Triangle plane(double y) {
+        return new Triangle(new Vec3(0, y, 0), new Vec3(4, y, 0), new Vec3(0, y, 4));
+    }
+}

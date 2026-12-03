@@ -14,6 +14,7 @@ import com.github.giannigr.racmc.asset.level.Rac1LevelFog;
 import com.github.giannigr.racmc.asset.level.Rac1LevelVisibility;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelWaterRender.Surface;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
+import com.github.giannigr.racmc.novalis.terrain.NovalisWaterVolume;
 import com.github.giannigr.racmc.sound.NovalisCrankAudio;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -26,6 +27,7 @@ import java.util.Map;
 import java.util.TreeSet;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix3d;
 import org.joml.Matrix4d;
 import org.joml.Matrix4dc;
@@ -71,6 +73,12 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
     static NovalisLevelScene prepare(Rac1LevelArt art, Matrix4dc sourceToWorld, double blocksPerUnit,
             Rac1LevelPresentation.Hooks hooks, NovalisCrankArt crankArt, NovalisCrankAudio crankAudio)
             throws InterruptedException {
+        return prepare(art, sourceToWorld, blocksPerUnit, hooks, crankArt, crankAudio, null);
+    }
+
+    static NovalisLevelScene prepare(Rac1LevelArt art, Matrix4dc sourceToWorld, double blocksPerUnit,
+            Rac1LevelPresentation.Hooks hooks, NovalisCrankArt crankArt, NovalisCrankAudio crankAudio,
+            @Nullable NovalisWaterVolume liquid) throws InterruptedException {
         var translation = sourceToWorld.getTranslation(new Vector3d());
         var origin = new Vec3(translation.x, translation.y, translation.z);
         var parts = new ArrayList<Part>();
@@ -121,7 +129,11 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
                 bytes = append(mesh, binding.rest(), origin, instance.lightArgb(), part, bytes, packing);
             }
         }
-        var water = NovalisLevelWaterRender.prepare(art.waters(), sourceToWorld, origin, blocksPerUnit);
+        var water = new ArrayList<Surface>();
+        if (liquid != null) {
+            water.addAll(NovalisWaterSurfaceFallback.prepare(liquid, art.waters(), sourceToWorld, origin, blocksPerUnit));
+        }
+        water.addAll(NovalisLevelWaterRender.prepare(art.waters(), sourceToWorld, origin, blocksPerUnit));
         var pages = new ArrayList<Page>();
         var usedTextures = new TreeSet<>(TEXTURE_ORDER);
         for (Material material : packing.keySet().stream().sorted(MATERIAL_ORDER).toList()) {
@@ -154,7 +166,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         }
         double framesPerTick = art.revision() == Rac1DiscRevision.PAL_V2_00 ? 2.5 : 3;
         return new NovalisLevelScene(new Matrix4d(sourceToWorld).invert(), origin, blocksPerUnit, art.visibility(), art.fog(),
-                List.copyOf(parts), List.copyOf(pages), List.copyOf(textures), water, framesPerTick, originalPadBounds,
+                List.copyOf(parts), List.copyOf(pages), List.copyOf(textures), List.copyOf(water), framesPerTick, originalPadBounds,
                 Map.copyOf(movingAnchors), Map.copyOf(staticCranks), Map.copyOf(crankParts), crankArt, crankAudio);
     }
 

@@ -11,6 +11,8 @@ import com.github.giannigr.racmc.client.render.Rac1WrenchItemRenderer;
 import com.github.giannigr.racmc.iso.Rac1DiscCatalog;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
+import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorWater;
+import com.github.giannigr.racmc.novalis.terrain.NovalisWaterVolume;
 import com.github.giannigr.racmc.sound.NovalisCrankAudio;
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
@@ -32,6 +34,7 @@ import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
+import org.jetbrains.annotations.Nullable;
 
 /** Owns the one original exterior scene for the exact attached client level and verified selection. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
@@ -102,8 +105,9 @@ public final class Rac1LevelDisplay {
         long generation = media.generation();
         if (!LOAD.matches(level, generation)) {
             retire();
+            var liquid = NovalisExteriorWater.volume(level);
             media.configuredPath().ifPresent(path ->
-                    LOAD.start(level, generation, () -> prepare(presentation, media, path, generation)));
+                    LOAD.start(level, generation, () -> prepare(presentation, media, path, generation, liquid)));
         }
     }
 
@@ -256,6 +260,11 @@ public final class Rac1LevelDisplay {
 
     static NovalisLevelScene prepare(Rac1LevelPresentation presentation, Rac1MediaManager media,
                                      Path path, long generation) throws Exception {
+        return prepare(presentation, media, path, generation, null);
+    }
+
+    private static NovalisLevelScene prepare(Rac1LevelPresentation presentation, Rac1MediaManager media,
+            Path path, long generation, @Nullable NovalisWaterVolume liquid) throws Exception {
         for (var profile : Rac1DiscCatalog.supported().profiles()) {
             Rac1MediaLease lease;
             try {
@@ -276,7 +285,7 @@ public final class Rac1LevelDisplay {
                 }
                 var scene = NovalisLevelScene.prepare(presentation.hooks().selectArt(art), presentation.sourceToWorld(),
                         presentation.blocksPerUnit(), presentation.hooks(), novalis == null ? null : novalis.cranks(),
-                        novalis == null ? null : novalis.cues());
+                        novalis == null ? null : novalis.cues(), liquid);
                 lease.checkValid();
                 return scene;
             }

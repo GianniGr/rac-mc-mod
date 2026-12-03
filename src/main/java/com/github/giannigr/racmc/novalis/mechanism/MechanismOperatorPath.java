@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.crank.CrankMechanism;
 import com.github.giannigr.racmc.crank.CrankPlacement;
 import com.github.giannigr.racmc.mechanism.MechanismBox;
+import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorWater;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import java.util.ArrayList;
 import java.util.List;
@@ -78,11 +79,11 @@ final class MechanismOperatorPath {
         if (!clear(end, Vec3.ZERO, fixed, mesh, mechanisms)) {
             return Optional.empty();
         }
-        AABB path = crossing(blocks, start, horizontal, end, fixed, mesh, mechanisms);
+        AABB path = crossing(level, blocks, start, horizontal, end, fixed, mesh, mechanisms);
         return path == null ? Optional.empty() : Optional.of(new Standing(new Vec3(to.x, height, to.z), path));
     }
 
-    private static AABB crossing(CollisionGetter blocks, AABB start, Vec3 horizontal, AABB end, List<AABB> fixed,
+    private static AABB crossing(ServerLevel level, CollisionGetter blocks, AABB start, Vec3 horizontal, AABB end, List<AABB> fixed,
                                    TriangleMesh mesh, List<MechanismBox> mechanisms) {
         // The middle of a short chord can have higher support than either endpoint.
         // Test a bounded step-up path, then land at the exact resolved support height.
@@ -96,7 +97,7 @@ final class MechanismOperatorPath {
             AABB path = raised.minmax(start).minmax(end).minmax(crossed);
             if (clear(raised, horizontal, fixed, mesh, mechanisms)
                     && clear(crossed, new Vec3(0, end.minY - crossed.minY, 0), fixed, mesh, mechanisms)
-                    && dryAndSafe(blocks, path)) {
+                    && dryAndSafe(blocks, path) && NovalisExteriorWater.contact(level, path) == null) {
                 return path;
             }
             if (horizontal.lengthSqr() == 0) {

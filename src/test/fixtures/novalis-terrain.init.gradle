@@ -63,6 +63,7 @@ allprojects {
         neoForge.runs.gameTestServer.gameDirectory = new File(root, "$testCase/$stage")
         neoForge.runs.gameTestServer.systemProperty('neoforge.enabledGameTestNamespaces', namespace)
         neoForge.runs.gameTestServer.systemProperty('racmc.novalisTerrainTestStage', stage)
+        neoForge.runs.gameTestServer.systemProperty('racmc.novalisMechanismRuntime', runtime.toString())
         neoForge.runs.gameTestServer.systemProperty('racmc.novalisTerrainExpectLegacy',
                 project.findProperty('novalisTerrainExpectLegacy') ?: 'false')
     }

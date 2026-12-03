@@ -136,10 +136,15 @@ final class NovalisTerrainLayout {
             river(x, z, column);
         }
         column.finish();
-        if (inside(x, z, 1, 1, 3, 3)) {
-            column.put(64, DEPARTURE_FLOOR);
+        paintTravel(x, z, column.bottom, column.states);
+    }
+
+    static void paintTravel(int x, int z, int bottom, BlockState[] states) {
+        int departureY = 64 - bottom;
+        if (departureY >= 0 && departureY < states.length && inside(x, z, 1, 1, 3, 3)) {
+            states[departureY] = DEPARTURE_FLOOR;
         }
-        NovalisExteriorPadBlock.paint(x, z, column.bottom, column.states);
+        NovalisExteriorPadBlock.paint(x, z, bottom, states);
     }
 
     private static void hub(int x, int z, Column c) {

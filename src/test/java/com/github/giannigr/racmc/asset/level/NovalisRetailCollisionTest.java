@@ -9,6 +9,7 @@ import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.terrain.NovalisWaterVolume;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryPoolMXBean;
@@ -110,6 +111,7 @@ class NovalisRetailCollisionTest {
         TriangleMesh solid = result.mesh();
         TriangleMesh water = new TriangleMesh(result.waterFaces().stream()
                 .map(Rac1StaticCollision.WaterFace::triangle).toList());
+        var liquid = new NovalisWaterVolume(result);
         height(solid, .5, .5, 68, 63, 65);
         height(solid, -12, 5, 65, 60, 62.750);
         height(solid, -12, 5, 65, 69, 67.507);
@@ -132,7 +134,14 @@ class NovalisRetailCollisionTest {
         }) {
             height(solid, wet[0], wet[1], wet[2], wet[3], wet[4]);
             height(water, wet[0], wet[1], wet[2], wet[3], wet[5]);
+            assertTrue(liquid.contains(new Vec3(wet[0], (wet[4] + wet[5]) * .5, wet[1])));
+            assertFalse(liquid.contains(new Vec3(wet[0], wet[4] - .02, wet[1])));
+            assertFalse(liquid.contains(new Vec3(wet[0], wet[5] + .02, wet[1])));
         }
+        assertFalse(liquid.contains(new Vec3(.5, 65, .5)), "ship arrival is dry");
+        assertFalse(liquid.contains(new Vec3(-50.148, 52, -67.657)), "separated tunnel is dry");
+        var reservoir = new Vec3(90, 80.5, -23);
+        assertTrue(liquid.contains(reservoir), "Waterworks reservoir water");
         var standing = new AABB(.2, 65.5, .2, .8, 67.3, .8);
         var support = solid.sweep(standing, new Vec3(0, -2, 0));
         assertFalse(support.embedded());

@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.novalis.platform;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorWater;
 import com.github.giannigr.racmc.novalis.terrain.NovalisMeshContacts;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import java.io.IOException;
@@ -283,6 +284,7 @@ public final class NovalisPlatforms extends SavedData {
                 && Math.abs(player.getZ() - view.getZ()) < route.halfWidth() - .0625
                 && PlatformSweep.loaded(level, area) && level.getWorldBorder().isWithinBounds(area)
                 && area.minY >= level.getMinBuildHeight() && area.maxY <= level.getMaxBuildHeight()
+                && NovalisExteriorWater.contact(level, body) == null
                 // Vanilla's entity-collision query expands the box and reports a flush floor as an
                 // obstacle. Test exact overlap separately while retaining native block clearance.
                 && !body.intersects(deck) && level.noBlockCollision(view, deck) && level.noBlockCollision(player, body)

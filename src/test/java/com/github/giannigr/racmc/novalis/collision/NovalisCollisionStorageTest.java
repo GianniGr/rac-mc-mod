@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.novalis.collision;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import io.netty.buffer.Unpooled;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -65,6 +66,26 @@ class NovalisCollisionStorageTest {
         proto.put("sections", sections);
         assertThrows(IOException.class, () -> NovalisCollisionStorage.checkChunk(pos, proto, ORIGINAL));
         assertDoesNotThrow(() -> NovalisCollisionStorage.checkChunk(pos, proto, NATIVE));
+    }
+
+    @Test
+    void markerProfileDoesNotUpgradeAnExistingOriginalExterior() throws Exception {
+        var old = NovalisExteriorProfile.LEGACY;
+        var latest = NovalisExteriorProfile.MARKERS_ONLY;
+        String digest = latest.digests().iterator().next();
+        var legacy = new NovalisCollisionIdentity(old.version(), digest);
+        var markers = new NovalisCollisionIdentity(latest.version(), digest);
+        assertSame(latest, OriginalCollisionProfiles.ALL.stream()
+                .filter(p -> p.level().equals(NovalisLevel.LEVEL)).findFirst().orElseThrow());
+        assertSame(old, NovalisCollisionMedia.requireProfile(NovalisLevel.LEVEL, legacy));
+        assertSame(latest, NovalisCollisionMedia.requireProfile(NovalisLevel.LEVEL, markers));
+        NovalisCollisionStorage.activate(world, legacy);
+        assertThrows(IOException.class, () -> NovalisCollisionStorage.activate(world, markers));
+        assertEquals(legacy, NovalisCollisionStorage.read(world));
+        assertThrows(IOException.class, () -> NovalisCollisionStorage.checkChunk(
+                new ChunkPos(-8, -13), chunk("full", "1:" + digest), markers));
+        assertDoesNotThrow(() -> NovalisCollisionStorage.checkChunk(
+                new ChunkPos(-8, -13), chunk("full", "2:" + digest), markers));
     }
 
     @Test
@@ -137,6 +158,10 @@ class NovalisCollisionStorageTest {
             assertThrows(IllegalStateException.class, () -> NovalisCollisionWorld.integratedLaunch(fresh, true, unavailableSelection));
             assertEquals(1, opened.get());
             assertEquals(NATIVE, NovalisCollisionStorage.read(fresh.getLevelPath(LevelResource.ROOT)));
+        }
+        try (var freshNative = storage.validateAndCreateAccess("fresh-native")) {
+            NovalisCollisionWorld.integratedLaunch(freshNative, true, () -> null);
+            assertEquals(NATIVE, NovalisCollisionStorage.read(freshNative.getLevelPath(LevelResource.ROOT)));
         }
     }
 

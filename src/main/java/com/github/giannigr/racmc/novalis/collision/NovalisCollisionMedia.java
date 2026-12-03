@@ -1,9 +1,11 @@
 package com.github.giannigr.racmc.novalis.collision;
 
 import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
+import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -19,6 +21,11 @@ public final class NovalisCollisionMedia {
                            Rac1StaticCollision.Result collision) {
         public TriangleMesh mesh() {
             return collision.mesh();
+        }
+
+        public void attach(Level level) {
+            LevelTriangleMeshes.register(level, mesh());
+            NovalisExteriorProfile.attach(level, profile, collision);
         }
     }
 
@@ -61,6 +68,7 @@ public final class NovalisCollisionMedia {
         if (profiles.isEmpty()) return Map.of();
         Map<ResourceKey<Level>, Prepared> prepared = new LinkedHashMap<>();
         try (var lease = source.lease()) {
+            if (lease == null) return Map.of(); // No current integrated selection; saved original worlds still require a match.
             for (var profile : profiles) {
                 var collision = profile.loader().load(lease);
                 var digest = collision.geometrySha256();

@@ -1,44 +1,59 @@
 package com.github.giannigr.racmc.crank;
 
-import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
+import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.item.RacMcItems;
 import com.github.giannigr.racmc.mechanism.MechanismTrack;
-import com.github.giannigr.racmc.novalis.NovalisCrankWorld;
 import com.github.giannigr.racmc.novalis.NovalisCranks;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
-import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionServerAccess;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionWorld;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismTracks;
-import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainGenerator;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import com.mojang.authlib.GameProfile;
 import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 @GameTestHolder("racmc_novalis_mechanism_runtime")
 @PrefixGameTestTemplate(false)
+@EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class NovalisMechanismRuntimeGameTests {
     private NovalisMechanismRuntimeGameTests() {}
 
@@ -48,9 +63,10 @@ public final class NovalisMechanismRuntimeGameTests {
         ServerLevel level = server.getLevel(NovalisLevel.LEVEL);
         test.assertTrue(level != null, "Private Novalis fixture missing");
         boolean read = "read".equals(System.getProperty("racmc.novalisTerrainTestStage"));
-        installOriginalIfSelected(level);
-        NovalisCrankWorld.launch(server, server.getWorldPath(LevelResource.ROOT), !read);
-        NovalisMechanismCollision.enableTerrain(new LevelEvent.Load(level));
+        int expectedVersion = System.getenv("RACMC_P146_ORIGINAL_ISO") == null
+                ? 0 : NovalisExteriorProfile.MARKERS_ONLY.version();
+        test.assertTrue(NovalisCollisionWorld.identity(server).profile() == expectedVersion,
+                "The production startup path did not select the expected Novalis profile");
         var registration = CrankRegistry.get(level);
         test.assertTrue(registration != null, "Production crank group did not register");
         var mechanism = registration.mechanism();
@@ -74,6 +90,7 @@ public final class NovalisMechanismRuntimeGameTests {
             test.succeed();
             return;
         }
+        if (LevelTriangleMeshes.get(level).isPresent()) checkVirtualWater(test, level);
 
         var durable = CrankProgress.get(level);
         durable.accept(second.id(), .5);
@@ -127,14 +144,18 @@ public final class NovalisMechanismRuntimeGameTests {
                 && mechanism.tryApply(level, second, .6, .4, null, null).isEmpty(),
                 "Changed voxel should block both sweep directions");
         level.setBlockAndUpdate(added, authored);
-        checkOperators(test, level, mechanism);
+        Vec3 approach = checkOperators(test, level, mechanism);
         checkMovementAndRays(test, level, first, durable);
-        // Stage reader seeds the exact durable states with no holder or chunk-local copy.
-        durable.accept(first.id(), 1);
-        durable.accept(second.id(), .5);
-        level.setBlockAndUpdate(added, Blocks.OBSIDIAN.defaultBlockState());
+        durable.accept(first.id(), 0);
         CrankServer.unload(new LevelEvent.Unload(level));
-        test.succeed();
+        checkInteraction(test, level, first, approach, () -> {
+            // Stage reader seeds the exact durable states with no holder or chunk-local copy.
+            durable.accept(first.id(), 1);
+            durable.accept(second.id(), .5);
+            level.setBlockAndUpdate(added, Blocks.OBSIDIAN.defaultBlockState());
+            CrankServer.unload(new LevelEvent.Unload(level));
+            test.succeed();
+        });
     }
 
     private static void checkMovementAndRays(GameTestHelper test, ServerLevel level, CrankPlacement first,
@@ -166,9 +187,10 @@ public final class NovalisMechanismRuntimeGameTests {
         System.out.printf("P146 body movement: closed %.6f, open %.6f%n", closed, mover.position().distanceTo(from));
     }
 
-    private static void checkOperators(GameTestHelper test, ServerLevel level, CrankMechanism mechanism) {
+    private static Vec3 checkOperators(GameTestHelper test, ServerLevel level, CrankMechanism mechanism) {
         var actor = player(level);
         actor.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(RacMcItems.OMNIWRENCH.get()));
+        Vec3 approach = null;
         for (var crank : NovalisCranks.PLACEMENTS) {
             var anchor = crank.anchor();
             load(level, new AABB(anchor, anchor).inflate(2, 1, 2));
@@ -191,7 +213,10 @@ public final class NovalisMechanismRuntimeGameTests {
                 actor.setOnGround(true);
                 Vec3 toward = anchor.subtract(feet);
                 actor.setYRot((float) Math.toDegrees(Math.atan2(-toward.x, toward.z)));
-                if (CrankEngagement.canApproach(actor, crank)) approaches++;
+                if (CrankEngagement.canApproach(actor, crank)) {
+                    if (approach == null) approach = feet;
+                    approaches++;
+                }
                 test.assertTrue(mechanism.tryApply(level, crank, 0, 0, actor,
                         new CrankMechanism.Motion(feet, feet)).isPresent(),
                         "Zero-motion stance lost at " + crank.id() + " sample " + i);
@@ -205,6 +230,98 @@ public final class NovalisMechanismRuntimeGameTests {
             System.out.printf("P146 %s: 36 steps and stationary checks, start feet %.6f, %d legal approaches%n",
                     crank.id(), first.y, approaches);
         }
+        return approach;
+    }
+
+    private static void checkInteraction(GameTestHelper test, ServerLevel level, CrankPlacement crank,
+                                         Vec3 approach, Runnable done) {
+        var actor = player(level);
+        actor.connection = new ServerGamePacketListenerImpl(level.getServer(), new Connection(PacketFlow.SERVERBOUND),
+                actor, CommonListenerCookie.createInitial(actor.getGameProfile(), false));
+        actor.getInventory().setItem(0, RacMcItems.OMNIWRENCH.get().getDefaultInstance());
+        actor.getInventory().setItem(1, RacMcItems.OMNIWRENCH.get().getDefaultInstance());
+        actor.setGameMode(GameType.CREATIVE);
+        actor.setPos(approach);
+        level.addNewPlayer(actor);
+        var snapshot = CrankServer.snapshot(level, crank.id());
+        var sequence = new java.util.concurrent.atomic.AtomicLong();
+        java.util.function.Consumer<CrankRequest.Action> edge = action -> CrankServer.request(actor,
+                CrankRequest.from(CrankServer.snapshot(level, crank.id()), sequence.incrementAndGet(), action, 0, 0, 0));
+        Runnable approachCrank = () -> {
+            actor.setPos(approach);
+            actor.setOnGround(true);
+            Vec3 toward = crank.anchor().subtract(approach);
+            actor.setYRot((float) Math.toDegrees(Math.atan2(-toward.x, toward.z)));
+        };
+        test.runAfterDelay(12, () -> {
+            approachCrank.run();
+            actor.getAbilities().flying = true;
+            edge.accept(CrankRequest.Action.PRESS);
+            test.assertTrue(!CrankServer.ownsTravel(actor), "Flying Creative player latched");
+            actor.getAbilities().flying = false;
+        });
+        test.runAfterDelay(13, () -> {
+            approachCrank.run();
+            edge.accept(CrankRequest.Action.PRESS);
+            test.assertTrue(CrankServer.ownsTravel(actor), "Grounded Creative player did not latch");
+            var mine = BlockPos.containing(approach.add(0, 2, 0));
+            var previous = level.getBlockState(mine);
+            level.setBlockAndUpdate(mine, Blocks.STONE.defaultBlockState());
+            actor.gameMode.handleBlockBreakAction(mine, ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK,
+                    Direction.DOWN, level.getMaxBuildHeight(), 0);
+            test.assertTrue(level.getBlockState(mine).is(Blocks.STONE), "Creative branch mined during the latch");
+            level.setBlockAndUpdate(mine, previous);
+        });
+        for (int tick = 14; tick <= 36; tick++) {
+            test.runAfterDelay(tick, () -> {
+                var frame = CrankServer.snapshot(level, crank.id());
+                Vec3 direction = crank.tangent(frame.orbitAngle());
+                CrankServer.request(actor, CrankRequest.from(frame, sequence.incrementAndGet(),
+                        CrankRequest.Action.MOVE, (float) direction.x, (float) direction.z, 0));
+            });
+        }
+        test.runAfterDelay(37, () -> {
+            var turning = CrankServer.snapshot(level, crank.id());
+            test.assertTrue(turning.progress() > snapshot.progress() && turning.phase().operating(),
+                    "Creative movement did not wind the real receiver");
+            edge.accept(CrankRequest.Action.PRESS);
+            test.assertTrue(!CrankServer.ownsTravel(actor), "Creative Attack did not release");
+        });
+        test.runAfterDelay(60, () -> {
+            actor.setGameMode(GameType.SURVIVAL);
+            approachCrank.run();
+            edge.accept(CrankRequest.Action.PRESS);
+            test.assertTrue(CrankServer.ownsTravel(actor), "Survival player did not latch");
+            edge.accept(CrankRequest.Action.SNEAK);
+            test.assertTrue(!CrankServer.ownsTravel(actor), "Survival Sneak did not release");
+        });
+        var raw = new ServerboundMovePlayerPacket.Pos(approach.x, approach.y, approach.z, true);
+        test.runAfterDelay(72, () -> {
+            approachCrank.run();
+            edge.accept(CrankRequest.Action.PRESS);
+            test.assertTrue(CrankServer.ownsTravel(actor), "Survival relatch failed");
+            actor.setGameMode(GameType.CREATIVE);
+            test.assertTrue(CrankServer.authoritativePacket(actor, raw) == raw && !CrankServer.ownsTravel(actor),
+                    "Gamemode change left the server in control");
+        });
+        test.runAfterDelay(84, () -> {
+            approachCrank.run();
+            edge.accept(CrankRequest.Action.PRESS);
+            test.assertTrue(CrankServer.ownsTravel(actor), "Creative relatch failed");
+            actor.getInventory().selected = 1;
+            test.assertTrue(CrankServer.authoritativePacket(actor, raw) == raw && !CrankServer.ownsTravel(actor),
+                    "Switching to an identical wrench left the server in control");
+        });
+        test.runAfterDelay(96, () -> {
+            approachCrank.run();
+            edge.accept(CrankRequest.Action.PRESS);
+            test.assertTrue(CrankServer.ownsTravel(actor), "Creative relatch after slot switch failed");
+            actor.getAbilities().flying = true;
+            test.assertTrue(CrankServer.authoritativePacket(actor, raw) == raw && !CrankServer.ownsTravel(actor),
+                    "Starting Creative flight left the server in control");
+            actor.discard();
+            done.run();
+        });
     }
 
     private static ServerPlayer player(ServerLevel level) {
@@ -212,18 +329,53 @@ public final class NovalisMechanismRuntimeGameTests {
                 ClientInformation.createDefault());
     }
 
-    private static void installOriginalIfSelected(ServerLevel level) throws Exception {
+    private static void checkVirtualWater(GameTestHelper test, ServerLevel level) {
+        var swimmer = player(level);
+        for (var feet : java.util.List.of(new Vec3(-6.775, 62, 33.870), new Vec3(8, 45.75, -29),
+                new Vec3(-65.148, 45.75, -74.475))) {
+            swimmer.setPos(feet);
+            load(level, swimmer.getBoundingBox().inflate(2));
+            test.assertTrue(level.getFluidState(swimmer.blockPosition()).isEmpty(), "Generated a water block");
+            swimmer.baseTick();
+            test.assertTrue(swimmer.isInWater() && swimmer.isEyeInFluid(FluidTags.WATER),
+                    "Real body and eye water state absent at " + feet);
+            Vec3 across = new Vec3(.06, 0, .04);
+            for (int step = 0; step < 5; step++) {
+                Vec3 target = swimmer.position().add(across);
+                swimmer.move(MoverType.SELF, across);
+                swimmer.baseTick();
+                test.assertTrue(swimmer.position().distanceToSqr(target) < 1e-8 && swimmer.isInWater(),
+                        "Short swim hit a solid or dry seam at " + target);
+            }
+            swimmer.setPos(feet.add(0, 5, 0));
+            swimmer.baseTick();
+            test.assertTrue(!swimmer.isInWater() && !swimmer.isEyeInFluid(FluidTags.WATER),
+                    "Water persisted above the surface at " + feet);
+        }
+        load(level, new AABB(-4, 63, -4, 4, 68, 4));
+        long blocks = BlockPos.betweenClosedStream(new BlockPos(-4, 63, -4), new BlockPos(4, 68, 4))
+                .filter(pos -> !level.getBlockState(pos).isAir()).count();
+        test.assertTrue(blocks == 10, "Expected six teleporter pieces and four travel markers, found " + blocks);
+        test.assertTrue(NovalisTerrainSupport.hasSafeSupport(level, swimmer, new AABB(.2, 65, .2, .8, 66.8, .8)),
+                "Marker-only arrival lost dry support");
+    }
+
+    /** GameTestServer bypasses Minecraft's integrated/dedicated launch entry points. */
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void preparePrivateLaunch(ServerAboutToStartEvent event) throws Exception {
+        var server = event.getServer();
+        if (!(server instanceof GameTestServer) || !Boolean.getBoolean("racmc.novalisMechanismRuntime")) return;
+        var storage = ((NovalisCollisionServerAccess) server).racmc$novalisStorage();
+        boolean fresh = !"read".equals(System.getProperty("racmc.novalisTerrainTestStage"));
         String selection = System.getenv("RACMC_P146_ORIGINAL_ISO");
-        if (selection == null) return;
-        var config = level.getServer().getWorldPath(LevelResource.ROOT).resolve("unused-mechanism-media.properties");
+        if (selection == null) {
+            NovalisCollisionWorld.integratedLaunch(storage, fresh, () -> null);
+            return;
+        }
+        var config = server.getWorldPath(LevelResource.ROOT).resolve("unused-mechanism-media.properties");
         try (var manager = new Rac1MediaManager(new Rac1DiscValidator(), config)) {
             manager.verifyTemporarily(Path.of(selection)).get(3, TimeUnit.MINUTES);
-            try (var lease = manager.leaseCurrent()) {
-                var baked = Rac1StaticCollision.load(lease, NovalisLevel.SOURCE_LEVEL_ID, NovalisLevel.EXTERIOR_COLLISION);
-                ((NovalisTerrainGenerator) level.getChunkSource().getGenerator()).enableOriginal(
-                        new NovalisCollisionIdentity(NovalisCollisionIdentity.ORIGINAL, baked.geometrySha256()));
-                LevelTriangleMeshes.register(level, baked.mesh());
-            }
+            NovalisCollisionWorld.integratedLaunch(storage, fresh, manager::leaseCurrent);
         }
     }
 

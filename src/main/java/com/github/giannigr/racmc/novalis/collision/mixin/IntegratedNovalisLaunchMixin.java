@@ -20,7 +20,9 @@ abstract class IntegratedNovalisLaunchMixin {
     private void racmc$recordWorldLaunch(LevelStorageAccess storage, PackRepository packs, WorldStem stem,
                                         boolean fresh, CallbackInfo callback) {
         try {
-            NovalisCollisionWorld.integratedLaunch(storage, fresh, RacMcClient.media()::leaseCurrent);
+            var media = RacMcClient.media();
+            NovalisCollisionWorld.integratedLaunch(storage, fresh,
+                    () -> media.isReady() && !media.isChecking() ? media.leaseCurrent() : null);
         } catch (IllegalStateException unavailable) {
             stem.close();
             storage.safeClose();

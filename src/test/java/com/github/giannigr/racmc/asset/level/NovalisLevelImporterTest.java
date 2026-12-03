@@ -352,6 +352,7 @@ class NovalisLevelImporterTest {
         var ripples = art.waters().stream().filter(w -> w.classId() == 751).toList();
         assertEquals(WaterCoverage.MASKED_RIPPLE_SURFACES, art.waterCoverage().get(751));
         assertEquals(18, ripples.size());
+        assertEquals(180, ripples.stream().mapToInt(patch -> (patch.vertices().size() + 2) / 6).sum());
         for (var patch : ripples) {
             assertEquals(WaterMotion.FLAT_RIPPLE, patch.motion());
             assertEquals(2, patch.layers().size());

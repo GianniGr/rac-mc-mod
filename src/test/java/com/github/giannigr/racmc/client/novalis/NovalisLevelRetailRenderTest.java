@@ -7,6 +7,7 @@ import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Alpha;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.SceneryKind;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureTable;
+import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.asset.novalis.NovalisLevelImporter;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.iso.Rac1DiscCatalog;
@@ -14,6 +15,7 @@ import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.terrain.NovalisWaterVolume;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Path;
@@ -66,6 +68,14 @@ class NovalisLevelRetailRenderTest {
                 assertEquals(art.waters().stream().flatMap(water -> water.layers().stream())
                         .map(Rac1LevelArt.WaterLayer::texture).distinct().count(), scene.textures().stream()
                         .filter(t -> t.key() != null && t.key().table() == TextureTable.FX).count());
+                var liquid = new NovalisWaterVolume(Rac1StaticCollision.load(lease, NovalisLevel.SOURCE_LEVEL_ID,
+                        NovalisLevel.EXTERIOR_COLLISION));
+                var fallback = NovalisWaterSurfaceFallback.prepare(liquid, art.waters(),
+                        NovalisLevelDisplay.sourceToWorld(), scene.origin(), NovalisLevel.BLOCKS_PER_SOURCE_UNIT);
+                assertFalse(fallback.isEmpty());
+                assertTrue(fallback.stream().allMatch(surface -> surface.points().size() <= 78));
+                assertTrue(fallback.stream().noneMatch(surface -> surface.part().bounds().contains(NovalisLevel.WORLD_ORIGIN)));
+                System.out.printf("%s bed-backed fallback batches: %d%n", revision, fallback.size());
                 assertTrue(scene.pages().stream().allMatch(page -> page.bytes() <= NovalisLevelScene.PAGE_BYTES));
                 assertTrue(scene.parts().stream().anyMatch(part -> part.bounds().maxY > 145.5));
                 var room = art.terrain().stream().filter(f -> art.visibility().visible(1992, f.visibilityBit())).toList();
