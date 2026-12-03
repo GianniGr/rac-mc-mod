@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
+import com.github.giannigr.racmc.asset.Rac1AssetExtractor;
+import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureKey;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
@@ -38,6 +40,24 @@ class Rac1LevelTextureLookupTest {
     }
 
     @Test
+    void bufferedPlacementReadsVisitFlagsAndMirroredSourceTransform() throws Exception {
+        int stride = Rac1LevelMobys.STRIDE;
+        var rows = Rac1LevelBytes.view(new byte[2 * stride]);
+        rows.putInt(stride, stride).putInt(stride + 8, 4).putInt(stride + 0x18, 511)
+                .putFloat(stride + 0x1c, 2).putFloat(stride + 0x30, 11)
+                .putFloat(stride + 0x34, 22).putFloat(stride + 0x38, 33).putInt(stride + 0x60, 0x8000);
+        var placement = Rac1MobyPlacement.decode(NOVALIS, rows, 1);
+        assertEquals(1, placement.row());
+        assertEquals(511, placement.classId());
+        assertEquals(4, placement.visitFlags());
+        assertEquals(13, placement.sourcePose().worldX(1, 0, 0));
+        assertEquals(20, placement.sourcePose().worldY(0, 1, 0));
+        assertEquals(35, placement.sourcePose().worldZ(0, 0, 1));
+        assertThrows(AssetFormatException.class, () -> Rac1MobyPlacement.decode(NOVALIS, rows, 0));
+        assertThrows(AssetFormatException.class, () -> Rac1MobyPlacement.decode(NOVALIS, rows, 2));
+    }
+
+    @Test
     void verifiedLookupDistinguishesRealLevelConsumersAndChecksLeaseOnCacheHit() throws Exception {
         String path = System.getProperty("racmc.isoImage");
         assumeTrue(path != null, "Supply the owner-local ISO to run the retail lookup proof");
@@ -58,6 +78,8 @@ class Rac1LevelTextureLookupTest {
                 var source = lookup.source();
                 var mobyClass = source.coreIndex().mobyClass(500);
                 assertEquals(80, Byte.toUnsignedInt(mobyClass.textureSlots()[1]));
+                var nativeCrate = Rac1AssetExtractor.readCrateAsset(source.assets(), Rac1Crates.BOLT);
+                assertArrayEquals(crate.getFirst().pixels(), nativeCrate.textures()[1].pixels());
                 var wallClass = source.coreIndex().mobyClass(729);
                 for (int id = 161; id <= 163; id++) {
                     var wallKey = new TextureKey(MOBY, id);
@@ -74,6 +96,12 @@ class Rac1LevelTextureLookupTest {
                         .anyMatch(face -> terrainKey.equals(face.material().texture())));
                 assertArrayEquals(materialDecoder.textures().get(terrainKey).getFirst().pixels(),
                         lookup.read(NOVALIS, terrainKey).getFirst().pixels());
+                var placement = Rac1MobyPlacement.decode(NOVALIS, Rac1MobyPlacement.table(source), 296);
+                var cranks = NovalisCrankArt.read(source, lease);
+                var crank = cranks.instances().stream().filter(instance -> instance.id() == 296)
+                        .findFirst().orElseThrow();
+                assertEquals(placement.classId(), crank.key().id());
+                assertEquals(placement.sourcePose(), crank.transform());
                 assertThrows(IllegalArgumentException.class, () -> lookup.read(Rac1ArtLevel.KERWAN, crateKey));
                 lease.close();
                 assertThrows(IOException.class, () -> lookup.read(NOVALIS, crateKey));

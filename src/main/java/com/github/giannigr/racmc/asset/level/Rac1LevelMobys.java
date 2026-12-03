@@ -27,7 +27,7 @@ final class Rac1LevelMobys {
     static ByteBuffer read(Rac1LevelMedia source, Rac1MediaLease lease, ByteBuffer mapping, Rac1LevelScenery scenery)
             throws AssetFormatException, IOException {
         var profile = source.profile();
-        var placements = table(source.gameplay(), 0x44, profile.mobys(), STRIDE);
+        var placements = Rac1MobyPlacement.table(source);
         var bits = new HashMap<Integer, Integer>();
         for (int at = (profile.terrain() + profile.ties()) * 8;
              at < mapping.limit(); at += 8) {
@@ -35,13 +35,12 @@ final class Rac1LevelMobys {
         }
         for (int id = 0; id < profile.mobys(); id++) {
             int at = id * STRIDE;
-            require(placements.getInt(at) == STRIDE, "invalid moby placement record size");
-            int clazz = placements.getInt(at + 0x18);
+            int clazz = Rac1MobyPlacement.classId(placements, id);
             if (!profile.staticMobys().contains(clazz)) continue;
             checkpoint(lease);
             try {
                 var key = new ClassKey(SceneryKind.MOBY, clazz);
-                var transform = transform(placements, at);
+                var placement = Rac1MobyPlacement.decode(profile.level(), placements, id);
                 var mesh = scenery.meshes().get(key);
                 if (mesh == null) {
                     var entry = source.coreIndex().mobyClass(clazz);
@@ -56,7 +55,7 @@ final class Rac1LevelMobys {
                 int bit = placements.getInt(at + 0x5c) == 0
                         ? bits.getOrDefault(placements.getInt(at + 0x0c), Rac1LevelVisibility.ALWAYS_VISIBLE)
                         : Rac1LevelVisibility.ALWAYS_VISIBLE;
-                scenery.addInstance(id, key, bit, distance, transform, mesh, List.of());
+                scenery.addInstance(placement.row(), key, bit, distance, placement.sourcePose(), mesh, List.of());
             } catch (AssetFormatException malformed) {
                 throw new AssetFormatException("Moby " + id + " (class " + clazz + "): "
                         + malformed.getMessage(), malformed);

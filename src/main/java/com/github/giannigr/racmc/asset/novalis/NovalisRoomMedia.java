@@ -11,14 +11,18 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /** Level 01 source for the isolated Gold room presentation. */
-record NovalisRoomMedia(ByteBuffer index, Rac1CoreIndex coreIndex, byte[] coreBytes, byte[] gsBytes,
-                        ByteBuffer gameplay, ByteBuffer mapping, ByteBuffer normalTable) {
+record NovalisRoomMedia(Rac1LevelMedia source) {
     static NovalisRoomMedia read(Rac1MediaLease lease)
             throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
-        var source = Rac1LevelMedia.readNovalisRoom(lease);
-        return new NovalisRoomMedia(source.index(), source.coreIndex(), source.coreBytes(), source.gsBytes(),
-                source.gameplay(), source.mapping(), source.normalTable());
+        return new NovalisRoomMedia(Rac1LevelMedia.readNovalisRoom(lease));
     }
+
+    ByteBuffer index() { return source.index(); }
+    Rac1CoreIndex coreIndex() { return source.coreIndex(); }
+    byte[] coreBytes() { return source.coreBytes(); }
+    ByteBuffer gameplay() { return source.gameplay(); }
+    ByteBuffer mapping() { return source.mapping(); }
+    ByteBuffer normalTable() { return source.normalTable(); }
 
     static ByteBuffer view(byte[] bytes) {
         return ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);

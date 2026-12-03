@@ -8,6 +8,7 @@ import static com.github.giannigr.racmc.asset.novalis.NovalisRoomMedia.view;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.level.Rac1CollisionProfile;
+import com.github.giannigr.racmc.asset.level.Rac1MobyPlacement;
 import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.collision.TriangleMesh.Triangle;
 import com.github.giannigr.racmc.disc.DiscFormatException;
@@ -41,7 +42,7 @@ public final class NovalisRoomCollision {
     public static Rac1StaticCollision.Result load(Rac1MediaLease lease)
             throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
         var media = NovalisRoomMedia.read(lease);
-        var placements = NovalisRoomProps.placements(media.gameplay());
+        var placements = Rac1MobyPlacement.table(media.source());
         var pad = NovalisRoomProps.pad(media.gameplay(), placements);
         var transform = NovalisGoldRoom.COLLISION_TRANSFORM;
         require(transform.sourceToWorld(pad.x(), pad.y(), pad.z()).distanceToSqr(NovalisGoldRoom.PAD_POSITION) < 1e-8,

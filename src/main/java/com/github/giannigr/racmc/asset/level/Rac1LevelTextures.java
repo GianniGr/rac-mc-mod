@@ -6,13 +6,14 @@ import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.*;
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.Rac1TextureReader;
+import com.github.giannigr.racmc.disc.Rac1LevelAssets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /** Level-local indexed textures, interned by table and ID rather than by placement or material. */
-final class Rac1LevelTextures {
+public final class Rac1LevelTextures {
     private static final long MAX_TEXELS = 16_000_000;
     private final Rac1LevelMedia media;
     private final Map<TextureKey, List<Rac1Texture>> textures = new LinkedHashMap<>();
@@ -20,7 +21,7 @@ final class Rac1LevelTextures {
     private final Map<Material, Material> materials = new LinkedHashMap<>();
     private long texels;
 
-    Rac1LevelTextures(Rac1LevelMedia media) {
+    public Rac1LevelTextures(Rac1LevelMedia media) {
         this.media = media;
     }
 
@@ -37,16 +38,34 @@ final class Rac1LevelTextures {
         return materials.computeIfAbsent(material, value -> value);
     }
 
-    List<Rac1Texture> lookup(TextureKey key) throws AssetFormatException {
+    public List<Rac1Texture> lookup(TextureKey key) throws AssetFormatException {
         var chain = textures.get(key);
         if (chain == null) {
-            chain = read(key);
+            chain = read(key, false);
             textures.put(key, chain);
         }
         return chain;
     }
 
-    private List<Rac1Texture> read(TextureKey key) throws AssetFormatException {
+    /** The Gold Room's props render at the base level only. */
+    public Rac1Texture lookupBase(TextureKey key) throws AssetFormatException {
+        var chain = textures.get(key);
+        return chain == null ? read(key, true).getFirst() : chain.getFirst();
+    }
+
+    /** Native class assets already hold graphics; keep their single-level texture contract. */
+    public static Rac1Texture classTexture(Rac1LevelAssets assets, TextureKey key) throws AssetFormatException {
+        var index = assets.coreIndex();
+        var entries = switch (key.table()) {
+            case MOBY -> index.mobyTextures();
+            case TIE -> index.tieTextures();
+            default -> throw new IllegalArgumentException("Expected a MOBY or TIE class texture");
+        };
+        require(key.id() >= 0 && key.id() < entries.size(), "Missing class texture descriptor " + key);
+        return Rac1TextureReader.read(assets.coreData(), index.texturesBase(), assets.gsRam(), entries.get(key.id()));
+    }
+
+    private List<Rac1Texture> read(TextureKey key, boolean baseOnly) throws AssetFormatException {
         var index = media.index();
         if (key.table() == TextureTable.CHROME) {
             require(key.id() == 0, "invalid chrome texture selector");
@@ -70,7 +89,7 @@ final class Rac1LevelTextures {
         int pixelOffset = index.getInt(at);
         int palette = u16(index, at + 10) * 256;
         int base = media.coreIndex().texturesBase();
-        int levels = u16(index, at + 8);
+        int levels = baseOnly ? 1 : u16(index, at + 8);
         require(levels >= 1 && levels <= 4 && width >= 1 << (levels - 1) && height >= 1 << (levels - 1),
                 "invalid mip descriptor for " + key);
         int pixels = width * height;

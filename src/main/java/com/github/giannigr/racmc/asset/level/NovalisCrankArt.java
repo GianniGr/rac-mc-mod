@@ -2,7 +2,6 @@ package com.github.giannigr.racmc.asset.level;
 
 import static com.github.giannigr.racmc.asset.level.Rac1LevelArt.*;
 import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.*;
-import static com.github.giannigr.racmc.asset.level.Rac1LevelDecode.table;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.Rac1CrankRig;
@@ -42,15 +41,15 @@ public record NovalisCrankArt(long generation, List<Instance> instances, Map<Cla
 
     static NovalisCrankArt read(Rac1LevelMedia source, Rac1MediaLease lease)
             throws AssetFormatException, IOException {
-        var gameplay = source.gameplay();
-        var placements = table(gameplay, 0x44, source.profile().mobys(), Rac1LevelMobys.STRIDE);
+        var placements = Rac1MobyPlacement.table(source);
         var textures = new Rac1LevelTextures(source);
         var scenery = new Rac1LevelScenery(source, textures, new Rac1LevelLights(source));
         for (int id : CLASSES.keySet().stream().sorted().toList()) {
             lease.checkValid();
             int at = id * Rac1LevelMobys.STRIDE;
             int clazz = CLASSES.get(id);
-            require(placements.getInt(at) == Rac1LevelMobys.STRIDE && placements.getInt(at + 0x18) == clazz,
+            var placement = Rac1MobyPlacement.decode(source.profile().level(), placements, id);
+            require(placement.classId() == clazz,
                     "unexpected Novalis crank or target placement " + id);
             var key = new ClassKey(SceneryKind.MOBY, clazz);
             var mesh = scenery.meshes().get(key);
@@ -63,7 +62,7 @@ public record NovalisCrankArt(long generation, List<Instance> instances, Map<Cla
             require(distance >= 0 && distance <= 4096, "invalid crank draw distance");
             // These draws can leave the cells of their placed geometry.
             scenery.addInstance(id, key, Rac1LevelVisibility.ALWAYS_VISIBLE, distance,
-                    Rac1LevelMobys.transform(placements, at), mesh, List.of());
+                    placement.sourcePose(), mesh, List.of());
         }
         var cameras = Map.of(296, readCamera(source, placements.getInt(296 * Rac1LevelMobys.STRIDE + 0x58), 0),
                 297, readCamera(source, placements.getInt(297 * Rac1LevelMobys.STRIDE + 0x58), 1));

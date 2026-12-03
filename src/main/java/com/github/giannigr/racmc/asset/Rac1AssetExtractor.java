@@ -1,10 +1,12 @@
 package com.github.giannigr.racmc.asset;
 
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureKey;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureTable;
+import com.github.giannigr.racmc.asset.level.Rac1LevelTextures;
 import com.github.giannigr.racmc.disc.DiscFormatException;
 import com.github.giannigr.racmc.disc.Rac1ClassEntry;
 import com.github.giannigr.racmc.disc.Rac1CoreIndex;
 import com.github.giannigr.racmc.disc.Rac1LevelAssets;
-import com.github.giannigr.racmc.disc.Rac1TextureEntry;
 import com.github.giannigr.racmc.wad.WadFormatException;
 import java.util.ArrayList;
 import java.util.List;
@@ -94,7 +96,7 @@ public final class Rac1AssetExtractor {
         int[] materials = geometry.materials();
         normals(positions, indices, normals);
 
-        Rac1Texture[] textures = textures(assets, entry, index.tieTextures(),
+        Rac1Texture[] textures = textures(assets, entry, TextureTable.TIE,
                 reader.textureCount());
         Rac1Mesh mesh = new Rac1Mesh(positions, normals, uvs, indices, materials);
         return new Rac1StaticAsset(classNumber, "tie_" + classNumber, mesh, textures);
@@ -156,7 +158,7 @@ public final class Rac1AssetExtractor {
         List<Rac1Animation> animations = externalSequences == null
                 ? animations(assets, reader, classNumber, classScale * UNIT_SCALE)
                 : externalAnimations(externalSequences, reader.jointCount(), classScale * UNIT_SCALE);
-        Rac1Texture[] textures = textures(assets, entry, index.mobyTextures(),
+        Rac1Texture[] textures = textures(assets, entry, TextureTable.MOBY,
                 entry.textureCount());
         Rac1SkinnedMesh skinned = new Rac1SkinnedMesh(positions, normals, uvs, mesh.indices(),
                 mesh.materials(), mesh.joints(), mesh.weights());
@@ -241,7 +243,7 @@ public final class Rac1AssetExtractor {
             throw new AssetFormatException("The level has no entry for the gadget of the class "
                     + classNumber + ", so its textures are unknown.");
         }
-        Rac1Texture[] textures = textures(assets, entry, index.mobyTextures(), entry.textureCount());
+        Rac1Texture[] textures = textures(assets, entry, TextureTable.MOBY, entry.textureCount());
         Rac1SkinnedMesh skinned = new Rac1SkinnedMesh(positions, normals, uvs, mesh.indices(),
                 mesh.materials(), mesh.joints(), mesh.weights());
         return new Rac1AnimatedAsset(classNumber, "gadget_" + classNumber, skinned, converted,
@@ -277,7 +279,7 @@ public final class Rac1AssetExtractor {
         }
         MobyClassReader reader = MobyClassReader.of(classBlob(assets, entry));
         Rac1Mesh mesh = convertStaticMobyMesh(reader.readMesh());
-        Rac1Texture[] textures = textures(assets, entry, index.mobyTextures(), entry.textureCount());
+        Rac1Texture[] textures = textures(assets, entry, TextureTable.MOBY, entry.textureCount());
         return new Rac1CrateAsset(definition.key(), definition.classNumber(), mesh, textures);
     }
 
@@ -292,7 +294,7 @@ public final class Rac1AssetExtractor {
         if (reader.jointCount() != 0)
             throw new AssetFormatException("Expected jointless moby class " + classNumber);
         var mesh = convertStaticMobyMesh(reader.readMesh());
-        var textures = textures(assets, entry, index.mobyTextures(), entry.textureCount());
+        var textures = textures(assets, entry, TextureTable.MOBY, entry.textureCount());
         return new Rac1StaticAsset(classNumber, "moby_" + classNumber, mesh, textures);
     }
 
@@ -665,18 +667,12 @@ public final class Rac1AssetExtractor {
      * Reads the textures of a class.
      */
     private static Rac1Texture[] textures(Rac1LevelAssets assets, Rac1ClassEntry entry,
-                                          List<Rac1TextureEntry> table, int count)
+                                          TextureTable table, int count)
             throws AssetFormatException {
         Rac1Texture[] textures = new Rac1Texture[count];
         for (int slot = 0; slot < count; slot++) {
-            int index = entry.textureSlots()[slot] & 0xFF;
-            if (index >= table.size()) {
-                throw new AssetFormatException("A class of the game names a texture that the level "
-                        + "does not have.");
-            }
-            Rac1TextureEntry texture = table.get(index);
-            textures[slot] = Rac1TextureReader.read(assets.coreData(), assets.coreIndex()
-                    .texturesBase(), assets.gsRam(), texture);
+            int index = Byte.toUnsignedInt(entry.textureSlots()[slot]);
+            textures[slot] = Rac1LevelTextures.classTexture(assets, new TextureKey(table, index));
         }
         return textures;
     }
