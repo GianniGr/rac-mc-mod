@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -41,6 +42,7 @@ import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
@@ -54,7 +56,7 @@ import net.neoforged.neoforge.network.registration.NetworkPayloadSetup;
 @GameTestHolder("racmc_novalis_npc_fixture")
 @PrefixGameTestTemplate(false)
 public final class NovalisNpcGameTests {
-    @GameTest(template = "empty", timeoutTicks = 400)
+    @GameTest(template = "empty", timeoutTicks = 1600)
     public static void authoredActorsAndPersonalReceipts(GameTestHelper test) throws Exception {
         var server = test.getLevel().getServer();
         var level = server.getLevel(NovalisLevel.LEVEL);
@@ -76,15 +78,19 @@ public final class NovalisNpcGameTests {
         }
 
         var actors = new EnumMap<NovalisNpcSite, NovalisNpc>(NovalisNpcSite.class);
+        var supportChunks = new HashSet<ChunkPos>();
         for (var site : NovalisNpcSite.values()) {
             var search = new AABB(site.anchor(), site.anchor()).inflate(5);
-            for (var chunk : NovalisTerrainSupport.requiredChunks(search)) level.setChunkForced(chunk.x, chunk.z, true);
+            supportChunks.addAll(NovalisTerrainSupport.requiredChunks(search));
         }
+        for (var chunk : supportChunks) level.setChunkForced(chunk.x, chunk.z, true);
         test.startSequence().thenWaitUntil(() -> {
             for (var site : NovalisNpcSite.values()) {
                 test.assertTrue(level.isPositionEntityTicking(BlockPos.containing(site.anchor())),
                         "Authored actor ticket not ticking: " + site);
             }
+            test.assertTrue(supportChunks.stream().allMatch(chunk -> level.getChunkSource().getChunkNow(chunk.x, chunk.z) != null),
+                    "Waiting for the local dry support checks' chunk halo");
         }).thenExecute(() -> {
             try (var survival = new Profile(level, "P159-survival", GameType.SURVIVAL);
                  var creative = new Profile(level, "P159-creative", GameType.CREATIVE)) {
