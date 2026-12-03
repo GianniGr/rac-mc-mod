@@ -12,11 +12,19 @@ allprojects {
                     'kerwanOriginalHelgaCourse', 'kerwanOriginalHelgaCourseCreative',
                     'kerwanOriginalCable0', 'kerwanOriginalCable1',
                     'kerwanOriginalCable0Creative', 'kerwanOriginalCable1Creative',
+                    'kerwanWallCompatibility', 'kerwanOriginalLowerWall', 'kerwanOriginalLowerWallCreative',
                     'rilgarCheck', 'rilgarRead', 'rilgarLegacyRead',
                     'rilgarUpgradeRead', 'rilgarOccupiedRead', 'aridiaWrite', 'aridiaRead',
                     'aridiaCheckpointWrite', 'aridiaCheckpointRead',
                     'planetInventory', 'planetWrite', 'planetRead', 'novalisSitesNative', 'novalisSitesOriginal'])) {
         throw new GradleException('Unknown travel fixture stage: ' + stage)
+    }
+    if (stage == 'kerwanWallCompatibility' || stage.startsWith('kerwanOriginalLowerWall')) {
+        def overlay = project.findProperty('p173Overlay')
+        if (overlay == null || !new File(file(overlay),
+                'com/github/giannigr/racmc/novalis/traversal/KerwanLowerWallGameTests.java').isFile()) {
+            throw new GradleException('The Kerwan wall stages require the private P170 wall overlay')
+        }
     }
     def directory = file(requested)
     layout.buildDirectory.set(new File(directory, 'build'))

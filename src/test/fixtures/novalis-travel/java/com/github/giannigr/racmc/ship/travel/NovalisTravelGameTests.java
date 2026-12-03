@@ -884,7 +884,8 @@ public final class NovalisTravelGameTests {
     @GameTest(template = "empty", timeoutTicks = 700)
     public static void kerwanLifecycle(GameTestHelper h) {
         var stage = System.getProperty("racmc.novalisTravelStage", "check");
-        if (!stage.startsWith("kerwan")) {
+        if (!stage.startsWith("kerwan") || stage.equals("kerwanWallCompatibility")
+                || stage.startsWith("kerwanOriginalLowerWall")) {
             h.succeed();
             return;
         }
