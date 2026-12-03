@@ -1,9 +1,7 @@
-package com.github.giannigr.racmc.novalis.terrain.mixin;
+package com.github.giannigr.racmc.water.mixin;
 
-import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorWater;
-import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
+import com.github.giannigr.racmc.water.AuthoredWater;
 import net.minecraft.client.Camera;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.FogType;
@@ -15,15 +13,14 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(Camera.class)
-abstract class NovalisCameraWaterMixin {
+abstract class CameraAuthoredWaterMixin {
     @Shadow private BlockGetter level;
     @Shadow private Vec3 position;
 
     @Inject(method = "getFluidInCamera", at = @At("RETURN"), cancellable = true)
-    private void racmc$novalisUnderwaterFog(CallbackInfoReturnable<FogType> callback) {
-        if (((Camera) (Object) this).getEntity() instanceof Player player && WaterworksSlide.suppressBasinContact(player)) return;
+    private void racmc$authoredUnderwaterFog(CallbackInfoReturnable<FogType> callback) {
         if (callback.getReturnValue() == FogType.NONE && level instanceof Level target
-                && NovalisExteriorWater.contains(target, position)) {
+                && AuthoredWater.contains(target, ((Camera) (Object) this).getEntity(), position)) {
             callback.setReturnValue(FogType.WATER);
         }
     }

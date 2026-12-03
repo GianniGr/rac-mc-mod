@@ -11,6 +11,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
@@ -77,6 +78,9 @@ public final class WaterworksSlideFixture {
         test.assertTrue(!slide.advance(actor).equals(Vec3.ZERO) && slide.activePath(actor) == path,
                 mode + " did not enter Waterworks path " + path + " at " + actor.position());
         test.assertTrue(WaterworksSlide.suppressBasinContact(actor), "Grounded chute was taking basin fluid physics");
+        actor.baseTick();
+        test.assertTrue(!actor.isInWater() && !actor.isEyeInFluid(FluidTags.WATER),
+                "The grounded Waterworks handoff exposed virtual water to native entity state");
         int ticks = 1;
         boolean crossedType10 = false;
         while (slide.activePath(actor) >= 0 && ticks < 1500) {

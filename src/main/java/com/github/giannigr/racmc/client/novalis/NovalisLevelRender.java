@@ -6,12 +6,12 @@ import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Material;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureKey;
 import com.github.giannigr.racmc.asset.level.Rac1LevelFog;
 import com.github.giannigr.racmc.asset.level.Rac1LevelVisibility;
-import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorWater;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Page;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Part;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Span;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Texture;
 import com.github.giannigr.racmc.sound.NovalisCrankAudio;
+import com.github.giannigr.racmc.water.AuthoredWater;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexFormat;
@@ -201,9 +201,7 @@ final class NovalisLevelRender implements AutoCloseable {
         setSceneOffset(shader, sceneOffset);
         shader.safeGetUniform("SceneTransform").set(IDENTITY);
         shader.safeGetUniform("SourceUnitsPerBlock").set((float) (1 / blocksPerUnit));
-        boolean submerged = NovalisExteriorWater.contains(client.level, eye)
-                && !(event.getCamera().getEntity() instanceof net.minecraft.world.entity.player.Player cameraPlayer
-                        && com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide.suppressBasinContact(cameraPlayer));
+        boolean submerged = AuthoredWater.contains(client.level, event.getCamera().getEntity(), eye);
         shader.safeGetUniform("LevelFogDistance").set(submerged ? 0 : fog.near(),
                 submerged ? (float) (18 / blocksPerUnit) : fog.far());
         shader.safeGetUniform("LevelFogIntensity").set(submerged ? 0 : fog.nearIntensity() / 255,

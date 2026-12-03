@@ -2,6 +2,8 @@ package com.github.giannigr.racmc.novalis.terrain;
 
 import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.collision.TriangleMesh;
+import com.github.giannigr.racmc.water.AuthoredWater;
+import com.github.giannigr.racmc.water.AuthoredWater.Contact;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.List;
@@ -13,7 +15,7 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /** Level 01 liquid contact. A projected marker is a ceiling only where an independent solid bed closes it. */
-public final class NovalisWaterVolume {
+public final class NovalisWaterVolume implements AuthoredWater.Volume {
     private static final double EPSILON = 1e-5;
     private static final double MAX_BED_SEARCH = 8;
     private static final double MIN_DEPTH = .02;
@@ -52,8 +54,6 @@ public final class NovalisWaterVolume {
         return ceilings;
     }
 
-    public record Contact(double depth, Vec3 current) {}
-
     private record Surface(TriangleMesh.Triangle triangle, Vec3 normal) {
         double minX() { return Math.min(triangle.a().x, Math.min(triangle.b().x, triangle.c().x)); }
         double maxX() { return Math.max(triangle.a().x, Math.max(triangle.b().x, triangle.c().x)); }
@@ -84,10 +84,12 @@ public final class NovalisWaterVolume {
         return SectionPos.blockToSectionCoord(Mth.floor(coordinate));
     }
 
+    @Override
     public boolean contains(Vec3 point) {
         return contact(point.x, point.z, point.y, point.y) != null;
     }
 
+    @Override
     public @Nullable Contact contact(AABB body) {
         double x = (body.minX + body.maxX) * .5, z = (body.minZ + body.maxZ) * .5;
         Contact best = contact(x, z, body.minY, body.maxY);

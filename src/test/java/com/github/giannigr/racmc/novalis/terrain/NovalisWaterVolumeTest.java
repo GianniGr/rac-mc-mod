@@ -30,6 +30,16 @@ class NovalisWaterVolumeTest {
     }
 
     @Test
+    void aWadingBodyCanTouchAtTheShoreWhileItsEyeStaysDry() {
+        var volume = new NovalisWaterVolume(new TriangleMesh(List.of(plane(2))), List.of(plane(5)));
+        var body = new AABB(-.4, 4.5, .25, .1, 6.3, .75);
+        assertEquals(.5, volume.contact(body).depth(), 1e-9);
+        assertFalse(volume.contains(new Vec3(-.15, 6.12, .5)));
+        assertNull(volume.contact(body.move(-.2, 0, 0)));
+        assertNull(volume.contact(body.move(0, -4.4, 0)));
+    }
+
+    @Test
     void slopedCeilingProducesBoundedDownhillCurrent() {
         var slope = new Triangle(new Vec3(0, 3, 0), new Vec3(4, 4, 0), new Vec3(0, 3, 4));
         var volume = new NovalisWaterVolume(new TriangleMesh(List.of(plane(1))), List.of(slope));
