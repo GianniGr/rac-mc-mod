@@ -103,9 +103,20 @@ final class RaceRival {
         var pieces = new ArrayList<RaceMotion>(OriginalRivalMotion.STEPS);
         for (int step = 0; step < OriginalRivalMotion.STEPS; step++) {
             var from = motion.feet();
-            motion.step(speed / OriginalRivalMotion.STEPS);
-            pieces.add(new RaceMotion(from, motion.feet(), step / (double) OriginalRivalMotion.STEPS,
-                    (step + 1.0) / OriginalRivalMotion.STEPS));
+            double start = step / (double) OriginalRivalMotion.STEPS;
+            double end = (step + 1.0) / OriginalRivalMotion.STEPS;
+            var seam = motion.step(speed / OriginalRivalMotion.STEPS);
+            var to = motion.feet();
+            if (seam != null) {
+                double weight = seam.subtract(from).horizontalDistance() / to.subtract(from).horizontalDistance();
+                double split = Mth.lerp(weight, start, end);
+                if (split > start && split < end) {
+                    pieces.add(new RaceMotion(from, seam, start, split));
+                    from = seam;
+                    start = split;
+                }
+            }
+            pieces.add(new RaceMotion(from, to, start, end));
         }
         progress.sweepTick(pieces, elapsed - 1);
         position = motion.feet();

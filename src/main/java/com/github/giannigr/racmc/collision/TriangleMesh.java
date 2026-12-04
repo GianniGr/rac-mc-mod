@@ -100,6 +100,16 @@ public final class TriangleMesh {
     boolean followsSurface(RayHit from, RayHit to) {
         if (from.triangleId() == to.triangleId()) return true;
         if (from.normal().dot(to.normal()) < 1 - EPSILON) return false;
+        return sharedEdgeCrossing(from, to, from.normal()) != null;
+    }
+
+    /** The height of the complete shared edge where a planar support segment crosses it. */
+    public Optional<Vec3> floorSeam(RayHit from, RayHit to) {
+        if (from.triangleId() == to.triangleId()) return Optional.empty();
+        return Optional.ofNullable(sharedEdgeCrossing(from, to, BOX_AXES.get(1)));
+    }
+
+    private Vec3 sharedEdgeCrossing(RayHit from, RayHit to, Vec3 normal) {
         var first = faces[from.triangleId()];
         var second = faces[to.triangleId()];
         var shared = new ArrayList<Vec3>(2);
@@ -111,17 +121,17 @@ public final class TriangleMesh {
                 }
             }
         }
-        if (shared.size() != 2) return false;
+        if (shared.size() != 2) return null;
         var direction = to.point().subtract(from.point());
         var edge = shared.get(1).subtract(shared.get(0));
         var relative = shared.get(0).subtract(from.point());
-        var normal = from.normal();
         double determinant = direction.cross(edge).dot(normal);
-        if (Math.abs(determinant) <= AXIS_EPSILON) return false;
+        if (Math.abs(determinant) <= AXIS_EPSILON) return null;
         double alongSample = relative.cross(edge).dot(normal) / determinant;
         double alongEdge = relative.cross(direction).dot(normal) / determinant;
-        return alongSample >= -EPSILON && alongSample <= 1 + EPSILON
-                && alongEdge >= -EPSILON && alongEdge <= 1 + EPSILON;
+        if (!(alongSample >= -EPSILON && alongSample <= 1 + EPSILON
+                && alongEdge >= -EPSILON && alongEdge <= 1 + EPSILON)) return null;
+        return shared.getFirst().add(edge.scale(Math.clamp(alongEdge, 0, 1)));
     }
 
     public Nearby nearby(AABB bounds) {

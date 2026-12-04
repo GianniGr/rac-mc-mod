@@ -47,16 +47,81 @@ class OriginalRivalMotionTest {
     void continuousMotionDoesNotCrossAWallEvenWithGroundOnItsFarSide() {
         var triangles = new ArrayList<Triangle>();
         surface(triangles, -15, 60, 0, 0);
-        var a = new Vec3(3, -1, -8);
-        var b = new Vec3(3, 5, -8);
-        var c = new Vec3(3, 5, 8);
-        var d = new Vec3(3, -1, 8);
-        triangles.add(new Triangle(a, b, c));
-        triangles.add(new Triangle(a, c, d));
+        wall(triangles, 3);
         var rival = rival(new TriangleMesh(triangles), path(point(13), point(15), point(17)), () -> 0);
         for (int i = 0; i < 80; i++) rival.step(SPEED);
         assertEquals(3, rival.feet().x, 1e-3);
         assertEquals(0, rival.feet().y, 1e-3);
+    }
+
+    @Test
+    void firstJumpStepFollowsTheConnectedRisingRampThenDeparts() {
+        var triangles = risingTakeoffRamp();
+        surface(triangles, 16.5, 60, .8388, .8388);
+        var motion = rival(new TriangleMesh(triangles), gapJump(), () -> 99);
+        double paceStep = SPEED * OriginalRivalMotion.STEPS;
+        var pace = new RaceRival.Pace(paceStep, paceStep, paceStep, 0, 0, 0, 0, 0, paceStep, paceStep, paceStep);
+        var rider = new RaceRival(0, pace, motion, new RilgarRaceInstallation().route());
+        boolean sweptSeam = false;
+        boolean departed = false;
+        for (int tick = 1; tick <= 62; tick++) {
+            var from = rider.position();
+            double fraction = 0;
+            var pieces = rider.tick(tick, false, List.of());
+            for (var piece : pieces) {
+                assertEquals(from, piece.from());
+                assertEquals(fraction, piece.startFraction());
+                from = piece.to();
+                fraction = piece.endFraction();
+                if (Math.abs(piece.to().x - 14.82) < 1e-8 && pieces.size() > OriginalRivalMotion.STEPS) {
+                    assertEquals(.6204, piece.to().y, 1e-8);
+                    sweptSeam = true;
+                }
+            }
+            assertEquals(1, fraction);
+            assertEquals(rider.position(), from);
+            departed |= sweptSeam && motion.airborne() && motion.feet().y > .8388;
+        }
+        assertTrue(sweptSeam, "the connected change in ramp slope must publish the actual seam");
+        assertTrue(departed, "the supported launch must subsequently depart the ramp");
+        assertTrue(motion.feet().x > 26, () -> "the synthetic landing must leave room to continue: " + motion.feet());
+        assertFalse(motion.airborne());
+        assertEquals(.8388, motion.feet().y, 1e-8);
+    }
+
+    @Test
+    void takeoffContinuationCannotCrossAWallOnTheConnectedRamp() {
+        var triangles = risingTakeoffRamp();
+        wall(triangles, 14.84);
+        var rival = rival(new TriangleMesh(triangles), gapJump(), () -> 99);
+        for (int step = 0; step < 150; step++) {
+            assertNull(rival.step(SPEED));
+            assertTrue(rival.feet().x < 14.84);
+        }
+        assertTrue(rival.feet().x > 14.5, "the board must actually reach the approach");
+    }
+
+    @Test
+    void firstJumpStepDoesNotProjectAcrossASeamGapOrOntoAnOverhang() {
+        var gap = new ArrayList<Triangle>();
+        surface(gap, -15, 12, 0, 0);
+        surface(gap, 12, 14.75, 0, .605);
+        surface(gap, 14.88, 17.5, .67, 1.34);
+        assertTakeoffDoesNotProject(gap);
+
+        var overhang = risingTakeoffRamp();
+        surface(overhang, 14.86, 20, .8, .8);
+        assertTakeoffDoesNotProject(overhang);
+    }
+
+    private static void assertTakeoffDoesNotProject(List<Triangle> triangles) {
+        var rival = rival(new TriangleMesh(triangles), gapJump(), () -> 99);
+        for (int step = 0; step < 95; step++) rival.step(SPEED);
+        assertEquals(14.7, rival.feet().x, 1e-8);
+        assertFalse(rival.airborne());
+        assertNull(rival.step(SPEED));
+        assertTrue(rival.feet().x < 14.75, "a different collision sheet must not be used as rising support");
+        assertTrue(rival.airborne());
     }
 
     @Test
@@ -93,8 +158,15 @@ class OriginalRivalMotionTest {
         surface(triangles, -15, 17.5, 0, 0);
         surface(triangles, 20, 60, 0, 0);
         var mesh = new TriangleMesh(triangles);
-        var branch = path(point(13), point(16), point(18, 0, 0, 1), point(20), point(22), point(24),
-                point(25, 0, 0, 2), point(29), point(33));
+        // Use the earlier retail jump's marker pair on synthetic geometry.
+        var points = new ArrayList<Point>();
+        for (int i = 0; i <= 32; i++) points.add(point(13 + i * 3.0 / 32));
+        points.add(point(18, 0, 0, 1)); // 33
+        for (int i = 34; i < 54; i++) points.add(point(18 + (i - 33) * 7.0 / 21));
+        points.add(point(25, 0, 0, 2)); // 54
+        points.add(point(29));
+        points.add(point(33));
+        var branch = new Path(points);
         var rival = rival(mesh, branch, () -> 99);
         var withoutMarkers = rival(mesh, new Path(branch.points().stream()
                 .map(p -> new Point(p.position(), -1)).toList()), () -> 99);
@@ -138,6 +210,28 @@ class OriginalRivalMotionTest {
     }
 
     private static Path path(Point... points) { return new Path(List.of(points)); }
+
+    private static Path gapJump() {
+        return path(point(13), point(16), point(18, 0, 0, 1), point(20), point(22), point(24),
+                point(25, 0, 0, 2), point(29), point(33));
+    }
+
+    private static List<Triangle> risingTakeoffRamp() {
+        var triangles = new ArrayList<Triangle>();
+        surface(triangles, -15, 12, 0, 0);
+        surface(triangles, 12, 14.82, 0, .6204);
+        surface(triangles, 14.82, 16.5, .6204, .8388);
+        return triangles;
+    }
+
+    private static void wall(List<Triangle> triangles, double x) {
+        var a = new Vec3(x, -1, -8);
+        var b = new Vec3(x, 5, -8);
+        var c = new Vec3(x, 5, 8);
+        var d = new Vec3(x, -1, 8);
+        triangles.add(new Triangle(a, b, c));
+        triangles.add(new Triangle(a, c, d));
+    }
 
     private static void surface(List<Triangle> triangles, double from, double to, double low, double high) {
         var a = new Vec3(from, low, -10);

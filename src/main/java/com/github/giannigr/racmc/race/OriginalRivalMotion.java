@@ -37,6 +37,8 @@ final class OriginalRivalMotion {
     private double yawSpeed;
     private Vec3 feet;
 
+    private record SupportedStep(Vec3 end, @Nullable Vec3 seam) {}
+
     OriginalRivalMotion(Routes routes, int number, TriangleMesh mesh, Vec3 start, IntSupplier branchRoll) {
         this.routes = routes;
         this.mesh = mesh;
@@ -55,7 +57,8 @@ final class OriginalRivalMotion {
     float yaw() { return (float) yaw; }
     boolean airborne() { return airborne; }
 
-    void step(double speed) {
+    /** Returns the accepted seam, when the step followed two distinct rising support faces. */
+    @Nullable Vec3 step(double speed) {
         chooseTarget();
         var target = path.points().get(waypoint).position();
         var offset = target.subtract(feet);
@@ -75,12 +78,19 @@ final class OriginalRivalMotion {
         Vec3 next = feet.add(forward.scale(speed));
         if (!airborne && landing < 0) {
             followGround(next);
-            return;
+            return null;
         }
         verticalSpeed -= GRAVITY;
-        airborne = true;
         Vec3 end = next.add(0, verticalSpeed, 0);
         var hit = clipStep(end);
+        if (!airborne && verticalSpeed > 0 && hit != null && hit.normal().y >= FLOOR_NORMAL_Y) {
+            var supported = supportedTakeoff(next, end.y, hit);
+            if (supported != null) {
+                feet = supported.end();
+                return supported.seam();
+            }
+        }
+        airborne = true;
         if (hit == null) {
             feet = end;
         } else if (hit.normal().y >= FLOOR_NORMAL_Y && verticalSpeed <= 0) {
@@ -93,6 +103,24 @@ final class OriginalRivalMotion {
             feet = feet.lerp(end, Math.max(0, hit.fraction() - SKIN));
             if (hit.normal().y < -FLOOR_NORMAL_Y) verticalSpeed = Math.min(0, verticalSpeed);
         }
+        return null;
+    }
+
+    private @Nullable SupportedStep supportedTakeoff(Vec3 next, double jumpY, TriangleMesh.RayHit hit) {
+        // The airborne proposal met the upper surface of the ramp while the racer still had
+        // footing. Continue on that ramp only; once airborne this path cannot be used again.
+        var start = floorHit(mesh, feet, feet.y + SKIN, feet.y - SKIN);
+        var end = floorHit(mesh, next, feet.y + PROBE, jumpY);
+        if (start == null || end == null || Math.abs(start.point().y - feet.y) >= SKIN
+                || end.point().y <= jumpY
+                || (hit.triangleId() != start.triangleId() && hit.triangleId() != end.triangleId())) return null;
+        if (start.triangleId() == end.triangleId()) {
+            return clipStep(end.point()) == null ? new SupportedStep(end.point(), null) : null;
+        }
+        var seam = mesh.floorSeam(start, end).orElse(null);
+        if (seam == null || seam.y < feet.y || seam.y > end.point().y
+                || clipStep(seam) != null || clipStep(seam, end.point()) != null) return null;
+        return new SupportedStep(end.point(), seam);
     }
 
     /** After a fall, recover only onto a real surface near the current waypoint's height. */
@@ -130,13 +158,22 @@ final class OriginalRivalMotion {
     }
 
     private @Nullable TriangleMesh.RayHit clipStep(Vec3 end) {
+        return clipStep(feet, end);
+    }
+
+    private @Nullable TriangleMesh.RayHit clipStep(Vec3 from, Vec3 end) {
         // Lift the ground-following segment just enough to ignore its resting contact.
-        return mesh.clip(feet.add(0, SKIN, 0), end.add(0, SKIN, 0)).orElse(null);
+        return mesh.clip(from.add(0, SKIN, 0), end.add(0, SKIN, 0)).orElse(null);
     }
 
     private static @Nullable Vec3 floor(TriangleMesh mesh, Vec3 column, double top, double bottom) {
+        var hit = floorHit(mesh, column, top, bottom);
+        return hit == null ? null : hit.point();
+    }
+
+    private static @Nullable TriangleMesh.RayHit floorHit(TriangleMesh mesh, Vec3 column, double top, double bottom) {
         return mesh.clip(new Vec3(column.x, top, column.z), new Vec3(column.x, bottom, column.z))
-                .filter(hit -> hit.normal().y >= FLOOR_NORMAL_Y).map(TriangleMesh.RayHit::point).orElse(null);
+                .filter(hit -> hit.normal().y >= FLOOR_NORMAL_Y).orElse(null);
     }
 
     private void chooseTarget() {
