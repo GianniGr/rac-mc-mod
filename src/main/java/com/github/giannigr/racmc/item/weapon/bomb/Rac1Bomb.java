@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.bomb;
 
 import com.github.giannigr.racmc.collision.TriangleRays;
+import com.github.giannigr.racmc.novalis.collision.NovalisCaveWall;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -139,7 +140,9 @@ public final class Rac1Bomb extends Projectile {
         } else if (entersWater) {
             sink(surface.getLocation());
         } else if (solid instanceof TriangleRays.MeshHit mesh) {
-            beginBurst(level, stop.add(mesh.triangle().normal().scale(.02)), null, null, null);
+            var at = stop.add(mesh.triangle().normal().scale(.02));
+            beginBurst(level, at, null, null, null);
+            if (currentBurst(at)) NovalisCaveWall.strike(level, this, from, to, mesh);
         } else if (solid instanceof BlockHitResult block && !TriangleRays.misses(block)) {
             if (EventHooks.onProjectileImpact(this, block)) {
                 discard(); // honoring a solid veto must not tunnel the projectile through it

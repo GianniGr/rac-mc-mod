@@ -68,14 +68,14 @@ public final class NovalisCollisionWorld {
     /** A respawn must use the geometry admitted for this world, including native mode. */
     public static boolean matchesActiveGeometry(ServerLevel level) {
         var prepared = ACTIVE.getOrDefault(level.getServer(), Map.of()).get(level.dimension());
-        var mesh = LevelTriangleMeshes.get(level).orElse(null);
+        var mesh = LevelTriangleMeshes.baked(level);
         return mesh == (prepared == null ? null : prepared.mesh());
     }
 
     /** Read-only access to the exact original admission attached to this live server level. */
     public static Optional<NovalisCollisionMedia.Prepared> activeOriginal(ServerLevel level) {
         var prepared = ACTIVE.getOrDefault(level.getServer(), Map.of()).get(level.dimension());
-        return prepared != null && LevelTriangleMeshes.get(level).orElse(null) == prepared.mesh()
+        return prepared != null && LevelTriangleMeshes.baked(level) == prepared.mesh()
                 ? Optional.of(prepared) : Optional.empty();
     }
 

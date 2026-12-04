@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -77,13 +78,21 @@ class NovalisCollisionStorageTest {
     @Test
     void markerProfileDoesNotUpgradeAnExistingOriginalExterior() throws Exception {
         var old = NovalisExteriorProfile.LEGACY;
-        var latest = NovalisExteriorProfile.MARKERS_ONLY;
-        String digest = latest.digests().iterator().next();
+        var markerProfile = NovalisExteriorProfile.MARKERS_ONLY;
+        var wallProfile = NovalisExteriorProfile.CAVE_WALL;
+        String digest = "27da02a2ddcbb41775aa544a412737cdf5742aa30af55a3d89fecdd5d285374e";
         var legacy = new NovalisCollisionIdentity(old.version(), digest);
-        var markers = new NovalisCollisionIdentity(latest.version(), digest);
-        assertSame(latest, OriginalCollisionProfiles.BY_LEVEL.get(NovalisLevel.LEVEL).getFirst());
+        var markers = new NovalisCollisionIdentity(2, digest);
+        var wall = new NovalisCollisionIdentity(3, digest);
+        assertEquals(List.of(wallProfile, markerProfile, old), OriginalCollisionProfiles.BY_LEVEL.get(NovalisLevel.LEVEL));
         assertSame(old, OriginalCollisionProfiles.require(NovalisLevel.LEVEL, legacy));
-        assertSame(latest, OriginalCollisionProfiles.require(NovalisLevel.LEVEL, markers));
+        assertSame(markerProfile, OriginalCollisionProfiles.require(NovalisLevel.LEVEL, markers));
+        assertSame(wallProfile, OriginalCollisionProfiles.require(NovalisLevel.LEVEL, wall));
+        assertFalse(NovalisCaveWall.supports(markers));
+        assertTrue(NovalisCaveWall.supports(wall));
+        assertFalse(NovalisExteriorProfile.usesTravelMarkersOnly(old));
+        assertTrue(NovalisExteriorProfile.usesTravelMarkersOnly(markerProfile));
+        assertTrue(NovalisExteriorProfile.usesTravelMarkersOnly(wallProfile));
         NovalisCollisionStorage.activate(world, legacy);
         assertThrows(IOException.class, () -> NovalisCollisionStorage.activate(world, markers));
         assertEquals(legacy, NovalisCollisionStorage.read(world));
@@ -91,6 +100,50 @@ class NovalisCollisionStorageTest {
                 new ChunkPos(-8, -13), chunk("full", "1:" + digest), markers));
         assertDoesNotThrow(() -> NovalisCollisionStorage.checkChunk(
                 new ChunkPos(-8, -13), chunk("full", "2:" + digest), markers));
+        assertThrows(IOException.class, () -> NovalisCollisionStorage.checkChunk(
+                new ChunkPos(-8, -13), chunk("full", "2:" + digest), wall));
+        assertDoesNotThrow(() -> NovalisCollisionStorage.checkChunk(
+                new ChunkPos(-8, -13), chunk("full", "3:" + digest), wall));
+        assertThrows(IOException.class, () -> NovalisCollisionMedia.loadMatching(() -> null,
+                Map.of(NovalisLevel.LEVEL, wall)));
+        assertThrows(IOException.class, () -> NovalisCollisionMedia.loadMatching(() -> {
+            fail("An unsupported wall digest must not open a media lease");
+            return null;
+        }, Map.of(NovalisLevel.LEVEL, new NovalisCollisionIdentity(3, DIGEST))));
+    }
+
+    @Test
+    void savedMarkerExteriorPreflightKeepsIdentityAndRegionUnchanged() throws Exception {
+        var markerProfile = NovalisExteriorProfile.MARKERS_ONLY;
+        var identity = new NovalisCollisionIdentity(2, markerProfile.digests().iterator().next());
+        var storage = LevelStorageSource.createDefault(world);
+        try (var existing = storage.validateAndCreateAccess("marker-save")) {
+            var root = existing.getLevelPath(LevelResource.ROOT);
+            NovalisCollisionStorage.activate(root, identity);
+            var record = root.resolve("racmc_novalis_collision");
+            byte[] originalRecord = Files.readAllBytes(record);
+            var directory = Files.createDirectories(NovalisCollisionStorage.regionDirectory(root));
+            var file = directory.resolve("r.-1.-1.mca");
+            var pos = new ChunkPos(-8, -13);
+            try (var region = new RegionFile(new RegionStorageInfo("test", NovalisLevel.LEVEL, "chunk"),
+                    file, directory, false); var stream = region.getChunkDataOutputStream(pos)) {
+                var edited = chunk("full", "2:" + identity.digest());
+                edited.putString("p169_edit_witness", "existing v2 region payload");
+                NbtIo.write(edited, stream);
+            }
+            byte[] originalRegion = Files.readAllBytes(file);
+            var opened = new AtomicInteger();
+            assertThrows(IllegalStateException.class, () -> NovalisCollisionWorld.integratedLaunch(existing, true, () -> {
+                opened.incrementAndGet();
+                return null;
+            }));
+            assertEquals(1, opened.get(), "A saved v2 profile needs its previously admitted baked media");
+            assertEquals(identity, NovalisCollisionStorage.read(root));
+            assertThrows(IOException.class, () -> NovalisCollisionStorage.activate(root,
+                    new NovalisCollisionIdentity(3, identity.digest())));
+            assertArrayEquals(originalRecord, Files.readAllBytes(record));
+            assertArrayEquals(originalRegion, Files.readAllBytes(file));
+        }
     }
 
     @Test

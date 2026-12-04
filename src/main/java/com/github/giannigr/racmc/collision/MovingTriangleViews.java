@@ -58,12 +58,16 @@ public final class MovingTriangleViews {
     }
 
     public static Query movement(Level level, AABB area) {
-        var baked = LevelTriangleMeshes.get(level).orElse(null);
+        return movement(level, area, null);
+    }
+
+    public static Query movement(Level level, AABB area, @Nullable AABB start) {
+        var base = start == null ? LevelTriangleMeshes.get(level).orElse(null) : LevelTriangleMeshes.forMotion(level, start);
         var candidates = candidates(level, area);
-        if (candidates.isEmpty()) return new Query(true, baked);
+        if (candidates.isEmpty()) return new Query(true, base);
         if (!ready(level, area, candidates)) return new Query(false, null);
         var faces = new ArrayList<TriangleMesh.Triangle>();
-        if (baked != null) faces.addAll(baked.triangles(area));
+        if (base != null) faces.addAll(base.triangles(area));
         for (Surface surface : candidates) faces.addAll(surface.mesh.triangles(area));
         return new Query(true, new TriangleMesh(faces));
     }

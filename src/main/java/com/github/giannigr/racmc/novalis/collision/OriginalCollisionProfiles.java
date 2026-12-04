@@ -21,7 +21,8 @@ final class OriginalCollisionProfiles {
 
     // Include every supported version, newest first. The first entry sets fresh generation.
     static final Map<ResourceKey<Level>, List<OriginalCollisionProfile>> BY_LEVEL =
-            index(List.of(NovalisExteriorProfile.MARKERS_ONLY, NOVALIS, NovalisRoomTerrainGenerator.ORIGINAL,
+            index(List.of(NovalisExteriorProfile.CAVE_WALL, NovalisExteriorProfile.MARKERS_ONLY, NOVALIS,
+                    NovalisRoomTerrainGenerator.ORIGINAL,
                     AridiaLevel.ORIGINAL_COLLISION, KerwanLevel.ORIGINAL_COLLISION, KerwanLevel.BAKED_COLLISION,
                     RilgarCollisionProfile.DISTRICT, RilgarCollisionProfile.ORIGINAL));
 

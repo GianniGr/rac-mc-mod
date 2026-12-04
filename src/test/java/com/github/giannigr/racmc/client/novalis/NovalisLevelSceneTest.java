@@ -97,6 +97,28 @@ class NovalisLevelSceneTest {
     }
 
     @Test
+    void caveWallBindsOnePartAcrossOpaqueAndBlendedPages() throws Exception {
+        var blend = new Material(null, false, false, 0, Alpha.BLEND, false);
+        var base = mesh(OPAQUE, -1);
+        var mixed = new Mesh(base.vertices(), List.of(base.faces().getFirst(), new Face(0, 1, 2, blend)), BOUNDS);
+        var wall = new ClassKey(SceneryKind.MOBY, 729);
+        var rock = new ClassKey(SceneryKind.MOBY, 704);
+        var pose = new Transform(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0);
+        var packed = NovalisLevelScene.prepare(art(List.of(new Fragment(857, 0, base)),
+                Map.of(wall, mixed, rock, base), List.of(
+                        new Instance(857, rock, 1, 30, pose, BOUNDS, List.of()),
+                        new Instance(858, wall, 2, 30, pose, BOUNDS, List.of()),
+                        new Instance(857, wall, 3, 30, pose, BOUNDS, List.of()))),
+                new Matrix4d(), 1);
+        var part = packed.parts().get(packed.caveWallPart());
+        assertEquals(3, part.visibilityBit());
+        assertEquals(Set.of(Alpha.OPAQUE, Alpha.BLEND), packed.pages().stream()
+                .filter(page -> page.spans().stream().anyMatch(span -> span.part() == part))
+                .map(page -> page.material().alpha()).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(4, packed.parts().size());
+    }
+
+    @Test
     void sceneryRemainsDrawableAboveMinecraftBuildHeight() throws Exception {
         var transform = new Matrix4d(.75, 0, 0, 0, 0, 0, -.75, 0, 0, .75, 0, 0, 0, 65, 0, 1);
         var key = new ClassKey(SceneryKind.TIE, 5);

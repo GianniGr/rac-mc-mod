@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.novalis.collision;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.level.KerwanCableMedia;
+import com.github.giannigr.racmc.asset.level.NovalisCaveWallMedia;
 import com.github.giannigr.racmc.asset.level.NovalisWaterworksMedia;
 import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.asset.level.RilgarLiftMedia;
@@ -28,6 +29,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.Util;
 import net.minecraft.resources.ResourceKey;
@@ -41,10 +43,14 @@ public final class NovalisCollisionMedia {
                            Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
                            List<KerwanCableLayout.Route> cables,
                            List<RilgarLiftMedia.Definition> rilgarLifts,
-                           @Nullable RilgarRacerMedia.Routes rilgarRacers) {
+                           @Nullable RilgarRacerMedia.Routes rilgarRacers,
+                           @Nullable NovalisCaveWall.Geometry caveWall) {
         public Prepared {
             cables = List.copyOf(cables);
             rilgarLifts = List.copyOf(rilgarLifts);
+            if ((profile == NovalisExteriorProfile.CAVE_WALL) != (caveWall != null)) {
+                throw new IllegalArgumentException("Invalid cave wall data for original collision profile");
+            }
         }
 
         public Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
@@ -55,7 +61,7 @@ public final class NovalisCollisionMedia {
         public Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
                         Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
                         List<KerwanCableLayout.Route> cables) {
-            this(profile, identity, collision, waterworks, cables, List.of(), null);
+            this(profile, identity, collision, waterworks, cables, List.of(), null, null);
         }
 
         public TriangleMesh mesh() {
@@ -63,7 +69,12 @@ public final class NovalisCollisionMedia {
         }
 
         public void attach(Level level) {
-            LevelTriangleMeshes.register(level, mesh());
+            attach(level, false);
+        }
+
+        public void attach(Level level, boolean wallOpenedForClient) {
+            if (caveWall == null) LevelTriangleMeshes.register(level, mesh());
+            else NovalisCaveWall.attach(level, identity, caveWall, wallOpenedForClient);
             RilgarCollisionProfile.attach(level, profile, mesh());
             if (profile == RilgarCollisionProfile.DISTRICT && level instanceof ServerLevel serverLevel) {
                 RilgarLiftDistrict.attach(serverLevel, identity, rilgarLifts);
@@ -129,11 +140,13 @@ public final class NovalisCollisionMedia {
                     throw new IOException("Verified collision is not supported for " + profile.level().location());
                 }
                 var identity = new NovalisCollisionIdentity(profile.version(), digest);
+                var caveWall = prepareCaveWall(profile,
+                        () -> NovalisCaveWall.Geometry.prepare(collision.mesh(), NovalisCaveWallMedia.read(lease)));
                 prepared.put(profile.level(), new Prepared(profile, identity, collision,
                         NovalisExteriorProfile.prepare(profile, identity, lease),
                         KerwanCableMedia.prepare(profile, collision, lease),
                         RilgarCollisionProfile.prepareLifts(profile, collision, lease),
-                        includeRaceSimulation ? prepareRacers(profile, lease) : null));
+                        includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall));
             }
             lease.checkValid();
         }
@@ -150,6 +163,15 @@ public final class NovalisCollisionMedia {
             LogUtils.getLogger().warn("Original Rilgar race routes could not be verified");
             return null;
         }
+    }
+
+    static NovalisCaveWall.Geometry prepareCaveWall(OriginalCollisionProfile profile,
+            Callable<NovalisCaveWall.Geometry> load) throws Exception {
+        // Earlier saved identities never depended on this media section.
+        if (profile != NovalisExteriorProfile.CAVE_WALL) return null;
+        var wall = load.call();
+        if (wall == null) throw new IOException("Verified Novalis cave wall geometry is missing");
+        return wall;
     }
 
     static Map<ResourceKey<Level>, Prepared> await(Source source, Collection<OriginalCollisionProfile> profiles)

@@ -50,7 +50,8 @@ public final class NovalisTerrainGenerator extends NativeTerrainGenerator implem
     /** Called under the world lock before server levels can use the generator. */
     @Override
     public void enableOriginal(OriginalCollisionProfile profile, NovalisCollisionIdentity identity) {
-        if (admission != null || profile != NovalisExteriorProfile.LEGACY && profile != NovalisExteriorProfile.MARKERS_ONLY
+        if (admission != null || profile != NovalisExteriorProfile.LEGACY
+                && !NovalisExteriorProfile.usesTravelMarkersOnly(profile)
                 || profile.version() != identity.profile() || !profile.digests().contains(identity.digest())) {
             throw new IllegalStateException("Novalis generation mode is already fixed or invalid");
         }
@@ -84,7 +85,7 @@ public final class NovalisTerrainGenerator extends NativeTerrainGenerator implem
 
     private boolean usesTravelMarkersOnly() {
         var active = admission;
-        return active != null && active.profile() == NovalisExteriorProfile.MARKERS_ONLY;
+        return active != null && NovalisExteriorProfile.usesTravelMarkersOnly(active.profile());
     }
 
     /** Enables the crank footholds for subsequent generation only. */

@@ -146,7 +146,7 @@ public final class TriangleMovement {
         Vec3 error = target.subtract(entity.position());
         AABB destination = entity.getBoundingBox().move(error);
         AABB route = start.minmax(destination).minmax(entity.getBoundingBox()).inflate(0, entity.maxUpStep(), 0);
-        var collision = MovingTriangleViews.movement(entity.level(), route.inflate(CONTACT_DEPTH));
+        var collision = MovingTriangleViews.movement(entity.level(), route.inflate(CONTACT_DEPTH), start);
         if (!collision.ready()) return true;
         TriangleMesh mesh = collision.mesh();
         if (mesh != null && near(mesh, route) && (!reaches(error, Vec3.ZERO) || mesh.overlaps(destination))) {

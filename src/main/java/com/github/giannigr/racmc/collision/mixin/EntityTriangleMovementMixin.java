@@ -50,7 +50,7 @@ abstract class EntityTriangleMovementMixin {
         AABB start = entity.getBoundingBox();
         float maxStep = entity.maxUpStep();
         AABB bounds = start.expandTowards(request).inflate(0, maxStep, 0);
-        var collision = MovingTriangleViews.movement(level, bounds.inflate(1e-4));
+        var collision = MovingTriangleViews.movement(level, bounds.inflate(1e-4), start);
         if (!collision.ready()) return Vec3.ZERO;
         TriangleMesh mesh = collision.mesh();
         if (mesh == null && !NovalisMechanismCollision.active(level)) return original.call(entity, request);

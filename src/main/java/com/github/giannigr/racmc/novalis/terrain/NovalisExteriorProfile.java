@@ -20,6 +20,7 @@ public final class NovalisExteriorProfile {
     private static final String GEOMETRY_DIGEST = "27da02a2ddcbb41775aa544a412737cdf5742aa30af55a3d89fecdd5d285374e";
     public static final OriginalCollisionProfile LEGACY = profile(1);
     public static final OriginalCollisionProfile MARKERS_ONLY = profile(2);
+    public static final OriginalCollisionProfile CAVE_WALL = profile(3);
 
     private NovalisExteriorProfile() {}
 
@@ -28,18 +29,22 @@ public final class NovalisExteriorProfile {
                 NovalisLevel.SOURCE_LEVEL_ID, NovalisLevel.EXTERIOR_COLLISION);
     }
 
+    public static boolean usesTravelMarkersOnly(OriginalCollisionProfile profile) {
+        return profile == MARKERS_ONLY || profile == CAVE_WALL;
+    }
+
     public static @Nullable NovalisWaterworksMedia.Ready prepare(OriginalCollisionProfile profile,
             NovalisCollisionIdentity identity, Rac1MediaLease lease) throws Exception {
-        if (profile != MARKERS_ONLY) return null;
-        if (identity.profile() != MARKERS_ONLY.version() || !GEOMETRY_DIGEST.equals(identity.digest())) {
-            throw new IOException("Waterworks stone collision requires the reviewed Novalis v2 geometry");
+        if (!usesTravelMarkersOnly(profile)) return null;
+        if (identity.profile() != profile.version() || !GEOMETRY_DIGEST.equals(identity.digest())) {
+            throw new IOException("Waterworks stone collision requires the reviewed Novalis geometry");
         }
         return NovalisWaterworksMedia.read(lease);
     }
 
     public static void attach(Level level, OriginalCollisionProfile profile, Rac1StaticCollision.Result collision,
                               @Nullable NovalisWaterworksMedia.Ready waterworks) {
-        if (profile == MARKERS_ONLY) {
+        if (usesTravelMarkersOnly(profile)) {
             NovalisExteriorWater.attach(level, new NovalisWaterVolume(collision));
             var ready = java.util.Objects.requireNonNull(waterworks);
             WaterworksSlide.attach(level, collision, ready.route());

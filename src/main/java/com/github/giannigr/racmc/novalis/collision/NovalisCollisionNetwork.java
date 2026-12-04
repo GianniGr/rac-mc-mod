@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.novalis.collision;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.asset.level.NovalisCaveWallMedia;
+import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.collision.mixin.ConfigurationServerAccess;
 import java.util.HashMap;
 import java.util.Map;
@@ -19,15 +21,19 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ConfigurationTask;
 import net.minecraft.world.level.Level;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.network.configuration.ICustomConfigurationTask;
 import net.neoforged.neoforge.network.event.RegisterConfigurationTasksEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 /** Configuration must finish before the server admits an original-collision client to play. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
@@ -36,6 +42,7 @@ public final class NovalisCollisionNetwork {
     private static final Map<Connection, Task> PENDING = new ConcurrentHashMap<>();
     private static volatile BiConsumer<Offer, IPayloadContext> clientHandler = (offer, context) ->
             context.disconnect(Component.literal("Original collision configuration is unavailable"));
+    private static volatile BiConsumer<WallState, IPayloadContext> wallHandler = (wall, context) -> {};
 
     private NovalisCollisionNetwork() {}
 
@@ -56,6 +63,32 @@ public final class NovalisCollisionNetwork {
         }
     }
 
+    public record WallState(ResourceKey<Level> level, int placement, int mobyClass,
+                            NovalisCollisionIdentity identity, boolean opened)
+            implements CustomPacketPayload {
+        static final Type<WallState> TYPE = new Type<>(id("novalis_cave_wall_state"));
+        static final StreamCodec<FriendlyByteBuf, WallState> CODEC = StreamCodec.of(
+                (buffer, packet) -> {
+                    buffer.writeResourceLocation(packet.level.location());
+                    buffer.writeVarInt(packet.placement);
+                    buffer.writeVarInt(packet.mobyClass);
+                    buffer.writeVarInt(packet.identity.profile());
+                    buffer.writeUtf(packet.identity.digest(), 64);
+                    buffer.writeBoolean(packet.opened);
+                }, buffer -> new WallState(ResourceKey.create(Registries.DIMENSION, buffer.readResourceLocation()),
+                        buffer.readVarInt(), buffer.readVarInt(),
+                        new NovalisCollisionIdentity(buffer.readVarInt(), buffer.readUtf(64)), buffer.readBoolean()));
+
+        public WallState {
+            if (!NovalisLevel.LEVEL.equals(level) || placement != NovalisCaveWallMedia.PLACEMENT
+                    || mobyClass != NovalisCaveWallMedia.MOBY_CLASS || !NovalisCaveWall.supports(identity)) {
+                throw new IllegalArgumentException("Invalid cave wall state target");
+            }
+        }
+
+        @Override public Type<WallState> type() { return TYPE; }
+    }
+
     public record Confirm(Map<ResourceKey<Level>, NovalisCollisionIdentity> identities, String stoneTopDigest)
             implements CustomPacketPayload {
         static final Type<Confirm> TYPE = new Type<>(id("original_collision_confirm"));
@@ -73,12 +106,42 @@ public final class NovalisCollisionNetwork {
         clientHandler = handler;
     }
 
+    public static void setWallHandler(BiConsumer<WallState, IPayloadContext> handler) {
+        wallHandler = handler;
+    }
+
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
         var registrar = event.registrar("original-collision-2").optional();
         registrar.configurationToClient(Offer.TYPE, Offer.CODEC,
                 (offer, context) -> clientHandler.accept(offer, context));
         registrar.configurationToServer(Confirm.TYPE, Confirm.CODEC, NovalisCollisionNetwork::confirm);
+        event.registrar("novalis-cave-wall-1").optional().commonToClient(
+                WallState.TYPE, WallState.CODEC, (wall, context) -> wallHandler.accept(wall, context));
+    }
+
+    static void wallOpened(ServerLevel level, NovalisCollisionIdentity identity) {
+        var packet = wallState(identity, true);
+        for (var player : level.getServer().getPlayerList().getPlayers()) sendWall(player, packet);
+    }
+
+    @SubscribeEvent
+    public static void login(PlayerEvent.PlayerLoggedInEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        var level = player.getServer().getLevel(NovalisLevel.LEVEL);
+        var identity = NovalisCollisionWorld.identity(player.getServer());
+        if (NovalisCaveWall.supports(identity) && NovalisCaveWall.opened(level)) sendWall(player, wallState(identity, true));
+    }
+
+    private static WallState wallState(NovalisCollisionIdentity identity, boolean opened) {
+        return new WallState(NovalisLevel.LEVEL, NovalisCaveWallMedia.PLACEMENT,
+                NovalisCaveWallMedia.MOBY_CLASS, identity, opened);
+    }
+
+    private static void sendWall(ServerPlayer player, WallState packet) {
+        if (player.connection != null && player.connection.hasChannel(WallState.TYPE)) {
+            PacketDistributor.sendToPlayer(player, packet);
+        }
     }
 
     @SubscribeEvent
@@ -86,6 +149,10 @@ public final class NovalisCollisionNetwork {
         var listener = event.getListener();
         MinecraftServer server = ((ConfigurationServerAccess) listener).racmc$novalisServer();
         var offer = NovalisCollisionWorld.offer(server);
+        if (NovalisCaveWall.supports(offer.identities.get(NovalisLevel.LEVEL)) && !listener.hasChannel(WallState.TYPE)) {
+            listener.disconnect(Component.literal("This Novalis exterior requires a client with cave wall support"));
+            return;
+        }
         if (!listener.hasChannel(Offer.TYPE) || !listener.hasChannel(Confirm.TYPE)) {
             if (!offer.identities.isEmpty()) {
                 listener.disconnect(Component.literal("This server requires a client with original collision support"));
@@ -118,6 +185,11 @@ public final class NovalisCollisionNetwork {
         public void run(Consumer<CustomPacketPayload> sender) {
             Connection connection = listener.getConnection();
             PENDING.put(connection, this);
+            var identity = offer.identities.get(NovalisLevel.LEVEL);
+            if (NovalisCaveWall.supports(identity)) {
+                var wallLevel = server.getLevel(NovalisLevel.LEVEL);
+                sender.accept(wallState(identity, NovalisCaveWall.opened(wallLevel)));
+            }
             sender.accept(offer);
             CompletableFuture.delayedExecutor(NovalisCollisionMedia.LOAD_TIMEOUT_SECONDS + 5, TimeUnit.SECONDS).execute(() -> {
                 if (PENDING.remove(connection, this) && connection.isConnected()) {

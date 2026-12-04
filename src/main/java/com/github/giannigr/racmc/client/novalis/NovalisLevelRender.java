@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.client.novalis;
 
+import com.github.giannigr.racmc.novalis.collision.NovalisCaveWall;
+
 import com.github.giannigr.racmc.asset.level.NovalisCrankArt;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Alpha;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Material;
@@ -56,6 +58,7 @@ final class NovalisLevelRender implements AutoCloseable {
     private final NovalisLevelWaterRender water;
     private final double sourceFramesPerTick;
     private final List<Part> parts;
+    private final int caveWallPart;
     private final boolean[] visible;
     private final Map<Integer, SwingshotTargetGlint.Anchor> swingGlints;
     private final NovalisDryMotionDraw dryMotion;
@@ -84,6 +87,7 @@ final class NovalisLevelRender implements AutoCloseable {
         visibility = scene.visibility();
         fog = scene.fog();
         originalPadBounds = scene.originalPadBounds();
+        caveWallPart = scene.caveWallPart();
         water = new NovalisLevelWaterRender(scene.waterSurfaces());
         sourceFramesPerTick = scene.sourceFramesPerTick();
         parts = scene.parts();
@@ -191,6 +195,7 @@ final class NovalisLevelRender implements AutoCloseable {
                     placement -> hooks.requiresTrackedPose(client.level, placement));
         }
         var authoredTargets = SwingshotTargets.authoredIn(client.level);
+        boolean hideCaveWall = caveWallPart >= 0 && NovalisCaveWall.opened(client.level);
         for (Part part : parts) {
             var target = part.versaTarget();
             if (target != null && (!authoredTargets.contains(target) || !client.level.hasChunkAt(target.identity().pos()))) {
@@ -205,7 +210,8 @@ final class NovalisLevelRender implements AutoCloseable {
             } else {
                 tracked = cranks.hiddenStatic(part, client.level) ? null : platforms.atTrackedPose(part);
             }
-            visible[part.ordinal()] = tracked != null && view.sees(tracked);
+            visible[part.ordinal()] = tracked != null && view.sees(tracked)
+                    && !(hideCaveWall && part.ordinal() == caveWallPart);
         }
         shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, modelView, projection, client.getWindow());
         Vec3 sceneOffset = origin.subtract(eye);

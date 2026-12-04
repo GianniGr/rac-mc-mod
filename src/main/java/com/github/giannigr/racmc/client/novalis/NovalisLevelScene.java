@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.SwingshotMedia;
+import com.github.giannigr.racmc.asset.level.NovalisCaveWallMedia;
 import com.github.giannigr.racmc.asset.level.NovalisCrankArt;
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
@@ -46,7 +47,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
                          Map<Integer, Integer> staticCranks, Map<Integer, NovalisCrankRenderPose.Binding> crankParts,
                          NovalisCrankArt crankArt, NovalisCrankAudio crankAudio,
                           Map<Integer, NovalisDryMotionDraw.Binding> dryMotion,
-                          Map<Integer, SwingshotTargetGlint.Anchor> swingGlints) {
+                          Map<Integer, SwingshotTargetGlint.Anchor> swingGlints, int caveWallPart) {
     static final int VERTEX_BYTES = 28;
     static final int MAX_VERTICES_PER_PAGE = 32760;
     static final int MAX_INDICES_PER_PAGE = 65532;
@@ -103,6 +104,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         var dryMotion = new HashMap<Integer, NovalisDryMotionDraw.Binding>();
         var swingGlints = new HashMap<Integer, SwingshotTargetGlint.Anchor>();
         long bytes = 0;
+        int caveWallPart = -1;
         AABB originalPadBounds = null;
         var terrain = art.terrain().stream().sorted(Comparator.comparingInt(Rac1LevelArt.Fragment::id)).toList();
         for (var fragment : terrain) {
@@ -118,6 +120,11 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
             Part part = addPart(parts, instance.bounds(), sourceToWorld, instance.visibilityBit(),
                     instance.drawDistance() * blocksPerUnit,
                     targetPlacements == null ? null : targetPlacements.forInstance(instance));
+            if (art.level() == Rac1ArtLevel.NOVALIS && instance.key().kind() == SceneryKind.MOBY
+                    && instance.id() == NovalisCaveWallMedia.PLACEMENT
+                    && instance.key().id() == NovalisCaveWallMedia.MOBY_CLASS) {
+                caveWallPart = part.ordinal();
+            }
             if (art.level() == Rac1ArtLevel.NOVALIS
                     && instance.key().id() == 280 && NovalisCrankArt.matches(instance)) {
                 staticCranks.put(part.ordinal(), instance.id());
@@ -205,7 +212,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         return new NovalisLevelScene(new Matrix4d(sourceToWorld).invert(), origin, blocksPerUnit, art.visibility(), art.fog(),
                 List.copyOf(parts), List.copyOf(pages), List.copyOf(textures), List.copyOf(water), framesPerTick, originalPadBounds,
                 Map.copyOf(movingAnchors), Map.copyOf(staticCranks), Map.copyOf(crankParts), crankArt, crankAudio,
-                Map.copyOf(dryMotion), Map.copyOf(swingGlints));
+                Map.copyOf(dryMotion), Map.copyOf(swingGlints), caveWallPart);
     }
 
     private static Matrix4d instanceMatrix(Matrix4dc sourceToWorld, Rac1LevelArt.Transform m) {
