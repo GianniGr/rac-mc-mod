@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.novalis.traversal;
 
 import com.github.giannigr.racmc.clank.Rac1ClankNativeCollision;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import java.util.List;
@@ -11,6 +12,7 @@ import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /** One Minecraft tick of contact and consequent movement, common to authority and prediction. */
 final class NovalisWallJumpActor {
@@ -25,14 +27,9 @@ final class NovalisWallJumpActor {
         var mesh = LevelTriangleMeshes.get(level).orElse(null);
         boolean compatible = mesh != null && !traversalOwned && loaded(player, box)
                 && !player.noPhysics && player.hurtTime == 0 && Rac1ClankNativeCollision.compatible(player);
-        var contact = compatible && !player.onGround()
-                ? NovalisWallContact.find(mesh, box, route,
-                        probe -> loaded(player, probe) && level.noCollision(player, probe)
-                                 && NovalisMechanismCollision.pieces(level, probe).stream()
-                                         .noneMatch(piece -> piece.overlaps(probe))) : null;
+        var contact = compatible && !player.onGround() ? contact(player, mesh, box, route) : null;
         boolean grounded = player.onGround() || compatible && (contact != null || controller.active())
-                && (TriangleMovement.supported(mesh, box)
-                || TriangleMovement.supportedByVanilla(player, box) || TriangleMovement.supportedByReceiver(player, box));
+                && supported(player, mesh, box);
         controller.input(contact, jump, grounded, compatible);
         if (!controller.active()) return false;
         var velocity = Vec3.ZERO;
@@ -59,6 +56,26 @@ final class NovalisWallJumpActor {
             player.setDeltaMovement(velocity);
         }
         return moved;
+    }
+
+    static boolean hasEligibleContact(Player player, WallJumpRoutes.Route route) {
+        var box = player.getBoundingBox();
+        return route.area().intersects(box) && !route.competing().test(player)
+                && !player.onGround() && !player.noPhysics && player.hurtTime == 0 && loaded(player, box)
+                && Rac1ClankNativeCollision.compatible(player)
+                && contact(player, route.mesh(), box, route.surfaces()) != null && !supported(player, route.mesh(), box);
+    }
+
+    private static @Nullable NovalisWallJump.Face contact(Player player, TriangleMesh mesh,
+                                                          AABB box, List<NovalisWallContact.Surface> route) {
+        var level = player.level();
+        return NovalisWallContact.find(mesh, box, route, probe -> loaded(player, probe) && level.noCollision(player, probe)
+                && NovalisMechanismCollision.pieces(level, probe).stream().noneMatch(piece -> piece.overlaps(probe)));
+    }
+
+    private static boolean supported(Player player, TriangleMesh mesh, AABB box) {
+        return TriangleMovement.supported(mesh, box) || TriangleMovement.supportedByVanilla(player, box)
+                || TriangleMovement.supportedByReceiver(player, box);
     }
 
     static boolean loaded(Player player, AABB area) {

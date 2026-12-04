@@ -48,7 +48,7 @@ public final class AridiaLevel {
                 // The digest identifies the verified baked data; the profile version owns the belt caps.
                 return new Rac1StaticCollision.Result(baked.mesh().withAdditionalTriangles(supports), surfaces,
                         baked.waterFaces(), baked.contactFaces(), baked.solidBounds(), baked.geometrySha256(),
-                        baked.census());
+                        baked.census(), baked.bakedSolidCount(), baked.blocksPerSourceUnit());
             });
     public static final double DEATH_Y = 65 - SOURCE_ORIGIN.z;
 

@@ -7,4 +7,5 @@ public interface PlatformMovement {
     boolean canCarryOnPlatform();
     long recordPlatformStep(Vec3 displacement);
     void acknowledgePlatformStep(long sequence);
+    default boolean hasPendingPlatformCarry() { return false; }
 }

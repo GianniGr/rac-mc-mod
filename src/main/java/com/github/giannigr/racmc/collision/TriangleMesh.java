@@ -156,6 +156,15 @@ public final class TriangleMesh {
 
     /** Nearest two-sided triangle hit. Zero-length and coplanar rays miss. */
     public Optional<RayHit> clip(Vec3 from, Vec3 to) {
+        return clipFaces(from, to, 0, faces.length, false);
+    }
+
+    /** Nearest front-face hit, using the winding preserved by the original terrain decoder. */
+    Optional<RayHit> clipFront(Vec3 from, Vec3 to) {
+        return clipFaces(from, to, 0, faces.length, true);
+    }
+
+    Optional<RayHit> clipFaces(Vec3 from, Vec3 to, int firstFace, int endFace, boolean frontOnly) {
         requireFinite(from);
         requireFinite(to);
         Vec3 displacement = to.subtract(from);
@@ -166,13 +175,16 @@ public final class TriangleMesh {
         Vec3 direction = displacement.scale(1 / length);
         RayHit first = null;
         for (int id : nearby(new AABB(from, to)).triangleIds) {
+            if (id < firstFace || id >= endFace) continue;
             Face face = faces[id];
+            Vec3 normal = face.axes.getFirst().direction;
+            double facing = normal.dot(direction);
+            if (frontOnly && facing >= 0) continue;
             double distance = face.rayDistance(from, direction, length);
             if (!Double.isNaN(distance)) {
                 double fraction = distance / length;
                 if (first == null || earlier(fraction, id, first.fraction, first.triangleId)) {
-                    Vec3 normal = face.axes.getFirst().direction;
-                    if (normal.dot(direction) > 0) {
+                    if (facing > 0) {
                         normal = normal.reverse();
                     }
                     first = new RayHit(id, fraction, from.add(direction.scale(distance)), normal);

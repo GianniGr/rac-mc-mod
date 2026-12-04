@@ -38,6 +38,11 @@ abstract class PlatformMovePlayerMixin implements PlatformMovement {
         racmc$platformFrames.acknowledge(sequence);
     }
 
+    @Override
+    public boolean hasPendingPlatformCarry() {
+        return racmc$platformFrames.hasPending();
+    }
+
     @Inject(method = "teleport(DDDFFLjava/util/Set;)V", at = @At("HEAD"))
     private void racmc$resetPlatformInput(double x, double y, double z, float yaw, float pitch,
                                          Set<RelativeMovement> flags, CallbackInfo callback) {

@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.clank.mixin;
 
 import com.github.giannigr.racmc.clank.Rac1ClankConnectionAccess;
 import com.github.giannigr.racmc.clank.Rac1ClankRuntime;
+import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.crank.CrankServer;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
@@ -35,6 +36,7 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
         CrankServer.invalidate(player);
         KerwanCableTravel.teleport(player);
         WallJumpTraversal.invalidate(player);
+        Rac1LedgeTraversal.invalidate(player);
     }
 
     @Inject(method = "handleAnimate", at = @At(value = "INVOKE",

@@ -64,6 +64,11 @@ public final class WallJumpClient {
                 && connection.hasChannel(WallJumpNetwork.Frame.TYPE);
     }
 
+    public static boolean hasContactPriority(LocalPlayer player) {
+        return player == local && route != null && epoch > 0 && !competing(player)
+                && NovalisWallJumpActor.hasEligibleContact(player, route);
+    }
+
     private static boolean travel(Player player, boolean blocked) {
         if (player != local || route == null) return false;
         competingTravel = blocked || competing(local);

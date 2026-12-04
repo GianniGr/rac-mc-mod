@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.collision.mixin;
 
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
@@ -10,14 +11,18 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.Share;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundMoveVehiclePacket;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -30,6 +35,32 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(ServerGamePacketListenerImpl.class)
 abstract class ServerTriangleMovementMixin {
     @Shadow public ServerPlayer player;
+    @Shadow private boolean clientIsFloating;
+
+    // Inside vanilla's valid packet branch, before the coordinate reads and the second move/ground write.
+    @Inject(method = "handleMovePlayer", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/server/network/ServerGamePacketListenerImpl;updateAwaitingTeleport()Z"),
+            cancellable = true, require = 1)
+    private void racmc$ledgeLookOnly(ServerboundMovePlayerPacket packet, CallbackInfo callback) {
+        if (!Rac1LedgeTraversal.ownsPacket(player)) return;
+        if (!Double.isFinite(packet.getX(0)) || !Double.isFinite(packet.getY(0))
+                || !Double.isFinite(packet.getZ(0)) || !Float.isFinite(packet.getYRot(0))
+                || !Float.isFinite(packet.getXRot(0))) {
+            player.connection.disconnect(Component.translatable("multiplayer.disconnect.invalid_player_movement"));
+        } else {
+            player.setYRot(Mth.wrapDegrees(packet.getYRot(player.getYRot())));
+            player.setXRot(Mth.wrapDegrees(packet.getXRot(player.getXRot())));
+            clientIsFloating = false;
+        }
+        callback.cancel();
+    }
+
+    @Inject(method = "handleMovePlayer", at = @At(value = "FIELD", opcode = Opcodes.PUTFIELD, shift = At.Shift.AFTER,
+            target = "Lnet/minecraft/server/network/ServerGamePacketListenerImpl;lastGoodZ:D"), require = 1)
+    private void racmc$observeCommittedLedgeApproach(ServerboundMovePlayerPacket packet, CallbackInfo callback,
+                                                    @Local Vec3 accepted) {
+        if (packet.hasPosition()) Rac1LedgeTraversal.acceptedOrdinary(player, accepted);
+    }
 
     @Shadow
     private void resyncPlayerWithVehicle(Entity vehicle) {

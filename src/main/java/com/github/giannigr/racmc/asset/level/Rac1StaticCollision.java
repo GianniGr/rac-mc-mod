@@ -49,13 +49,18 @@ public final class Rac1StaticCollision {
         }
     }
 
-    /** Full surface type bytes are indexed by solid triangle ID. Water is kept outside the mesh. */
+    /** Full surface bytes index solid triangle IDs; only the baked prefix is level terrain. */
     public record Result(TriangleMesh mesh, List<Integer> solidSurfaceTypes, List<WaterFace> waterFaces,
-            List<ContactFace> contactFaces, Optional<AABB> solidBounds, String geometrySha256, Census census) {
+            List<ContactFace> contactFaces, Optional<AABB> solidBounds, String geometrySha256, Census census,
+            int bakedSolidCount, double blocksPerSourceUnit) {
         public Result {
             solidSurfaceTypes = List.copyOf(solidSurfaceTypes);
             waterFaces = List.copyOf(waterFaces);
             contactFaces = List.copyOf(contactFaces);
+            if (solidSurfaceTypes.size() != mesh.size() || bakedSolidCount < 0 || bakedSolidCount > mesh.size()
+                    || !(blocksPerSourceUnit >= 1.0 / 64 && blocksPerSourceUnit <= 64)) {
+                throw new IllegalArgumentException("Invalid baked solid face metadata");
+            }
         }
     }
 

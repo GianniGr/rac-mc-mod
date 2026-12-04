@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.clank.mixin;
 
 import com.github.giannigr.racmc.clank.Rac1ClankTravel;
+import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
@@ -17,9 +18,10 @@ abstract class ClankPlayerTravelMixin {
     private void racmc$clankTravel(Vec3 input, CallbackInfo callback) {
         var player = (Player)(Object)this;
         var result = Rac1ClankTravel.replace(player);
-        if (result == Rac1ClankTravel.Result.VANILLA) return;
+        boolean ledge = Rac1LedgeTraversal.travel(player, result != Rac1ClankTravel.Result.VANILLA);
+        if (result == Rac1ClankTravel.Result.VANILLA && !ledge) return;
 
-        if (result == Rac1ClankTravel.Result.LOCAL_CLANK_PREDICTION && player.isLocalPlayer()
+        if ((ledge || result == Rac1ClankTravel.Result.LOCAL_CLANK_PREDICTION) && player.isLocalPlayer()
                 && racmc$lastClankAnimationTick != player.tickCount) {
             racmc$lastClankAnimationTick = player.tickCount;
             // Replace the skipped LivingEntity.travel tail after live movement, outside replay.

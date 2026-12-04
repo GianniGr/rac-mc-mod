@@ -6,6 +6,7 @@ import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
 import com.github.giannigr.racmc.novalis.traversal.WallJumpRoutes;
 import java.util.List;
 import java.util.Set;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
@@ -22,10 +23,15 @@ public final class KerwanWallJumpEnrollment {
 
     private KerwanWallJumpEnrollment() {}
 
+    public static boolean matches(ResourceKey<Level> dimension, OriginalCollisionProfile profile,
+                                  NovalisCollisionIdentity identity) {
+        return profile == KerwanLevel.ORIGINAL_COLLISION && dimension.equals(KerwanLevel.LEVEL)
+                && MEASURED.equals(identity);
+    }
+
     public static void attach(Level level, OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
                               TriangleMesh mesh) {
-        if (profile == KerwanLevel.ORIGINAL_COLLISION && level.dimension().equals(KerwanLevel.LEVEL)
-                && MEASURED.equals(identity)) {
+        if (matches(level.dimension(), profile, identity)) {
             WallJumpRoutes.attach(level, mesh, KerwanLevel.SOURCE_LEVEL_ID, AREA, LOWER,
                     player -> player instanceof ServerPlayer server ? KerwanCableTravel.ownsTravel(server)
                             : KerwanCablePose.of(player) != KerwanCablePose.IDLE);

@@ -93,7 +93,8 @@ public final class KerwanLightpostCollision {
         }
         lease.checkValid();
         return new Rac1StaticCollision.Result(baked.mesh().withAdditionalTriangles(added), types, baked.waterFaces(), baked.contactFaces(),
-                Optional.of(bounds), HexFormat.of().formatHex(digest.digest()), baked.census());
+                Optional.of(bounds), HexFormat.of().formatHex(digest.digest()), baked.census(),
+                baked.bakedSolidCount(), baked.blocksPerSourceUnit());
     }
 
     private static Vec3 point(Rac1CollisionProfile profile, Rac1LevelArt.Transform pose, Vec3 point) {

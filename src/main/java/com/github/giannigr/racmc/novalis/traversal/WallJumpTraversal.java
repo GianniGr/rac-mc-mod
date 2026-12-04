@@ -54,11 +54,15 @@ public final class WallJumpTraversal {
         }
 
         boolean step(Player player, long tick, boolean blocked) {
-            boolean fresh = enabled && received >= tick - INPUT_TIMEOUT;
+            boolean fresh = freshInput(tick);
             boolean moved = NovalisWallJumpActor.step(player, controller, route.surfaces(), !fresh || jump,
                     blocked || !fresh || !route.area().intersects(player.getBoundingBox()) || route.competing().test(player));
             if (moved) controlled = tick;
             return moved;
+        }
+
+        boolean freshInput(long tick) {
+            return enabled && received >= tick - INPUT_TIMEOUT;
         }
 
         WallJumpNetwork.Frame frame(ServerPlayer player, long tick) {
@@ -127,6 +131,14 @@ public final class WallJumpTraversal {
                 && session.controlled == player.level().getGameTime()
                 && player.level().tickRateManager().runsNormally() && !competing(player)
                 && !session.route.competing().test(player);
+    }
+
+    /** A negotiated, loaded airborne face contact gets first refusal before the next Jump edge. */
+    public static boolean hasContactPriority(ServerPlayer player) {
+        var session = SESSIONS.get(player);
+        return session != null && session.route == WallJumpRoutes.get(player.level())
+                && session.freshInput(player.level().getGameTime()) && !competing(player)
+                && NovalisWallJumpActor.hasEligibleContact(player, session.route);
     }
 
     public static ServerboundMovePlayerPacket authoritativePacket(ServerPlayer player, ServerboundMovePlayerPacket input) {

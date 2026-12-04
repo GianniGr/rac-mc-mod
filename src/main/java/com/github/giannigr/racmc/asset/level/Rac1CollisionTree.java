@@ -76,11 +76,12 @@ final class Rac1CollisionTree {
         }
         var decoder = new Rac1CollisionTree(slice(block, meshAt, meshEnd - meshAt), profile, region);
         decoder.walk();
+        int bakedSolidCount = decoder.solid.size();
         for (var face : placedSolids) {
             require(region != null && decoder.insideRegion(face.triangle()), "Placed collision outside its region");
             decoder.accept(face.triangle(), face.surfaceType(), Role.PLACED_SOLID);
         }
-        return decoder.finish(block.limit(), heroGroups);
+        return decoder.finish(block.limit(), heroGroups, bakedSolidCount);
     }
 
     private void walk() throws AssetFormatException, InterruptedIOException {
@@ -225,11 +226,12 @@ final class Rac1CollisionTree {
         hashFace.putDouble(point.x + 0.0).putDouble(point.y + 0.0).putDouble(point.z + 0.0);
     }
 
-    private Rac1StaticCollision.Result finish(int bytes, int heroGroups) throws AssetFormatException {
+    private Rac1StaticCollision.Result finish(int bytes, int heroGroups, int bakedSolidCount) throws AssetFormatException {
         var census = new Rac1StaticCollision.Census(bytes, cells, faces, quads, degenerateSplits, heroGroups, types);
         try {
             return new Rac1StaticCollision.Result(new TriangleMesh(solid), solidTypes, water, contacts,
-                    Optional.ofNullable(solidBounds), HexFormat.of().formatHex(digest.digest()), census);
+                    Optional.ofNullable(solidBounds), HexFormat.of().formatHex(digest.digest()), census,
+                    bakedSolidCount, profile.transform().scale());
         } catch (IllegalArgumentException invalid) {
             throw new AssetFormatException("Invalid transformed baked collision mesh", invalid);
         }

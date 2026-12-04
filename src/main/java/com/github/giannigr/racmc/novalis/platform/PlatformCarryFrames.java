@@ -16,6 +16,10 @@ public final class PlatformCarryFrames {
         return pending.size() < CAPACITY;
     }
 
+    public boolean hasPending() {
+        return !pending.isEmpty();
+    }
+
     public long add(Vec3 displacement) {
         pending.addLast(new Step(++sequence, displacement));
         offset = offset.add(displacement);

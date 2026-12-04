@@ -17,6 +17,7 @@ import java.util.Collections;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.WeakHashMap;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.core.registries.Registries;
@@ -68,6 +69,13 @@ public final class NovalisCollisionWorld {
         var prepared = ACTIVE.getOrDefault(level.getServer(), Map.of()).get(level.dimension());
         var mesh = LevelTriangleMeshes.get(level).orElse(null);
         return mesh == (prepared == null ? null : prepared.mesh());
+    }
+
+    /** Read-only access to the exact original admission attached to this live server level. */
+    public static Optional<NovalisCollisionMedia.Prepared> activeOriginal(ServerLevel level) {
+        var prepared = ACTIVE.getOrDefault(level.getServer(), Map.of()).get(level.dimension());
+        return prepared != null && LevelTriangleMeshes.get(level).orElse(null) == prepared.mesh()
+                ? Optional.of(prepared) : Optional.empty();
     }
 
     static Map<ResourceKey<Level>, NovalisCollisionIdentity> identities(MinecraftServer server) {

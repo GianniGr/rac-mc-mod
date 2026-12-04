@@ -7,7 +7,7 @@ allprojects {
     def stage = project.findProperty('novalisTravelStage') ?: 'check'
     if (!(stage in ['check', 'write', 'read', 'operator', 'originalRoom', 'oldOriginalRoom', 'platformCheck', 'platformWrite', 'platformRead',
                     'kerwanCheck', 'kerwanWrite', 'kerwanRead', 'kerwanOriginalApproach', 'kerwanOriginalApproachCreative',
-                    'kerwanCableWiring',
+                    'kerwanCableWiring', 'kerwanLedgeDispatch',
                     'kerwanOriginalHelgaFront', 'kerwanOriginalHelgaFrontCreative',
                     'kerwanOriginalHelgaCourse', 'kerwanOriginalHelgaCourseCreative',
                     'kerwanOriginalCable0', 'kerwanOriginalCable1',

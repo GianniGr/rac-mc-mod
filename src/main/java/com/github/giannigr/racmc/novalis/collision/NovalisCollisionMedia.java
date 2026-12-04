@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.asset.level.NovalisWaterworksMedia;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
+import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.kerwan.KerwanCableLayout;
@@ -19,6 +20,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.Util;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 
 public final class NovalisCollisionMedia {
@@ -35,6 +37,10 @@ public final class NovalisCollisionMedia {
             NovalisExteriorProfile.attach(level, profile, collision, waterworks);
             if (!cables.isEmpty()) KerwanCableTravel.attach(level, mesh(), cables);
             KerwanWallJumpEnrollment.attach(level, profile, identity, mesh());
+            if (level instanceof ServerLevel serverLevel
+                    && KerwanWallJumpEnrollment.matches(level.dimension(), profile, identity)) {
+                Rac1LedgeTraversal.enroll(serverLevel, mesh(), KerwanCableTravel::ownsTravel);
+            }
         }
     }
 

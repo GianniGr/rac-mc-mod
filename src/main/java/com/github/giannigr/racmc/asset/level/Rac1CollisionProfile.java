@@ -65,6 +65,10 @@ public record Rac1CollisionProfile(Transform transform, Set<Integer> solidSurfac
             return new Vec3(cosine * x - sine * y, z, -sine * x - cosine * y);
         }
 
+        double scale() {
+            return scale;
+        }
+
         static boolean bounded(Vec3 point) {
             return point != null && Math.abs(point.x) <= MAX_COORDINATE
                     && Math.abs(point.y) <= MAX_COORDINATE && Math.abs(point.z) <= MAX_COORDINATE;

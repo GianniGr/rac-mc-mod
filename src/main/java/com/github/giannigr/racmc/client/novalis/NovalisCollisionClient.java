@@ -2,6 +2,8 @@ package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.client.RacMcClient;
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionMedia;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionNetwork;
 import java.util.Collections;
@@ -70,6 +72,12 @@ public final class NovalisCollisionClient {
     public static void attach(ClientLevel level, Connection connection) {
         var prepared = READY.getOrDefault(connection, Map.of()).get(level.dimension());
         if (prepared != null) prepared.attach(level);
+    }
+
+    public static boolean matchesAttached(ClientLevel level, Connection connection, NovalisCollisionIdentity identity) {
+        var prepared = READY.getOrDefault(connection, Map.of()).get(level.dimension());
+        return prepared != null && prepared.identity().equals(identity)
+                && LevelTriangleMeshes.get(level).orElse(null) == prepared.mesh();
     }
 
     @SubscribeEvent
