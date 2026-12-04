@@ -158,8 +158,8 @@ Connected clearance on loaded terrain and a usable climb remain unverified.
 
 #### Next evidence pass
 
-Give R63 the first read-only serial lease for the local original tower geometry.
-Start with the NTSC-U r8704 contact baseline and the Kerwan Original v2
+When a read-only serial lease is available, start with the NTSC-U r8704
+contact baseline and the Kerwan Original v2
 coordinate transform. Limit the probe to the 957/958 pair and its immediate
 approach and receivers. Recover the exact placement transforms, scaled hull
 faces and relative spline clock (direction, reversal and dwell) for both rows. Bind
