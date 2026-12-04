@@ -44,6 +44,13 @@ public final class Rac1LevelTextures {
         return materials.computeIfAbsent(material, value -> value);
     }
 
+    Material entityCutout(TextureKey key, boolean clampS, boolean clampT, int mipBias)
+            throws AssetFormatException {
+        lookup(key);
+        var material = new Material(key, clampS, clampT, mipBias, Alpha.ENTITY_CUTOUT, false);
+        return materials.computeIfAbsent(material, value -> value);
+    }
+
     public List<Rac1Texture> lookup(TextureKey key) throws AssetFormatException {
         var chain = textures.get(key);
         if (chain == null) {

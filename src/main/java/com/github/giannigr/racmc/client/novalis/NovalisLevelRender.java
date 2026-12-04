@@ -425,6 +425,7 @@ final class NovalisLevelRender implements AutoCloseable {
             case OPAQUE -> 0;
             case CUTOUT -> 1;
             case BLEND -> 2;
+            case ENTITY_CUTOUT -> 3;
         });
         shader.safeGetUniform("Chrome").set(material.chrome() ? 1 : 0);
         shader.safeGetUniform("MipBias").set(texture.mipBias(material));

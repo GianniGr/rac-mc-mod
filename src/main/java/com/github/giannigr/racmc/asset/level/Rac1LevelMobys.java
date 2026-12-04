@@ -105,7 +105,7 @@ final class Rac1LevelMobys {
         var geometry = reader.readMesh();
         // Both retail classes set their ambient to 0xc0 when activated. Keep the placed light set.
         var activeTint = new Tint(0xc0, 0xc0, 0xc0, tint.set());
-        var base = mesh(reader, geometry, entry, scenery, activeTint, geometry.positions(), geometry.normals());
+        var base = mesh(reader, geometry, entry, scenery, activeTint, geometry.positions(), geometry.normals(), true);
         validateTargetMesh(kind, base);
         if (kind != SwingshotTarget.Kind.PULL) return base;
 
@@ -142,12 +142,13 @@ final class Rac1LevelMobys {
         var animation = animation(keys);
         var bounds = base.bounds();
         var poses = new ArrayList<DryPose>(samples.length);
+        boolean entityCutout = base.faces().getFirst().material().alpha() == Alpha.ENTITY_CUTOUT;
         for (float seconds : samples) {
             var matrices = Rac1AnimationEvaluator.evaluate(skeleton, animation, seconds, reader.scale());
             float[] positions = new float[geometry.positions().length];
             float[] normals = new float[geometry.normals().length];
             Rac1AnimationEvaluator.pose(skin, matrices, positions, normals);
-            var sampled = mesh(reader, geometry, entry, scenery, tint, positions, normals);
+            var sampled = mesh(reader, geometry, entry, scenery, tint, positions, normals, entityCutout);
             poses.add(new DryPose(seconds, sampled));
             bounds = bounds.union(sampled.bounds());
         }
@@ -177,6 +178,12 @@ final class Rac1LevelMobys {
 
     static Mesh mesh(MobyClassReader reader, MobyClassReader.Mesh geometry, Rac1ClassEntry entry,
             Rac1LevelScenery scenery, Tint tint, float[] positions, float[] normals) throws AssetFormatException {
+        return mesh(reader, geometry, entry, scenery, tint, positions, normals, false);
+    }
+
+    private static Mesh mesh(MobyClassReader reader, MobyClassReader.Mesh geometry, Rac1ClassEntry entry,
+            Rac1LevelScenery scenery, Tint tint, float[] positions, float[] normals, boolean entityCutout)
+            throws AssetFormatException {
         var metadata = reader.readMaterialMetadata();
         require(geometry.vertexCount() > 0 && geometry.triangleCount() > 0, "missing moby draw mesh");
         var vertices = new ArrayList<Vertex>(geometry.vertexCount());
@@ -195,8 +202,10 @@ final class Rac1LevelMobys {
                 int s = (int) state.clamp();
                 int t = (int) (state.clamp() >>> 32);
                 require((s == 0 || s == 1) && (t == 0 || t == 1), "unsupported moby sampler");
-                materials.put(selector, scenery.textures().material(texture, s == 1, t == 1,
-                        (short) state.tex1(), false));
+                var material = entityCutout && texture != null
+                        ? scenery.textures().entityCutout(texture, s == 1, t == 1, (short) state.tex1())
+                        : scenery.textures().material(texture, s == 1, t == 1, (short) state.tex1(), false);
+                materials.put(selector, material);
             }
             byte[] factors = packet.normalMultipliers();
             int end = vertices.size() + packet.vertexCount();
@@ -206,9 +215,12 @@ final class Rac1LevelMobys {
                 float nx = normals[3 * v], ny = normals[3 * v + 1], nz = normals[3 * v + 2];
                 int lit = scenery.lights().scenery(tint.set(), tint.r(), tint.g(), tint.b(), 255,
                         new float[] {nx, ny, nz});
+                int color = multiply(lit, factors, i * 4);
+                // Match the placed target renderer: texture coverage, with an opaque shaded shell.
+                if (entityCutout) color |= 0xff000000;
                 vertices.add(new Vertex(positions[3 * v], positions[3 * v + 1], positions[3 * v + 2],
                         geometry.uvs()[2 * v], geometry.uvs()[2 * v + 1],
-                        multiply(lit, factors, i * 4), nx, ny, nz, -1));
+                        color, nx, ny, nz, -1));
             }
             // MobyClassReader appends faces in packet order, including packets which carry GS state.
             while (triangle < geometry.triangleCount() && geometry.indices()[3 * triangle] < end

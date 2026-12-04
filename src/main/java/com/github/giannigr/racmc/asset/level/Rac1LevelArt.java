@@ -60,7 +60,7 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
 
     public enum SceneryKind { TIE, SHRUB, MOBY }
 
-    public enum Alpha { OPAQUE, CUTOUT, BLEND }
+    public enum Alpha { OPAQUE, CUTOUT, ENTITY_CUTOUT, BLEND }
 
     public record TextureKey(TextureTable table, int id) {}
 
