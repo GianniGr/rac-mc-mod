@@ -10,6 +10,20 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SwingshotTargetRenderingTest {
+    @Test void swingTurnsOnTheShortArcAndSamplesOnlyOncePerTick() {
+        var facing = new SwingshotTargetFacing(179);
+        double radians = Math.toRadians(-175);
+        double x = Math.cos(radians);
+        double y = Math.sin(radians);
+        float first = facing.yaw(x, y, 100, 1);
+        assertEquals(179.6f, first, .0001f);
+        assertEquals(first, facing.yaw(1, 0, 100, 1));
+        for (int tick = 101; tick <= 115; tick++) {
+            facing.yaw(x, y, tick, 1);
+        }
+        assertEquals(-175, facing.yaw(0, 0, 116, 1), .0001f);
+    }
+
     @Test void onlyPlacedTargetsSuppressChunkGeometryAndKeepTheirOwnFallback() {
         var models = new HashMap<ModelResourceLocation, BakedModel>();
         var pull = ResourceLocation.parse("racmc:swingshot_pull_target");

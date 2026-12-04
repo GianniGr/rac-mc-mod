@@ -9,6 +9,7 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 
 /** Class 803's type-60 glint, using the original definition-53 texture and a depth-tested additive pass. */
@@ -17,7 +18,11 @@ public final class SwingshotTargetGlint {
     private static final int TINT = EffectMaterial.rgba(0x60408080);
     private static final double FAR = 64;
 
-    public record Anchor(Vec3 center, Vec3 across) {}
+    public record Anchor(Vec3 center, Vec3 across) {
+        public Anchor turned(Matrix4fc visualDelta) {
+            return new Anchor(center, new Vec3(visualDelta.transformDirection(across.toVector3f())).normalize());
+        }
+    }
 
     public record Material(RenderType type, int updatesPerSecond, int lifetime) {}
 

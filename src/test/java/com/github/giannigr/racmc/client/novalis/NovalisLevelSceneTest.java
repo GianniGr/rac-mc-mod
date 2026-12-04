@@ -7,7 +7,9 @@ import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
 import com.github.giannigr.racmc.asset.level.Rac1LevelFog;
+import com.github.giannigr.racmc.client.swingshot.SwingshotTargetGlint;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
+import com.github.giannigr.racmc.kerwan.KerwanVersaTargets;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -20,6 +22,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4d;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
 class NovalisLevelSceneTest {
@@ -44,6 +47,48 @@ class NovalisLevelSceneTest {
         var anchor = packed.swingGlints().get(1);
         assertEquals(new Vec3(8, 15, -5), anchor.center());
         assertEquals(new Vec3(-1, 0, 0), anchor.across());
+        assertTrue(packed.swingTargets().isEmpty(), "non-catalogue scenery keeps its old static glint");
+    }
+
+    @Test
+    void admittedSwingTurnsItsMeshAndGlintAboutTheArtRootWhilePullUsesItsOwnPose() throws Exception {
+        var transform = new Matrix4d(.75, 0, 0, 0, 0, 0, -.75, 0, 0, .75, 0, 0, 2, 3, 4, 1);
+        var pull = new ClassKey(SceneryKind.MOBY, 758);
+        var swing = new ClassKey(SceneryKind.MOBY, 803);
+        var mesh = mesh(OPAQUE, -1);
+        var animated = new Mesh(mesh.vertices(), mesh.faces(), mesh.bounds(),
+                new DryMotion(false, List.of(new DryPose(0, mesh)), .6f));
+        var instances = KerwanVersaTargets.PLACEMENTS.entries().stream().map(entry -> {
+            var pivot = entry.sourcePivot();
+            var pose = new Transform(1, 0, 0, pivot.x, 0, 1, 0, pivot.y, 0, 0, 1, pivot.z);
+            return new Instance(entry.row(), new ClassKey(SceneryKind.MOBY, entry.kind().classId()),
+                    1023, 64, pose, BOUNDS, List.of());
+        }).toList();
+        var art = new Rac1LevelArt(Rac1ArtLevel.KERWAN, 7, Rac1DiscRevision.NTSC_U_V1_00, BOUNDS,
+                List.of(), Map.of(pull, animated, swing, mesh), instances, Map.of(), null, FOG, List.of());
+        var packed = NovalisLevelScene.prepare(art, transform, .75, KerwanLevelPresentation.PROFILE.hooks());
+        assertEquals(Set.of(0), packed.dryMotion().keySet());
+        assertEquals(Set.of(1), packed.swingTargets().keySet());
+        assertEquals(KerwanVersaTargets.PLACEMENTS.targets(), packed.parts().stream().map(
+                NovalisLevelScene.Part::versaTarget).toList());
+
+        var part = packed.parts().get(1);
+        var glint = packed.swingGlints().get(1);
+        var pose = new AuthoredSwingTargetPose(packed.swingTargets().get(1));
+        var hero = glint.center().add(0, -5, -12); // Source +Y and below the anchor.
+        NovalisCrankRenderPose.Draw draw = null;
+        for (int tick = 0; tick <= 40; tick++) {
+            draw = pose.sample(part, hero, packed.worldToSource(), packed.origin(), tick, 1);
+        }
+        Vec3 scenePivot = glint.center().subtract(packed.origin());
+        var movedPivot = draw.transform().transformPosition(scenePivot.toVector3f());
+        assertTrue(movedPivot.distance(scenePivot.toVector3f()) < .0001);
+        var forward = draw.transform().transformDirection(new Vector3f(1, 0, 0));
+        assertTrue(forward.distance(new Vector3f(0, 0, -1)) < .0001);
+        SwingshotTargetGlint.Anchor turned = glint.turned(draw.transform());
+        assertEquals(glint.center(), turned.center());
+        assertTrue(turned.across().distanceTo(new Vec3(-1, 0, 0)) < .0001);
+        assertEquals(glint.center().x - .75, draw.part().bounds().minX, .0011);
     }
 
     @Test

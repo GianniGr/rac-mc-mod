@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.novalis;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -20,6 +21,7 @@ import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Objects;
+import java.util.Set;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.Level;
@@ -115,6 +117,16 @@ class KerwanLevelRetailRenderTest {
             var targets = scene.parts().stream().map(NovalisLevelScene.Part::versaTarget)
                     .filter(Objects::nonNull).toList();
             assertEquals(KerwanVersaTargets.PLACEMENTS.targets(), targets, "Only the admitted pair has target art");
+            var pull = scene.parts().stream().filter(part -> targets.getFirst().equals(part.versaTarget()))
+                    .findFirst().orElseThrow();
+            var swing = scene.parts().stream().filter(part -> targets.getLast().equals(part.versaTarget()))
+                    .findFirst().orElseThrow();
+            var pullMotion = scene.dryMotion().get(pull.ordinal());
+            assertNotNull(pullMotion, "Pull art must supply its local sequence");
+            assertEquals(36, pullMotion.times().size());
+            assertEquals(.6, pullMotion.duration(), .0001);
+            assertEquals(Set.of(swing.ordinal()), scene.swingTargets().keySet(), "Only Swing follows player bearing");
+            assertTrue(scene.swingGlints().containsKey(swing.ordinal()));
             assertEquals(TERRAIN_FRAGMENTS + CITY_TIES + CITY_SHRUBS + STATIC_LIGHTPOSTS + targets.size(),
                     scene.parts().size(), "All supported scene draw bounds");
             assertEquals(10_638, scene.visibility().maskCount());

@@ -64,6 +64,7 @@ final class NovalisLevelRender implements AutoCloseable {
     private final int caveWallPart;
     private final boolean[] visible;
     private final Map<Integer, SwingshotTargetGlint.Anchor> swingGlints;
+    private final Map<Integer, AuthoredSwingTargetPose> swingTargets = new HashMap<>();
     private final NovalisDryMotionDraw dryMotion;
     private final NovalisPlatformRenderPose platforms;
     private final NovalisCrankRenderPose cranks;
@@ -99,6 +100,7 @@ final class NovalisLevelRender implements AutoCloseable {
         parts = scene.parts();
         visible = new boolean[parts.size()];
         swingGlints = scene.swingGlints();
+        scene.swingTargets().forEach((ordinal, binding) -> swingTargets.put(ordinal, new AuthoredSwingTargetPose(binding)));
         dryMotion = new NovalisDryMotionDraw(parts.size(), scene.dryMotion(), blocksPerUnit);
         platforms = new NovalisPlatformRenderPose(parts.size(), scene.movingAnchors());
         cranks = new NovalisCrankRenderPose(scene.staticCranks(), scene.crankParts(), origin);
@@ -165,7 +167,8 @@ final class NovalisLevelRender implements AutoCloseable {
                 } else {
                     for (Span span : resident.spans()) {
                         if (platforms.moves(span.part()) || cranks.moves(span.part())
-                                || bridgeParts.containsKey(span.part().ordinal())) {
+                                || bridgeParts.containsKey(span.part().ordinal())
+                                || swingTargets.containsKey(span.part().ordinal())) {
                             movingOpaque.add(new SpanDraw(resident, span));
                         }
                     }
@@ -193,13 +196,12 @@ final class NovalisLevelRender implements AutoCloseable {
         var view = NovalisLevelView.from(eye, client.options.getEffectiveRenderDistance(),
                 worldToSource, visibility, modelView, projection);
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        long worldTick = client.level.getGameTime();
         var player = client.player;
-        if (player != null && player.level() == client.level && player.isAlive() && !player.isSpectator()) {
-            double displacement = player.position().distanceToSqr(player.xo, player.yo, player.zo);
-            dryMotion.sample(client.level.getGameTime() + (double) partial, player, player.position(), displacement);
-        } else {
-            dryMotion.sample(client.level.getGameTime() + (double) partial, null, null, 0);
-        }
+        Vec3 playerPosition = player != null && player.level() == client.level && player.isAlive() && !player.isSpectator()
+                ? player.position() : null;
+        double displacement = playerPosition == null ? 0 : playerPosition.distanceToSqr(player.xo, player.yo, player.zo);
+        dryMotion.sample(worldTick + (double) partial, playerPosition == null ? null : player, playerPosition, displacement);
         if (!platforms.originalPlacements().isEmpty()) {
             platforms.sample(hooks.trackedPoses(client.level, partial),
                     placement -> hooks.requiresTrackedPose(client.level, placement));
@@ -215,7 +217,12 @@ final class NovalisLevelRender implements AutoCloseable {
             }
             Part tracked;
             var bridgePart = bridgeParts.get(part.ordinal());
-            if (bridgePart != null && bridge != null) {
+            var swing = target == null ? null : swingTargets.get(part.ordinal());
+            if (swing != null) {
+                var draw = swing.sample(part, playerPosition, worldToSource, origin, worldTick, partial);
+                rigidDraws[part.ordinal()] = draw;
+                tracked = draw.part();
+            } else if (bridgePart != null && bridge != null) {
                 var draw = bridgePart.draw(part, bridge, origin);
                 rigidDraws[part.ordinal()] = draw;
                 tracked = draw == null ? null : draw.part();
@@ -316,7 +323,9 @@ final class NovalisLevelRender implements AutoCloseable {
             pose.pushPose();
             try {
                 pose.translate(offset.x, offset.y, offset.z);
-                SwingshotTargetGlint.render(pose, buffers, camera, material, anchor, blocksPerUnit, tick);
+                var facing = swingTargets.containsKey(ordinal) ? rigidDraws[ordinal] : null;
+                SwingshotTargetGlint.render(pose, buffers, camera, material,
+                        facing == null ? anchor : anchor.turned(facing.transform()), blocksPerUnit, tick);
             } finally {
                 pose.popPose();
             }

@@ -48,7 +48,8 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
                          Map<Integer, Integer> staticCranks, Map<Integer, NovalisCrankRenderPose.Binding> crankParts,
                          NovalisCrankArt crankArt, NovalisCrankAudio crankAudio,
                            Map<Integer, NovalisDryMotionDraw.Binding> dryMotion,
-                           Map<Integer, SwingshotTargetGlint.Anchor> swingGlints, int caveWallPart,
+                           Map<Integer, SwingshotTargetGlint.Anchor> swingGlints,
+                           Map<Integer, AuthoredSwingTargetPose.Binding> swingTargets, int caveWallPart,
                            Map<Integer, ChairmanBridgeRenderPose.Binding> bridgeParts) {
     static final int VERTEX_BYTES = 28;
     static final int MAX_VERTICES_PER_PAGE = 32760;
@@ -105,6 +106,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         var crankParts = new HashMap<Integer, NovalisCrankRenderPose.Binding>();
         var dryMotion = new HashMap<Integer, NovalisDryMotionDraw.Binding>();
         var swingGlints = new HashMap<Integer, SwingshotTargetGlint.Anchor>();
+        var swingTargets = new HashMap<Integer, AuthoredSwingTargetPose.Binding>();
         var bridgeParts = new HashMap<Integer, ChairmanBridgeRenderPose.Binding>();
         long bytes = 0;
         int caveWallPart = -1;
@@ -153,6 +155,9 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
                 var across = localToWorld.transformDirection(new Vector3d(0, 1, 0));
                 swingGlints.put(part.ordinal(), new SwingshotTargetGlint.Anchor(
                         new Vec3(center.x, center.y, center.z), new Vec3(across.x, across.y, across.z).normalize()));
+                if (part.versaTarget() != null) {
+                    swingTargets.put(part.ordinal(), AuthoredSwingTargetPose.Binding.from(mesh.bounds(), sourceToWorld, m));
+                }
             }
             if (art.level() == Rac1ArtLevel.NOVALIS && ChairmanBridgeRenderPose.matches(instance)) {
                 bridgeParts.put(part.ordinal(), new ChairmanBridgeRenderPose.Binding(instance.id(), mesh.bounds(), localToWorld));
@@ -219,7 +224,8 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
                 List.copyOf(parts), List.copyOf(pages), List.copyOf(textures), List.copyOf(water),
                 List.copyOf(hooks.liquidGrids(art)), framesPerTick, originalPadBounds,
                 Map.copyOf(movingAnchors), Map.copyOf(staticCranks), Map.copyOf(crankParts), crankArt, crankAudio,
-                Map.copyOf(dryMotion), Map.copyOf(swingGlints), caveWallPart, Map.copyOf(bridgeParts));
+                Map.copyOf(dryMotion), Map.copyOf(swingGlints), Map.copyOf(swingTargets), caveWallPart,
+                Map.copyOf(bridgeParts));
     }
 
     static Matrix4d instanceMatrix(Matrix4dc sourceToWorld, Rac1LevelArt.Transform m) {

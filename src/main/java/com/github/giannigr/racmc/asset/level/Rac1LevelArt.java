@@ -99,7 +99,7 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
         }
     }
 
-    /** Sampled source keys for the non-colliding Novalis plants and the Waterworks decorative loop. */
+    /** Sampled local mesh poses for level scenery without gameplay motion. */
     public record DryMotion(boolean reactsToRunning, List<DryPose> poses, float duration) {
         public DryMotion {
             poses = List.copyOf(poses);
