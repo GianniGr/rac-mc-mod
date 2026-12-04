@@ -42,7 +42,7 @@ final class Rac1LevelWater {
     static Map<Integer, WaterCoverage> coverage(Rac1ArtLevel level) {
         return switch (level) {
             case NOVALIS -> NOVALIS.coverage();
-            case ARIDIA -> Map.of(854, WaterCoverage.UNSUPPORTED_LIQUID_GRID);
+            case ARIDIA -> Map.of(AridiaLiquidMedia.CLASS_ID, WaterCoverage.UNSUPPORTED_LIQUID_GRID);
             case KERWAN -> Map.of(994, WaterCoverage.UNSUPPORTED_LIQUID_GRID);
             case RILGAR_RACE_COURSE -> Map.of(RilgarSeaMedia.CLASS_ID, WaterCoverage.UNSUPPORTED_LIQUID_GRID,
                     831, WaterCoverage.MASKED_RIPPLE_COVERAGE_ONLY);

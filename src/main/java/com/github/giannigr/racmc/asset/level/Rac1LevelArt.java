@@ -16,13 +16,14 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
                               List<Fragment> terrain, Map<ClassKey, Mesh> scenery, List<Instance> instances,
                               Map<TextureKey, List<Rac1Texture>> textures, Rac1LevelVisibility visibility,
                               Rac1LevelFog fog, List<Water> waters,
-                              Optional<RilgarSeaMedia.Presentation> rilgarSea) {
+                              Optional<RilgarSeaMedia.Presentation> rilgarSea,
+                              Optional<AridiaLiquidMedia.Controller> aridiaLiquid) {
     public Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision revision, Bounds bounds,
                         List<Fragment> terrain, Map<ClassKey, Mesh> scenery, List<Instance> instances,
                         Map<TextureKey, List<Rac1Texture>> textures, Rac1LevelVisibility visibility,
                         Rac1LevelFog fog, List<Water> waters) {
         this(level, generation, revision, bounds, terrain, scenery, instances, textures, visibility, fog,
-                waters, Optional.empty());
+                waters, Optional.empty(), Optional.empty());
     }
 
     public Rac1LevelArt {

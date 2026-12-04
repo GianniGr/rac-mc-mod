@@ -6,11 +6,14 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.aridia.AridiaLiftRoutes;
 import com.github.giannigr.racmc.aridia.AridiaVersaTargets;
+import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMovement;
+import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.world.phys.AABB;
@@ -20,6 +23,11 @@ import org.junit.jupiter.api.io.TempDir;
 
 class AridiaNativeLevelTest {
     @Test
+    void aridiaLiquidRejectsAnUnpinnedOverlayOfTheCorrectSize() {
+        assertThrows(AssetFormatException.class, () -> AridiaLiquidMedia.decode(ByteBuffer.allocate(1_706_252)));
+    }
+
+    @Test
     void productionReadersFitTheLandingAndSeparateTheQuicksand(@TempDir Path temp) throws Exception {
         String path = System.getProperty("racmc.isoImage");
         assumeTrue(path != null, "Requires a locally verified RaC1 disc");
@@ -28,6 +36,13 @@ class AridiaNativeLevelTest {
             media.verifyTemporarily(Path.of(path)).get(90, TimeUnit.SECONDS);
             try (var lease = media.leaseCurrent()) {
                 var art = Rac1LevelImporter.load(lease, Rac1ArtLevel.ARIDIA);
+                assertTrue(art.waters().isEmpty());
+                if (lease.revision() == Rac1DiscRevision.NTSC_U_V1_00) {
+                    assertEquals(new AridiaLiquidMedia.Controller(0x2ea198, 0x2a4058, 0x24f748, 0x24fa80),
+                            art.aridiaLiquid().orElseThrow());
+                } else {
+                    assertTrue(art.aridiaLiquid().isEmpty());
+                }
                 var collision = Rac1StaticCollision.load(lease, AridiaLevel.SOURCE_LEVEL_ID, AridiaLevel.COLLISION);
                 System.out.printf("%s art=%s/%s/%s collision=%s bounds=%s elapsed=%.3fs%n",
                         lease.revision(), art.terrain().size(), art.instances().size(), art.textures().size(),
