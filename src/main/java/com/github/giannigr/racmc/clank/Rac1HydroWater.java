@@ -35,7 +35,7 @@ public final class Rac1HydroWater {
     }
     private static Sample observe(Player player, @Nullable AuthoredWater.Volume volume) {
         var level=player.level();var box=player.getBoundingBox().deflate(1e-4);
-        boolean water=false,lava=false,flow=false,bubbles=false;double top=box.minY;
+        boolean water=false,lava=false,nativeFlow=false,bubbles=false;double top=box.minY;
         for(var pos:BlockPos.betweenClosed(BlockPos.containing(box.minX,box.minY,box.minZ),
                 BlockPos.containing(box.maxX,box.maxY,box.maxZ))) {
             var fluid=level.getFluidState(pos);
@@ -44,7 +44,7 @@ public final class Rac1HydroWater {
             if(fluid.is(FluidTags.LAVA))lava=true;
             if(!fluid.is(FluidTags.WATER))continue;
             water=true;top=Math.max(top,surface);
-            flow|=fluid.getFlow(level,pos).lengthSqr()>1e-8;
+            nativeFlow|=fluid.getFlow(level,pos).lengthSqr()>1e-8;
             bubbles|=level.getBlockState(pos).is(Blocks.BUBBLE_COLUMN);
         }
         var eye=player.getEyePosition();var eyePos=BlockPos.containing(eye);
@@ -60,7 +60,6 @@ public final class Rac1HydroWater {
                 top = Math.max(top, box.minY + authored.depth());
                 if (!nativeEye) eyes = volume.contains(eye);
             }
-            flow |= authored.current().lengthSqr() > 0;
         }
         var down=new Vec3(0,-32,0);
         double floor=-Entity.collideBoundingBox(player,down,box,level,
@@ -80,7 +79,9 @@ public final class Rac1HydroWater {
                 &&!player.getAbilities().flying&&!player.isFallFlying()&&!player.isSleeping()
                 &&!player.isAutoSpinAttack()&&!player.onClimbable()&&!lava
                 &&!player.hasEffect(MobEffects.LEVITATION);
-        boolean propulsion=compatible&&mode==Mode.SUBMERGED&&player.hurtTime==0&&!flow&&!bubbles
+        // A bounded river current on verified Original water is swimmable under power.
+        // Yield to Minecraft fluid flows and bubble columns, which own native travel.
+        boolean propulsion=compatible&&mode==Mode.SUBMERGED&&player.hurtTime==0&&!nativeFlow&&!bubbles
                 &&!player.hasEffect(MobEffects.DOLPHINS_GRACE)
                 &&player.getAttributeValue(Attributes.WATER_MOVEMENT_EFFICIENCY)==0;
         return new Sample(mode,compatible,propulsion,player.getAirSupply()<player.getMaxAirSupply()*.15);

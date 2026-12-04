@@ -276,7 +276,7 @@ class Rac1HydroWaterOwnershipTest {
         assertTrue(Rac1HydroWater.observe(player).propulsion());
 
         volume.current = new Vec3(.01, 0, 0);
-        assertFalse(Rac1HydroWater.observe(player).propulsion());
+        assertTrue(Rac1HydroWater.observe(player).propulsion(), "An authored river current is still swimmable under power");
         volume.current = Vec3.ZERO;
         player.waterEfficiency = .5;
         assertFalse(Rac1HydroWater.observe(player).propulsion());
