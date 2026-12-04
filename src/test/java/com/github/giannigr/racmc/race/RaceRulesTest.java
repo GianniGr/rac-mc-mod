@@ -73,10 +73,10 @@ final class RaceRulesTest {
         var rider = new RaceProgress(route);
         reachInteriorGate(route, rider);
 
-        var lateral = new Vec3(-gate.forward().z, 0, gate.forward().x);
-        sweepGate(rider, gate, gate.center().add(0, 13, 0), 6);
-        sweepGate(rider, gate, gate.center().add(lateral.scale(5.6)).add(0, 7, 0), 7);
-        assertEquals(5, rider.nextGate(), "excess height or a pass outside the ramp must still miss");
+        sweepGate(rider, gate, gatePoint(gate, 0, 75.1), 6);
+        assertEquals(5, rider.nextGate(), "above the ramp ceiling");
+        sweepGate(rider, gate, gatePoint(gate, -7.6, 70.6), 7);
+        assertEquals(5, rider.nextGate(), "outside the ramp width and above the road opening");
 
         var from = new Vec3(-14.256444266371966, 65.38125, -107.8163102524861);
         var to = new Vec3(-13.93194314085746, 65.38125, -107.8163102524861);
@@ -101,30 +101,31 @@ final class RaceRulesTest {
         var route = new RilgarRaceInstallation().route();
         var gate = route.gates().get(1);
         // R43 lower-road edges project to about -2.89/+2.93; the upper deck cuts the plane
-        // at +3.21 to +8.74. Each example crosses outside the old box and rejoins its deck.
-        assertDriftsBackAfterCrossing(route, 1, -5.3, 61.2, -2, 59);
-        assertDriftsBackAfterCrossing(route, 1, 5.35, 61.2, 2, 59);
-        assertDriftsBackAfterCrossing(route, 1, 11.15, 66, 6.228, 64.666);
+        // at +3.21 to +8.74. Each example needs the wider timing window before rejoining its deck.
+        assertDriftsBackAfterCrossing(route, 1, -7.3, 61.2, -2, 59);
+        assertDriftsBackAfterCrossing(route, 1, 7.35, 61.2, 2, 59);
+        assertDriftsBackAfterCrossing(route, 1, 13.15, 66, 6.228, 64.666);
 
         var rider = riderApproaching(route, 1);
-        sweepGate(rider, gate, gatePoint(gate, -5.5, 61.2), 2);
-        sweepGate(rider, gate, gatePoint(gate, 5.55, 61.2), 3);
-        sweepGate(rider, gate, gatePoint(gate, 11.35, 66), 4);
-        sweepGate(rider, gate, gatePoint(gate, 4, 64.2), 5); // Between the two height windows.
-        assertEquals(1, rider.nextGate(), "outside edges and the gap between layers still miss");
+        sweepGate(rider, gate, gatePoint(gate, -7.5, 61.2), 2);
+        assertEquals(1, rider.nextGate(), "outside the road's right edge");
+        sweepGate(rider, gate, gatePoint(gate, 7.55, 61.2), 3);
+        assertEquals(1, rider.nextGate(), "outside the road's left edge");
+        sweepGate(rider, gate, gatePoint(gate, 13.35, 66), 4);
+        assertEquals(1, rider.nextGate(), "outside the upper deck's left edge");
     }
 
     @Test
     void tallerRampWindowCreditsRiderAndRivalButRejectsHighReverseAndSkippedCrossings() {
         var route = new RilgarRaceInstallation().route();
         var gate = route.gates().get(5);
-        // Beyond Interior's former ±3 lateral and Y=70 ceiling, but within its bounded ramp envelope.
-        Vec3 crossing = gatePoint(gate, -5.4, 70.6);
+        // Interior's ramp timing window used to stop at -5.5 laterally and Y=71.
+        Vec3 crossing = gatePoint(gate, -7.4, 74.9);
         var delta = gate.forward().scale(.15);
         Vec3 before = crossing.subtract(delta);
         Vec3 after = crossing.add(delta);
         var rider = riderApproaching(route, 5);
-        sweepGate(rider, gate, gatePoint(gate, -5.4, 71.2), 6);
+        sweepGate(rider, gate, gatePoint(gate, -7.4, 75.1), 6);
         assertEquals(5, rider.nextGate());
         rider.sweep(after, before, 7, 8);
         assertEquals(RaceProgress.Notice.WRONG_WAY, rider.notice());
@@ -150,10 +151,22 @@ final class RaceRulesTest {
     }
 
     @Test
+    void tallerInteriorRoadCreditsAnAirborneLineOutsideTheRamp() {
+        var route = new RilgarRaceInstallation().route();
+        var gate = route.gates().get(5);
+        // Beyond the old road edge and ceiling, laterally clear of the alternate opening.
+        var rider = riderApproaching(route, 5);
+        sweepGate(rider, gate, gatePoint(gate, 10.35, 68.95), 6);
+        assertEquals(5, rider.nextGate(), "above the enlarged road ceiling");
+        sweepGate(rider, gate, gatePoint(gate, 10.35, 68.75), 7);
+        assertEquals(6, rider.nextGate(), "inside the enlarged road window");
+    }
+
+    @Test
     void rockingAtExtendedFinishEdgeCanArmButCannotEarnAnyLaps() {
         var route = new RilgarRaceInstallation().route();
         var line = route.gates().getLast();
-        var crossing = gatePoint(line, 8.35, 67.7); // Near the 2.5-block margin on the survey's left edge.
+        var crossing = gatePoint(line, 10.35, 67.7); // Near the 4.5-block margin on the survey's left edge.
         var delta = line.forward().scale(.25);
         var from = crossing.subtract(delta);
         var to = crossing.add(delta);
@@ -208,10 +221,11 @@ final class RaceRulesTest {
         var rider = riderApproaching(route, 1);
         Vec3 from = sourceToWorld(108.55, 266.75, 76);
         Vec3 to = sourceToWorld(98.3, 273.05, 74.21);
-        rider.sweep(from.add(0, -2, 0), to.add(0, -2, 0), 2, 3); // Below the offset deck.
-        rider.sweep(from.add(0, 9, 0), to.add(0, 9, 0), 3, 4);   // Above the enlarged offset deck.
-        var left = new Vec3(narrow.forward().z, 0, -narrow.forward().x);
-        sweepGate(rider, narrow, narrow.center().subtract(left.scale(6)).add(0, 5.7, 0), 4);
+        sweepGate(rider, narrow, gatePoint(narrow, 4, 64.2), 2);
+        assertEquals(1, rider.nextGate(), "the two Narrow West decks must retain their vertical gap");
+        sweepGate(rider, narrow, gatePoint(narrow, 4, 73.35), 3);
+        assertEquals(1, rider.nextGate(), "above the enlarged offset deck");
+        sweepGate(rider, narrow, gatePoint(narrow, -6, 64.7), 4);
         assertEquals(1, rider.nextGate(), "must not mirror an offset opening on the other side");
 
         rider.sweep(to, from, 5, 6);
@@ -225,8 +239,12 @@ final class RaceRulesTest {
 
         var tunnel = route.gates().get(3);
         var tunnelRider = riderApproaching(route, 3);
-        sweepGate(tunnelRider, tunnel, new Vec3(tunnel.center().x, 63.5, tunnel.center().z), 4);
+        sweepGate(tunnelRider, tunnel, gatePoint(tunnel, 0, 63.5), 4);
         assertEquals(3, tunnelRider.nextGate(), "the lower-to-upper gap is not a continuous tall gate");
+        sweepGate(tunnelRider, tunnel, gatePoint(tunnel, 0, 73.6), 5);
+        assertEquals(3, tunnelRider.nextGate(), "above the enlarged tunnel shortcut opening");
+        sweepGate(tunnelRider, tunnel, gatePoint(tunnel, 0, 73.4), 6);
+        assertEquals(4, tunnelRider.nextGate(), "the taller upper opening still credits an airborne crossing");
     }
 
     @Test
@@ -316,6 +334,10 @@ final class RaceRulesTest {
         Vec3 crossing = from.lerp(to, approach / (approach - departure));
         var upperOnly = new RaceGate(gate.center(), gate.forward(), gate.alternate(), null);
         assertTrue(upperOnly.withinBounds(crossing), "test must cross the shortcut opening at gate " + index);
+        if (index == 1 || index == 3) {
+            var roadOnly = new RaceGate(gate.center(), gate.forward(), gate.road(), null);
+            assertFalse(roadOnly.withinBounds(crossing), "test must use the separate upper deck at gate " + index);
+        }
 
         var alternateRider = riderApproaching(route, index);
         alternateRider.sweep(from, to, index + 1, index + 2);
