@@ -86,10 +86,13 @@ public final class TriangleMesh {
 
     /** Copies only the candidate triangles needed to compose an ordinary movement query. */
     List<Triangle> triangles(AABB area) {
-        return nearby(area).triangleIds().stream().map(id -> {
-            Face face = faces[id];
-            return new Triangle(face.origin, face.origin.add(face.ab), face.origin.add(face.ac));
-        }).toList();
+        return nearby(area).triangleIds().stream().map(this::triangle).toList();
+    }
+
+    /** Returns the candidate face by its stable input ID. */
+    public Triangle triangle(int id) {
+        Face face = faces[id];
+        return new Triangle(face.origin, face.origin.add(face.ab), face.origin.add(face.ac));
     }
 
     Vec3 faceNormal(int triangleId) {

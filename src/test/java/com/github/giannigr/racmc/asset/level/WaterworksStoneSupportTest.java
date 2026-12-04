@@ -39,6 +39,25 @@ class WaterworksStoneSupportTest {
     }
 
     @Test
+    void completeHullAddsChecksWithoutChangingWaterworksMeshDecode() throws Exception {
+        var packed = Rac1LevelBytes.view(new byte[0x64]);
+        packed.putInt(0x10, 0x38).putFloat(0x24, .5f);
+        packed.putInt(0x40, 4).putInt(0x44, 24);
+        packed.putShort(0x50, (short) 2048).putShort(0x5a, (short) 2048);
+        packed.put(0x61, (byte) 2).put(0x62, (byte) 1).put(0x63, (byte) 31);
+        assertEquals(Rac1RigidMobyCollision.decode(packed, 3, 1),
+                Rac1RigidMobyCollision.decodeComplete(packed, 3, 1, 31));
+        packed.put(0x63, (byte) 0x9f);
+        assertEquals(0x9f, Rac1RigidMobyCollision.decode(packed, 3, 1).getFirst().surfaceType());
+        assertThrows(AssetFormatException.class, () -> Rac1RigidMobyCollision.decodeComplete(packed, 3, 1, 31));
+        packed.put(0x63, (byte) 31).putInt(0x38, 1);
+        assertEquals(1, Rac1RigidMobyCollision.decode(packed, 3, 1).size());
+        assertThrows(AssetFormatException.class, () -> Rac1RigidMobyCollision.decodeComplete(packed, 3, 1, 31));
+        packed.putInt(0x38, 0).putInt(0x3c, 32);
+        assertThrows(AssetFormatException.class, () -> Rac1RigidMobyCollision.decodeComplete(packed, 3, 1, 31));
+    }
+
+    @Test
     void keepsConnectedTopAndMovesFullBodyContactWithThePivot() throws Exception {
         var faces = new ArrayList<Rac1RigidMobyCollision.Face>();
         patch(faces, -2, 2, -2, 1.4, .005, 31); // asymmetric source-space top

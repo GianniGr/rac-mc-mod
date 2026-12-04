@@ -15,6 +15,16 @@ final class Rac1RigidMobyCollision {
 
     private Rac1RigidMobyCollision() {}
 
+    /** Requires a complete triangle-only hull with one exact source surface type. */
+    static List<Face> decodeComplete(ByteBuffer moby, int vertexCount, int faceCount, int surfaceType)
+            throws AssetFormatException {
+        var faces = decode(moby, vertexCount, faceCount);
+        require(moby.getInt(moby.getInt(0x10)) == 0, "Unexpected rigid MOBY joint counts");
+        require(faces.stream().allMatch(face -> face.surfaceType() == surfaceType),
+                "Unexpected rigid MOBY hull surface type");
+        return faces;
+    }
+
     static List<Face> decode(ByteBuffer moby, int vertexCount, int faceCount) throws AssetFormatException {
         require(fits(moby, 0, 0x28), "Missing rigid MOBY header");
         int start = moby.getInt(0x10);
