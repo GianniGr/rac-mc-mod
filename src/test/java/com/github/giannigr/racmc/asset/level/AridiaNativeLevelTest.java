@@ -17,7 +17,9 @@ import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.world.phys.AABB;
@@ -26,9 +28,49 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class AridiaNativeLevelTest {
+    private static final AridiaLiquidMedia.Controller NTSC =
+            new AridiaLiquidMedia.Controller(0x2ea198, 0x2a4058, 0x24f748, 0x24fa80);
+    private static final AridiaLiquidMedia.Controller PAL =
+            new AridiaLiquidMedia.Controller(0x2eb5d0, 0x2a5238, 0x250720, 0x250a58);
+
     @Test
-    void aridiaLiquidRejectsAnUnpinnedOverlayOfTheCorrectSize() {
-        assertThrows(AssetFormatException.class, () -> AridiaLiquidMedia.decode(ByteBuffer.allocate(1_706_252)));
+    void aridiaLiquidRejectsUnpinnedOverlaysAndUnknownEditions() {
+        assertThrows(AssetFormatException.class, () ->
+                AridiaLiquidMedia.decode(view(new byte[1_706_252]), Rac1DiscRevision.NTSC_U_V1_00));
+        assertThrows(AssetFormatException.class, () ->
+                AridiaLiquidMedia.decode(view(new byte[1_711_452]), Rac1DiscRevision.PAL_V2_00));
+        var denied = assertThrows(AssetFormatException.class, () ->
+                AridiaLiquidMedia.decode(ByteBuffer.allocate(0), null));
+        assertTrue(denied.getMessage().contains("Unverified Aridia liquid edition"));
+    }
+
+    @Test
+    void aridiaControllerChecksEachEditionAtItsOwnCallSites() throws Exception {
+        var ntscSections = controllerSections(NTSC, 0x2a40d8, 0x2a48ac, 0x2a48b4);
+        var palSections = controllerSections(PAL, 0x2a52b8, 0x2a5a8c, 0x2a5a94);
+        assertEquals(NTSC, AridiaLiquidMedia.controller(ntscSections, Rac1DiscRevision.NTSC_U_V1_00));
+        assertEquals(PAL, AridiaLiquidMedia.controller(palSections, Rac1DiscRevision.PAL_V2_00));
+        assertThrows(AssetFormatException.class, () ->
+                AridiaLiquidMedia.controller(palSections, Rac1DiscRevision.NTSC_U_V1_00));
+        // A matching class table alone cannot admit PAL with an altered draw call.
+        var text = palSections.get(6);
+        text.data().putInt(0x2a5a94 - text.address(), 0x0c000000 | NTSC.drawBlocks() >>> 2);
+        assertThrows(AssetFormatException.class, () ->
+                AridiaLiquidMedia.controller(palSections, Rac1DiscRevision.PAL_V2_00));
+    }
+
+    private static List<Rac1LevelWater.Section> controllerSections(AridiaLiquidMedia.Controller controller,
+            int initCall, int cullCall, int drawCall) {
+        var sections = new ArrayList<Rac1LevelWater.Section>(Collections.nCopies(7, null));
+        var table = view(new byte[24]);
+        table.putInt(0, 854).putInt(4, controller.update()).putInt(12, -1);
+        sections.set(3, new Rac1LevelWater.Section(0, table));
+        var text = view(new byte[drawCall - initCall + 8]);
+        text.putInt(0, 0x0c000000 | controller.initializeTable() >>> 2)
+                .putInt(cullCall - initCall, 0x0c000000 | controller.cullBlocks() >>> 2)
+                .putInt(drawCall - initCall, 0x0c000000 | controller.drawBlocks() >>> 2);
+        sections.set(6, new Rac1LevelWater.Section(initCall, text));
+        return sections;
     }
 
     @Test
@@ -61,12 +103,21 @@ class AridiaNativeLevelTest {
             gameplay.putFloat(cube + 0x30, id);
             gameplay.putFloat(cube + 0x40, 1).putFloat(cube + 0x54, 1).putFloat(cube + 0x68, 1);
         }
-        var volumes = AridiaLiquidMedia.cameraVolumes(gameplay, placements);
+        var digests = List.of(
+                "ac288e4efd8a251b675108c3c587cf6c5af851b67dc7a43a7955153e0ff80205",
+                "f7214a19d7a85d9f3bce62d86b9ad99bbf088549a5e7e20fd04f765e2734759a",
+                "0275de02d231eaf1a1f1e2618f730d7413117870ee4144bcf16d3bbacb080d33");
+        var volumes = AridiaLiquidMedia.cameraVolumes(gameplay, placements, digests);
         var group = new AridiaLiquidMedia.Group(new Rac1LiquidGrid(24, 160_000, List.of()), volumes.getFirst());
         assertTrue(group.cameraAllows(47, 0, 0)); // Inclusive face on the original cuboid.
         assertFalse(group.cameraAllows(48, 0, 0));
         gameplay.putInt(data, -1);
-        assertThrows(AssetFormatException.class, () -> AridiaLiquidMedia.cameraVolumes(gameplay, placements));
+        assertThrows(AssetFormatException.class, () -> AridiaLiquidMedia.cameraVolumes(gameplay, placements, digests));
+        gameplay.putInt(data, 46);
+        gameplay.putFloat(cuboids + 16 + 46 * 128 + 0x30, 45);
+        var denied = assertThrows(AssetFormatException.class,
+                () -> AridiaLiquidMedia.cameraVolumes(gameplay, placements, digests));
+        assertTrue(denied.getMessage().contains("Unverified Aridia mud cuboid transform"));
     }
 
     @Test
@@ -118,21 +169,14 @@ class AridiaNativeLevelTest {
             try (var lease = media.leaseCurrent()) {
                 var art = Rac1LevelImporter.load(lease, Rac1ArtLevel.ARIDIA);
                 assertTrue(art.waters().isEmpty());
-                if (lease.revision() == Rac1DiscRevision.NTSC_U_V1_00) {
-                    assertEquals(new AridiaLiquidMedia.Controller(0x2ea198, 0x2a4058, 0x24f748, 0x24fa80),
-                            art.aridiaLiquid().orElseThrow());
-                    var groups = art.aridiaMudGeometry().orElseThrow().groups();
-                    assertTrue(art.aridiaMud().orElseThrow().image().isPresent());
-                    assertEquals(Rac1LevelArt.WaterCoverage.AUTHORED_LIQUID_GRID, art.waterCoverage().get(854));
-                    assertEquals(List.of(57, 31, 20, 17, 2, 1, 8),
-                            groups.stream().map(group -> group.grid().blocks().size()).toList());
-                    assertEquals(List.of(46, 48, 48, 48, 48, 48, 49),
-                            groups.stream().map(group -> group.cameraVolume().cuboid()).toList());
-                } else {
-                    assertTrue(art.aridiaLiquid().isEmpty());
-                    assertTrue(art.aridiaMudGeometry().isEmpty());
-                    assertTrue(art.aridiaMud().isEmpty());
-                }
+                assertEquals(lease.revision() == Rac1DiscRevision.PAL_V2_00 ? PAL : NTSC, art.aridiaLiquid().orElseThrow());
+                var groups = art.aridiaMudGeometry().orElseThrow().groups();
+                assertTrue(art.aridiaMud().orElseThrow().image().isPresent());
+                assertEquals(Rac1LevelArt.WaterCoverage.AUTHORED_LIQUID_GRID, art.waterCoverage().get(854));
+                assertEquals(List.of(57, 31, 20, 17, 2, 1, 8),
+                        groups.stream().map(group -> group.grid().blocks().size()).toList());
+                assertEquals(List.of(46, 48, 48, 48, 48, 48, 49),
+                        groups.stream().map(group -> group.cameraVolume().cuboid()).toList());
                 var collision = Rac1StaticCollision.load(lease, AridiaLevel.SOURCE_LEVEL_ID, AridiaLevel.COLLISION);
                 System.out.printf("%s art=%s/%s/%s collision=%s bounds=%s elapsed=%.3fs%n",
                         lease.revision(), art.terrain().size(), art.instances().size(), art.textures().size(),

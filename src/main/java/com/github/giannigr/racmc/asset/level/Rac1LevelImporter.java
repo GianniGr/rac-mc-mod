@@ -84,7 +84,7 @@ public final class Rac1LevelImporter {
 
     private static Optional<AridiaLiquidMedia.Intake> readAridiaLiquid(Rac1ArtLevel level,
             Rac1LevelMedia source, Rac1MediaLease lease, ByteBuffer placements) throws IOException {
-        if (level != Rac1ArtLevel.ARIDIA || lease.revision() != Rac1DiscRevision.NTSC_U_V1_00) {
+        if (level != Rac1ArtLevel.ARIDIA) {
             return Optional.empty();
         }
         try {
