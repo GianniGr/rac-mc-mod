@@ -13,6 +13,8 @@ import com.github.giannigr.racmc.asset.level.Rac1LevelArt.WaterCoverage;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -25,6 +27,33 @@ class RilgarSeaMediaTest {
     private static final int CLASS_TABLE = DATA_END + 2 * 20 + 16;
     private static final int TEXT_ADDRESS = 0x2775c8;
     private static final int TEXT_OFFSET = CLASS_TABLE + 36 + 2 * 20 + 16;
+
+    @Test
+    void frameCensusPinsBothStoredComponentsAndFrameOrder() throws Exception {
+        var stored = new byte[2 * 5120];
+        stored[0] = 4;
+        stored[4096] = 5;
+        stored[5120] = 6;
+        stored[9216] = 7;
+        var hash = MessageDigest.getInstance("SHA-256");
+        hash.update(stored, 0, 5120);
+        byte[] firstHash = hash.digest();
+        hash.update(stored, 5120, 5120);
+        byte[] secondHash = hash.digest();
+        hash.update(firstHash);
+        String census = HexFormat.of().formatHex(hash.digest(secondHash));
+        var first = new Rac1LiquidGridImage.Frame(stored, 0, 4096);
+        var second = new Rac1LiquidGridImage.Frame(stored, 5120, 9216);
+        RilgarSeaMedia.verifyStoredFrames(List.of(first, second), census);
+        assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.verifyStoredFrames(List.of(second, first), census));
+        for (int changed : List.of(0, 4096)) {
+            stored[changed] ^= 1;
+            var changedFrame = new Rac1LiquidGridImage.Frame(stored, 0, 4096);
+            assertThrows(AssetFormatException.class,
+                    () -> RilgarSeaMedia.verifyStoredFrames(List.of(changedFrame, second), census));
+            stored[changed] ^= 1;
+        }
+    }
 
     @Test
     void retainsOnlyEnabledBayBlocksWithOriginalStripOrderUvColorAndFrameReferences() throws Exception {
@@ -130,10 +159,15 @@ class RilgarSeaMediaTest {
         gameplay.putFloat(box + 0x30, 10).putFloat(box + 0x34, 20).putFloat(box + 0x38, 30);
         gameplay.putFloat(box + 0x44, -1f / 3).putFloat(box + 0x50, .5f).putFloat(box + 0x68, .25f);
         var cameraGate = RilgarSeaMedia.cameraExclusions(gameplay, List.of(0)).getFirst();
+        var digest = MessageDigest.getInstance("SHA-256");
+        digest.update(gameplay.array(), box, 128);
+        String pin = HexFormat.of().formatHex(digest.digest());
+        RilgarSeaMedia.verifyCuboids(gameplay, List.of(0), pin);
         assertTrue(cameraGate.contains(10, 20, 30));
         assertTrue(cameraGate.contains(7, 22, 34));
         assertFalse(cameraGate.contains(10, 22.01f, 30));
         gameplay.putFloat(box + 0x50, .25f);
+        assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.verifyCuboids(gameplay, List.of(0), pin));
         assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.cameraExclusions(gameplay, List.of(0)));
         RilgarSeaMedia.requireEdition(Rac1DiscRevision.NTSC_U_V1_00);
         assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.requireEdition(Rac1DiscRevision.PAL_V2_00));

@@ -42,7 +42,7 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
         instances = List.copyOf(instances);
         textures = Map.copyOf(textures);
         waters = List.copyOf(waters);
-        if (level != Rac1ArtLevel.RILGAR_RACE_COURSE || revision != Rac1DiscRevision.NTSC_U_V1_00) {
+        if (level != Rac1ArtLevel.RILGAR_RACE_COURSE || !RilgarSeaMedia.supports(revision)) {
             rilgarSea = Optional.empty();
         }
         if (level != Rac1ArtLevel.ARIDIA || !AridiaLiquidMedia.matchesController(revision, aridiaLiquid.orElse(null))) {

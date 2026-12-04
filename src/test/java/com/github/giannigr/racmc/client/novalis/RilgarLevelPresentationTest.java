@@ -98,6 +98,16 @@ class RilgarLevelPresentationTest {
         assertEquals(low, RilgarLevelPresentation.bayHeight(450, false));
     }
 
+    @Test
+    void palMotionPolicyKeepsAuthoredHeightWhileFxUsesNominalSourceTicks() {
+        assertEquals(15, NovalisLevelLiquidGridRender.sourceTick(206, 200, 0, 2.5));
+        var pal = Rac1DiscRevision.PAL_V2_00;
+        assertEquals(60f, RilgarLevelPresentation.bayHeight(pal, 60f, 90, false));
+        assertEquals(60f, RilgarLevelPresentation.bayHeight(pal, 60f, 270, true));
+        assertEquals(RilgarLevelPresentation.bayHeight(90, true),
+                RilgarLevelPresentation.bayHeight(Rac1DiscRevision.NTSC_U_V1_00, 60f, 90, true));
+    }
+
     private static Rac1LevelArt art(Rac1ArtLevel level, Rac1DiscRevision revision,
                                     Optional<RilgarSeaMedia.Presentation> sea) {
         return new Rac1LevelArt(level, 1, revision, new Bounds(0, 0, 0, 1, 1, 1), List.of(),

@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.asset.level;
 
+import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.List;
 
@@ -19,6 +20,11 @@ public final class Rac1LiquidGridImage {
             }
             this.indices = Arrays.copyOfRange(stored, indices, indices + PIXELS);
             this.clut = Arrays.copyOfRange(stored, clut, clut + 1024);
+        }
+
+        void updateStoredDigest(MessageDigest digest) {
+            digest.update(indices);
+            digest.update(clut);
         }
     }
 

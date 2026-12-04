@@ -98,7 +98,7 @@ public final class Rac1LevelImporter {
 
     private static Optional<RilgarSeaMedia.Presentation> readRilgarSea(Rac1ArtLevel level, Rac1LevelMedia source,
             Rac1MediaLease lease, ByteBuffer placements, Rac1LevelTextures textures) throws IOException {
-        if (level != Rac1ArtLevel.RILGAR_RACE_COURSE || lease.revision() != Rac1DiscRevision.NTSC_U_V1_00) {
+        if (level != Rac1ArtLevel.RILGAR_RACE_COURSE || !RilgarSeaMedia.supports(lease.revision())) {
             return Optional.empty();
         }
         try {

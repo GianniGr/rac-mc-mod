@@ -7,6 +7,7 @@ import com.github.giannigr.racmc.asset.level.Rac1LevelFog;
 import com.github.giannigr.racmc.asset.level.RilgarSewerMedia;
 import com.github.giannigr.racmc.client.rilgar.RilgarLiftClient;
 import com.github.giannigr.racmc.client.rilgar.RilgarTrackAppearance;
+import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.rilgar.RilgarCourseTransform;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import java.util.List;
@@ -31,7 +32,7 @@ final class RilgarLevelPresentation {
                         var group = new NovalisLevelLiquidGridRender.Group(sea.sea().grid(), frame -> {
                             var eye = frame.sourceEye();
                             return sea.cameraAllows((float) eye.x, (float) eye.y, (float) eye.z);
-                        }, frame -> bayHeight(frame.sourceTick(), frame.hoverboard()));
+                        }, frame -> bayHeight(art.revision(), sea.sea().initialHeight(), frame.sourceTick(), frame.hoverboard()));
                         return new NovalisLevelLiquidGridRender.Input(sea.image(), bayFog, List.of(group));
                     }).toList();
                 }
@@ -68,6 +69,12 @@ final class RilgarLevelPresentation {
     static float bayHeight(long sourceTick, boolean hoverboard) {
         float angle = (sourceTick % 360) * .017444444f - 3.14f;
         return (hoverboard ? 61.5f : 59.5f) + .25f * (float) Math.sin(angle);
+    }
+
+    static float bayHeight(Rac1DiscRevision revision, float authoredHeight, long sourceTick, boolean hoverboard) {
+        // PAL r8730 binds the height store and raw counter, but not the bob expression or mode offset.
+        // Minecraft keeps the authored PAL height and plays the FX at its nominal 50 Hz source clock.
+        return revision == Rac1DiscRevision.PAL_V2_00 ? authoredHeight : bayHeight(sourceTick, hoverboard);
     }
 
     private RilgarLevelPresentation() {}
