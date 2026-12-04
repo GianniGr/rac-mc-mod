@@ -12,6 +12,8 @@ import com.github.giannigr.racmc.kerwan.KerwanCableLayout;
 import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
 import com.github.giannigr.racmc.kerwan.KerwanWallJumpEnrollment;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
+import com.github.giannigr.racmc.swingshot.AuthoredVersaTargets;
+import com.github.giannigr.racmc.swingshot.SwingshotTargets;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -41,6 +43,8 @@ public final class NovalisCollisionMedia {
                     && KerwanWallJumpEnrollment.matches(level.dimension(), profile, identity)) {
                 Rac1LedgeTraversal.enroll(serverLevel, mesh(), KerwanCableTravel::ownsTravel);
             }
+            var targets = AuthoredVersaTargets.forProfile(profile);
+            if (targets != null) SwingshotTargets.attach(level, mesh(), targets);
         }
     }
 

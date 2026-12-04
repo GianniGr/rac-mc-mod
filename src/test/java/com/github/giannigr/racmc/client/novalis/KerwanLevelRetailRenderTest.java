@@ -13,11 +13,13 @@ import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
+import com.github.giannigr.racmc.kerwan.KerwanVersaTargets;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Objects;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.Level;
@@ -110,8 +112,11 @@ class KerwanLevelRetailRenderTest {
             var selected = media.configuredPath().orElseThrow();
             long generation = media.generation();
             var scene = Rac1LevelDisplay.prepare(profile, media, selected, generation);
-            assertEquals(TERRAIN_FRAGMENTS + CITY_TIES + CITY_SHRUBS + STATIC_LIGHTPOSTS, scene.parts().size(),
-                    "All supported static draw bounds");
+            var targets = scene.parts().stream().map(NovalisLevelScene.Part::versaTarget)
+                    .filter(Objects::nonNull).toList();
+            assertEquals(KerwanVersaTargets.PLACEMENTS.targets(), targets, "Only the admitted pair has target art");
+            assertEquals(TERRAIN_FRAGMENTS + CITY_TIES + CITY_SHRUBS + STATIC_LIGHTPOSTS + targets.size(),
+                    scene.parts().size(), "All supported scene draw bounds");
             assertEquals(10_638, scene.visibility().maskCount());
             verifyLandingViews(scene);
             verifySkyline(scene);

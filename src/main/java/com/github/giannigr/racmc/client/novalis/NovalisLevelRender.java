@@ -11,6 +11,7 @@ import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Part;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Span;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Texture;
 import com.github.giannigr.racmc.sound.NovalisCrankAudio;
+import com.github.giannigr.racmc.swingshot.SwingshotTargets;
 import com.github.giannigr.racmc.water.AuthoredWater;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -185,7 +186,13 @@ final class NovalisLevelRender implements AutoCloseable {
             platforms.sample(hooks.trackedPoses(client.level, partial),
                     placement -> hooks.requiresTrackedPose(client.level, placement));
         }
+        var authoredTargets = SwingshotTargets.authoredIn(client.level);
         for (Part part : parts) {
+            var target = part.versaTarget();
+            if (target != null && (!authoredTargets.contains(target) || !client.level.hasChunkAt(target.identity().pos()))) {
+                visible[part.ordinal()] = false;
+                continue;
+            }
             Part tracked;
             if (cranks.moves(part)) {
                 var draw = cranks.sample(part, client.level, partial);

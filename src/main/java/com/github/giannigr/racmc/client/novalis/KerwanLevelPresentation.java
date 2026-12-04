@@ -3,8 +3,9 @@ package com.github.giannigr.racmc.client.novalis;
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
+import com.github.giannigr.racmc.kerwan.KerwanVersaTargets;
 
-/** Level 03's authored static city geometry and native fallback footprint. */
+/** Level 03's city geometry, authored Versa-Targets and native fallback footprint. */
 final class KerwanLevelPresentation {
     private static final NovalisLevelDepartureAppearance.Marker DEPARTURE =
             new NovalisLevelDepartureAppearance.Marker(KerwanLevel.DEPARTURE_FLOOR, 0b0001, false);
@@ -16,7 +17,8 @@ final class KerwanLevelPresentation {
                 @Override public boolean includes(Instance instance) {
                     return switch (instance.key().kind()) {
                         case TIE, SHRUB -> true;
-                        case MOBY -> isNearbyLightpost(instance);
+                        case MOBY -> isNearbyLightpost(instance)
+                                || KerwanVersaTargets.PLACEMENTS.forInstance(instance) != null;
                     };
                 }
 

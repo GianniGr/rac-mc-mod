@@ -1,10 +1,13 @@
 package com.github.giannigr.racmc.swingshot;
 
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.TriangleMesh;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.WeakHashMap;
 import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -17,15 +20,26 @@ import net.minecraft.world.phys.Vec3;
 public final class SwingshotTargets {
     public static final double MAX_QUERY_RADIUS = 30.0;
 
-    /**
-     * The level generator supplies immutable, blockless world-space anchors for its admitted
-     * terrain. Each placement has a stable, unique identity in the block cell of its anchor.
-     */
-    public interface AuthoredProvider {
-        List<SwingshotTarget> authoredSwingshotTargets();
-    }
+    private record Authored(TriangleMesh mesh, List<SwingshotTarget> targets) {}
+    private static final Map<Level, Authored> AUTHORED = new WeakHashMap<>();
 
     private SwingshotTargets() {}
+
+    /** Called with the placement input for the admitted profile, after its mesh is attached. */
+    public static synchronized void attach(Level level, TriangleMesh mesh, AuthoredVersaTargets placements) {
+        if (!level.dimension().equals(placements.profile().level())
+                || LevelTriangleMeshes.get(level).orElse(null) != mesh) {
+            throw new IllegalArgumentException("Versa-Targets require the admitted level geometry");
+        }
+        AUTHORED.put(level, new Authored(mesh, placements.targets()));
+    }
+
+    /** Client and server see authored anchors only for the exact attached, still-admitted level. */
+    public static synchronized List<SwingshotTarget> authoredIn(Level level) {
+        var binding = AUTHORED.get(level);
+        return binding != null && LevelTriangleMeshes.get(level).orElse(null) == binding.mesh()
+                ? binding.targets() : List.of();
+    }
 
     public static List<SwingshotTarget> loadedIn(ServerLevel level, Vec3 origin, double radius) {
         if (!Double.isFinite(radius) || radius < 0 || radius > MAX_QUERY_RADIUS
@@ -70,9 +84,7 @@ public final class SwingshotTargets {
     }
 
     private static Stream<SwingshotTarget> authored(ServerLevel level) {
-        if (!(level.getChunkSource().getGenerator() instanceof AuthoredProvider provider)
-                || LevelTriangleMeshes.get(level).isEmpty()) return Stream.empty();
-        return provider.authoredSwingshotTargets().stream().filter(target -> {
+        return authoredIn(level).stream().filter(target -> {
             var identity = target.identity();
             return level.dimension().equals(identity.dimension()) && level.isInWorldBounds(identity.pos())
                     && SwingshotFrame.validPoint(target.anchor())

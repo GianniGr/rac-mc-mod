@@ -13,13 +13,16 @@ import com.github.giannigr.racmc.asset.Rac1Skeleton;
 import com.github.giannigr.racmc.asset.Rac1SkinnedMesh;
 import com.github.giannigr.racmc.disc.Rac1ClassEntry;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
+import com.github.giannigr.racmc.swingshot.AuthoredVersaTargets;
+import com.github.giannigr.racmc.swingshot.SwingshotTarget;
+import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
-/** Mesh-backed, inert gameplay placements. */
+/** Draw meshes from the gameplay placement table. World behavior is admitted separately. */
 final class Rac1LevelMobys {
     static final int STRIDE = 0x78;
     private Rac1LevelMobys() {}
@@ -28,6 +31,7 @@ final class Rac1LevelMobys {
             throws AssetFormatException, IOException {
         var profile = source.profile();
         var placements = Rac1MobyPlacement.table(source);
+        var versaTargets = AuthoredVersaTargets.forArt(profile.level());
         var bits = new HashMap<Integer, Integer>();
         for (int at = (profile.terrain() + profile.ties()) * 8;
              at < mapping.limit(); at += 8) {
@@ -36,11 +40,15 @@ final class Rac1LevelMobys {
         for (int id = 0; id < profile.mobys(); id++) {
             int at = id * STRIDE;
             int clazz = Rac1MobyPlacement.classId(placements, id);
-            if (!profile.staticMobys().contains(clazz)) continue;
+            var target = versaTargets == null ? null : versaTargets.entryAt(id);
+            if (target == null && !profile.staticMobys().contains(clazz)) continue;
             checkpoint(lease);
             try {
                 var key = new ClassKey(SceneryKind.MOBY, clazz);
                 var placement = Rac1MobyPlacement.decode(profile.level(), placements, id);
+                if (target != null) {
+                    validateTargetPlacement(target, placement, placements.getInt(at + 0x0c));
+                }
                 var mesh = scenery.meshes().get(key);
                 if (mesh == null) {
                     var entry = source.coreIndex().mobyClass(clazz);
@@ -48,6 +56,7 @@ final class Rac1LevelMobys {
                     var tint = tint(placements, at);
                     mesh = profile.level() == Rac1ArtLevel.NOVALIS && NovalisDryMotion.includes(clazz)
                             ? NovalisDryMotion.read(blob, entry, scenery, tint) : mesh(blob, entry, scenery, tint, -1);
+                    if (target != null) validateTargetMesh(target.kind(), mesh);
                     scenery.meshes().put(key, mesh);
                 }
                 float distance = placements.getInt(at + 0x20);
@@ -57,12 +66,32 @@ final class Rac1LevelMobys {
                         : Rac1LevelVisibility.ALWAYS_VISIBLE;
                 scenery.addInstance(placement.row(), key, bit, distance, placement.sourcePose(), mesh, List.of());
             } catch (AssetFormatException malformed) {
+                if (target != null) {
+                    LogUtils.getLogger().debug("Original {} Versa-Target art at row {} unavailable",
+                            profile.level(), id, malformed);
+                    continue;
+                }
                 throw new AssetFormatException("Moby " + id + " (class " + clazz + "): "
                         + malformed.getMessage(), malformed);
             }
         }
         checkpoint(lease);
         return placements;
+    }
+
+    static void validateTargetPlacement(AuthoredVersaTargets.Entry target, Rac1MobyPlacement placement, int uid)
+            throws AssetFormatException {
+        require(placement.row() == target.row() && placement.classId() == target.kind().classId()
+                && target.matches(placement.sourcePose())
+                && (target.uid().isEmpty() || target.uid().getAsInt() == uid),
+                "mismatched authored Versa-Target placement");
+    }
+
+    static void validateTargetMesh(SwingshotTarget.Kind kind, Mesh mesh) throws AssetFormatException {
+        int triangles = kind == SwingshotTarget.Kind.PULL ? 264 : 528;
+        require(mesh.faces().size() == triangles
+                        && mesh.faces().stream().allMatch(face -> face.material().texture() != null),
+                "incomplete authored Versa-Target mesh");
     }
 
     static Mesh mesh(ByteBuffer blob, Rac1ClassEntry entry, Rac1LevelScenery scenery,

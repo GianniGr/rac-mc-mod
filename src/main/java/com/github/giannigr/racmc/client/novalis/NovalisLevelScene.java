@@ -16,6 +16,8 @@ import com.github.giannigr.racmc.client.novalis.NovalisLevelWaterRender.Surface;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.novalis.terrain.NovalisWaterVolume;
 import com.github.giannigr.racmc.sound.NovalisCrankAudio;
+import com.github.giannigr.racmc.swingshot.AuthoredVersaTargets;
+import com.github.giannigr.racmc.swingshot.SwingshotTarget;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -54,7 +56,12 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
             .thenComparing(Material::texture, TEXTURE_ORDER).thenComparing(Material::clampS)
             .thenComparing(Material::clampT).thenComparingInt(Material::mipBias).thenComparing(Material::chrome);
 
-    record Part(int ordinal, AABB bounds, int visibilityBit, double drawDistance) {}
+    record Part(int ordinal, AABB bounds, int visibilityBit, double drawDistance,
+                @Nullable SwingshotTarget versaTarget) {
+        Part(int ordinal, AABB bounds, int visibilityBit, double drawDistance) {
+            this(ordinal, bounds, visibilityBit, drawDistance, null);
+        }
+    }
     record Span(Part part, int first, int count, int dryFrame) {
         Span(Part part, int first, int count) { this(part, first, count, 0); }
     }
@@ -94,16 +101,18 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         AABB originalPadBounds = null;
         var terrain = art.terrain().stream().sorted(Comparator.comparingInt(Rac1LevelArt.Fragment::id)).toList();
         for (var fragment : terrain) {
-            Part part = addPart(parts, fragment.mesh().bounds(), sourceToWorld, fragment.visibilityBit(), 0);
+            Part part = addPart(parts, fragment.mesh().bounds(), sourceToWorld, fragment.visibilityBit(), 0, null);
             bytes = append(fragment.mesh(), sourceToWorld, origin, List.of(), part, bytes, packing);
         }
+        var targetPlacements = AuthoredVersaTargets.forArt(art.level());
         for (var instance : exteriorInstances(art, hooks)) {
             Mesh mesh = art.scenery().get(instance.key());
             if (mesh == null) {
                 throw new IllegalArgumentException("Unresolved level scenery mesh.");
             }
             Part part = addPart(parts, instance.bounds(), sourceToWorld, instance.visibilityBit(),
-                    instance.drawDistance() * blocksPerUnit);
+                    instance.drawDistance() * blocksPerUnit,
+                    targetPlacements == null ? null : targetPlacements.forInstance(instance));
             if (art.level() == Rac1ArtLevel.NOVALIS
                     && instance.key().id() == 280 && NovalisCrankArt.matches(instance)) {
                 staticCranks.put(part.ordinal(), instance.id());
@@ -138,7 +147,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
                 var binding = NovalisCrankRenderPose.Binding.from(instance.id(), mesh.bounds(),
                         instanceMatrix(sourceToWorld, instance.transform()));
                 var part = addPart(parts, mesh.bounds(), binding.rest(),
-                        Rac1LevelVisibility.ALWAYS_VISIBLE, instance.drawDistance() * blocksPerUnit);
+                        Rac1LevelVisibility.ALWAYS_VISIBLE, instance.drawDistance() * blocksPerUnit, null);
                 crankParts.put(part.ordinal(), binding);
                 bytes = append(mesh, binding.rest(), origin, instance.lightArgb(), part, bytes, packing);
             }
@@ -202,11 +211,11 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
     }
 
     private static Part addPart(List<Part> parts, Bounds source, Matrix4dc sourceToWorld,
-                                int visibilityBit, double drawDistance) {
+                                int visibilityBit, double drawDistance, @Nullable SwingshotTarget versaTarget) {
         if (parts.size() >= PART_LIMIT) {
             throw new IllegalArgumentException("Too many level draw bounds.");
         }
-        var part = new Part(parts.size(), worldBounds(source, sourceToWorld), visibilityBit, drawDistance);
+        var part = new Part(parts.size(), worldBounds(source, sourceToWorld), visibilityBit, drawDistance, versaTarget);
         parts.add(part);
         return part;
     }
