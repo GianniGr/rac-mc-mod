@@ -34,6 +34,7 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import org.jetbrains.annotations.Nullable;
 
 /** Launch data is scoped to the exact locked LevelStorageAccess, never a global current profile. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
@@ -76,6 +77,11 @@ public final class NovalisCollisionWorld {
         var prepared = ACTIVE.getOrDefault(level.getServer(), Map.of()).get(level.dimension());
         return prepared != null && LevelTriangleMeshes.get(level).orElse(null) == prepared.mesh()
                 ? Optional.of(prepared) : Optional.empty();
+    }
+
+    /** Race inputs are valid only on the exact level with its prepared Original mesh attached. */
+    public static @Nullable NovalisCollisionMedia.Prepared originalRaceMedia(ServerLevel level) {
+        return activeOriginal(level).filter(prepared -> prepared.rilgarRacers() != null).orElse(null);
     }
 
     static Map<ResourceKey<Level>, NovalisCollisionIdentity> identities(MinecraftServer server) {

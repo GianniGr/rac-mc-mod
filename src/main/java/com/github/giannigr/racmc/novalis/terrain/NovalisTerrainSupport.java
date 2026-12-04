@@ -61,12 +61,22 @@ public final class NovalisTerrainSupport {
      * Does not load chunks, check other occupants or move the entity.
      */
     public static boolean hasSafeSupport(ServerLevel level, Entity entity, AABB body) {
+        return hasSafePose(level, entity, body, true);
+    }
+
+    /** The same loaded, dry clearance check when another body provides footing. */
+    public static boolean hasSafeClearance(ServerLevel level, Entity entity, AABB body) {
+        return hasSafePose(level, entity, body, false);
+    }
+
+    private static boolean hasSafePose(ServerLevel level, Entity entity, AABB body, boolean requireSupport) {
         if (!level.getServer().isSameThread()) {
             return false;
         }
         CollisionGetter blocks = loadedBlocks(level, body.expandTowards(0, -CONTACT_DEPTH, 0));
         return blocks != null && NovalisExteriorWater.contact(level, body) == null && safePose(blocks, entity, body,
-                NovalisMeshContacts.clear(level, body), NovalisMeshContacts.supports(level, body, CONTACT_DEPTH));
+                NovalisMeshContacts.clear(level, body),
+                requireSupport && NovalisMeshContacts.supports(level, body, CONTACT_DEPTH), requireSupport);
     }
 
     /** A bounded block/shape view. Null means clearance cannot be established without a chunk load. */
@@ -90,17 +100,18 @@ public final class NovalisTerrainSupport {
     }
 
     static boolean safeBlocks(CollisionGetter level, Entity entity, AABB body) {
-        return safePose(level, entity, body, true, false);
+        return safePose(level, entity, body, true, false, true);
     }
 
-    private static boolean safePose(CollisionGetter level, Entity entity, AABB body, boolean meshClear, boolean meshSupport) {
+    private static boolean safePose(CollisionGetter level, Entity entity, AABB body,
+                                    boolean meshClear, boolean meshSupport, boolean requireSupport) {
         double centerX = (body.minX + body.maxX) / 2;
         double centerZ = (body.minZ + body.maxZ) / 2;
         double radius = Math.min(0.125, Math.min(body.getXsize(), body.getZsize()) / 4);
         var contact = new AABB(centerX - radius, body.minY - CONTACT_DEPTH, centerZ - radius,
                 centerX + radius, body.minY, centerZ + radius);
         return meshClear && level.noBlockCollision(entity, body)
-                && (meshSupport || level.getBlockCollisions(entity, contact).iterator().hasNext())
+                && (!requireSupport || meshSupport || level.getBlockCollisions(entity, contact).iterator().hasNext())
                 && BlockPos.betweenClosedStream(body.expandTowards(0, -CONTACT_DEPTH, 0).deflate(EPSILON))
                         .noneMatch(pos -> EntityType.PLAYER.isBlockDangerous(level.getBlockState(pos))
                                 || !level.getFluidState(pos).isEmpty());

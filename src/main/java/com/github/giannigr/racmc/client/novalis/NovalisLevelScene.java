@@ -130,6 +130,9 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
                                 hooks.movingAnchor(new Vec3(pivot.x, pivot.y, pivot.z)), hooks.showUntrackedSupport()));
             }
             var localToWorld = instanceMatrix(sourceToWorld, m);
+            if (hooks.isAcceptedRigidPart(instance)) {
+                crankParts.put(part.ordinal(), NovalisCrankRenderPose.Binding.accepted(instance.id(), mesh.bounds(), localToWorld));
+            }
             bytes = append(mesh, localToWorld, origin, instance.lightArgb(), part, bytes, packing);
             if (mesh.dryMotion() != null) {
                 var motion = mesh.dryMotion();

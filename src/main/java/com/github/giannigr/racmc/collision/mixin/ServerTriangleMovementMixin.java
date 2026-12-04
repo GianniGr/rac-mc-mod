@@ -1,6 +1,6 @@
 package com.github.giannigr.racmc.collision.mixin;
 
-import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.MovingTriangleViews;
 import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMovement;
@@ -87,12 +87,12 @@ abstract class ServerTriangleMovementMixin {
     private void racmc$capturePacketTrial(CallbackInfo callback,
             @Local(ordinal = 0) double x, @Local(ordinal = 1) double y, @Local(ordinal = 2) double z,
             @Share("triangleTrial") LocalRef<TriangleMovement.PacketTrial> trial) {
-        TriangleMesh mesh = LevelTriangleMeshes.get(player.level()).orElse(null);
-        if (!player.noPhysics && (mesh != null || NovalisMechanismCollision.active(player.level()))) {
+        if (!player.noPhysics) {
             AABB body = player.getBoundingBox();
             Vec3 delta = new Vec3(x - player.getX(), y - player.getY(), z - player.getZ());
             AABB bounds = body.expandTowards(delta).inflate(0, player.maxUpStep(), 0);
-            if (mesh != null && TriangleMovement.near(mesh, bounds)
+            var collision = MovingTriangleViews.movement(player.level(), bounds.inflate(1e-4));
+            if (!collision.ready() || collision.mesh() != null && TriangleMovement.near(collision.mesh(), bounds)
                     || !NovalisMechanismCollision.pieces(player.level(), bounds).isEmpty()) {
                 trial.set(new TriangleMovement.PacketTrial(player));
             }
@@ -118,10 +118,12 @@ abstract class ServerTriangleMovementMixin {
 
     @Unique
     private boolean racmc$groundAt(boolean packetGround, AABB body) {
-        TriangleMesh mesh = LevelTriangleMeshes.get(player.level()).orElse(null);
         if (player.noPhysics || player.isSleeping()) {
             return packetGround;
         }
+        var collision = MovingTriangleViews.movement(player.level(), body.inflate(1e-4));
+        if (!collision.ready()) return false;
+        TriangleMesh mesh = collision.mesh();
         if (TriangleMovement.supportedByReceiver(player, body)) return true;
         if (mesh == null) return packetGround;
         return TriangleMovement.supported(mesh, body) || TriangleMovement.supportedByVanilla(player, body);
@@ -129,7 +131,7 @@ abstract class ServerTriangleMovementMixin {
 
     @Inject(method = "noBlocksAround", at = @At("HEAD"), cancellable = true)
     private void racmc$meshStopsFloating(Entity entity, CallbackInfoReturnable<Boolean> callback) {
-        TriangleMesh mesh = LevelTriangleMeshes.get(entity.level()).orElse(null);
+        TriangleMesh mesh = MovingTriangleViews.movement(entity.level(), entity.getBoundingBox().inflate(1e-4)).mesh();
         if (mesh != null && TriangleMovement.supported(mesh, entity.getBoundingBox())
                 || TriangleMovement.supportedByReceiver(entity, entity.getBoundingBox())) {
             callback.setReturnValue(false);
@@ -140,9 +142,10 @@ abstract class ServerTriangleMovementMixin {
             target = "Lnet/minecraft/world/entity/Entity;move(Lnet/minecraft/world/entity/MoverType;Lnet/minecraft/world/phys/Vec3;)V"))
     private void racmc$captureVehicleTrial(Entity vehicle, MoverType type, Vec3 motion, Operation<Void> original,
             @Share("vehicleTriangleTrial") LocalRef<TriangleMovement.PacketTrial> trial) {
-        TriangleMesh mesh = LevelTriangleMeshes.get(vehicle.level()).orElse(null);
         AABB bounds = vehicle.getBoundingBox().expandTowards(motion).inflate(0, vehicle.maxUpStep(), 0);
-        if (!vehicle.noPhysics && (mesh != null && TriangleMovement.near(mesh, bounds)
+        var collision = MovingTriangleViews.movement(vehicle.level(), bounds.inflate(1e-4));
+        if (!vehicle.noPhysics && (!collision.ready()
+                || collision.mesh() != null && TriangleMovement.near(collision.mesh(), bounds)
                 || !NovalisMechanismCollision.pieces(vehicle.level(), bounds).isEmpty())) {
             trial.set(new TriangleMovement.PacketTrial(vehicle));
         }

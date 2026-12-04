@@ -18,8 +18,12 @@ final class RaceAttempt {
     private long elapsed;
 
     RaceAttempt(RaceCourse course, List<RaceRival.Lane> lanes) {
+        this(lanes.stream().map(lane -> new RaceRival(lane, course.route())).toList(), course);
+    }
+
+    RaceAttempt(List<RaceRival> rivals, RaceCourse course) {
         this.course = course;
-        rivals = lanes.stream().map(lane -> new RaceRival(lane, course.route())).toList();
+        this.rivals = List.copyOf(rivals);
     }
 
     record Effect(boolean recover, boolean contact, int boostTicks) {}

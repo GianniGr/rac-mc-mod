@@ -55,13 +55,17 @@ final class RaceTravel {
 
         var origin = new Berth(player.position(), player.getYRot(), player.getXRot());
         var target = route == Route.RETURN ? player.server.overworld() : player.server.getLevel(course.level());
+        if (target == null || !origin.valid()) return Request.UNAVAILABLE;
         var destination = switch (route) {
-            case WATERFRONT -> new Berth(RilgarCity.LANDING, RilgarCity.LANDING_YAW, 0);
+            case WATERFRONT -> {
+                var feet = RilgarCity.landing(target);
+                yield feet == null ? null : new Berth(feet, RilgarCity.LANDING_YAW, 0);
+            }
             case COURSE -> new Berth(course.entry().feet(), course.entry().yaw(), 0);
             case RETURN -> saved(player);
         };
-        if (destination == null) return Request.NO_RETURN;
-        if (target == null || !origin.valid() || !destination.valid()) return Request.UNAVAILABLE;
+        if (destination == null) return route == Route.RETURN ? Request.NO_RETURN : Request.UNAVAILABLE;
+        if (!destination.valid()) return Request.UNAVAILABLE;
         var box = standingAt(player, destination);
         var chunks = NovalisTerrainSupport.requiredChunks(box);
         if (chunks.isEmpty() || chunks.size() > 4 || !target.getWorldBorder().isWithinBounds(box)) {

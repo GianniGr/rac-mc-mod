@@ -1,6 +1,6 @@
 package com.github.giannigr.racmc.collision.mixin;
 
-import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.MovingTriangleViews;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
@@ -19,11 +19,13 @@ abstract class PlayerTriangleMovementMixin {
             target = "Lnet/minecraft/world/level/Level;noCollision(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;)Z"))
     private boolean racmc$meshSneakSupport(boolean vanillaEmpty, double x, double z, float distance) {
         Player player = (Player) (Object) this;
-        TriangleMesh mesh = LevelTriangleMeshes.get(player.level()).orElse(null);
         if (!vanillaEmpty || distance <= 0) {
             return vanillaEmpty;
         }
         AABB body = player.getBoundingBox().move(x, 0, z);
+        var collision = MovingTriangleViews.movement(player.level(), body.inflate(0, 2 * distance, 0).inflate(1e-4));
+        if (!collision.ready()) return true;
+        TriangleMesh mesh = collision.mesh();
         if (TriangleMovement.supportedByReceiver(player, body, distance)) {
             return false;
         }
@@ -53,12 +55,13 @@ abstract class PlayerTriangleMovementMixin {
     }
 
     private static boolean racmc$meshFits(Player player, Pose pose) {
-        TriangleMesh mesh = LevelTriangleMeshes.get(player.level()).orElse(null);
         AABB box = player.getDimensions(pose).makeBoundingBox(player.position());
         if (!TriangleMovement.hasVolume(box)) {
             return true;
         }
-        return (mesh == null || !mesh.overlaps(box)) && NovalisMechanismCollision.pieces(player.level(), box)
+        var collision = MovingTriangleViews.movement(player.level(), box.inflate(1e-4));
+        return collision.ready() && (collision.mesh() == null || !collision.mesh().overlaps(box))
+                && NovalisMechanismCollision.pieces(player.level(), box)
                 .stream().noneMatch(piece -> piece.overlaps(box) && !contains(player.getBoundingBox(), box));
     }
 

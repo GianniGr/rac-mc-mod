@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.race;
 
 import com.github.giannigr.racmc.hoverboard.Rac1Hoverboard;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionWorld;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -14,11 +15,6 @@ import org.jetbrains.annotations.Nullable;
 
 /** Binds the Rilgar terrain and hoverboard seam to the course-neutral race. */
 final class RilgarRaceInstallation implements RaceCourse {
-    private static final int INTERIOR_GATE = 5;
-    // The 5.51-block ramp lip is centered near this plane. Keep its jump opening above
-    // the middle of the road gate, with room for boosted and unboosted trajectories.
-    private static final RaceGate.UpperOpening INTERIOR_RAMP = new RaceGate.UpperOpening(3, 70);
-
     private final RaceRoute route;
     private final List<Pose> grid;
     private final List<Pose> recoveries;
@@ -29,8 +25,9 @@ final class RilgarRaceInstallation implements RaceCourse {
     RilgarRaceInstallation() {
         var gates = new ArrayList<RaceGate>();
         for (var gate : RilgarRaceCourse.gates()) {
-            gates.add(new RaceGate(gate.center(), gate.forward(), gate.halfWidth(), gate.minY(), gate.maxY(),
-                    gates.size() == INTERIOR_GATE ? INTERIOR_RAMP : null));
+            var alternate = gate.alternate();
+            gates.add(new RaceGate(gate.center(), gate.forward(), opening(gate.road()),
+                    alternate == null ? null : opening(alternate)));
         }
         var legs = RilgarRaceCourse.rankLegs();
         route = new RaceRoute(gates, legs.stream().map(RaceRoute.Leg::along).toList(), 3, true);
@@ -39,6 +36,10 @@ final class RilgarRaceInstallation implements RaceCourse {
         rivals = RilgarRacers.fit(grid, legs, gates.getLast());
         entry = pose(RilgarRaceCourse.entry());
         exit = pose(RilgarRaceCourse.exit());
+    }
+
+    private static RaceGate.Opening opening(RilgarRaceCourse.Gate.Opening bounds) {
+        return new RaceGate.Opening(bounds.minLateral(), bounds.maxLateral(), bounds.minY(), bounds.maxY());
     }
 
     private static Pose pose(RilgarRaceCourse.Pose pose) {
@@ -53,6 +54,25 @@ final class RilgarRaceInstallation implements RaceCourse {
     @Override public RaceRoute route() { return route; }
     @Override public List<RaceRival.Lane> rivals() { return rivals; }
     @Override public List<RacePickup> pickups() { return RilgarBoosts.PICKUPS; }
+
+    @Override public @Nullable List<RaceRival> rivalField(ServerLevel level) {
+        if (usesOriginalGeometry(level)) {
+            var prepared = NovalisCollisionWorld.originalRaceMedia(level);
+            return prepared == null ? null : RilgarRacers.original(prepared.rilgarRacers(), prepared.mesh(), route);
+        }
+        return NovalisCollisionWorld.matchesActiveGeometry(level) ? RaceCourse.super.rivalField(level) : null;
+    }
+
+    @Override public boolean raceGeometryReady(ServerLevel level) {
+        if (usesOriginalGeometry(level)) {
+            return NovalisCollisionWorld.originalRaceMedia(level) != null;
+        }
+        return NovalisCollisionWorld.matchesActiveGeometry(level);
+    }
+
+    private static boolean usesOriginalGeometry(ServerLevel level) {
+        return NovalisCollisionWorld.identity(level.getServer(), level.dimension()).original();
+    }
 
     @Override
     public List<Pose> recovery(int nextGate, Vec3 rider) {
@@ -70,6 +90,11 @@ final class RilgarRaceInstallation implements RaceCourse {
 
     @Override public boolean ready(ServerLevel level, Pose pose) {
         return RilgarRaceCourse.isReady(level, new RilgarRaceCourse.Pose(pose.feet(), pose.yaw()));
+    }
+
+    @Override public @Nullable Pose fitRecoveryPose(ServerLevel level, Pose candidate) {
+        var feet = RilgarRaceCourse.fitRecoveryFeet(level, candidate.feet());
+        return feet == null ? null : new Pose(feet, candidate.yaw());
     }
 
     @Override public boolean outOfBounds(Vec3 feet) { return RilgarRaceCourse.isOutOfBounds(feet); }

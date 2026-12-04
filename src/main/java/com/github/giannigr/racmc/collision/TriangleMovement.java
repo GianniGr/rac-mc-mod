@@ -82,7 +82,7 @@ public final class TriangleMovement {
     }
 
     public static boolean usesMeshGround(Entity entity) {
-        TriangleMesh mesh = LevelTriangleMeshes.get(entity.level()).orElse(null);
+        TriangleMesh mesh = MovingTriangleViews.movement(entity.level(), entity.getBoundingBox().inflate(CONTACT_DEPTH)).mesh();
         return mesh != null && entity.onGround()
                 && supported(mesh, entity.getBoundingBox()) && !supportedByVanilla(entity, entity.getBoundingBox());
     }
@@ -116,13 +116,15 @@ public final class TriangleMovement {
      * For routes near the mesh require the composed move to have reached a clear destination.
      */
     public static boolean rejectsEndpoint(Entity entity, AABB start, Vec3 target) {
-        TriangleMesh mesh = LevelTriangleMeshes.get(entity.level()).orElse(null);
         if (entity.noPhysics || !hasVolume(start)) {
             return false;
         }
         Vec3 error = target.subtract(entity.position());
         AABB destination = entity.getBoundingBox().move(error);
         AABB route = start.minmax(destination).minmax(entity.getBoundingBox()).inflate(0, entity.maxUpStep(), 0);
+        var collision = MovingTriangleViews.movement(entity.level(), route.inflate(CONTACT_DEPTH));
+        if (!collision.ready()) return true;
+        TriangleMesh mesh = collision.mesh();
         if (mesh != null && near(mesh, route) && (!reaches(error, Vec3.ZERO) || mesh.overlaps(destination))) {
             return true;
         }

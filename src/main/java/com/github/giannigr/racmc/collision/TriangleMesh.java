@@ -69,6 +69,14 @@ public final class TriangleMesh {
         return faces.length;
     }
 
+    /** Copies only the candidate triangles needed to compose an ordinary movement query. */
+    List<Triangle> triangles(AABB area) {
+        return nearby(area).triangleIds().stream().map(id -> {
+            Face face = faces[id];
+            return new Triangle(face.origin, face.origin.add(face.ab), face.origin.add(face.ac));
+        }).toList();
+    }
+
     Vec3 faceNormal(int triangleId) {
         return faces[triangleId].axes.getFirst().direction;
     }

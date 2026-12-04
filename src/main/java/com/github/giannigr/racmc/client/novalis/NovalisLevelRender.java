@@ -195,7 +195,7 @@ final class NovalisLevelRender implements AutoCloseable {
             }
             Part tracked;
             if (cranks.moves(part)) {
-                var draw = cranks.sample(part, client.level, partial);
+                var draw = cranks.sample(part, client.level, partial, hooks);
                 crankDraws[part.ordinal()] = draw;
                 tracked = draw == null ? null : draw.part();
             } else {

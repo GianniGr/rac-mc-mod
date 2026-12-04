@@ -16,6 +16,10 @@ import org.joml.Vector3d;
 /** GPU geometry is held in its rest placement; draw and cull from the same accepted receiver sample. */
 final class NovalisCrankRenderPose {
     record Binding(int placement, int crank, Bounds localBounds, Matrix4dc rest, MechanismTrack track) {
+        static Binding accepted(int placement, Bounds bounds, Matrix4dc authored) {
+            return new Binding(placement, -1, bounds, authored, null);
+        }
+
         static Binding from(int placement, Bounds bounds, Matrix4dc authored) {
             for (var receiver : NovalisMechanismTracks.RECEIVERS) {
                 if (receiver.placement() == placement) {
@@ -54,8 +58,12 @@ final class NovalisCrankRenderPose {
         return id != null && CrankClient.installed(level, id);
     }
 
-    Draw sample(NovalisLevelScene.Part part, ClientLevel level, float partial) {
+    Draw sample(NovalisLevelScene.Part part, ClientLevel level, float partial, Rac1LevelPresentation.Hooks hooks) {
         var binding = dynamic.get(part.ordinal());
+        if (binding.crank() == -1) {
+            var pose = hooks.acceptedRigidPose(level, binding.placement(), binding.rest());
+            return pose == null ? null : transform(part, binding, pose, origin);
+        }
         var frame = CrankClient.frame(level, binding.crank());
         if (frame == null) return null;
         var moved = binding.moved(CrankClient.progress(level, binding.crank(), partial),

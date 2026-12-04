@@ -27,6 +27,8 @@ record Rac1LevelPresentation(Rac1ArtLevel artLevel, ResourceKey<Level> dimension
         default boolean showUntrackedSupport() { return true; }
         default boolean requiresTrackedPose(ClientLevel level, int placement) { return false; }
         default Map<Integer, Vec3> trackedPoses(ClientLevel level, float partialTick) { return Map.of(); }
+        default boolean isAcceptedRigidPart(Instance instance) { return false; }
+        default @Nullable Matrix4dc acceptedRigidPose(ClientLevel level, int placement, Matrix4dc rest) { return null; }
         default @Nullable NovalisLevelDepartureAppearance.Marker departureMarker() { return null; }
         default void opaqueDrawn(ClientLevel level, LevelRenderer renderer, NovalisLevelRender art) {}
         default void release(NovalisLevelRender art) {}

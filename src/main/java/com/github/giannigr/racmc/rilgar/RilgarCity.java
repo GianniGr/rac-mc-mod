@@ -1,6 +1,10 @@
 package com.github.giannigr.racmc.rilgar;
 
+import com.github.giannigr.racmc.collision.TriangleMesh;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /** Feet positions on the native public city route, in the existing Rilgar dimension. */
 public final class RilgarCity {
@@ -13,6 +17,16 @@ public final class RilgarCity {
     public static final Vec3 HOST_RESULT_STAND = new Vec3(36.1325, 83, 48.1775);
 
     private RilgarCity() {}
+
+    /** The same waterfront X/Z and yaw are used for operator and ship travel. */
+    public static @Nullable Vec3 landing(Level level) {
+        var mesh = RilgarTerrain.mesh(level);
+        return mesh == null ? LANDING : originalLanding(mesh);
+    }
+
+    static @Nullable Vec3 originalLanding(TriangleMesh mesh) {
+        return RilgarTerrain.fitFeet(mesh, LANDING, EntityType.PLAYER.getDimensions().makeBoundingBox(LANDING), .125);
+    }
 
     public static boolean nearReturnMarker(Vec3 feet) {
         return feet.distanceToSqr(LANDING) <= 4;

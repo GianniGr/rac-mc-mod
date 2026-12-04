@@ -51,6 +51,7 @@ final class RaceLobbies implements RilgarRaceLobby.Backend {
         var course = race.course(player);
         if (course == null || !RaceServer.canStage(player)) return denied(INVALID_HOST);
         if (race.occupied(course)) return denied(BUSY);
+        if (!course.raceGeometryReady(player.serverLevel())) return denied(ORIGINAL_UNAVAILABLE);
         var lobby = forming.get(course.level());
         if (lobby != null) {
             if (mode != Mode.FRIENDS || matching(player, host) == null) return denied(BUSY);
@@ -184,6 +185,7 @@ final class RaceLobbies implements RilgarRaceLobby.Backend {
             case STARTED -> STARTED;
             case BUSY -> BUSY;
             case MOUNT_DENIED -> MOUNT_DENIED;
+            case ORIGINAL_UNAVAILABLE -> ORIGINAL_UNAVAILABLE;
             default -> UNSAFE;
         };
     }

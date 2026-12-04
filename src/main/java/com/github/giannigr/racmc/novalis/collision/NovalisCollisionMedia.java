@@ -1,19 +1,27 @@
 package com.github.giannigr.racmc.novalis.collision;
 
+import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.level.KerwanCableMedia;
-import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.asset.level.NovalisWaterworksMedia;
+import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
+import com.github.giannigr.racmc.asset.level.RilgarLiftMedia;
+import com.github.giannigr.racmc.asset.level.RilgarRacerMedia;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.collision.TriangleMesh;
+import com.github.giannigr.racmc.disc.DiscFormatException;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.kerwan.KerwanCableLayout;
 import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
 import com.github.giannigr.racmc.kerwan.KerwanWallJumpEnrollment;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
+import com.github.giannigr.racmc.rilgar.RilgarCollisionProfile;
+import com.github.giannigr.racmc.rilgar.lift.RilgarLiftDistrict;
 import com.github.giannigr.racmc.swingshot.AuthoredVersaTargets;
 import com.github.giannigr.racmc.swingshot.SwingshotTargets;
+import com.github.giannigr.racmc.wad.WadFormatException;
+import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -24,18 +32,41 @@ import net.minecraft.Util;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import org.jetbrains.annotations.Nullable;
 
 public final class NovalisCollisionMedia {
     public static final long LOAD_TIMEOUT_SECONDS = 90;
     public record Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
                            Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
-                           List<KerwanCableLayout.Route> cables) {
+                           List<KerwanCableLayout.Route> cables,
+                           List<RilgarLiftMedia.Definition> rilgarLifts,
+                           @Nullable RilgarRacerMedia.Routes rilgarRacers) {
+        public Prepared {
+            cables = List.copyOf(cables);
+            rilgarLifts = List.copyOf(rilgarLifts);
+        }
+
+        public Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
+                        Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks) {
+            this(profile, identity, collision, waterworks, List.of());
+        }
+
+        public Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
+                        Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
+                        List<KerwanCableLayout.Route> cables) {
+            this(profile, identity, collision, waterworks, cables, List.of(), null);
+        }
+
         public TriangleMesh mesh() {
             return collision.mesh();
         }
 
         public void attach(Level level) {
             LevelTriangleMeshes.register(level, mesh());
+            RilgarCollisionProfile.attach(level, profile, mesh());
+            if (profile == RilgarCollisionProfile.DISTRICT && level instanceof ServerLevel serverLevel) {
+                RilgarLiftDistrict.attach(serverLevel, identity, rilgarLifts);
+            }
             NovalisExteriorProfile.attach(level, profile, collision, waterworks);
             if (!cables.isEmpty()) KerwanCableTravel.attach(level, mesh(), cables);
             KerwanWallJumpEnrollment.attach(level, profile, identity, mesh());
@@ -57,14 +88,14 @@ public final class NovalisCollisionMedia {
 
     public static Prepared load(Source source) throws Exception {
         var profile = OriginalCollisionProfiles.NOVALIS;
-        return load(source, java.util.List.of(profile)).get(profile.level());
+        return load(source, List.of(profile), false).get(profile.level());
     }
 
     public static Map<ResourceKey<Level>, Prepared> loadMatching(Source source,
             Map<ResourceKey<Level>, NovalisCollisionIdentity> expected) throws Exception {
         var profiles = new java.util.ArrayList<OriginalCollisionProfile>();
         for (var entry : expected.entrySet()) profiles.add(OriginalCollisionProfiles.require(entry.getKey(), entry.getValue()));
-        var prepared = load(source, profiles);
+        var prepared = load(source, profiles, false);
         for (var entry : expected.entrySet()) {
             if (!entry.getValue().equals(prepared.get(entry.getKey()).identity())) {
                 throw new IOException("Verified local collision does not match the requested identity");
@@ -73,8 +104,8 @@ public final class NovalisCollisionMedia {
         return prepared;
     }
 
-    private static Map<ResourceKey<Level>, Prepared> load(Source source, Collection<OriginalCollisionProfile> profiles)
-            throws Exception {
+    private static Map<ResourceKey<Level>, Prepared> load(Source source, Collection<OriginalCollisionProfile> profiles,
+            boolean includeRaceSimulation) throws Exception {
         if (profiles.isEmpty()) return Map.of();
         Map<ResourceKey<Level>, Prepared> prepared = new LinkedHashMap<>();
         try (var lease = source.lease()) {
@@ -88,16 +119,31 @@ public final class NovalisCollisionMedia {
                 }
                 var identity = new NovalisCollisionIdentity(profile.version(), digest);
                 prepared.put(profile.level(), new Prepared(profile, identity, collision,
-                        NovalisExteriorProfile.prepare(profile, lease), KerwanCableMedia.prepare(profile, collision, lease)));
+                        NovalisExteriorProfile.prepare(profile, lease),
+                        KerwanCableMedia.prepare(profile, collision, lease),
+                        RilgarCollisionProfile.prepareLifts(profile, collision, lease),
+                        includeRaceSimulation ? prepareRacers(profile, lease) : null));
             }
             lease.checkValid();
         }
         return Map.copyOf(prepared);
     }
 
+    private static @Nullable RilgarRacerMedia.Routes prepareRacers(OriginalCollisionProfile profile,
+            Rac1MediaLease lease) throws IOException {
+        if (profile != RilgarCollisionProfile.ORIGINAL && profile != RilgarCollisionProfile.DISTRICT) return null;
+        try {
+            return RilgarRacerMedia.load(lease);
+        } catch (AssetFormatException | DiscFormatException | WadFormatException failure) {
+            // Race-only incompatibility leaves the world in Original mode, with race admission disabled.
+            LogUtils.getLogger().warn("Original Rilgar race routes could not be verified");
+            return null;
+        }
+    }
+
     static Map<ResourceKey<Level>, Prepared> await(Source source, Collection<OriginalCollisionProfile> profiles)
             throws Exception {
-        var load = Util.backgroundExecutor().submit(() -> load(source, profiles));
+        var load = Util.backgroundExecutor().submit(() -> load(source, profiles, true));
         try {
             return load.get(LOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } finally {

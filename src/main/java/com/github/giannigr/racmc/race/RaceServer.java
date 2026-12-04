@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.race;
 import com.github.giannigr.racmc.loot.Rac1BoltLedger;
 import com.github.giannigr.racmc.novalis.terrain.ArrivalOccupancy;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.rilgar.RilgarTerrain;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -21,7 +22,7 @@ import org.jetbrains.annotations.Nullable;
 
 /** One server-thread reservation and running session per physical course. */
 final class RaceServer {
-    enum Start { STARTED, WRONG_COURSE, BUSY, NOT_AT_START, UNSAFE, MOUNT_DENIED }
+    enum Start { STARTED, WRONG_COURSE, BUSY, NOT_AT_START, UNSAFE, MOUNT_DENIED, ORIGINAL_UNAVAILABLE }
 
     private static final int TIME_LIMIT = 20 * 60 * 15;
     private static final double ENTRY_REACH_SQR = 3 * 3;
@@ -67,9 +68,11 @@ final class RaceServer {
     Start admit(RaceCourse course, UUID id, List<ServerPlayer> players, @Nullable RilgarRaceLobby.Host host) {
         if (occupied(course)) return Start.BUSY;
         var level = players.getFirst().serverLevel();
+        var field = course.rivalField(level);
+        if (field == null) return Start.ORIGINAL_UNAVAILABLE;
         var entrants = new ArrayList<Entrant>();
         var assigned = new ArrayList<AABB>();
-        var lanes = new ArrayList<RaceRival.Lane>();
+        var rivals = new ArrayList<RaceRival>();
         boolean solo = players.size() == 1;
         var grid = course.grid();
         if (players.size() > grid.size()) return Start.UNSAFE;
@@ -90,15 +93,16 @@ final class RaceServer {
                 if (slot == 0) return Start.UNSAFE;
             }
             if (slot == 0) continue;
-            if (course.ready(level, pose)) {
-                lanes.add(course.rivals().get(slot - 1));
+            var rival = field.get(slot - 1);
+            if (course.ready(level, rival.stagingPose(pose))) {
+                rivals.add(rival);
             } else if (solo) {
                 return Start.UNSAFE;
             }
         }
         if (entrants.size() != players.size()) return Start.UNSAFE;
 
-        var run = new Run(course, level, id, entrants, lanes, host);
+        var run = new Run(course, level, id, entrants, rivals, host);
         // Spawn, teleport and mount callbacks may dispatch other mod listeners inline.
         running.put(course.level(), run);
         try {
@@ -125,6 +129,7 @@ final class RaceServer {
                 if (!entrant.valid(level) || !RaceGate.finite(entrant.anchor)
                         || entrant.anchor.distanceToSqr(entrant.grid.feet()) > PLACEMENT_EPSILON_SQR) return Start.MOUNT_DENIED;
             }
+            if (!course.raceGeometryReady(level)) return Start.ORIGINAL_UNAVAILABLE;
             if (run.aborted || run.entrants.stream().anyMatch(entrant -> !entrant.valid(level))) {
                 return Start.MOUNT_DENIED;
             }
@@ -185,6 +190,11 @@ final class RaceServer {
     }
 
     private void tick(Run run) {
+        if (!run.course.raceGeometryReady(run.level)) {
+            for (var entrant : run.entrants) abandon(run, entrant, false);
+            retireIfEmpty(run);
+            return;
+        }
         long now = run.level.getGameTime();
         for (var entrant : run.entrants) {
             if (entrant.active && !entrant.valid(run.level)) abandon(run, entrant, false);
@@ -261,8 +271,10 @@ final class RaceServer {
     }
 
     private void recover(Run run, Entrant entrant) {
-        for (var pose : run.course.recovery(entrant.state.progress().nextGate(), entrant.anchor)) {
-            if (ready(run.course, entrant.player, pose) && entrant.board.recover(entrant.player, pose)) {
+        for (var candidate : run.course.recovery(entrant.state.progress().nextGate(), entrant.anchor)) {
+            var fitted = run.course.fitRecoveryPose(run.level, candidate);
+            if (fitted == null) continue;
+            if (readyForRecovery(run.course, entrant.player, fitted) && entrant.board.recover(entrant.player, fitted)) {
                 entrant.anchor = entrant.board.feet();
                 if (entrant.recovering && !entrant.board.release(entrant.player, true)) {
                     abandon(run, entrant, true);
@@ -486,8 +498,11 @@ final class RaceServer {
 
     static boolean safeStanding(ServerLevel level, ServerPlayer player, Vec3 feet) {
         var body = player.getDimensions(Pose.STANDING).makeBoundingBox(feet);
-        return NovalisTerrainSupport.hasSafeSupport(level, player, body)
-                && ArrivalOccupancy.clear(level, player, body)
+        return NovalisTerrainSupport.hasSafeSupport(level, player, body) && arrivalClear(level, player, body);
+    }
+
+    private static boolean arrivalClear(ServerLevel level, ServerPlayer player, AABB body) {
+        return ArrivalOccupancy.clear(level, player, body)
                 && level.getEntities(player, body,
                         entity -> entity != player.getVehicle() && entity.isAlive() && entity.isPickable()).isEmpty();
     }
@@ -500,6 +515,17 @@ final class RaceServer {
 
     private static boolean ready(RaceCourse course, ServerPlayer player, RaceCourse.Pose pose) {
         return course.ready(player.serverLevel(), pose) && safeStanding(player.serverLevel(), player, pose.feet());
+    }
+
+    private static boolean readyForRecovery(RaceCourse course, ServerPlayer player, RaceCourse.Pose pose) {
+        var level = player.serverLevel();
+        if (!(course instanceof RilgarRaceInstallation) || RilgarTerrain.mesh(level) == null) {
+            return ready(course, player, pose);
+        }
+        // The native board verifies support for the mounted hull before rebasing.
+        var body = player.getDimensions(Pose.STANDING).makeBoundingBox(pose.feet());
+        return course.ready(level, pose) && NovalisTerrainSupport.hasSafeClearance(level, player, body)
+                && arrivalClear(level, player, body);
     }
 
     private static void place(ServerPlayer player, RaceCourse.Pose pose) {
@@ -526,17 +552,17 @@ final class RaceServer {
         boolean released;
         boolean resolving;
 
-        Run(RaceCourse course, ServerLevel level, UUID id, List<Entrant> entrants, List<RaceRival.Lane> lanes,
+        Run(RaceCourse course, ServerLevel level, UUID id, List<Entrant> entrants, List<RaceRival> rivals,
             @Nullable RilgarRaceLobby.Host host) {
             this.course = course;
             this.level = level;
             this.id = id;
             this.entrants = List.copyOf(entrants);
             this.host = host;
-            attempt = new RaceAttempt(course, lanes);
+            attempt = new RaceAttempt(rivals, course);
             lastTick = level.getGameTime();
             goTick = lastTick + RaceAttempt.COUNTDOWN_TICKS;
-            fieldSize = entrants.size() + lanes.size();
+            fieldSize = entrants.size() + rivals.size();
         }
 
         List<RaceAttempt.Rider> field() {

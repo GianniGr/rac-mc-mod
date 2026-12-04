@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.novalis.platform.mixin;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames;
 import com.github.giannigr.racmc.novalis.platform.PlatformMovement;
+import com.github.giannigr.racmc.rilgar.lift.RilgarLiftDistrict;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerPlayer;
@@ -21,6 +22,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class PlatformMovePlayerMixin implements PlatformMovement {
     @Shadow public ServerPlayer player;
     @Shadow private Vec3 awaitingPositionFromClient;
+    @Shadow private int awaitingTeleport;
     @Unique private final PlatformCarryFrames racmc$platformFrames = new PlatformCarryFrames();
 
     @Override
@@ -43,6 +45,16 @@ abstract class PlatformMovePlayerMixin implements PlatformMovement {
         return racmc$platformFrames.hasPending();
     }
 
+    @Override
+    public boolean hasPlatformStep(long sequence) {
+        return racmc$platformFrames.contains(sequence);
+    }
+
+    @Override
+    public int platformTeleportId() {
+        return awaitingTeleport;
+    }
+
     @Inject(method = "teleport(DDDFFLjava/util/Set;)V", at = @At("HEAD"))
     private void racmc$resetPlatformInput(double x, double y, double z, float yaw, float pitch,
                                          Set<RelativeMovement> flags, CallbackInfo callback) {
@@ -51,7 +63,7 @@ abstract class PlatformMovePlayerMixin implements PlatformMovement {
 
     @Unique
     private Vec3 racmc$platformOffset(ServerboundMovePlayerPacket packet) {
-        return packet.hasPosition() && NovalisPlatforms.supportsLevel(player.level())
+        return packet.hasPosition() && (NovalisPlatforms.supportsLevel(player.level()) || RilgarLiftDistrict.carries(player))
                 ? racmc$platformFrames.offset() : Vec3.ZERO;
     }
 

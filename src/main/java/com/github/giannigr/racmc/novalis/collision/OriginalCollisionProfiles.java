@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.novalis.NovalisRoomTerrainGenerator;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
+import com.github.giannigr.racmc.rilgar.RilgarCollisionProfile;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -21,7 +22,8 @@ final class OriginalCollisionProfiles {
     // Include every supported version, newest first. The first entry sets fresh generation.
     static final Map<ResourceKey<Level>, List<OriginalCollisionProfile>> BY_LEVEL =
             index(List.of(NovalisExteriorProfile.MARKERS_ONLY, NOVALIS, NovalisRoomTerrainGenerator.ORIGINAL,
-                    AridiaLevel.ORIGINAL_COLLISION, KerwanLevel.ORIGINAL_COLLISION, KerwanLevel.BAKED_COLLISION));
+                    AridiaLevel.ORIGINAL_COLLISION, KerwanLevel.ORIGINAL_COLLISION, KerwanLevel.BAKED_COLLISION,
+                    RilgarCollisionProfile.DISTRICT, RilgarCollisionProfile.ORIGINAL));
 
     private OriginalCollisionProfiles() {}
 

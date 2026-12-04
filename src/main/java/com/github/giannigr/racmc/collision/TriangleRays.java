@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.collision;
 
+import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
@@ -31,9 +32,17 @@ public final class TriangleRays {
         var mesh = LevelTriangleMeshes.get(level);
         if (mesh.isEmpty()) return level.clip(context);
 
-        var vanilla = clipLoadedBlocks(level, context);
+        return nearest(clipLoadedBlocks(level, context), context, mesh.get().clip(context.getFrom(), context.getTo()).orElse(null));
+    }
+
+    /** A route consumer can distinguish an unavailable moving view from a clear ray. */
+    public static Optional<HitResult> clipAccepted(Level level, ClipContext context) {
+        return MovingTriangleViews.ray(level, context.getFrom(), context.getTo())
+                .map(ray -> nearest(clipLoadedBlocks(level, context), context, ray.hit().orElse(null)));
+    }
+
+    private static HitResult nearest(BlockHitResult vanilla, ClipContext context, @Nullable TriangleMesh.RayHit triangle) {
         var from = context.getFrom();
-        var triangle = mesh.get().clip(from, context.getTo()).orElse(null);
         if (triangle == null || vanilla.getType() != HitResult.Type.MISS
                 && from.distanceTo(vanilla.getLocation()) <= from.distanceTo(triangle.point()) + VANILLA_TIE_DISTANCE) {
             return vanilla;

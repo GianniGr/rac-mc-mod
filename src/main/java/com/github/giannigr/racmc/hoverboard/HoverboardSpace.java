@@ -1,5 +1,8 @@
 package com.github.giannigr.racmc.hoverboard;
 
+import com.github.giannigr.racmc.collision.TriangleMovement;
+import com.github.giannigr.racmc.rilgar.RilgarLiquid;
+import com.github.giannigr.racmc.rilgar.RilgarTerrain;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -12,7 +15,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
-/** Uses the same native shapes on a course and in an ordinary world. */
+/** Clips the board and standing rider together, including the admitted Rilgar terrain. */
 final class HoverboardSpace {
     static final float WIDTH = 0.78F;
     static final float HEIGHT = 0.24F;
@@ -52,9 +55,12 @@ final class HoverboardSpace {
     }
 
     private static boolean safeStand(ServerLevel level, ServerPlayer rider, AABB bounds) {
+        var mesh = RilgarTerrain.mesh(level);
         if (!loaded(level, bounds.expandTowards(0, -CONTACT, 0)) || !level.noCollision(rider, bounds)
+                || (mesh != null && mesh.overlaps(bounds))
                 || !supported(level, rider, bounds, 0.001)) return false;
         var area = bounds.deflate(EPSILON).expandTowards(0, -0.02, 0);
+        if (RilgarLiquid.depth(level, area) > 0) return false;
         for (var pos : BlockPos.betweenClosed(BlockPos.containing(area.minX, area.minY, area.minZ),
                 BlockPos.containing(area.maxX, area.maxY, area.maxZ))) {
             var state = level.getBlockState(pos);
@@ -139,8 +145,18 @@ final class HoverboardSpace {
     }
 
     private static Vec3 clip(ServerLevel level, Entity context, AABB bounds, Vec3 delta) {
+        var area = bounds.expandTowards(delta);
+        var entities = level.getEntityCollisions(context, area);
+        var mesh = RilgarTerrain.mesh(level);
+        if (mesh != null && TriangleMovement.near(mesh, area)) {
+            var shapes = new ArrayList<>(entities);
+            level.getBlockCollisions(context, area).forEach(shapes::add);
+            // The board emits the individual Y/major/minor segments to race timing.
+            // Only stepUp may add rise and descent; the kernel must not slide along a face.
+            return TriangleMovement.resolve(mesh, bounds, delta, shapes, false, 0).displacement();
+        }
         return Entity.collideBoundingBox(context, delta, bounds, level,
-                level.getEntityCollisions(context, bounds.expandTowards(delta)));
+                entities);
     }
 
     private static void appendAxes(List<Vec3> offsets, Vec3 actual, Vec3 requested) {

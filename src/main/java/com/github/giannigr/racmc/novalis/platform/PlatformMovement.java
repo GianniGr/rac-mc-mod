@@ -8,4 +8,6 @@ public interface PlatformMovement {
     long recordPlatformStep(Vec3 displacement);
     void acknowledgePlatformStep(long sequence);
     default boolean hasPendingPlatformCarry() { return false; }
+    boolean hasPlatformStep(long sequence);
+    int platformTeleportId();
 }

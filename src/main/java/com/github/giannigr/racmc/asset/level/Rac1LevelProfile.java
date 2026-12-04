@@ -27,7 +27,7 @@ record Rac1LevelProfile(Rac1ArtLevel level, Archive ntsc, Archive pal, int terra
     private static final Rac1LevelProfile RILGAR_RACE_COURSE = new Rac1LevelProfile(Rac1ArtLevel.RILGAR_RACE_COURSE,
             new Archive(9033, 282, 14, 42_192, 716_800, 13_826_007, 24_005_248, 1_810_176),
             new Archive(9019, 282, 14, 41_936, 711_424, 13_797_532, 23_971_712, 1_810_688),
-            847, 1855, 1216, 23, 1431, 677, 6, 3731, Set.of(1139, 1140));
+            847, 1855, 1216, 23, 1431, 677, 6, 3731, Set.of(877, 1139, 1140));
 
     static Rac1LevelProfile of(Rac1ArtLevel level) {
         return switch (level) {

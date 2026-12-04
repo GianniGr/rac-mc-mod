@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.collision.mixin;
 
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.MovingTriangleViews;
 import com.github.giannigr.racmc.collision.TriangleRays;
 import net.minecraft.client.Camera;
 import net.minecraft.util.Mth;
@@ -9,6 +10,7 @@ import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
 import org.joml.Vector3f;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -35,7 +37,12 @@ abstract class CameraTriangleRaysMixin {
                     ((corner >> 1 & 1) * 2 - 1) * .1F, ((corner >> 2 & 1) * 2 - 1) * .1F);
             var ray = new ClipContext(from, from.add(backwards.scale(maxZoom)),
                     ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, entity);
-            var hit = TriangleRays.clip(world, ray);
+            var affected = !MovingTriangleViews.candidates(world, new AABB(ray.getFrom(), ray.getTo()).inflate(1e-4)).isEmpty();
+            var hit = affected ? TriangleRays.clipAccepted(world, ray).orElse(null) : TriangleRays.clip(world, ray);
+            if (hit == null) {
+                callback.setReturnValue(0f);
+                return;
+            }
             if (!TriangleRays.misses(hit)) {
                 float distance = (float) hit.getLocation().distanceToSqr(position);
                 if (distance < Mth.square(maxZoom)) maxZoom = Mth.sqrt(distance);

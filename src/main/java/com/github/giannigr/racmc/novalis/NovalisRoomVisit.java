@@ -87,11 +87,19 @@ public final class NovalisRoomVisit {
     // The visit phase supplies the dimension and saved identity. The route supplies only runtime policy.
     private record ShipRoute(ResourceLocation id, Phase phase, RoutePoint landing, Predicate<ServerLevel> admitted,
                              Predicate<ServerLevel> settled, LandingCheck safeStand, LandingCheck clearArrival,
-                             BerthCheck clearBerth,
-                             @Nullable DeparturePad pad) {
+                              BerthCheck clearBerth,
+                              @Nullable DeparturePad pad) {
+        @Nullable RoutePoint landingAt(ServerLevel level) {
+            if (phase != Phase.RILGAR) return landing;
+            var feet = RilgarCity.landing(level);
+            return feet == null ? null : new RoutePoint(feet, landing.yaw());
+        }
+
         Result checkArrival(ServerPlayer pilot, @Nullable ServerLevel level) {
             if (level == null || !admitted.test(level)) return Result.ROOM_UNAVAILABLE;
-            AABB body = standingBody(pilot, landing.feet());
+            var point = landingAt(level);
+            if (point == null) return Result.ROOM_UNAVAILABLE;
+            AABB body = standingBody(pilot, point.feet());
             boolean ready = phase.preparesBerthOnDemand() ? transferChunksReady(level, body) : exteriorLoaded(level, body);
             if (!ready || !settled.test(level)) return Result.ROOM_UNAVAILABLE;
             return safeStand.test(pilot, level, body) && clearArrival.test(pilot, level, body)
@@ -271,8 +279,9 @@ public final class NovalisRoomVisit {
         var destination = shipRoute(route);
         if (destination == null) return null;
         var level = pilot.server.getLevel(destination.phase.level);
-        return level != null && destination.admitted.test(level)
-                ? reservePose(pilot, level, destination.landing.feet(), offer) : null;
+        if (level == null || !destination.admitted.test(level)) return null;
+        var landing = destination.landingAt(level);
+        return landing == null ? null : reservePose(pilot, level, landing.feet(), offer);
     }
 
     /** Loaded-state validation only: never load or repair terrain at approval or at commit. */
@@ -302,7 +311,8 @@ public final class NovalisRoomVisit {
         if (exterior == null) return Result.ROOM_UNAVAILABLE;
         if (PENDING_PREPARATIONS.containsKey(pilot) || !BUSY.add(pilot)) return Result.BUSY;
         try {
-            var landing = destination.landing;
+            var landing = destination.landingAt(exterior);
+            if (landing == null) return Result.ROOM_UNAVAILABLE;
             return transfer(pilot, exterior, landing.feet(), landing.yaw(), 0, anchor(pilot),
                     new NovalisVisitAnchor(berth, destination.phase), ship,
                     () -> checkBoth(checkSource, () -> pilot.server.getLevel(destination.phase.level) == exterior
@@ -757,7 +767,8 @@ public final class NovalisRoomVisit {
         if (chunks.isEmpty() || chunks.size() > 4) return null;
         // Existing visits can resume at their saved dry stance while unrelated city work is pending.
         var route = shipRoute(level.dimension());
-        var settled = route != null && route.landing.feet().equals(feet) ? route.settled : NO_EXTRA_READINESS;
+        var landing = route == null ? null : route.landingAt(level);
+        var settled = landing != null && landing.feet().equals(feet) ? route.settled : NO_EXTRA_READINESS;
         return new ArrivalLease(level, chunks, token, settled);
     }
 
@@ -959,10 +970,10 @@ public final class NovalisRoomVisit {
                 && route.safeStand.test(player, level, body) && noPickableOccupants(player, level, body);
     }
 
-    private static RoutePoint respawnLanding(ServerLevel level, @Nullable ShipRoute route) {
+    private static @Nullable RoutePoint respawnLanding(ServerLevel level, @Nullable ShipRoute route) {
         // The two Gold Room phases use the installed room's own arrival.
         return route == null ? new RoutePoint(NovalisRoomLayout.arrival(level), NovalisRoomLayout.ARRIVAL_YAW)
-                : route.landing;
+                : route.landingAt(level);
     }
 
     /** Before vanilla checks a bed or spends a respawn-anchor charge. */
@@ -979,9 +990,8 @@ public final class NovalisRoomVisit {
             }
             var route = shipRoute(visit.phase());
             var landing = respawnLanding(level, route);
-            AABB body = standingBody(player, landing.feet());
             boolean safe = (route == null ? checkRoomArrival(player) : route.checkArrival(player, level)) == Result.OK;
-            if (safe && transferChunksReady(level, body)
+            if (safe && landing != null && transferChunksReady(level, standingBody(player, landing.feet()))
                     && (visit.phase() != Phase.LINKED_ROOM || player.server.getLevel(NovalisLevel.LEVEL) != null)) {
                 var target = reserveRespawnStand(player, level, landing, post);
                 if (target != null) return target;

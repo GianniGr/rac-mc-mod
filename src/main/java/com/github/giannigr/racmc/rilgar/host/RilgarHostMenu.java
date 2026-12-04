@@ -98,6 +98,7 @@ public final class RilgarHostMenu extends AbstractContainerMenu {
             case FULL -> "The Friends lobby is full.";
             case UNSAFE -> "The race grid is blocked or not ready. Try again in a moment.";
             case MOUNT_DENIED -> "The race board could not be mounted. Talk to Race Girl to try again.";
+            case ORIGINAL_UNAVAILABLE -> "The verified Original Rilgar race routes or terrain are unavailable.";
         };
         if (message != null) {
             player.displayClientMessage(Component.translatableWithFallback(

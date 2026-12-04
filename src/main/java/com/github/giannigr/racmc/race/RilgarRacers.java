@@ -1,13 +1,17 @@
 package com.github.giannigr.racmc.race;
 
+import static com.github.giannigr.racmc.rilgar.RilgarCourseTransform.BLOCKS_PER_SOURCE_UNIT;
+
+import com.github.giannigr.racmc.asset.level.RilgarRacerMedia.Routes;
+import com.github.giannigr.racmc.collision.TriangleMesh;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /** Class 717 fits from the shared native course, using the four verified retail lane roles. */
 final class RilgarRacers {
-    private static final double SCALE = .75;
-
     // R43: pair of whole-disc L05 scans, class 717 racer number order. Lengths describe open
     // lane spans, not exact transit times or exact positions of the dynamic merge.
     private record Launch(double sourceLength, double railOffset) {}
@@ -16,6 +20,18 @@ final class RilgarRacers {
             new Launch(27.775054, -.2), new Launch(29.992119, .2)); // lanes 102, 99
 
     private RilgarRacers() {}
+
+    static @Nullable List<RaceRival> original(Routes routes, TriangleMesh mesh, RaceRoute route) {
+        var random = RandomSource.create();
+        var rivals = new ArrayList<RaceRival>();
+        for (int i = 0; i < routes.lanes().size(); i++) {
+            var feet = OriginalRivalMotion.launchFeet(routes.lanes().get(i), mesh);
+            if (feet == null) return null;
+            var motion = new OriginalRivalMotion(routes, i, mesh, feet, () -> random.nextInt(100));
+            rivals.add(new RaceRival(i, pace(i), motion, route));
+        }
+        return List.copyOf(rivals);
+    }
 
     static List<RaceRival.Lane> fit(List<RaceCourse.Pose> grid, List<List<Vec3>> legs, RaceGate line) {
         if (grid.size() != LANES.size() + 1) throw new IllegalArgumentException("Expected one player and four Rilgar rivals");
@@ -53,7 +69,8 @@ final class RilgarRacers {
             launch.add(new RaceRival.Point(start.feet().add(Vec3.directionFromRotation(0, start.yaw()).scale(.75)), false));
         }
         launch.add(rail.getFirst());
-        double remaining = profile.sourceLength * SCALE - first.subtract(start.feet()).horizontalDistance();
+        double remaining = profile.sourceLength * BLOCKS_PER_SOURCE_UNIT
+                - first.subtract(start.feet()).horizontalDistance();
         int joined = 0;
         while (joined < rail.size() - 2 && remaining > 0) {
             var from = rail.get(joined);
@@ -76,7 +93,7 @@ final class RilgarRacers {
     }
 
     private static RaceRival.Pace pace(int number) {
-        double speed = SCALE / 20;
+        double speed = BLOCKS_PER_SOURCE_UNIT / 20;
         double acceleration = speed / 20;
         double laneBonus = 1.55 * number;
         return new RaceRival.Pace((17 + laneBonus) * speed, (24 + laneBonus) * speed, 19 * speed,

@@ -2,11 +2,13 @@ package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
+import com.github.giannigr.racmc.client.rilgar.RilgarLiftClient;
 import com.github.giannigr.racmc.client.rilgar.RilgarTrackAppearance;
 import com.github.giannigr.racmc.rilgar.RilgarCourseTransform;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
+import org.joml.Matrix4dc;
 
 /** Full Level 05 scenery in the existing course transform and original PVS. */
 final class RilgarLevelPresentation {
@@ -19,10 +21,21 @@ final class RilgarLevelPresentation {
                 @Override public boolean includes(Instance instance) {
                     return switch (instance.key().kind()) {
                         case TIE, SHRUB -> true;
-                        // Only course decorations. Taxi, host, board, rivals and lifts
-                        // have their own presentation and must never draw here.
-                        case MOBY -> instance.key().id() == 1139 || instance.key().id() == 1140;
+                        case MOBY -> isAcceptedRigidPart(instance) || instance.key().id() == 1139
+                                || instance.key().id() == 1140;
                     };
+                }
+
+                @Override public boolean isAcceptedRigidPart(Instance instance) {
+                    if (instance.key().id() != 877) return false;
+                    return switch (instance.id()) {
+                        case 1323, 1324, 1327 -> true;
+                        default -> false;
+                    };
+                }
+
+                @Override public Matrix4dc acceptedRigidPose(ClientLevel level, int placement, Matrix4dc rest) {
+                    return RilgarLiftClient.artPose(level, placement, rest);
                 }
 
                 @Override public void opaqueDrawn(ClientLevel level, LevelRenderer renderer, NovalisLevelRender art) {

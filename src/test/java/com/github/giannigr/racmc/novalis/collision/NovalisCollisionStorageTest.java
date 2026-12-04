@@ -7,6 +7,7 @@ import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
+import com.github.giannigr.racmc.rilgar.RilgarCollisionProfile;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import io.netty.buffer.Unpooled;
 import java.io.IOException;
@@ -94,7 +95,8 @@ class NovalisCollisionStorageTest {
 
     @Test
     void freshCatalogKeepsItsOrderAndNativeFallbackDimensions() throws IOException {
-        var order = List.of(NovalisLevel.LEVEL, NovalisGoldRoom.LEVEL, AridiaLevel.KEY, KerwanLevel.LEVEL);
+        var order = List.of(NovalisLevel.LEVEL, NovalisGoldRoom.LEVEL, AridiaLevel.KEY, KerwanLevel.LEVEL,
+                RilgarRaceCourse.LEVEL);
         assertEquals(order, List.copyOf(OriginalCollisionProfiles.BY_LEVEL.keySet()));
         assertEquals(order, List.copyOf(NovalisCollisionStorage.LEVELS.keySet()));
         var kerwan = List.of(KerwanLevel.ORIGINAL_COLLISION, KerwanLevel.BAKED_COLLISION);
@@ -107,6 +109,15 @@ class NovalisCollisionStorageTest {
         }
         assertThrows(IOException.class, () -> OriginalCollisionProfiles.require(KerwanLevel.LEVEL, ORIGINAL));
         assertThrows(IOException.class, () -> OriginalCollisionProfiles.require(RilgarRaceCourse.LEVEL, ORIGINAL));
+        var rilgar = RilgarCollisionProfile.ORIGINAL;
+        var district = RilgarCollisionProfile.DISTRICT;
+        assertSame(district, OriginalCollisionProfiles.BY_LEVEL.get(RilgarRaceCourse.LEVEL).getFirst());
+        for (String digest : rilgar.digests()) {
+            assertSame(rilgar, OriginalCollisionProfiles.require(RilgarRaceCourse.LEVEL,
+                    new NovalisCollisionIdentity(rilgar.version(), digest)));
+            assertSame(district, OriginalCollisionProfiles.require(RilgarRaceCourse.LEVEL,
+                    new NovalisCollisionIdentity(district.version(), digest)));
+        }
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.collision.mixin;
 
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.MovingTriangleViews;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.mechanism.MechanismBox;
@@ -41,14 +42,17 @@ abstract class EntityTriangleMovementMixin {
     private Vec3 racmc$composeTrianglePath(Entity entity, Vec3 request, Operation<Vec3> original,
                                           @Local(argsOnly = true) MoverType mover) {
         Level level = entity.level();
-        TriangleMesh mesh = LevelTriangleMeshes.get(level).orElse(null);
-        if (request.equals(Vec3.ZERO) || mesh == null && !NovalisMechanismCollision.active(level)) {
+        if (request.equals(Vec3.ZERO)) {
             return original.call(entity, request);
         }
 
         AABB start = entity.getBoundingBox();
         float maxStep = entity.maxUpStep();
         AABB bounds = start.expandTowards(request).inflate(0, maxStep, 0);
+        var collision = MovingTriangleViews.movement(level, bounds.inflate(1e-4));
+        if (!collision.ready()) return Vec3.ZERO;
+        TriangleMesh mesh = collision.mesh();
+        if (mesh == null && !NovalisMechanismCollision.active(level)) return original.call(entity, request);
         var receivers = NovalisMechanismCollision.pieces(level, bounds);
         if (!TriangleMovement.hasVolume(start)
                 || receivers.isEmpty() && (mesh == null || !TriangleMovement.near(mesh, bounds))) {
@@ -116,9 +120,11 @@ abstract class EntityTriangleMovementMixin {
             target = "Lnet/minecraft/world/entity/Entity;setOnGroundWithMovement(ZLnet/minecraft/world/phys/Vec3;)V"))
     private void racmc$meshGround(Entity entity, boolean ground, Vec3 movement, Operation<Void> original,
                                   @Local(argsOnly = true) Vec3 request) {
-        TriangleMesh mesh = LevelTriangleMeshes.get(entity.level()).orElse(null);
         if (request.y <= 0) {
             AABB box = entity.getBoundingBox();
+            var collision = MovingTriangleViews.movement(entity.level(), box.minmax(box.move(movement.reverse())).inflate(1e-4));
+            TriangleMesh mesh = collision.mesh();
+            if (!collision.ready()) ground = false;
             if (TriangleMovement.supportedByReceiver(entity, box) || mesh != null && TriangleMovement.supported(mesh, box)) {
                 ground = true;
             } else if (mesh != null && ground && TriangleMovement.near(mesh, box.minmax(box.move(movement.reverse())))) {

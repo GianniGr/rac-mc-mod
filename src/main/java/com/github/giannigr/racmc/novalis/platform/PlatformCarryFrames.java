@@ -38,6 +38,10 @@ public final class PlatformCarryFrames {
         return offset;
     }
 
+    public boolean contains(long sequence) {
+        return pending.stream().anyMatch(step -> step.sequence() == sequence);
+    }
+
     public void clear() {
         pending.clear();
         offset = Vec3.ZERO;
