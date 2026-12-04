@@ -63,21 +63,30 @@ class StoryScenePlaybackTest {
     }
 
     @Test
-    void invalidationDuringPrerollOrPlaybackCannotResumeAfterClose() {
-        for (boolean ready : new boolean[]{false, true}) {
+    void temporaryFocusLossKeepsGameplayIsolatedUntilExit() {
+        for (boolean started : new boolean[]{false, true}) {
             var clock = new StoryScenePlayback();
             try {
                 clock.acquireAudio(() -> StorySceneAudio.acquire(() -> {}));
-                if (ready) clock.start(1000, NovalisArrivalScene.forRevision(Rac1DiscRevision.NTSC_U_V1_00)
-                        .orElseThrow(), -6);
-                assertTrue(clock.focus(false, 3000));
+                if (started) {
+                    clock.start(1000, NovalisArrivalScene.forRevision(Rac1DiscRevision.NTSC_U_V1_00)
+                            .orElseThrow(), -6);
+                }
                 assertEquals(0f, StorySceneAudio.effectiveGain(0.45f, null));
+                assertTrue(clock.focus(false, 3000));
+                assertTrue(clock.audioCurrent());
+                assertEquals(0f, StorySceneAudio.effectiveGain(0.45f, null), "Existing gameplay stays muted");
+                assertEquals(0f, StorySceneAudio.effectiveGain(0.80f, null), "New gameplay starts muted");
+                assertTrue(clock.focus(true, 4000));
+                assertEquals(0f, StorySceneAudio.effectiveGain(0.45f, null), "Refocus keeps the same isolation");
+                assertTrue(clock.focus(false, 5000));
                 clock.close();
                 clock.close();
-                assertFalse(clock.focus(true, 4000));
+                assertFalse(clock.focus(true, 6000));
                 assertFalse(clock.canStart());
-                assertTrue(clock.finished(clock.tick(5000)));
+                assertTrue(clock.finished(clock.tick(6000)));
                 assertEquals(0.45f, StorySceneAudio.effectiveGain(0.45f, null));
+                assertEquals(0.80f, StorySceneAudio.effectiveGain(0.80f, null));
                 clock.acquireAudio(() -> fail("Closed playback reacquired its mix"));
             } finally {
                 clock.close();
