@@ -1,6 +1,9 @@
 package com.github.giannigr.racmc.asset.level;
 
+import com.github.giannigr.racmc.asset.AssetFormatException;
+import com.github.giannigr.racmc.collision.Rac1ExplosiveHits;
 import com.github.giannigr.racmc.collision.TriangleMesh.Triangle;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.world.phys.Vec3;
 
@@ -16,5 +19,16 @@ public final class ChairmanBridgeTriangleFixture {
                 -1.907069);
         return new NovalisChairmanBridgeMedia.Geometry(List.of(a, b), List.of(
                 new Triangle(new Vec3(1, -.4, 0), new Vec3(2, -.4, 0), new Vec3(1, .4, 0))));
+    }
+
+    public static NovalisChairmanBridgeMedia.Endpoint endpoint(Rac1ExplosiveHits.Geometry receiver)
+            throws AssetFormatException {
+        var sample = geometry().frame(0);
+        var faces = new ArrayList<Triangle>(120);
+        for (var face : sample.faces()) {
+            for (int i = 0; i < 60; i++) faces.add(face);
+        }
+        return new NovalisChairmanBridgeMedia.Endpoint(new NovalisChairmanBridgeMedia.Frame(sample.poses(), faces),
+                receiver);
     }
 }

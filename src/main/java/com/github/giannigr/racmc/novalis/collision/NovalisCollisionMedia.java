@@ -54,7 +54,7 @@ public final class NovalisCollisionMedia {
                            List<RilgarLiftMedia.Definition> rilgarLifts,
                            @Nullable RilgarRacerMedia.Routes rilgarRacers,
                            @Nullable Rac1ExplosiveHits.Geometry caveWall,
-                           @Nullable NovalisChairmanBridgeMedia.Geometry chairmanBridge,
+                           @Nullable NovalisChairmanBridgeMedia.Endpoint chairmanBridge,
                            @Nullable AuthoredVersaTargets rilgarSewerTargets,
                            Optional<RilgarButtonGeometry.Prepared> rilgarButtons,
                            @Nullable RilgarTaxiMedia rilgarStandingTaxi,
@@ -101,10 +101,10 @@ public final class NovalisCollisionMedia {
         }
 
         public void attach(Level level, boolean wallOpenedForClient) {
-            attach(level, wallOpenedForClient, 0);
+            attach(level, wallOpenedForClient, false);
         }
 
-        public void attach(Level level, boolean wallOpenedForClient, int bridgeTicks) {
+        public void attach(Level level, boolean wallOpenedForClient, boolean bridgeDeployedForClient) {
             if (caveWall == null) LevelTriangleMeshes.register(level, mesh());
             else NovalisCaveWall.attach(level, identity, caveWall, wallOpenedForClient);
             RilgarCollisionProfile.attach(level, profile, mesh());
@@ -119,7 +119,7 @@ public final class NovalisCollisionMedia {
             var targets = profile == RilgarCollisionProfile.DISTRICT
                     ? rilgarSewerTargets : AuthoredVersaTargets.forProfile(profile);
             if (targets != null) SwingshotTargets.attach(level, mesh(), targets);
-            if (chairmanBridge != null) NovalisChairmanBridge.attach(level, identity, chairmanBridge, bridgeTicks);
+            if (chairmanBridge != null) NovalisChairmanBridge.attach(level, identity, chairmanBridge, bridgeDeployedForClient);
         }
     }
 
@@ -174,7 +174,8 @@ public final class NovalisCollisionMedia {
                 var identity = new NovalisCollisionIdentity(profile.version(), digest);
                 var caveWall = prepareCaveWall(profile,
                         () -> Rac1ExplosiveHits.Geometry.prepare(collision.mesh(), NovalisCaveWallMedia.read(lease)));
-                var bridge = NovalisExteriorProfile.hasChairmanBridge(identity) ? NovalisChairmanBridgeMedia.read(lease) : null;
+                var bridge = NovalisExteriorProfile.hasChairmanBridge(identity)
+                        ? NovalisChairmanBridgeMedia.readEndpoint(lease, collision, caveWall) : null;
                 prepared.put(profile.level(), new Prepared(profile, identity, collision,
                         NovalisExteriorProfile.prepare(profile, identity, lease),
                         KerwanCableMedia.prepare(profile, collision, lease),

@@ -21,6 +21,7 @@ import net.minecraft.world.level.saveddata.SavedData;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.LevelEvent;
+import org.jetbrains.annotations.Nullable;
 
 /** Level 01, class 729, placement 857. Only the wall-bearing exterior profile admits this receiver. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
@@ -68,7 +69,7 @@ public final class NovalisCaveWall {
         }
     }
 
-    public static TriangleMesh terrainWithoutBridge(ServerLevel level) {
+    public static @Nullable TriangleMesh terrainWithoutBridge(Level level) {
         var state = ACTIVE.get(level);
         return state == null ? null : state.mesh();
     }

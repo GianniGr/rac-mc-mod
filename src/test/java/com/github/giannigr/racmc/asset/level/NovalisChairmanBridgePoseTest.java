@@ -1,9 +1,11 @@
 package com.github.giannigr.racmc.asset.level;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
+import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMesh.Triangle;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import java.nio.ByteBuffer;
@@ -12,6 +14,18 @@ import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class NovalisChairmanBridgePoseTest {
+    @Test
+    void endpointReceiverDigestBindsOrderedGeometryAndSurfaceTypes() throws Exception {
+        var a = new Triangle(new Vec3(1, 0, 0), new Vec3(0, 1, 0), new Vec3(0, 0, 1));
+        var b = new Triangle(a.a(), a.c(), a.b());
+        var first = new TriangleMesh(List.of(a, b));
+        var reversed = new TriangleMesh(List.of(b, a));
+        var types = List.of(0x1f);
+        var digest = NovalisChairmanBridgeMedia.receiverDigest(first, types);
+        assertNotEquals(digest, NovalisChairmanBridgeMedia.receiverDigest(reversed, types));
+        assertNotEquals(digest, NovalisChairmanBridgeMedia.receiverDigest(first, List.of(0x0a)));
+    }
+
     @Test
     void exactRowsShareOneSourcePoseAcrossArtAndContactCoordinates() throws Exception {
         var halves = NovalisChairmanBridgePose.readPair(rows());

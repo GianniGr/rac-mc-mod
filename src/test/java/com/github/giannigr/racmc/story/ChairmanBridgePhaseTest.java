@@ -22,25 +22,43 @@ class ChairmanBridgePhaseTest {
     private static final ChairmanBridgeAction ACTION = new ChairmanBridgeAction(INSTALLATION, UUID.randomUUID());
 
     @Test
-    void oneSnapshotRestoresPendingHalfLoweredAndSettledWithTheSameActionAndReceipt() {
+    void oneSnapshotRestoresPendingAndAtomicallyDeployedWithTheSameActionAndPersonalReceipts() {
         var saved = acceptedSnapshot();
         assertTrue(saved.contains(StoryProgress.CHAIRMAN_BRIDGE));
         assertTrue(saved.contains(StoryProgress.CHAIRMAN_BRIDGE_PHASE));
         var pending = open(saved);
-        assertEquals(new ChairmanBridgePhase(ACTION, 0), pending.chairmanBridgePhase().orElseThrow());
+        assertEquals(new ChairmanBridgePhase(ACTION, false), pending.chairmanBridgePhase().orElseThrow());
         var stale = pending.chairmanBridgePhase().orElseThrow();
-        advance(pending, 20);
-        assertFalse(pending.advanceChairmanBridge(stale));
+        var second = new ChairmanBridgeAction(INSTALLATION, UUID.randomUUID());
+        pending.complete(Set.of(SECOND), NovalisNpcProgress.CHAIRMAN, second.conversation(), SECOND, second);
+        assertFalse(pending.deployChairmanBridge(new ChairmanBridgePhase(second, false)));
+        assertEquals(stale, pending.chairmanBridgePhase().orElseThrow());
+        assertTrue(pending.deployChairmanBridge(stale));
+        assertFalse(pending.deployChairmanBridge(stale));
 
-        var halfway = open(pending.save(new CompoundTag(), null));
-        assertEquals(new ChairmanBridgePhase(ACTION, 20), halfway.chairmanBridgePhase().orElseThrow());
-        advance(halfway, 20);
-        var lowered = open(halfway.save(new CompoundTag(), null));
+        var lowered = open(pending.save(new CompoundTag(), null));
         var terminal = lowered.chairmanBridgePhase().orElseThrow();
-        assertEquals(new ChairmanBridgePhase(ACTION, 40), terminal);
-        assertFalse(lowered.advanceChairmanBridge(terminal));
+        assertEquals(new ChairmanBridgePhase(ACTION, true), terminal);
+        assertFalse(lowered.deployChairmanBridge(terminal));
         assertEquals(ACTION, lowered.chairmanBridge().orElseThrow());
         assertEquals(ACTION.conversation(), lowered.receipts(FIRST).get(NovalisNpcProgress.CHAIRMAN.id()).run());
+        assertEquals(second.conversation(), lowered.receipts(SECOND).get(NovalisNpcProgress.CHAIRMAN.id()).run());
+    }
+
+    @Test
+    void onlyAPendingLegacyRequestCanBeReconsidered() {
+        var saved = acceptedSnapshot();
+        var phase = saved.getCompound(StoryProgress.CHAIRMAN_BRIDGE_PHASE);
+        phase.remove("receiver");
+        phase.remove("deployed");
+        for (int ticks : new int[] {20, 40}) {
+            phase.putInt("lowered_ticks", ticks);
+            assertTrue(open(saved).chairmanBridgePhase().isEmpty());
+        }
+        phase.putInt("lowered_ticks", 0);
+        var pending = open(saved);
+        assertTrue(pending.deployChairmanBridge(new ChairmanBridgePhase(ACTION, false)));
+        assertTrue(open(pending.save(new CompoundTag(), null)).chairmanBridgePhase().orElseThrow().deployed());
     }
 
     @Test
@@ -52,7 +70,7 @@ class ChairmanBridgePhaseTest {
         var orphan = open(saved);
         assertTrue(orphan.chairmanBridge().isEmpty());
         assertTrue(orphan.chairmanBridgePhase().isEmpty());
-        assertFalse(orphan.advanceChairmanBridge(new ChairmanBridgePhase(ACTION, 20)));
+        assertFalse(orphan.deployChairmanBridge(new ChairmanBridgePhase(ACTION, false)));
         assertEquals(ACTION.conversation(), orphan.receipts(FIRST).get(NovalisNpcProgress.CHAIRMAN.id()).run());
 
         var next = new ChairmanBridgeAction(INSTALLATION, UUID.randomUUID());
@@ -77,15 +95,17 @@ class ChairmanBridgePhaseTest {
         var malformed = original.copy();
         malformed.put(phaseKey, StringTag.valueOf("wrong NBT type"));
         var outOfRange = original.copy();
-        outOfRange.getCompound(phaseKey).putInt("lowered_ticks", 41);
+        outOfRange.getCompound(phaseKey).putByte("deployed", (byte) 2);
+        var wrongReceiver = original.copy();
+        wrongReceiver.getCompound(phaseKey).putString("receiver", "c".repeat(64));
         var missing = original.copy();
         missing.remove(phaseKey);
         for (var input : java.util.List.of(wrongRun, wrongProfile, wrongLevelDigest, wrongCollider,
-                malformed, outOfRange, missing)) {
+                malformed, outOfRange, wrongReceiver, missing)) {
             var invalid = open(input);
             assertEquals(ACTION, invalid.chairmanBridge().orElseThrow());
             assertTrue(invalid.chairmanBridgePhase().isEmpty());
-            assertFalse(invalid.advanceChairmanBridge(new ChairmanBridgePhase(ACTION, 0)));
+            assertFalse(invalid.deployChairmanBridge(new ChairmanBridgePhase(ACTION, false)));
             assertEquals(input.get(phaseKey), invalid.save(new CompoundTag(), null).get(phaseKey));
         }
     }
@@ -100,9 +120,4 @@ class ChairmanBridgePhaseTest {
         return StoryProgress.load(snapshot, null);
     }
 
-    private static void advance(StoryProgress store, int steps) {
-        for (int tick = 0; tick < steps; tick++) {
-            assertTrue(store.advanceChairmanBridge(store.chairmanBridgePhase().orElseThrow()));
-        }
-    }
 }
