@@ -33,7 +33,7 @@ class AuthoredVersaTargetsTest {
         assertSame(KerwanVersaTargets.PLACEMENTS, placements);
         assertSame(placements, AuthoredVersaTargets.forArt(Rac1ArtLevel.KERWAN));
         assertNull(AuthoredVersaTargets.forProfile(KerwanLevel.BAKED_COLLISION));
-        assertNull(AuthoredVersaTargets.forArt(Rac1ArtLevel.RILGAR_RACE_COURSE));
+        assertNull(AuthoredVersaTargets.forArt(Rac1ArtLevel.NOVALIS));
         assertNull(placements.entryAt(910));
         var targets = placements.targets();
         assertEquals(List.of(Kind.PULL, Kind.SWING), targets.stream().map(t -> t.kind()).toList());
