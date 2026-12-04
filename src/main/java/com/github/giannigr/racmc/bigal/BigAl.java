@@ -26,7 +26,9 @@ import net.minecraft.world.phys.Vec3;
 
 /** Persistent, stationary Kerwan mechanic. Placement and conversation belong to the server. */
 public final class BigAl extends Entity {
-    private static final EntityDataAccessor<Float> AUTHORED_YAW =
+    private static final EntityDataAccessor<Float> IDLE_YAW =
+            SynchedEntityData.defineId(BigAl.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> GREETING_YAW =
             SynchedEntityData.defineId(BigAl.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Long> TURN_STARTED =
             SynchedEntityData.defineId(BigAl.class, EntityDataSerializers.LONG);
@@ -55,25 +57,35 @@ public final class BigAl extends Entity {
     }
 
     @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
-        builder.define(AUTHORED_YAW, 0f);
+        builder.define(IDLE_YAW, -180f);
+        builder.define(GREETING_YAW, 0f);
         builder.define(TURN_STARTED, UNTURNED);
         builder.define(LOOK_YAW, 0f);
         builder.define(LOOK_PITCH, 0f);
     }
 
     void placeAt(Vec3 feet, float authoredYaw) {
-        entityData.set(AUTHORED_YAW, Mth.wrapDegrees(authoredYaw));
+        entityData.set(IDLE_YAW, Mth.wrapDegrees(authoredYaw + 180));
         moveTo(feet.x, feet.y, feet.z, visualFacing(0), 0);
     }
 
     /** The one body turn is timed on the server clock, including for newly tracking clients. */
     public float visualFacing(float partialTick) {
-        float authored = entityData.get(AUTHORED_YAW);
+        float idle = entityData.get(IDLE_YAW);
         long start = entityData.get(TURN_STARTED);
-        if (start == UNTURNED) return Mth.wrapDegrees(authored + 180);
-        if (start == TURNED) return authored;
-        float progress = Mth.clamp((level().getGameTime() - start + partialTick) / TURN_TICKS, 0, 1);
-        return Mth.wrapDegrees(authored + 180 * (1 - progress));
+        if (start == UNTURNED) return idle;
+        float greeting = entityData.get(GREETING_YAW);
+        if (start == TURNED) return greeting;
+        return turnFacing(idle, greeting, level().getGameTime() - start + partialTick);
+    }
+
+    static float turnFacing(float idle, float greeting, float elapsed) {
+        return Mth.wrapDegrees(Mth.rotLerp(Mth.clamp(elapsed / TURN_TICKS, 0, 1), idle, greeting));
+    }
+
+    static float yawToward(Vec3 offset, float fallback) {
+        return offset.horizontalDistanceSqr() == 0 ? fallback
+                : Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(-offset.x, offset.z)));
     }
 
     public float visualLookYaw(float partialTick) {
@@ -93,7 +105,7 @@ public final class BigAl extends Entity {
             }
             setYRot(visualFacing(0));
             setDeltaMovement(Vec3.ZERO);
-            watchNearbyPlayer(level);
+            if (entityData.get(TURN_STARTED) < 0) watchNearbyPlayer(level);
         } else {
             oldLookYaw = lookYaw;
             oldLookPitch = lookPitch;
@@ -111,8 +123,7 @@ public final class BigAl extends Entity {
         for (var player : level.players()) {
             Vec3 offset = player.position().subtract(position());
             double distance = offset.horizontalDistanceSqr();
-            float relativeYaw = Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(-offset.x, offset.z))
-                    - getYRot());
+            float relativeYaw = Mth.wrapDegrees(yawToward(offset, getYRot()) - getYRot());
             UUID id = player.getUUID();
             if (!player.isAlive() || player.isSpectator() || distance >= WATCH_DISTANCE_SQUARED
                     || distance == 0 || Math.abs(relativeYaw) >= 90) {
@@ -147,6 +158,7 @@ public final class BigAl extends Entity {
             return InteractionResult.FAIL;
         }
         if (entityData.get(TURN_STARTED) == UNTURNED) {
+            entityData.set(GREETING_YAW, yawToward(visitor.position().subtract(position()), visualFacing(0)));
             entityData.set(TURN_STARTED, level().getGameTime());
             observers.clear();
             entityData.set(LOOK_YAW, 0f);
@@ -177,14 +189,21 @@ public final class BigAl extends Entity {
     @Override protected void readAdditionalSaveData(CompoundTag tag) {
         boolean turned = tag.getBoolean("Turned");
         float authored = tag.contains("AuthoredYaw", Tag.TAG_FLOAT) ? tag.getFloat("AuthoredYaw") : getYRot();
-        entityData.set(AUTHORED_YAW, Float.isFinite(authored) ? Mth.wrapDegrees(authored) : 0f);
-        entityData.set(TURN_STARTED, turned ? TURNED : UNTURNED);
+        if (!Float.isFinite(authored)) authored = 0f;
+        float greeting = tag.getFloat("GreetingYaw");
+        boolean hasGreeting = turned && tag.contains("GreetingYaw", Tag.TAG_FLOAT) && Float.isFinite(greeting);
+        // Keep the last facing from older saves, and let their next greeting correct it.
+        entityData.set(IDLE_YAW, Mth.wrapDegrees(turned && !hasGreeting ? authored : authored + 180));
+        entityData.set(GREETING_YAW, hasGreeting ? Mth.wrapDegrees(greeting) : 0f);
+        entityData.set(TURN_STARTED, hasGreeting ? TURNED : UNTURNED);
         setYRot(visualFacing(0));
         setNoGravity(true);
     }
 
     @Override protected void addAdditionalSaveData(CompoundTag tag) {
-        tag.putFloat("AuthoredYaw", entityData.get(AUTHORED_YAW));
-        tag.putBoolean("Turned", entityData.get(TURN_STARTED) != UNTURNED);
+        tag.putFloat("AuthoredYaw", Mth.wrapDegrees(entityData.get(IDLE_YAW) - 180));
+        boolean turned = entityData.get(TURN_STARTED) != UNTURNED;
+        tag.putBoolean("Turned", turned);
+        if (turned) tag.putFloat("GreetingYaw", entityData.get(GREETING_YAW));
     }
 }

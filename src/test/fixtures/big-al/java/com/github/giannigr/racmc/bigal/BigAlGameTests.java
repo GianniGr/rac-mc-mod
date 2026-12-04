@@ -91,25 +91,41 @@ public final class BigAlGameTests {
         h.assertTrue(actor.visualFacing(0) == Mth.wrapDegrees(37 + 180), "initial facing was not reversed");
         h.assertTrue(actor.getPickResult().is(egg.getItem()), "pick block did not return the placement egg");
 
+        visitor.player().setPos(actor.position().add(1.5, 0, 1.5));
         h.assertTrue(actor.interact(visitor.player(), InteractionHand.OFF_HAND) == InteractionResult.PASS, "offhand consumed");
         h.assertTrue(visitor.player().interactOn(actor, InteractionHand.MAIN_HAND).consumesAction(),
                 "Survival greeting not accepted");
         h.assertTrue(chat(visitor) == 1 && chat(creative) == 0, "greeting did not go only to its visitor");
+        var tracking = new BigAl(RacMcEntities.BIG_AL.get(), level);
+        tracking.getEntityData().assignValues(actor.getEntityData().getNonDefaultValues());
         h.runAfterDelay(5, () -> {
-            h.assertTrue(actor.visualFacing(0) == 127f, "first turn did not advance");
+            h.assertTrue(actor.visualFacing(0) == -94f, "first turn did not advance toward the visitor");
+            h.assertTrue(tracking.visualFacing(.5f) == actor.visualFacing(.5f), "tracked metadata changed the turn");
+            h.assertTrue(actor.visualLookYaw(0) == 0 && actor.visualLookPitch(0) == 0, "idle watch interrupted the turn");
             h.assertTrue(visitor.player().interactOn(actor, InteractionHand.MAIN_HAND).consumesAction(),
                     "repeat greeting not accepted");
-            h.assertTrue(actor.visualFacing(0) == 127f, "repeat restarted the turn");
+            h.assertTrue(actor.visualFacing(0) == -94f, "repeat restarted the turn");
         });
         h.runAfterDelay(12, () -> {
-            h.assertTrue(actor.visualFacing(0) == 37f && actor.getYRot() == 37f, "did not settle at authored yaw");
+            h.assertTrue(actor.visualFacing(0) == -45f && actor.getYRot() == -45f, "did not settle facing the visitor");
             h.assertTrue(actor.position().equals(Vec3.atBottomCenterOf(support.above())), "actor moved");
             h.assertTrue(chat(visitor) == 2 && chat(creative) == 0, "repeat message leaked or was lost");
             var nbt = new CompoundTag();
             h.assertTrue(actor.save(nbt), "actor is not saveable");
             var loaded = (BigAl) EntityType.create(nbt, level).orElseThrow();
-            h.assertTrue(loaded.visualFacing(0) == 37f && loaded.getUUID().equals(actor.getUUID()), "NBT reload changed the actor");
-            h.succeed();
+            h.assertTrue(loaded.visualFacing(0) == -45f && loaded.getUUID().equals(actor.getUUID()), "NBT reload changed the actor");
+            tracking.getEntityData().assignValues(actor.getEntityData().getNonDefaultValues());
+            h.assertTrue(tracking.visualFacing(.5f) == -45f, "late tracking lost the final facing");
+
+            nbt.remove("GreetingYaw");
+            var legacy = (BigAl) EntityType.create(nbt, level).orElseThrow();
+            h.assertTrue(legacy.visualFacing(0) == 37f, "legacy greeted actor snapped before interacting");
+            h.assertTrue(legacy.interact(visitor.player(), InteractionHand.MAIN_HAND).consumesAction(),
+                    "legacy greeted actor cannot correct its facing");
+            h.runAfterDelay(10, () -> {
+                h.assertTrue(legacy.visualFacing(0) == -45f, "legacy actor did not turn toward the visitor");
+                h.succeed();
+            });
         });
     }
 
@@ -186,7 +202,7 @@ public final class BigAlGameTests {
             h.succeedWhen(() -> {
                 var untouched = actor(level, UNTURNED);
                 var greeted = actor(level, TURNED);
-                h.assertTrue(untouched.visualFacing(0) == -157f && greeted.visualFacing(0) == -57f,
+                h.assertTrue(untouched.visualFacing(0) == -157f && greeted.visualFacing(0) == 0f,
                         "saved facings or first-interaction latch changed across server restart");
                 h.assertTrue(untouched.getTags().contains("p109_untouched") && greeted.getTags().contains("p109_greeted"),
                         "restart did not load the saved entities");

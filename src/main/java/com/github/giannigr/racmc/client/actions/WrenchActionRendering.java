@@ -171,7 +171,7 @@ public final class WrenchActionRendering {
         try {
             // Write the opaque wrench before translucent sleeves and fading skin.
             // Their normal depth test still hides the part of the handle inside the palm.
-            poses.mulPose(view.item());
+            view.placeWrench(poses);
             RacMcClientRegistration.wrenchRenderer().renderGrounded(poses, event.getMultiBufferSource(),
                     event.getPackedLight(), view.wrench().sample());
         } finally {

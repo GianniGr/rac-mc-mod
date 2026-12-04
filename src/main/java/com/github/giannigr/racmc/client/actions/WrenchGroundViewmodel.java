@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.actions.WrenchActionGeometry;
 import com.github.giannigr.racmc.actions.WrenchSteveRig;
 import com.github.giannigr.racmc.asset.Rac1AnimatedAsset;
 import com.github.giannigr.racmc.client.render.Rac1WrenchItemRenderer;
+import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.util.Mth;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
@@ -116,5 +117,11 @@ final class WrenchGroundViewmodel {
     private record Fit(float scale, float left, float right, float bottom, float top) {}
 
     record Pose(Matrix4f main, Matrix4f support, Matrix4f item,
-            Rac1WrenchItemRenderer.GroundedGeometry wrench) {}
+            Rac1WrenchItemRenderer.GroundedGeometry wrench) {
+        void placeWrench(PoseStack poses) {
+            poses.mulPose(item);
+            // Apply after the hand pivot and camera fit. The mesh renderer still applies its usual Steve scale.
+            poses.scale(2, 2, 2);
+        }
+    }
 }

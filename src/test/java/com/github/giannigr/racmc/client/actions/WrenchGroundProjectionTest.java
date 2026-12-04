@@ -85,6 +85,36 @@ class WrenchGroundProjectionTest {
         }
     }
 
+    @Test void normalViewmodelSubmissionDoublesOnlyWrenchDimensionsAboutTheSamePalm() {
+        var rendering = new WrenchGroundRendering(null, null);
+        for (boolean left : new boolean[] {false, true}) {
+            for (boolean slim : new boolean[] {false, true}) {
+                for (var swing : WrenchGroundSwing.values()) {
+                    var frame = frame(swing, swing.firstActive(), outgoing(swing), left);
+                    var pose = WrenchGroundViewmodel.prepare(rendering.pose(frame, slim), rendering.mesh(frame),
+                            null, 25, .25F, projection(70, 16F / 9));
+                    var main = new Matrix4f(pose.main());
+                    var support = new Matrix4f(pose.support());
+                    var poses = new PoseStack();
+                    poses.translate(.04, -.03, .02);
+                    var parent = new Matrix4f(poses.last().pose());
+                    var baseline = new Matrix4f(parent).mul(pose.item());
+                    poses.pushPose();
+                    pose.placeWrench(poses);
+                    var actual = poses.last().pose();
+                    assertTrue(actual.equals(new Matrix4f(baseline).scale(2), 1e-6F));
+                    assertTrue(actual.getTranslation(new Vector3f()).equals(
+                            parent.mul(main, new Matrix4f()).transformPosition(WrenchGroundViewmodel.palm(left, slim)),
+                            1e-6F));
+                    poses.popPose();
+                    assertEquals(parent, poses.last().pose());
+                    assertEquals(main, pose.main());
+                    assertEquals(support, pose.support());
+                }
+            }
+        }
+    }
+
     @Test
     @EnabledIfSystemProperty(named = "racmc.isoImage", matches = ".+")
     void realGroundedTracksFitIndependentHandFrameAndKeepGrip() throws Exception {
@@ -389,6 +419,7 @@ class WrenchGroundProjectionTest {
                 if (stride != 0) nativeHand.translation(stride, -.06F, 0)
                         .rotateZ(stride * .105F).rotateX(Math.copySign(.04F, stride)).rotateY(stride * .65F);
                 float shieldEdge = idleShieldEdge(nativeHand, projection, draw.left());
+                // Check the camera fit before the requested display-only enlargement.
                 var item = new Matrix4f(nativeHand).mul(pose.item()).scale(WrenchActionGeometry.STEVE_MESH_SCALE);
                 float gripDepth = -item.m32();
                 minGrip = Math.min(minGrip, gripDepth);
