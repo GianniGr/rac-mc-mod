@@ -82,21 +82,39 @@ standing probe found source face `18` as center support for each row.
 Faces `22` and `10` are also from the authored collider; the evidence does
 not identify either as decorative art or establish a substitute deck shape.
 
-- **Mover clearance:** the closed NTSC-U r8704 receipt found four transverse
+- **Mover hull contact:** the closed NTSC-U r8704 receipt found four transverse
   interior crossings with fixed baked face `48516` (raw type `0x4a`): face
   `22` at each first stop and face `10` at each near-last pose. The latter is
   less than `0.000071` blocks from the exact last stop. That remaining
   translation lies in the mover face's horizontal plane, and the crossing
   witness is more than `0.030` blocks inside both triangles. The witness
   therefore remains inside at the exact last stop too. A detour or different
-  timing between the same stops cannot clear those poses.
+  timing between the same stops cannot clear those hull contacts.
 - **Rider clearance:** the separate P173 forward sweep failed in all nine
   sampled lateral standing strips (row 957 on face `53848`, row 958 on
   `53838`). Both modeled center bodies also overlapped `48516` at phase 120.
   At the last stop they overlap `54897` (and `54898` for row 957).
-  No sampled static step-off reached support. A timed transfer to a different
-  receiver was outside that probe; the ordinary cable-0 landing and a clear
-  takeoff, receiving support, and settle remain unverified.
+  No sampled static step-off reached support. A timed transfer during an earlier
+  exposed interval was outside that probe.
+
+#### Authored movement and course order
+
+The [pinned ReRAC mover update][kerwan-mover] writes the authored spline pose
+without a baked-world veto and publishes `CarryRiders` with the pose delta.
+The [hero update][kerwan-rider] then resolves the carried capsule, probes
+ground again and records the displacement actually applied. A deck can
+therefore cross baked geometry in the original while the rider still collides
+with it. The hull contacts at the stops do not by themselves rule out a
+transfer; the separate rider hits, including `48516` at phase 120, still rule
+out the measured body paths.
+
+The [PS2 walkthrough][kerwan-course] describes the first zipline before the
+tower, then boarding exposed platforms, timed lower-to-upper transfers, and
+a wall-jump ascent. This agrees with the gate order in `KerwanHelgaCourseFixture`.
+Neither source binds those transfers to rows 957/958 or identifies a receiving
+surface for either row. The fixture's cable-0 landing is an isolated fit
+witness; the ordinary landing and walk from it to a tower approach remain
+separate course checks.
 
 #### Translated stop fit
 
@@ -127,15 +145,40 @@ Connected clearance on loaded terrain and a usable climb remain unverified.
   art anchor, and the validated stop and route data on both sides. The
   current square `PlatformRoute` deck needs evidence for the entire solid
   footprint; a center hit on face `18` is insufficient.
-- **Movement:** reuse the shared loaded-area and clearance gates. Validate
-  deck and full-body sweeps in both directions against intact baked
-  terrain, native shapes, the other mover, and occupants. A continuous
-  probe must cover the real boarding, takeoff, receiving support, and
-  settle. Publish only accepted poses and retain the prior pose on a veto.
+- **Movement:** use the shared loaded-area gates and keep baked terrain,
+  native shapes (including edits), static objects, the other mover and
+  occupants solid to the rider. Audit deck-hull contacts separately. Any
+  motion-only allowance must be limited to the exact admitted mover and its
+  verified baked contacts. A continuous full-body probe must cover boarding,
+  carriage, takeoff, receiving support and settle. Publish only accepted poses.
 - **Carry and presentation:** use the same accepted pose for support,
   queries, and tracked art. Reuse scoped watch and carry accounting so
   the upright rider moves only by the accepted displacement and stale
   frames cannot carry after the watch or level retires.
+
+#### Next evidence pass
+
+Give R63 the first read-only serial lease for the local original tower geometry.
+Start with the NTSC-U r8704 contact baseline and the Kerwan Original v2
+coordinate transform. Limit the probe to the 957/958 pair and its immediate
+approach and receivers. Recover the exact placement transforms, scaled hull
+faces and relative spline clock (direction, reversal and dwell) for both rows. Bind
+the baked triangles around that pair, including the known blockers
+`48516`, `53848`, `53838`, `54897` and `54898`, and identify the first real
+takeoff surface, the lower and upper deck support faces, and the receiving
+ledge or wall-jump faces by placement or triangle ID and standing pose.
+Check the earliest candidate exposed interval before the known obstruction:
+ordinary 20 Hz jump from supported ground, stable ride, timed lower-to-upper
+transfer if the geometry establishes one, and swept exit to a clear supported
+settle. Include both mover poses during any transfer and use the exact
+Original profile with native shapes still present. Record the successful input
+and phase interval with clearance margins, or the first blocking face and
+phase if a stage fails. The fitting pass needs only local geometry and derived
+witnesses; cable-0 continuity is a separate check.
+
+[kerwan-mover]: https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/moby_update/classes/units/kerwan_mover.rs#L78-L152
+[kerwan-rider]: https://github.com/re-rac/rerac/blob/ae1e3432a0d5e21bd08d3872d3b04afef98be666/crates/rc-game/src/hero/physics.rs#L1048-L1059
+[kerwan-course]: https://gamefaqs.gamespot.com/ps2/561107-ratchet-and-clank/faqs/20714
 
 ## Saved return and verification
 
