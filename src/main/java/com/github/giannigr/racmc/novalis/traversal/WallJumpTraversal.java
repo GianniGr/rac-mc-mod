@@ -13,6 +13,7 @@ import java.util.function.BiPredicate;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -36,6 +37,7 @@ public final class WallJumpTraversal {
         long serial = INITIAL_SERIAL;
         long received = Long.MIN_VALUE;
         long controlled = Long.MIN_VALUE;
+        long ledgeHandoff = Long.MIN_VALUE;
         boolean jump = true;
         boolean enabled;
 
@@ -63,8 +65,19 @@ public final class WallJumpTraversal {
             if (trace != null) {
                 trace.admission("blocked=" + blocked + " routeEligible=" + inRoute + " routeCompeting=" + routeCompeting);
             }
+            Vec3 start = player.position();
+            var level = player.level();
             boolean moved = NovalisWallJumpActor.step(player, controller, route, !fresh || jump,
                     !inRoute || routeCompeting, trace);
+            if (moved && player instanceof ServerPlayer server && server.level() == level
+                    && SESSIONS.get(server) == this && server.isAlive() && !server.onGround()) {
+                var accepted = server.position().subtract(start);
+                if (controller.canCatchLedge(accepted) && Rac1LedgeTraversal.acceptedWallJump(server, accepted)) {
+                    controller.handoffToLedge();
+                    server.setDeltaMovement(Vec3.ZERO);
+                    ledgeHandoff = tick;
+                }
+            }
             if (moved) controlled = tick;
             return moved;
         }
@@ -119,7 +132,8 @@ public final class WallJumpTraversal {
         long tick = player.level().getGameTime();
         boolean wasActive = session.controller.active();
         if (trace != null) trace.input(session, tick);
-        boolean moved = session.step(player, tick, !player.level().tickRateManager().runsNormally() || competing(player), trace);
+        boolean moved = session.step(player, tick, !player.level().tickRateManager().runsNormally()
+                || competing(player) || Rac1LedgeTraversal.hasGrip(player), trace);
         if (trace != null) trace.finish(session.controller.state(), moved);
         if (moved && SESSIONS.get(player) == session) {
             player.connection.resetPosition();
@@ -137,7 +151,7 @@ public final class WallJumpTraversal {
         return !(player.connection instanceof Rac1ClankConnectionAccess access) || access.racmc$clankAwaitingTeleport()
                 || Rac1GoldBoltStage.blocks(player) || Rac1ClankRuntime.ownsTravel(player)
                 || SwingshotServer.replacesTravel(player) || CrankServer.ownsTravel(player)
-                || WaterworksSlide.suppressBasinContact(player) || Rac1LedgeTraversal.hasGrip(player);
+                || WaterworksSlide.suppressBasinContact(player);
     }
 
     public static boolean ownsTravel(ServerPlayer player) {
@@ -145,14 +159,20 @@ public final class WallJumpTraversal {
         return session != null && session.route == WallJumpRoutes.get(player.level())
                 && session.controlled == player.level().getGameTime()
                 && player.level().tickRateManager().runsNormally() && !competing(player)
+                && (session.ledgeHandoff == session.controlled || !Rac1LedgeTraversal.hasGrip(player))
                 && !session.route.competing().test(player);
+    }
+
+    public static boolean handedOffThisTick(ServerPlayer player) {
+        var session = SESSIONS.get(player);
+        return session != null && session.ledgeHandoff == player.level().getGameTime() && ownsTravel(player);
     }
 
     /** A negotiated, loaded airborne face contact gets first refusal before the next Jump edge. */
     public static boolean hasContactPriority(ServerPlayer player) {
         var session = SESSIONS.get(player);
         return session != null && session.route == WallJumpRoutes.get(player.level())
-                && session.freshInput(player.level().getGameTime()) && !competing(player)
+                && session.freshInput(player.level().getGameTime()) && !competing(player) && !Rac1LedgeTraversal.hasGrip(player)
                 && NovalisWallJumpActor.hasEligibleContact(player, session.route, session.controller.chained());
     }
 

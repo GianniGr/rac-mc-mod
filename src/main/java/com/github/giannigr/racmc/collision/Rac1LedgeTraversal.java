@@ -120,6 +120,8 @@ public final class Rac1LedgeTraversal {
         var session = replaced ? SESSIONS.get(server) : session(server, true);
         if (session == null) return false;
         long tick = player.level().getGameTime();
+        // The wall jump already moved the player this tick. Preserve the new grip without moving twice.
+        if (replaced && WallJumpTraversal.handedOffThisTick(server)) return false;
         if (replaced || !available(server, session.enrollment)) {
             release(server, session, tick);
             return false;
@@ -169,13 +171,23 @@ public final class Rac1LedgeTraversal {
 
     /** Called only after vanilla committed a position-bearing ordinary movement packet. */
     public static void acceptedOrdinary(ServerPlayer player, Vec3 actual) {
+        sampleApproach(player, actual, false);
+    }
+
+    /** Called after the real wall-jump move, before the wall driver claims this tick's endpoint. */
+    public static boolean acceptedWallJump(ServerPlayer player, Vec3 actual) {
+        return sampleApproach(player, actual, true);
+    }
+
+    private static boolean sampleApproach(ServerPlayer player, Vec3 actual, boolean wallJump) {
         var session = session(player, false);
-        if (session == null || session.actor.holding() || !available(player, session.enrollment)) return;
+        if (session == null || session.actor.holding() || !available(player, session.enrollment, wallJump)) return false;
         long tick = player.level().getGameTime();
         var controls = session.input.at(tick);
-        if (controls == null || session.sampled == tick || actual.y >= 0 || player.onGround()) return;
+        if (controls == null || session.sampled == tick || actual.y >= 0 || player.onGround()) return false;
         session.sampled = tick;
         session.actor.observeNativeMove(tick * 3 + 2, actual, controls);
+        return session.actor.holding();
     }
 
     /** Same applied tick only. No fallback to a previous frame after unload, edit or another owner. */
@@ -246,11 +258,15 @@ public final class Rac1LedgeTraversal {
     }
 
     private static boolean available(ServerPlayer player, Enrollment enrollment) {
+        return available(player, enrollment, false);
+    }
+
+    private static boolean available(ServerPlayer player, Enrollment enrollment, boolean wallJump) {
         return !player.wonGame && !player.noPhysics && player.hurtTime == 0 && player.getPose() == Pose.STANDING
                 && player.serverLevel().tickRateManager().runsNormally()
                 && player.connection instanceof Rac1ClankConnectionAccess access && !access.racmc$clankAwaitingTeleport()
                 && Rac1ClankTravel.replace(player) == Rac1ClankTravel.Result.VANILLA
-                && !WallJumpTraversal.hasContactPriority(player)
+                && (wallJump || !WallJumpTraversal.hasContactPriority(player))
                 && (enrollment.site == null || enrollment.site.bounds().intersects(player.getBoundingBox()))
                 && !WaterworksSlide.suppressBasinContact(player) && !enrollment.competing.test(player)
                 && !NovalisPlatforms.hasCurrentDeckFooting(player)

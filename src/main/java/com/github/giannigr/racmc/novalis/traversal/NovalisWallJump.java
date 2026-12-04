@@ -85,6 +85,16 @@ final class NovalisWallJump {
         return takeoff != null && age < FALL_HANDOFF_STEP;
     }
 
+    boolean canCatchLedge(Vec3 accepted) {
+        return takeoff != null && age > WINDUP_STEPS && verticalStep <= 0 && accepted.y < 0;
+    }
+
+    void handoffToLedge() {
+        endArc();
+        takeoff = null;
+        lastContact = null;
+    }
+
     Vec3 step() {
         if (!active()) return Vec3.ZERO;
         int frame = age++;

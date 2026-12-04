@@ -64,6 +64,27 @@ class WallJumpControlTest {
     }
 
     @Test
+    void wallKickCanHandOffOnlyOnAnAcceptedDescentAfterTakeoff() {
+        var jump = new NovalisWallJump();
+        jump.input(LEFT, false, false, true);
+        assertTrue(jump.input(LEFT, true, false, true));
+        for (int step = 0; step < NovalisWallJump.WINDUP_STEPS; step++) {
+            assertFalse(jump.canCatchLedge(jump.step()));
+        }
+        Vec3 movement = jump.step();
+        while (movement.y > 0) {
+            assertFalse(jump.canCatchLedge(movement));
+            movement = jump.step();
+        }
+        assertFalse(jump.canCatchLedge(Vec3.ZERO));
+        assertTrue(jump.canCatchLedge(movement));
+        jump.handoffToLedge();
+        assertFalse(jump.active());
+        assertFalse(jump.chained());
+        assertFalse(jump.canCatchLedge(movement));
+    }
+
+    @Test
     void inputCodecKeepsAnInhibitedKeyDistinctFromARelease() {
         var buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
