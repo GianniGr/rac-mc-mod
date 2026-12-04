@@ -7,9 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames;
+import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames.Scope;
+import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames.Source;
 import com.github.giannigr.racmc.novalis.platform.PlatformMovement;
 import com.github.giannigr.racmc.rilgar.lift.RilgarLiftMotion.State;
 import java.util.List;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -18,20 +21,25 @@ final class RilgarLiftWatchTest {
 
     @Test
     void waitsForTheExactRebaseAndRetiresOnlyThatRidersCarries() {
-        var watch = new RilgarLiftWatch(2, 0);
+        var watch = new RilgarLiftWatch(new Scope(Level.OVERWORLD, Source.LIFT, 1, 2), 0);
         var rider = new Movement();
         var other = new Movement();
-        var otherWatch = new RilgarLiftWatch(3, 0);
-        long sequence = rider.recordPlatformStep(STEP);
-        watch.recorded(sequence);
-        long later = rider.recordPlatformStep(STEP);
-        watch.recorded(later);
-        long otherSequence = other.recordPlatformStep(STEP);
-        otherWatch.recorded(otherSequence);
+        var otherWatch = new RilgarLiftWatch(new Scope(Level.OVERWORLD, Source.LIFT, 1, 3), 0);
+        var taxi = new Scope(Level.OVERWORLD, Source.TAXI, 1, 2);
+        var floating = new Scope(Level.OVERWORLD, Source.FLOAT, 1, 2);
+        long sequence = rider.queue.add(taxi, STEP);
+        long lift = rider.queue.add(watch.scope, STEP);
+        long later = rider.queue.add(floating, STEP);
+        long otherSequence = other.queue.add(otherWatch.scope, STEP);
 
-        watch.reject(later + 1, rider, rider::teleport);
-        assertEquals(0, rider.teleportId);
-        watch.reject(sequence, rider, rider::teleport);
+        watch.acknowledge(sequence, rider);
+        watch.acknowledge(lift, rider);
+        assertEquals(STEP.scale(3), rider.queue.offset());
+        assertFalse(rider.queue.canCorrect(watch.scope, sequence));
+        assertFalse(rider.queue.canCorrect(floating, later));
+        assertTrue(rider.queue.canCorrect(taxi, sequence));
+        rider.teleport();
+        watch.rebasing(sequence, later, rider.teleportId);
         assertEquals(Vec3.ZERO, rider.queue.offset());
         assertEquals(STEP, other.queue.offset());
         assertTrue(otherWatch.canCarry(other));
@@ -50,13 +58,12 @@ final class RilgarLiftWatchTest {
         assertEquals(2, baseline.snapshot().watch());
         assertTrue(watch.canCarry(rider));
 
-        long newCarry = rider.recordPlatformStep(STEP);
-        watch.recorded(newCarry);
-        watch.acknowledge(later, rider);
+        long newCarry = rider.queue.add(watch.scope, STEP);
+        watch.acknowledge(lift, rider);
         assertEquals(STEP, rider.queue.offset());
         watch.acknowledge(newCarry, rider);
         assertEquals(Vec3.ZERO, rider.queue.offset());
-        watch.reject(newCarry, rider, rider::teleport);
+        assertFalse(rider.queue.canCorrect(watch.scope, newCarry));
         assertEquals(3, rider.teleportId);
         otherWatch.acknowledge(otherSequence, other);
         assertEquals(Vec3.ZERO, other.queue.offset());
@@ -79,6 +86,10 @@ final class RilgarLiftWatchTest {
         }
 
         @Override public boolean canCarryOnPlatform() { return !awaiting && queue.hasCapacity(); }
+        @Override public boolean canCarryOnPlatform(Scope scope) { return canCarryOnPlatform(); }
+        @Override public boolean acknowledgePlatformStep(Scope scope, long sequence) {
+            return !awaiting && queue.acknowledge(scope, sequence);
+        }
         @Override public long recordPlatformStep(Vec3 displacement) { return queue.add(displacement); }
         @Override public void acknowledgePlatformStep(long sequence) { queue.acknowledge(sequence); }
         @Override public boolean hasPlatformStep(long sequence) { return queue.contains(sequence); }

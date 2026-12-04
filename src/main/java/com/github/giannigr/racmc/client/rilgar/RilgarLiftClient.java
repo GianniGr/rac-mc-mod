@@ -40,7 +40,7 @@ public final class RilgarLiftClient {
     public static final class Setup {
         @SubscribeEvent
         private static void setup(FMLClientSetupEvent event) {
-            RilgarLiftNetwork.receiver(RilgarLiftClient::receive, RilgarLiftClient::baseline);
+            RilgarLiftNetwork.receiver(RilgarLiftClient::receive, RilgarLiftClient::baseline, RilgarLiftClient::cancel);
         }
     }
 
@@ -93,10 +93,25 @@ public final class RilgarLiftClient {
         if (binding.frames.isEmpty() && client.getConnection().hasChannel(RilgarLiftNetwork.Request.TYPE)
                 && binding.level.getGameTime() >= binding.requestAfter) {
             var rejected = binding.rejected;
+            if (rejected != null && rejected.retiredThrough != 0) return; // Server already started the rebase.
             PacketDistributor.sendToServer(rejected == null ? new RilgarLiftNetwork.Request(0, 0, 0)
                     : new RilgarLiftNetwork.Request(rejected.generation, rejected.watch, rejected.sequence));
             binding.requestAfter = binding.level.getGameTime() + 40;
         }
+    }
+
+    private static void cancel(Player recipient, RilgarLiftNetwork.Cancellation cancellation) {
+        var binding = current;
+        if (!(recipient instanceof LocalPlayer player) || binding == null || player.level() != binding.level
+                || !binding.admitted() || cancellation.generation() != binding.generation
+                || cancellation.watch() != binding.watch || cancellation.update() < binding.update
+                || cancellation.retiredThrough() <= binding.retiredThrough
+                || cancellation.retiredThrough() < binding.carrySequence) return;
+        var rejected = binding.rejected;
+        if (rejected != null && (rejected.retiredThrough != 0 || cancellation.update() < rejected.update
+                || cancellation.retiredThrough() < rejected.sequence)) return;
+        binding.hold(new Rejected(cancellation.generation(), cancellation.watch(), cancellation.update(),
+                cancellation.cause(), cancellation.retiredThrough()));
     }
 
     @SubscribeEvent
@@ -121,6 +136,7 @@ public final class RilgarLiftClient {
                 || !binding.admitted() || binding.rejected != null) return;
         boolean same = snapshot.generation() == binding.generation && snapshot.watch() == binding.watch;
         if (binding.generation != 0 && !same || same && snapshot.update() <= binding.update) return;
+        if (snapshot.carrySequence() != 0 && snapshot.carrySequence() <= binding.retiredThrough) return;
         if (snapshot.carrySequence() != 0 && (!same || binding.frames.isEmpty()
                 || snapshot.update() != binding.update + 1 || snapshot.carrySequence() <= binding.carrySequence
                 || !loaded(binding.level, player.getBoundingBox().expandTowards(snapshot.carry())))) {
@@ -150,13 +166,15 @@ public final class RilgarLiftClient {
         var rejected = binding.rejected;
         var snapshot = baseline.snapshot();
         if (snapshot.generation() != rejected.generation || snapshot.watch() != rejected.watch
-                || snapshot.update() < rejected.update || baseline.rejectedCarry() != rejected.sequence) return;
+                || snapshot.update() < rejected.update || baseline.rejectedCarry() != rejected.sequence
+                || baseline.retiredThrough() < binding.carrySequence
+                || rejected.retiredThrough != 0 && baseline.retiredThrough() != rejected.retiredThrough) return;
         binding.install(snapshot);
-        binding.carrySequence = baseline.retiredThrough();
+        binding.carrySequence = binding.retiredThrough = baseline.retiredThrough();
         binding.rejected = null;
     }
 
-    private record Rejected(long generation, long watch, long update, long sequence) {}
+    private record Rejected(long generation, long watch, long update, long sequence, long retiredThrough) {}
 
     private static List<RilgarLift.Frame> reconstruct(List<Definition> definitions, RilgarLiftNetwork.Snapshot snapshot) {
         var frames = new ArrayList<RilgarLift.Frame>(Lift.values().length);
@@ -184,7 +202,7 @@ public final class RilgarLiftClient {
         final List<AABB> pending;
         final Supplier<List<MovingTriangleViews.Surface>> view = this::surfaces;
         List<RilgarLift.Frame> frames = List.of();
-        long generation, watch, update, carrySequence, requestAfter = Long.MIN_VALUE;
+        long generation, watch, update, carrySequence, retiredThrough, requestAfter = Long.MIN_VALUE;
         Rejected rejected;
 
         Binding(ClientLevel level, List<Definition> definitions) {
@@ -208,7 +226,11 @@ public final class RilgarLiftClient {
         }
 
         void reject(RilgarLiftNetwork.Snapshot snapshot) {
-            rejected = new Rejected(snapshot.generation(), snapshot.watch(), snapshot.update(), snapshot.carrySequence());
+            hold(new Rejected(snapshot.generation(), snapshot.watch(), snapshot.update(), snapshot.carrySequence(), 0));
+        }
+
+        void hold(Rejected rejection) {
+            rejected = rejection;
             frames = List.of();
             requestAfter = Long.MIN_VALUE;
         }

@@ -3,6 +3,8 @@ package com.github.giannigr.racmc.rilgar.lift;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.level.RilgarLiftMedia.Definition;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
+import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames.Scope;
+import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames.Source;
 import com.github.giannigr.racmc.novalis.platform.PlatformMovement;
 import com.github.giannigr.racmc.rilgar.RilgarCollisionProfile;
 import com.github.giannigr.racmc.rilgar.RilgarLiquid;
@@ -76,6 +78,13 @@ public final class RilgarLiftDistrict implements RilgarLiftLevel.Host {
         return LEVELS.containsKey(player.serverLevel());
     }
 
+    public static boolean hasCurrentCarryScope(ServerPlayer player, Scope scope) {
+        // LEVELS uses the live ServerLevel instance; each admission and watch mint new IDs.
+        var district = LEVELS.get(player.serverLevel());
+        var watch = district == null ? null : district.watching.get(player);
+        return !player.isRemoved() && watch != null && !watch.correcting() && watch.scope.equals(scope);
+    }
+
     @SubscribeEvent
     private static void tick(LevelTickEvent.Post event) {
         if (event.getLevel() instanceof ServerLevel level) {
@@ -102,15 +111,16 @@ public final class RilgarLiftDistrict implements RilgarLiftLevel.Host {
                 || !player.connection.hasChannel(RilgarLiftNetwork.Baseline.TYPE)) return;
         var watch = district.watching.get(player);
         if (request.rejectedCarry() != 0) {
-            if (watch != null && district.generation == request.generation() && watch.token == request.watch()
+            if (watch != null && district.generation == request.generation() && watch.scope.watch() == request.watch()
                     && loaded(player)) {
-                watch.reject(request.rejectedCarry(), (PlatformMovement) player.connection, () -> rebase(player));
+                ((PlatformMovement) player.connection).correctPlatformStep(watch.scope, request.rejectedCarry());
             }
             return;
         }
         long time = player.serverLevel().getGameTime();
         if (watch == null) {
-            watch = new RilgarLiftWatch(NEXT_WATCH.incrementAndGet(), time);
+            watch = new RilgarLiftWatch(new Scope(district.level.dimension(), Source.LIFT,
+                    district.generation, NEXT_WATCH.incrementAndGet()), time);
             district.watching.put(player, watch);
         } else {
             if (watch.correcting() || time - watch.lastSubscribe < 20) return;
@@ -123,10 +133,36 @@ public final class RilgarLiftDistrict implements RilgarLiftLevel.Host {
         var district = LEVELS.get(player.serverLevel());
         if (district != null && district.generation == ack.generation()) {
             var watch = district.watching.get(player);
-            if (watch != null && watch.token == ack.watch()) {
+            if (watch != null && watch.scope.watch() == ack.watch()) {
                 watch.acknowledge(ack.sequence(), (PlatformMovement) player.connection);
             }
         }
+    }
+
+    public static boolean permitsScopedCarry(ServerPlayer player, Scope scope) {
+        var district = LEVELS.get(player.serverLevel());
+        if (district == null) return scope.source() != Source.LIFT;
+        var watch = district.watching.get(player);
+        if (watch != null && watch.correcting()) return false;
+        return scope.source() == Source.LIFT ? hasCurrentCarryScope(player, scope)
+                : player.connection.hasChannel(RilgarLiftNetwork.Cancellation.TYPE);
+    }
+
+    /** Called by the connection bridge only after it verifies the current scoped FIFO head. */
+    public static boolean correctPlatformCarry(ServerPlayer player, Scope owner, long sequence, long retiredThrough) {
+        if (!permitsScopedCarry(player, owner)) return false;
+        var district = LEVELS.get(player.serverLevel());
+        var watch = district == null ? null : district.watching.get(player);
+        if (watch != null && !watch.scope.equals(owner)) {
+            // Same connection as the already-sent lift snapshots and the vanilla teleport.
+            PacketDistributor.sendToPlayer(player, new RilgarLiftNetwork.Cancellation(
+                    district.generation, watch.scope.watch(), district.update, sequence, retiredThrough));
+        }
+        rebase(player);
+        if (watch != null) {
+            watch.rebasing(sequence, retiredThrough, ((PlatformMovement) player.connection).platformTeleportId());
+        }
+        return true;
     }
 
     private static boolean loaded(ServerPlayer player) {
@@ -173,8 +209,7 @@ public final class RilgarLiftDistrict implements RilgarLiftLevel.Host {
             var carry = playerCarry.getOrDefault(player, Vec3.ZERO);
             long sequence = 0;
             if (!carry.equals(Vec3.ZERO)) {
-                sequence = ((PlatformMovement) player.connection).recordPlatformStep(carry);
-                watch.recorded(sequence);
+                sequence = ((PlatformMovement) player.connection).recordPlatformStep(watch.scope, carry);
                 player.connection.resetPosition();
                 level.getChunkSource().move(player);
             }
@@ -190,7 +225,7 @@ public final class RilgarLiftDistrict implements RilgarLiftLevel.Host {
     }
 
     private RilgarLiftNetwork.Snapshot snapshot(RilgarLiftWatch watch, List<RilgarLiftNetwork.Row> rows, long sequence, Vec3 step) {
-        return new RilgarLiftNetwork.Snapshot(generation, watch.token, update, rows, sequence, step);
+        return new RilgarLiftNetwork.Snapshot(generation, watch.scope.watch(), update, rows, sequence, step);
     }
 
     private static final class StoredState extends SavedData {

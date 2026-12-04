@@ -24,6 +24,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 public final class RilgarLiftNetwork {
     private static volatile BiConsumer<Player, Snapshot> receiver;
     private static volatile BiConsumer<Player, Baseline> baselineReceiver;
+    private static volatile BiConsumer<Player, Cancellation> cancellationReceiver;
 
     private RilgarLiftNetwork() {}
 
@@ -86,6 +87,28 @@ public final class RilgarLiftNetwork {
         @Override public Type<Baseline> type() { return TYPE; }
     }
 
+    /** A different producer rejected the connection's head. This notice carries no lift or player pose. */
+    public record Cancellation(long generation, long watch, long update, long cause, long retiredThrough)
+            implements CustomPacketPayload {
+        public static final Type<Cancellation> TYPE = new Type<>(id("rilgar_lift_cancel"));
+        static final StreamCodec<FriendlyByteBuf, Cancellation> CODEC = StreamCodec.of((buf, value) -> {
+            buf.writeVarLong(value.generation);
+            buf.writeVarLong(value.watch);
+            buf.writeVarLong(value.update);
+            buf.writeVarLong(value.cause);
+            buf.writeVarLong(value.retiredThrough);
+        }, buf -> new Cancellation(buf.readVarLong(), buf.readVarLong(), buf.readVarLong(),
+                buf.readVarLong(), buf.readVarLong()));
+
+        public Cancellation {
+            if (generation <= 0 || watch <= 0 || update < 0 || cause <= 0 || retiredThrough < cause) {
+                throw new IllegalArgumentException("Invalid lift cancellation");
+            }
+        }
+
+        @Override public Type<Cancellation> type() { return TYPE; }
+    }
+
     public record Ack(long generation, long watch, long sequence) implements CustomPacketPayload {
         public static final Type<Ack> TYPE = new Type<>(id("rilgar_lift_ack"));
         static final StreamCodec<FriendlyByteBuf, Ack> CODEC = StreamCodec.of((buf, value) -> {
@@ -107,6 +130,10 @@ public final class RilgarLiftNetwork {
             var sink = baselineReceiver;
             if (sink != null) sink.accept(context.player(), packet);
         });
+        registrar.playToClient(Cancellation.TYPE, Cancellation.CODEC, (packet, context) -> {
+            var sink = cancellationReceiver;
+            if (sink != null) sink.accept(context.player(), packet);
+        });
         registrar.playToServer(Request.TYPE, Request.CODEC, (packet, context) -> {
             if (context.player() instanceof ServerPlayer player) RilgarLiftDistrict.request(player, packet);
         });
@@ -115,9 +142,11 @@ public final class RilgarLiftNetwork {
         });
     }
 
-    public static void receiver(BiConsumer<Player, Snapshot> sink, BiConsumer<Player, Baseline> reset) {
+    public static void receiver(BiConsumer<Player, Snapshot> sink, BiConsumer<Player, Baseline> reset,
+                                BiConsumer<Player, Cancellation> cancel) {
         receiver = sink;
         baselineReceiver = reset;
+        cancellationReceiver = cancel;
     }
 
     private static void write(FriendlyByteBuf buf, Snapshot snapshot) {

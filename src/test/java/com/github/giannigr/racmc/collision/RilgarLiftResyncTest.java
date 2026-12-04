@@ -13,6 +13,7 @@ import com.github.giannigr.racmc.rilgar.lift.RilgarLiftMotion.Route;
 import com.github.giannigr.racmc.rilgar.lift.RilgarLiftMotion.State;
 import com.github.giannigr.racmc.rilgar.lift.RilgarLiftNetwork.Ack;
 import com.github.giannigr.racmc.rilgar.lift.RilgarLiftNetwork.Baseline;
+import com.github.giannigr.racmc.rilgar.lift.RilgarLiftNetwork.Cancellation;
 import com.github.giannigr.racmc.rilgar.lift.RilgarLiftNetwork.Row;
 import com.github.giannigr.racmc.rilgar.lift.RilgarLiftNetwork.Snapshot;
 import java.util.ArrayList;
@@ -51,6 +52,8 @@ final class RilgarLiftResyncTest {
         receive.setAccessible(true);
         var reset = RilgarLiftClient.class.getDeclaredMethod("baseline", Player.class, Baseline.class);
         reset.setAccessible(true);
+        var cancel = RilgarLiftClient.class.getDeclaredMethod("cancel", Player.class, Cancellation.class);
+        cancel.setAccessible(true);
         var acknowledgements = new ArrayList<Ack>();
         Consumer<Ack> ack = acknowledgements::add;
         var before = route.pose(0).pivot();
@@ -108,6 +111,40 @@ final class RilgarLiftResyncTest {
             assertFalse(MovingTriangleViews.movement(level, region).ready());
             assertEquals(nextFeet, player.position());
             assertEquals(1, acknowledgements.size());
+
+            // A foreign head was earlier than the lift receipt this client rejected.
+            cancel.invoke(null, player, new Cancellation(10, 4, 10, 12, 16));
+            reset.invoke(null, player, new Baseline(snapshot(10, 3, 10, new Row(3, next), 0, Vec3.ZERO), 12, 16));
+            assertNull(RilgarLiftClient.frame(level, Lift.PLAZA.row));
+            var foreign = new Cancellation(10, 3, 10, 12, 16);
+            cancel.invoke(null, player, foreign);
+            var corrected = snapshot(10, 3, 10, new Row(3, next), 0, Vec3.ZERO);
+            reset.invoke(null, player, new Baseline(corrected, 14, 16));
+            reset.invoke(null, player, new Baseline(corrected, 12, 15));
+            receive.invoke(null, player, snapshot(10, 3, 11, new Row(4, next), 16, carry), ack);
+            assertNull(RilgarLiftClient.frame(level, Lift.PLAZA.row));
+            assertEquals(nextFeet, player.position());
+            assertEquals(1, acknowledgements.size());
+
+            player.setPos(after); // Vanilla rebase takes effect before the authoritative baseline.
+            reset.invoke(null, player, new Baseline(corrected, 12, 16));
+            assertEquals(after, player.position());
+            assertEquals(3, RilgarLiftClient.frame(level, Lift.PLAZA.row).revision());
+            cancel.invoke(null, player, foreign);
+            receive.invoke(null, player, snapshot(10, 3, 11, new Row(4, next), 16, carry), ack);
+            assertTrue(MovingTriangleViews.movement(level, region).ready());
+            receive.invoke(null, player, snapshot(10, 3, 11, new Row(4, next), 17, carry), ack);
+            assertEquals(after.add(carry), player.position());
+            assertEquals(new Ack(10, 3, 17), acknowledgements.getLast());
+
+            // Also hold an otherwise healthy watch whose previous lift receipt is already applied.
+            cancel.invoke(null, player, new Cancellation(10, 3, 11, 18, 19));
+            assertFalse(MovingTriangleViews.movement(level, region).ready());
+            receive.invoke(null, player, snapshot(10, 3, 12, new Row(5, next), 19, carry), ack);
+            assertEquals(after.add(carry), player.position());
+            reset.invoke(null, player, new Baseline(snapshot(10, 3, 12, new Row(5, next), 0, Vec3.ZERO), 18, 19));
+            assertEquals(5, RilgarLiftClient.frame(level, Lift.PLAZA.row).revision());
+            assertEquals(2, acknowledgements.size());
         } finally {
             RilgarLiftClient.attach(level, List.of());
             NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));

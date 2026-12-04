@@ -1,46 +1,31 @@
 package com.github.giannigr.racmc.rilgar.lift;
 
+import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames.Scope;
 import com.github.giannigr.racmc.novalis.platform.PlatformMovement;
 
 /** Recovery state belongs to one admitted watcher and that recipient's movement queue. */
 final class RilgarLiftWatch {
     private record Correction(long rejected, long retiredThrough, int teleportId) {}
 
-    final long token;
+    final Scope scope;
     long lastSubscribe;
-    private long firstCarry, lastCarry, acknowledged;
     private Correction correction;
 
-    RilgarLiftWatch(long token, long time) {
-        this.token = token;
+    RilgarLiftWatch(Scope scope, long time) {
+        this.scope = scope;
         lastSubscribe = time;
     }
 
-    void recorded(long sequence) {
-        if (firstCarry == 0) firstCarry = sequence;
-        lastCarry = sequence;
-    }
-
     boolean canCarry(PlatformMovement movement) {
-        return correction == null && movement.canCarryOnPlatform();
+        return correction == null && movement.canCarryOnPlatform(scope);
     }
 
     void acknowledge(long sequence, PlatformMovement movement) {
-        if (correction == null && wasSent(sequence) && movement.hasPlatformStep(sequence)) {
-            movement.acknowledgePlatformStep(sequence);
-            if (!movement.hasPlatformStep(sequence)) acknowledged = sequence;
-        }
+        if (correction == null) movement.acknowledgePlatformStep(scope, sequence);
     }
 
-    void reject(long sequence, PlatformMovement movement, Runnable rebase) {
-        if (correction == null && wasSent(sequence)) {
-            rebase.run(); // Vanilla position rebase already clears this connection's carry queue.
-            correction = new Correction(sequence, lastCarry, movement.platformTeleportId());
-        }
-    }
-
-    private boolean wasSent(long sequence) {
-        return firstCarry > 0 && sequence >= firstCarry && sequence <= lastCarry && sequence > acknowledged;
+    void rebasing(long sequence, long retiredThrough, int teleportId) {
+        correction = new Correction(sequence, retiredThrough, teleportId);
     }
 
     RilgarLiftNetwork.Baseline baseline(PlatformMovement movement, Runnable rebase,
@@ -55,9 +40,6 @@ final class RilgarLiftWatch {
         }
         var result = new RilgarLiftNetwork.Baseline(snapshot, correction.rejected, correction.retiredThrough);
         correction = null;
-        acknowledged = result.retiredThrough();
-        firstCarry = 0;
-        lastCarry = 0;
         return result;
     }
 

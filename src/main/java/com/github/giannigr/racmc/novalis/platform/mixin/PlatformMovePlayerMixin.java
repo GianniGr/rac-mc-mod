@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.novalis.platform.mixin;
 
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames;
+import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames.Scope;
 import com.github.giannigr.racmc.novalis.platform.PlatformMovement;
 import com.github.giannigr.racmc.rilgar.lift.RilgarLiftDistrict;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
@@ -27,7 +28,8 @@ abstract class PlatformMovePlayerMixin implements PlatformMovement {
 
     @Override
     public boolean canCarryOnPlatform() {
-        return awaitingPositionFromClient == null && racmc$platformFrames.hasCapacity();
+        return awaitingPositionFromClient == null && racmc$platformFrames.hasCapacity()
+                && !racmc$platformFrames.hasRetiredScope(this::racmc$isCurrentCarryScope);
     }
 
     @Override
@@ -38,6 +40,41 @@ abstract class PlatformMovePlayerMixin implements PlatformMovement {
     @Override
     public void acknowledgePlatformStep(long sequence) {
         racmc$platformFrames.acknowledge(sequence);
+    }
+
+    @Override
+    public boolean canCarryOnPlatform(Scope scope) {
+        return racmc$isCurrentCarryScope(scope) && canCarryOnPlatform()
+                && RilgarLiftDistrict.permitsScopedCarry(player, scope);
+    }
+
+    @Override
+    public long recordPlatformStep(Scope scope, Vec3 displacement) {
+        if (!canCarryOnPlatform(scope)) throw new IllegalStateException("Scoped carry was not preflighted");
+        return racmc$platformFrames.add(scope, displacement);
+    }
+
+    @Override
+    public boolean acknowledgePlatformStep(Scope scope, long sequence) {
+        return awaitingPositionFromClient == null && racmc$isCurrentCarryScope(scope)
+                && racmc$platformFrames.acknowledge(scope, sequence);
+    }
+
+    @Override
+    public boolean correctPlatformStep(Scope scope, long sequence) {
+        return awaitingPositionFromClient == null && racmc$isCurrentCarryScope(scope)
+                && racmc$platformFrames.canCorrect(scope, sequence)
+                && RilgarLiftDistrict.correctPlatformCarry(player, scope, sequence, racmc$platformFrames.lastSequence());
+    }
+
+    @Override
+    public boolean hasPendingPlatformCarry(Scope scope) {
+        return racmc$isCurrentCarryScope(scope) && racmc$platformFrames.hasPending(scope);
+    }
+
+    @Override
+    public boolean hasPlatformStep(Scope scope, long sequence) {
+        return racmc$isCurrentCarryScope(scope) && racmc$platformFrames.contains(scope, sequence);
     }
 
     @Override
@@ -62,9 +99,16 @@ abstract class PlatformMovePlayerMixin implements PlatformMovement {
     }
 
     @Unique
+    private boolean racmc$isCurrentCarryScope(Scope scope) {
+        // Lift is the only enrolled scoped producer. Future producers need their own live-owner check here.
+        return RilgarLiftDistrict.hasCurrentCarryScope(player, scope);
+    }
+
+    @Unique
     private Vec3 racmc$platformOffset(ServerboundMovePlayerPacket packet) {
-        return packet.hasPosition() && (NovalisPlatforms.supportsLevel(player.level()) || RilgarLiftDistrict.carries(player))
-                ? racmc$platformFrames.offset() : Vec3.ZERO;
+        return packet.hasPosition() ? racmc$platformFrames.offset(
+                NovalisPlatforms.supportsLevel(player.level()) || RilgarLiftDistrict.carries(player),
+                this::racmc$isCurrentCarryScope) : Vec3.ZERO;
     }
 
     // Ordinal 0 checks the raw packet for invalid values. Only rebase the input to vanilla collision.

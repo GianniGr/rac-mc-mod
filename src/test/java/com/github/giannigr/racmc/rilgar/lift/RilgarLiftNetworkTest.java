@@ -32,6 +32,11 @@ final class RilgarLiftNetworkTest {
             RilgarLiftNetwork.Baseline.CODEC.encode(buf, baseline);
             assertEquals(baseline, RilgarLiftNetwork.Baseline.CODEC.decode(buf));
             assertEquals(0, buf.readableBytes());
+            var cancellation = new RilgarLiftNetwork.Cancellation(1, 2, 7, 11, 12);
+            RilgarLiftNetwork.Cancellation.CODEC.encode(buf, cancellation);
+            assertEquals(cancellation, RilgarLiftNetwork.Cancellation.CODEC.decode(buf));
+            assertEquals(0, buf.readableBytes());
+            assertThrows(IllegalArgumentException.class, () -> new RilgarLiftNetwork.Cancellation(1, 2, 7, 12, 11));
         } finally {
             buf.release();
         }
