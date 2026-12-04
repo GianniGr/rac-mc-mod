@@ -117,7 +117,10 @@ public final class WaterworksSlideFixture {
         var actor = new ServerPlayer(level.getServer(), level, new GameProfile(UUID.randomUUID(), "waterworks-fixture"),
                 ClientInformation.createDefault());
         actor.connection = new ServerGamePacketListenerImpl(level.getServer(), new Connection(PacketFlow.SERVERBOUND),
-                actor, CommonListenerCookie.createInitial(actor.getGameProfile(), false));
+                actor, CommonListenerCookie.createInitial(actor.getGameProfile(), false)) {
+            @Override
+            public boolean isAcceptingMessages() { return true; }
+        };
         actor.setGameMode(mode);
         return actor;
     }

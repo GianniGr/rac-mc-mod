@@ -17,6 +17,8 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
 public final class PlatformCarryNetwork {
     public static final int GROUND_FLOW = -1;
+    public static final int WATERWORKS_FLOW = -2;
+    public static final int WATERWORKS_CORRECTION = -3;
     private static volatile BiConsumer<Player, Carry> clientSink;
 
     private PlatformCarryNetwork() {}
@@ -62,8 +64,9 @@ public final class PlatformCarryNetwork {
         send(player, platform.getId(), platform.position(), step);
     }
 
-    public static void sendGroundFlow(ServerPlayer player, Vec3 step) {
-        send(player, GROUND_FLOW, player.position(), step);
+    /** A clipped delta can still need rebasing even when it ended the slide. */
+    public static void sendWaterworksFlow(ServerPlayer player, Vec3 step, boolean ownsSlide) {
+        send(player, ownsSlide ? WATERWORKS_FLOW : WATERWORKS_CORRECTION, player.position(), step);
     }
 
     /** Rebase accepted carriage on a stationary surface with no moving entity to align. */

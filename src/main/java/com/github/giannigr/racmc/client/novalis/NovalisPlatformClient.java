@@ -12,6 +12,7 @@ import java.util.Set;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -70,15 +71,19 @@ public final class NovalisPlatformClient {
             return null;
         }
         var step = frame.displacement();
-        if (frame.entityId() == PlatformCarryNetwork.GROUND_FLOW) {
-            WaterworksSlide.acceptLocalFrame(player);
-        } else if (player.level().getEntity(frame.entityId()) instanceof NovalisPlatformEntity platform) {
+        if (frame.entityId() >= 0
+                && player.level().getEntity(frame.entityId()) instanceof NovalisPlatformEntity platform) {
             platform.alignLocalRider(frame.top(), step);
         }
         // The displacement is already in the server's movement baseline. Consume it once even if
         // the tracked deck is missing; a later entity update owns only the deck pose.
         player.setPos(player.position().add(step));
         player.resetFallDistance();
+        if (frame.entityId() == PlatformCarryNetwork.WATERWORKS_FLOW
+                || frame.entityId() == PlatformCarryNetwork.WATERWORKS_CORRECTION) {
+            WaterworksSlide.updateLocalFrame(player, frame.entityId() == PlatformCarryNetwork.WATERWORKS_FLOW
+                    && !step.equals(Vec3.ZERO));
+        }
         return new Ack(frame.sequence());
     }
 }

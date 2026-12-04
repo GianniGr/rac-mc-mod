@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.aridia.AridiaLiftRoutes;
+import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.client.novalis.NovalisPlatformClient;
 import com.github.giannigr.racmc.clank.Rac1ClankCapability.Action;
 import com.github.giannigr.racmc.clank.Rac1ClankClock.Profile;
@@ -13,10 +14,13 @@ import com.github.giannigr.racmc.clank.Rac1ClankEquipment;
 import com.github.giannigr.racmc.clank.Rac1ClankInput;
 import com.github.giannigr.racmc.clank.Rac1ClankMotion;
 import com.github.giannigr.racmc.clank.Rac1ClankNativeCollision;
+import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatformEntity;
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames;
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryNetwork;
 import com.github.giannigr.racmc.novalis.platform.PlatformRoute;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksRoute;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksStoneEntity;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksStoneSupport;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksStones;
@@ -200,6 +204,59 @@ class TriangleClientMovementTest {
         var create = NovalisPlatformEntity.class.getDeclaredMethod("create", Level.class, PlatformRoute.class, Vec3.class);
         create.setAccessible(true);
         return (NovalisPlatformEntity) create.invoke(null, level, route, top);
+    }
+
+    @Test
+    void onlyAcceptedWaterworksCarryOwnsLocalWaterAndProfileReplacementRetiresIt() throws Exception {
+        var level = allocate(ProbeLevel.class);
+        field(Level.class, "isClientSide").setBoolean(level, true);
+        field(Level.class, "dimension").set(level, NovalisLevel.LEVEL);
+        var player = player(level);
+        var feet = new Vec3(1, 0, 1);
+        player.setPos(feet);
+        field(Entity.class, "onGround").setBoolean(player, true);
+        var mesh = new TriangleMesh(List.of(new TriangleMesh.Triangle(
+                new Vec3(0, 0, 0), new Vec3(0, 0, 8), new Vec3(8, 0, 0))));
+        var collision = new Rac1StaticCollision.Result(mesh, List.of(4), List.of(), List.of(),
+                Optional.empty(), "", new Rac1StaticCollision.Census(0, 0, 1, 0, 0, 0, Map.of(4, 1)), 1, 1);
+        var route = new WaterworksRoute(List.of(List.of(feet, feet.add(3, 0, 0))));
+        var apply = NovalisPlatformClient.class.getDeclaredMethod("applyAcceptedCarry",
+                Player.class, PlatformCarryNetwork.Carry.class);
+        apply.setAccessible(true);
+        WaterworksSlide.attach(level, collision, route);
+        try {
+            assertFalse(WaterworksSlide.suppressBasinContact(player), "Local route alone confers no ownership");
+            var delta = new Vec3(.125, 0, 0);
+            var generic = new PlatformCarryNetwork.Carry(PlatformCarryNetwork.GROUND_FLOW, 1, feet.add(delta), delta);
+            assertEquals(new PlatformCarryNetwork.Ack(1), apply.invoke(null, player, generic));
+            assertEquals(feet.add(delta), player.position());
+            assertFalse(WaterworksSlide.suppressBasinContact(player), "Ordinary ground carry owns no swim state");
+
+            var active = new PlatformCarryNetwork.Carry(PlatformCarryNetwork.WATERWORKS_FLOW, 2, feet.add(delta.scale(2)), delta);
+            assertEquals(new PlatformCarryNetwork.Ack(2), apply.invoke(null, player, active));
+            assertTrue(WaterworksSlide.suppressBasinContact(player));
+            player.tickCount++;
+            assertTrue(WaterworksSlide.suppressBasinContact(player));
+            player.tickCount++;
+            assertFalse(WaterworksSlide.suppressBasinContact(player), "The last receipt expired");
+
+            assertEquals(new PlatformCarryNetwork.Ack(3), apply.invoke(null, player, new PlatformCarryNetwork.Carry(
+                    PlatformCarryNetwork.WATERWORKS_FLOW, 3, player.position().add(delta), delta)));
+            assertTrue(WaterworksSlide.suppressBasinContact(player));
+            var corrected = player.position().add(delta);
+            assertEquals(new PlatformCarryNetwork.Ack(4), apply.invoke(null, player, new PlatformCarryNetwork.Carry(
+                    PlatformCarryNetwork.WATERWORKS_CORRECTION, 4, corrected, delta)));
+            assertEquals(corrected, player.position());
+            assertFalse(WaterworksSlide.suppressBasinContact(player), "A clipped correction retires the fresh receipt");
+
+            assertEquals(new PlatformCarryNetwork.Ack(5), apply.invoke(null, player, new PlatformCarryNetwork.Carry(
+                    PlatformCarryNetwork.WATERWORKS_FLOW, 5, player.position().add(delta), delta)));
+            assertTrue(WaterworksSlide.suppressBasinContact(player));
+            WaterworksSlide.attach(level, collision, route);
+            assertFalse(WaterworksSlide.suppressBasinContact(player), "A replacement binding does not inherit receipts");
+        } finally {
+            NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));
+        }
     }
 
     @Test
