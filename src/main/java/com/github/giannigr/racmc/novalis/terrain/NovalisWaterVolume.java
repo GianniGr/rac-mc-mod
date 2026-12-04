@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.water.AuthoredWater;
 import com.github.giannigr.racmc.water.AuthoredWater.Contact;
+import com.github.giannigr.racmc.water.SubmergedPassage;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,9 +28,19 @@ public final class NovalisWaterVolume implements AuthoredWater.Volume {
     private final TriangleMesh solids;
     private final List<TriangleMesh.Triangle> ceilings;
     private final Long2ObjectOpenHashMap<List<Surface>> chunks = new Long2ObjectOpenHashMap<>();
+    private List<SubmergedPassage> passages = List.of();
 
     public NovalisWaterVolume(Rac1StaticCollision.Result collision) {
         this(collision.mesh(), collision.waterFaces().stream().map(Rac1StaticCollision.WaterFace::triangle).toList());
+        if (NovalisExteriorProfile.CAVE_WALL.digests().contains(collision.geometrySha256())) {
+            var water = collision.waterFaces();
+            // Both verified editions share this geometry identity and ordered surface markers.
+            // These are the paired pool faces at the rocky tunnel and curved pipe, respectively.
+            passages = List.of(
+                    SubmergedPassage.trace(solids, this, water.get(484).triangle(), List.of(water.get(470).triangle())),
+                    SubmergedPassage.trace(solids, this, water.get(736).triangle(),
+                            List.of(water.get(707).triangle(), water.get(710).triangle(), water.get(712).triangle())));
+        }
     }
 
     NovalisWaterVolume(TriangleMesh solids, List<TriangleMesh.Triangle> markers) {
@@ -105,9 +116,8 @@ public final class NovalisWaterVolume implements AuthoredWater.Volume {
 
     private @Nullable Contact contact(double x, double z, double bottom, double top) {
         var candidates = chunks.get(ChunkPos.asLong(section(x), section(z)));
-        if (candidates == null) return null;
         Contact best = null;
-        for (var candidate : candidates) {
+        for (var candidate : candidates == null ? List.<Surface>of() : candidates) {
             double ceiling = candidate.ceiling(x, z);
             if (!Double.isFinite(ceiling) || ceiling <= bottom || ceiling - MAX_BED_SEARCH >= top
                     || best != null && ceiling - bottom <= best.depth()) continue;
@@ -117,6 +127,10 @@ public final class NovalisWaterVolume implements AuthoredWater.Volume {
                     && top > bed.point().y) {
                 best = new Contact(ceiling - bottom, candidate.current());
             }
+        }
+        for (var passage : passages) {
+            double depth = passage.depth(x, z, bottom, top);
+            if (depth > 0 && (best == null || depth > best.depth())) best = new Contact(depth, Vec3.ZERO);
         }
         return best;
     }
