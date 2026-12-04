@@ -4,8 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.giannigr.racmc.clank.Rac1ClankMotion;
+import com.github.giannigr.racmc.clank.Rac1ClankNativeCollision;
+import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
@@ -17,6 +21,7 @@ import net.minecraft.util.profiling.InactiveProfiler;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.entity.player.Player;
@@ -119,6 +124,53 @@ class TriangleClientMovementTest {
         }
     }
 
+    @Test
+    void clankObservationUsesAcceptedDeckInsteadOfDistantBakedFloor() throws Exception {
+        var level = allocate(ProbeLevel.class);
+        field(Level.class, "isClientSide").setBoolean(level, true);
+        level.collisionChunksReady = true;
+        var player = player(level);
+        field(Entity.class, "forgeFluidTypeHeight").set(player, new Object2DoubleOpenHashMap<>());
+        field(Entity.class, "firstTick").setBoolean(player, true);
+        field(LivingEntity.class, "activeEffects").set(player, Map.of());
+        player.setPos(2, 4.1, 2);
+
+        var deck = new TriangleMesh(List.of(new TriangleMesh.Triangle(
+                new Vec3(0, 4, 0), new Vec3(0, 4, 8), new Vec3(8, 4, 0))));
+        var baked = new TriangleMesh(List.of(new TriangleMesh.Triangle(
+                new Vec3(0, 0, 0), new Vec3(0, 0, 8), new Vec3(8, 0, 0))));
+        var id = new MovingTriangleViews.Identity(1324, 1, 2);
+        var bounds = new AABB(0, 4, 0, 8, 4, 8);
+        var surface = new AtomicReference<>(new MovingTriangleViews.Surface(id, bounds, deck));
+        LevelTriangleMeshes.register(level, baked);
+        MovingTriangleViews.attach(level, () -> surface.get() == null ? List.of() : List.of(surface.get()));
+        try {
+            player.move(MoverType.SELF, new Vec3(0, -.2, 0));
+            assertTrue(player.onGround());
+            assertEquals(4, player.getY(), 1e-6);
+            assertFalse(TriangleMovement.supported(baked, player.getBoundingBox()));
+            var accepted = Rac1ClankNativeCollision.observe(player, Rac1ClankMotion.Vector.ZERO);
+            assertTrue(accepted.compatible());
+            assertTrue(accepted.grounded());
+            assertEquals(0, accepted.groundDistance());
+            assertFalse(accepted.forwardBlocked());
+
+            surface.set(new MovingTriangleViews.Surface(id, bounds, null));
+            var unavailable = Rac1ClankNativeCollision.observe(player, Rac1ClankMotion.Vector.ZERO);
+            assertFalse(unavailable.compatible());
+            assertFalse(unavailable.grounded());
+            assertTrue(unavailable.forwardBlocked());
+
+            surface.set(null);
+            var retired = Rac1ClankNativeCollision.observe(player, Rac1ClankMotion.Vector.ZERO);
+            assertTrue(retired.compatible());
+            assertFalse(retired.grounded());
+            assertEquals(4, retired.groundDistance(), 1e-6);
+        } finally {
+            NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));
+        }
+    }
+
     private static ProbePlayer player(ProbeLevel level) throws Exception {
         var player = allocate(ProbePlayer.class);
         field(Entity.class, "level").set(player, level);
@@ -179,6 +231,13 @@ class TriangleClientMovementTest {
         }
 
         @Override public float maxUpStep() { return .6F; }
+        @Override public boolean isAlive() { return true; }
+        @Override public boolean isSpectator() { return false; }
+        @Override public boolean isSwimming() { return false; }
+        @Override public boolean isFallFlying() { return false; }
+        @Override public boolean onClimbable() { return false; }
+        @Override public boolean isSleeping() { return false; }
+        @Override public boolean isAutoSpinAttack() { return false; }
         @Override public boolean isOnFire() { return false; }
         @Override protected void tryCheckInsideBlocks() {}
         @Override protected void checkFallDamage(double dy, boolean onGround, BlockState state, BlockPos pos) {}
