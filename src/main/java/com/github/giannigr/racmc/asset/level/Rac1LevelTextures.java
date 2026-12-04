@@ -109,6 +109,23 @@ public final class Rac1LevelTextures {
     }
 
     private Rac1Texture fx(int id) throws AssetFormatException {
+        var image = fxImage(id);
+        texels += (long) image.width * image.height;
+        require(texels <= MAX_TEXELS, "texture pixel budget exceeded");
+        return Rac1TextureReader.readIndexed(media.coreBytes(), image.pixels, image.width, image.height,
+                media.coreBytes(), image.palette);
+    }
+
+    Rac1LiquidGridImage.Frame liquidGridFrame(int id) throws AssetFormatException {
+        var image = fxImage(id);
+        require(image.width == Rac1LiquidGridImage.SIDE && image.height == Rac1LiquidGridImage.SIDE,
+                "Unexpected liquid grid FX frame size");
+        return new Rac1LiquidGridImage.Frame(media.coreBytes(), image.pixels, image.palette);
+    }
+
+    private record FxImage(int width, int height, int pixels, int palette) {}
+
+    private FxImage fxImage(int id) throws AssetFormatException {
         var index = media.index();
         int table = index.getInt(0x5c);
         require(id >= 0 && id < index.getInt(0x58) && table > 0 && fits(index, table + (long) id * 16, 16),
@@ -121,11 +138,9 @@ public final class Rac1LevelTextures {
                 && base > 0 && base < media.coreBytes().length && palette >= 0 && pixels >= 0,
                 "invalid FX texture descriptor");
         int size = media.coreIndex().blockSize(base);
-        require(palette <= size - 1024 && pixels <= size - width * height, "FX texture outside bank");
-        texels += (long) width * height;
-        require(texels <= MAX_TEXELS, "texture pixel budget exceeded");
-        return Rac1TextureReader.readIndexed(media.coreBytes(), base + pixels, width, height,
-                media.coreBytes(), base + palette);
+        require(size > 0 && (long) base + size <= media.coreBytes().length
+                && palette <= size - 1024 && pixels <= size - width * height, "FX texture outside bank");
+        return new FxImage(width, height, base + pixels, base + palette);
     }
 
     private Rac1Texture decode(byte[] bytes, int start, int width, int height, int palette)

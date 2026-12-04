@@ -1,12 +1,16 @@
 package com.github.giannigr.racmc.asset.level;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureKey;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureTable;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.WaterCoverage;
+import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
@@ -70,6 +74,61 @@ class RilgarSeaMediaTest {
         assertEquals(WaterCoverage.MASKED_RIPPLE_COVERAGE_ONLY, coverage.get(831));
         assertEquals(WaterCoverage.UNSUPPORTED_LIQUID_GRID,
                 Rac1LevelWater.coverage(Rac1ArtLevel.ARIDIA).get(854));
+    }
+
+    @Test
+    void cameraExclusionUsesRotatedCuboidAndIncludesItsBoundary() throws Exception {
+        var gameplay = bytes(0x140);
+        gameplay.putInt(0x60, 0x80).putInt(0x80, 1);
+        int box = 0x90;
+        gameplay.putFloat(box + 4, 2).putFloat(box + 0x10, -3).putFloat(box + 0x28, 4);
+        gameplay.putFloat(box + 0x30, 10).putFloat(box + 0x34, 20).putFloat(box + 0x38, 30);
+        gameplay.putFloat(box + 0x44, -1f / 3).putFloat(box + 0x50, .5f).putFloat(box + 0x68, .25f);
+        var cameraGate = RilgarSeaMedia.cameraExclusions(gameplay, List.of(0)).getFirst();
+        assertTrue(cameraGate.contains(10, 20, 30));
+        assertTrue(cameraGate.contains(7, 22, 34));
+        assertFalse(cameraGate.contains(10, 22.01f, 30));
+        gameplay.putFloat(box + 0x50, .25f);
+        assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.cameraExclusions(gameplay, List.of(0)));
+        RilgarSeaMedia.requireEdition(Rac1DiscRevision.NTSC_U_V1_00);
+        assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.requireEdition(Rac1DiscRevision.PAL_V2_00));
+    }
+
+    @Test
+    void gridImageBlendsStoredPaletteBytesTruncatesAndWraps() {
+        var first = indexedFrame(8, 201, 60, 0);
+        var last = indexedFrame(16, 0, 61, 255);
+        var image = new Rac1LiquidGridImage(2, List.of(first, last));
+        var rgb = new byte[Rac1LiquidGridImage.RGB_BYTES];
+        image.writeRgb24(0, rgb);
+        assertPixel(rgb, 201, 60, 0);
+        image.writeRgb24(1, rgb);
+        assertPixel(rgb, 100, 60, 127);
+        image.writeRgb24(2, rgb);
+        assertPixel(rgb, 0, 61, 255);
+        image.writeRgb24(3, rgb);
+        assertPixel(rgb, 100, 60, 127);
+        image.writeRgb24(4, rgb);
+        assertPixel(rgb, 201, 60, 0);
+        assertThrows(IllegalArgumentException.class, () -> image.writeRgb24(-1, rgb));
+        assertThrows(IllegalArgumentException.class, () -> image.writeRgb24(0, new byte[3]));
+    }
+
+    private static Rac1LiquidGridImage.Frame indexedFrame(int index, int red, int green, int blue) {
+        int palette = 64 * 64;
+        var stored = new byte[palette + 1024];
+        stored[0] = (byte) index;
+        int color = palette + 4 * index;
+        stored[color] = (byte) red;
+        stored[color + 1] = (byte) green;
+        stored[color + 2] = (byte) blue;
+        var frame = new Rac1LiquidGridImage.Frame(stored, 0, palette);
+        stored[color] = 0;
+        return frame;
+    }
+
+    private static void assertPixel(byte[] rgb, int r, int g, int b) {
+        assertArrayEquals(new byte[]{(byte) r, (byte) g, (byte) b}, new byte[]{rgb[0], rgb[1], rgb[2]});
     }
 
     private static ByteBuffer overlay() {

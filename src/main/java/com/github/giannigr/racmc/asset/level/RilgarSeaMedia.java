@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.world.phys.Vec3;
 
 /** Class 879's NTSC L05 sea descriptor; independent of collision faces and class 831. */
 public final class RilgarSeaMedia {
@@ -46,17 +47,88 @@ public final class RilgarSeaMedia {
         }
     }
 
+    /** Source-level camera exclusion, using the authored world-to-cuboid inverse. */
+    public record CameraExclusion(int cuboid, Vec3 center, Vec3 invX, Vec3 invY, Vec3 invZ) {
+        boolean contains(float x, float y, float z) {
+            float dx = x - (float) center.x, dy = y - (float) center.y, dz = z - (float) center.z;
+            return inside(dx * (float) invX.x + dy * (float) invY.x + dz * (float) invZ.x)
+                    && inside(dx * (float) invX.y + dy * (float) invY.y + dz * (float) invZ.y)
+                    && inside(dx * (float) invX.z + dy * (float) invY.z + dz * (float) invZ.z);
+        }
+
+        private static boolean inside(float coordinate) { return coordinate >= -1 && coordinate <= 1; }
+    }
+
+    /** Draw inputs only; enrollment still requires a verified material/depth policy. */
+    public record Presentation(Sea sea, Rac1LiquidGridImage image, List<CameraExclusion> exclusions) {
+        public Presentation { exclusions = List.copyOf(exclusions); }
+
+        public boolean cameraAllows(float sourceX, float sourceY, float sourceZ) {
+            return Float.isFinite(sourceX) && Float.isFinite(sourceY) && Float.isFinite(sourceZ)
+                    && exclusions.stream().noneMatch(box -> box.contains(sourceX, sourceY, sourceZ));
+        }
+    }
+
     private RilgarSeaMedia() {}
 
     /** Candidate presentation intake only. This reader does not publish geometry or change water state. */
     public static Sea load(Rac1MediaLease lease)
             throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
-        require(lease.revision() == Rac1DiscRevision.NTSC_U_V1_00, "Unverified Rilgar sea edition");
+        requireEdition(lease.revision());
         var source = Rac1LevelMedia.read(lease, Rac1ArtLevel.RILGAR_RACE_COURSE);
-        var exclusions = exclusions(source.gameplay(), Rac1MobyPlacement.table(source));
-        var sea = decode(source.overlay(lease), exclusions);
+        var sea = read(source, lease);
         lease.checkValid();
         return sea;
+    }
+
+    public static Presentation loadPresentation(Rac1MediaLease lease)
+            throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
+        requireEdition(lease.revision());
+        var source = Rac1LevelMedia.read(lease, Rac1ArtLevel.RILGAR_RACE_COURSE);
+        var sea = read(source, lease);
+        var textures = new Rac1LevelTextures(source);
+        var frames = new ArrayList<Rac1LiquidGridImage.Frame>(sea.animation.frames.size());
+        for (var key : sea.animation.frames) {
+            lease.checkValid();
+            frames.add(textures.liquidGridFrame(key.id()));
+        }
+        var boxes = cameraExclusions(source.gameplay(), sea.cameraExclusionCuboids);
+        var image = new Rac1LiquidGridImage(sea.animation.ticksPerFrame, frames);
+        lease.checkValid();
+        return new Presentation(sea, image, boxes);
+    }
+
+    static void requireEdition(Rac1DiscRevision revision) throws AssetFormatException {
+        require(revision == Rac1DiscRevision.NTSC_U_V1_00, "Unverified Rilgar sea edition");
+    }
+
+    private static Sea read(Rac1LevelMedia source, Rac1MediaLease lease) throws AssetFormatException, IOException {
+        var exclusions = exclusions(source.gameplay(), Rac1MobyPlacement.table(source));
+        return decode(source.overlay(lease), exclusions);
+    }
+
+    static List<CameraExclusion> cameraExclusions(ByteBuffer gameplay, List<Integer> ids) throws AssetFormatException {
+        int table = cuboidTable(gameplay);
+        int count = gameplay.getInt(table);
+        var result = new ArrayList<CameraExclusion>(ids.size());
+        for (int id : ids) {
+            require(id >= 0 && id < count, "Invalid Rilgar sea camera exclusion");
+            var box = slice(gameplay, table + 16 + id * 128, 128);
+            var inverse = List.of(vector(box, 0x40), vector(box, 0x50), vector(box, 0x60));
+            for (int i = 0; i < 3; i++) {
+                var axis = vector(box, i * 16);
+                var local = inverse.get(0).scale(axis.x).add(inverse.get(1).scale(axis.y)).add(inverse.get(2).scale(axis.z));
+                require(Math.abs(local.x - (i == 0 ? 1 : 0)) <= .002
+                        && Math.abs(local.y - (i == 1 ? 1 : 0)) <= .002
+                        && Math.abs(local.z - (i == 2 ? 1 : 0)) <= .002, "Invalid Rilgar sea cuboid inverse");
+            }
+            result.add(new CameraExclusion(id, vector(box, 0x30), inverse.get(0), inverse.get(1), inverse.get(2)));
+        }
+        return List.copyOf(result);
+    }
+
+    private static Vec3 vector(ByteBuffer bytes, int at) throws AssetFormatException {
+        return new Vec3(finite(bytes, at), finite(bytes, at + 4), finite(bytes, at + 8));
     }
 
     static Sea decode(ByteBuffer bytes, List<Integer> exclusions) throws AssetFormatException {
@@ -120,10 +192,7 @@ public final class RilgarSeaMedia {
         }
         require(row >= 0, "Missing Rilgar sea controller");
         var pvar = controllerParameters(gameplay, placements.getInt(row + 0x58));
-        int table = gameplay.getInt(0x60);
-        require(table > 0 && fits(gameplay, table, 16), "Missing Rilgar sea cuboid table");
-        int count = gameplay.getInt(table);
-        require(count >= 0 && fits(gameplay, table + 16L, count * 128L), "Invalid Rilgar sea cuboid table");
+        int count = gameplay.getInt(cuboidTable(gameplay));
         var result = new ArrayList<Integer>(8);
         for (int i = 0; i < 8; i++) {
             int cuboid = pvar.getInt(i * Integer.BYTES);
@@ -131,6 +200,15 @@ public final class RilgarSeaMedia {
             if (cuboid >= 0) result.add(cuboid);
         }
         return List.copyOf(result);
+    }
+
+    private static int cuboidTable(ByteBuffer gameplay) throws AssetFormatException {
+        require(fits(gameplay, 0x60, 4), "Missing L05 cuboid pointer");
+        int table = gameplay.getInt(0x60);
+        require(table > 0 && fits(gameplay, table, 16), "Missing Rilgar sea cuboid table");
+        int count = gameplay.getInt(table);
+        require(count >= 0 && fits(gameplay, table + 16L, count * 128L), "Invalid Rilgar sea cuboid table");
+        return table;
     }
 
     private static ByteBuffer controllerParameters(ByteBuffer gameplay, int index) throws AssetFormatException {
