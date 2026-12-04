@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.devastator;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.RacMcMod;
 import com.github.giannigr.racmc.client.RacMcClient;
@@ -317,7 +318,7 @@ public final class DevastatorClient {
     }
 
     private static boolean clear(Player context, Vec3 from, Vec3 to) {
-        return from.distanceToSqr(to) < 1e-10 || world.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER,
+        return from.distanceToSqr(to) < 1e-10 || TriangleRays.clip(world, new ClipContext(from, to, ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE, context)).getType() == HitResult.Type.MISS;
     }
 

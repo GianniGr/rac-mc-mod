@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.bomb;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import net.minecraft.util.Mth;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
@@ -40,7 +41,7 @@ final class BombBallistics {
             var level = owner.serverLevel();
             if (level.hasChunksAt(BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ),
                     BlockPos.containing(bounds.maxX, bounds.maxY, bounds.maxZ))) {
-                var hit = level.clip(new ClipContext(eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, owner));
+                var hit = TriangleRays.clip(level, new ClipContext(eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, owner));
                 target = hit.getType() == HitResult.Type.MISS ? eye.add(offset.scale(5)) : hit.getLocation();
             }
         }

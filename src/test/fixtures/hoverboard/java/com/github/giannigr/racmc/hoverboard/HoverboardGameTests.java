@@ -304,6 +304,63 @@ public final class HoverboardGameTests {
     }
 
     @GameTest(template = "empty", timeoutTicks = 65)
+    public static void mountedOneBlockStepPreservesMomentum(GameTestHelper test) {
+        var level = test.getLevel();
+        var at = floor(test);
+        var start = Vec3.atBottomCenterOf(at);
+        for (int x = -2; x <= 2; x++) {
+            for (int z = 8; z < 22; z++) {
+                level.setBlockAndUpdate(at.offset(x, 0, z), Blocks.STONE.defaultBlockState());
+            }
+            level.setBlockAndUpdate(at.offset(x, 1, 14), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(at.offset(x, 3, 14), Blocks.GLASS.defaultBlockState());
+        }
+
+        var rider = player(level, start.add(1.7, 0, 0), "board-curb");
+        double[] previousTravel = {0};
+        var board = Rac1Hoverboard.spawnForEvent(rider, start, 0, (ridden, passenger, sample) -> {
+            if (sample.pieces().isEmpty()) return;
+            Vec3 from = sample.pieces().getFirst().from();
+            Vec3 to = ridden.position();
+            double travel = to.subtract(from).horizontalDistance();
+            if (to.y > from.y) {
+                test.assertTrue(Math.abs(to.y - from.y - 1) < 1.0E-6 && ridden.isBoardGrounded()
+                                && !sample.jumped() && !sample.landed(),
+                        "A full-block step should roll up grounded, without a jump or landing");
+                test.assertTrue(previousTravel[0] > 0.5 && Math.abs(travel - previousTravel[0]) < 1.0E-6,
+                        "The curb reduced horizontal travel from " + previousTravel[0] + " to " + travel);
+                test.assertTrue(passenger.position().distanceToSqr(to.add(0, Rac1Hoverboard.DECK_HEIGHT, 0)) < 1.0E-12,
+                        "The rider did not follow the board up the step");
+            }
+            previousTravel[0] = travel;
+        });
+        test.assertTrue(board != null && board.setReleased(rider, true), "Could not release checked event seat");
+        long epoch = board.inputEpoch();
+        for (int tick = 2; tick < 54; tick++) {
+            int current = tick;
+            test.runAtTickTime(tick, () -> test.assertTrue(new HoverboardPayload(epoch, current, ACTIVE).apply(rider),
+                    "Curb test input rejected"));
+        }
+        test.runAtTickTime(42, () -> {
+            test.assertTrue(board.getY() == start.y + 1, "The board failed to climb the full-block curb");
+            test.assertTrue(Math.abs(board.getBoundingBox().maxZ - (at.getZ() + 14)) < 1.0E-6,
+                    "The board did not stop at the second step with insufficient rider headroom");
+            for (int x = -2; x <= 2; x++) {
+                level.setBlockAndUpdate(at.offset(x, 3, 14), Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(at.offset(x, 2, 14), Blocks.STONE.defaultBlockState());
+            }
+        });
+        test.runAtTickTime(54, () -> {
+            test.assertTrue(board.getY() == start.y + 1
+                            && Math.abs(board.getBoundingBox().maxZ - (at.getZ() + 14)) < 1.0E-6,
+                    "The board climbed a wall higher than one block");
+            board.discard();
+            level.removePlayerImmediately(rider, Entity.RemovalReason.DISCARDED);
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 65)
     public static void standaloneInteractionClearanceSteeringAndLogout(GameTestHelper test) {
         var level = test.getLevel();
         BlockPos at = floor(test);

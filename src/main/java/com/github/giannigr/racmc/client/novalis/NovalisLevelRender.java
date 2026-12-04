@@ -1,5 +1,8 @@
 package com.github.giannigr.racmc.client.novalis;
 
+import com.github.giannigr.racmc.novalis.collision.NovalisCaveWall;
+
+import com.github.giannigr.racmc.asset.level.NovalisCrankArt;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Alpha;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Material;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureKey;
@@ -9,11 +12,17 @@ import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Page;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Part;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Span;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Texture;
+import com.github.giannigr.racmc.sound.NovalisCrankAudio;
+import com.github.giannigr.racmc.swingshot.SwingshotTargets;
+import com.github.giannigr.racmc.water.AuthoredWater;
+import com.github.giannigr.racmc.novalis.mechanism.NovalisChairmanBridge;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import com.github.giannigr.racmc.client.swingshot.SwingshotTargetGlint;
+import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -23,11 +32,13 @@ import java.util.Map;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4dc;
+import org.joml.Matrix4f;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryUtil;
 
@@ -35,6 +46,7 @@ import org.lwjgl.system.MemoryUtil;
 final class NovalisLevelRender implements AutoCloseable {
     private static final int UPLOAD_BYTES = 6 * 1024 * 1024;
     private static final int UPLOADS_PER_FRAME = 12;
+    private static final Matrix4f IDENTITY = new Matrix4f();
     private static final Comparator<SpanDraw> BLEND_ORDER =
             Comparator.comparingDouble((SpanDraw draw) -> draw.depth).reversed()
                     .thenComparingInt(draw -> draw.span.part().ordinal());
@@ -47,8 +59,16 @@ final class NovalisLevelRender implements AutoCloseable {
     private final NovalisLevelWaterRender water;
     private final double sourceFramesPerTick;
     private final List<Part> parts;
+    private final int caveWallPart;
     private final boolean[] visible;
+    private final Map<Integer, SwingshotTargetGlint.Anchor> swingGlints;
+    private final NovalisDryMotionDraw dryMotion;
     private final NovalisPlatformRenderPose platforms;
+    private final NovalisCrankRenderPose cranks;
+    private final NovalisCrankRenderPose.Draw[] rigidDraws;
+    private final Map<Integer, ChairmanBridgeRenderPose.Binding> bridgeParts;
+    private final NovalisCrankArt crankArt;
+    private final NovalisCrankAudio crankAudio;
     private final Rac1LevelPresentation.Hooks hooks;
     private final ArrayDeque<Page> pendingPages;
     private final ArrayDeque<Texture> pendingTextures;
@@ -69,11 +89,19 @@ final class NovalisLevelRender implements AutoCloseable {
         visibility = scene.visibility();
         fog = scene.fog();
         originalPadBounds = scene.originalPadBounds();
+        caveWallPart = scene.caveWallPart();
         water = new NovalisLevelWaterRender(scene.waterSurfaces());
         sourceFramesPerTick = scene.sourceFramesPerTick();
         parts = scene.parts();
         visible = new boolean[parts.size()];
+        swingGlints = scene.swingGlints();
+        dryMotion = new NovalisDryMotionDraw(parts.size(), scene.dryMotion(), blocksPerUnit);
         platforms = new NovalisPlatformRenderPose(parts.size(), scene.movingAnchors());
+        cranks = new NovalisCrankRenderPose(scene.staticCranks(), scene.crankParts(), origin);
+        rigidDraws = new NovalisCrankRenderPose.Draw[parts.size()];
+        bridgeParts = scene.bridgeParts();
+        crankArt = scene.crankArt();
+        crankAudio = scene.crankAudio();
         this.hooks = hooks;
         pendingPages = new ArrayDeque<>(scene.pages());
         pendingTextures = new ArrayDeque<>(scene.textures());
@@ -90,6 +118,12 @@ final class NovalisLevelRender implements AutoCloseable {
     Set<Integer> originalMovingPlacements() {
         return platforms.originalPlacements();
     }
+
+    NovalisCrankArt crankArt() { return crankArt; }
+
+    boolean hasAcceptedRigidPart(int placement) { return cranks.hasAcceptedRigidPart(placement); }
+
+    NovalisCrankAudio crankAudio() { return crankAudio; }
 
     void upload() {
         if (ready()) {
@@ -126,7 +160,10 @@ final class NovalisLevelRender implements AutoCloseable {
                     resident.spans().forEach(span -> blended.add(new SpanDraw(resident, span)));
                 } else {
                     for (Span span : resident.spans()) {
-                        if (platforms.moves(span.part())) movingOpaque.add(new SpanDraw(resident, span));
+                        if (platforms.moves(span.part()) || cranks.moves(span.part())
+                                || bridgeParts.containsKey(span.part().ordinal())) {
+                            movingOpaque.add(new SpanDraw(resident, span));
+                        }
                     }
                 }
                 pendingPages.removeFirst();
@@ -151,20 +188,55 @@ final class NovalisLevelRender implements AutoCloseable {
         var projection = event.getProjectionMatrix();
         var view = NovalisLevelView.from(eye, client.options.getEffectiveRenderDistance(),
                 worldToSource, visibility, modelView, projection);
-        if (!platforms.originalPlacements().isEmpty()) {
-            platforms.sample(hooks.trackedPoses(client.level, event.getPartialTick().getGameTimeDeltaPartialTick(false)));
+        float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        var player = client.player;
+        if (player != null && player.level() == client.level && player.isAlive() && !player.isSpectator()) {
+            double displacement = player.position().distanceToSqr(player.xo, player.yo, player.zo);
+            dryMotion.sample(client.level.getGameTime() + (double) partial, player, player.position(), displacement);
+        } else {
+            dryMotion.sample(client.level.getGameTime() + (double) partial, null, null, 0);
         }
+        if (!platforms.originalPlacements().isEmpty()) {
+            platforms.sample(hooks.trackedPoses(client.level, partial),
+                    placement -> hooks.requiresTrackedPose(client.level, placement));
+        }
+        var authoredTargets = SwingshotTargets.authoredIn(client.level);
+        boolean hideCaveWall = caveWallPart >= 0 && NovalisCaveWall.opened(client.level);
+        var bridge = NovalisChairmanBridge.frame(client.level);
         for (Part part : parts) {
-            Part tracked = platforms.atTrackedPose(part);
-            visible[part.ordinal()] = tracked != null && view.sees(tracked);
+            var target = part.versaTarget();
+            if (target != null && (!authoredTargets.contains(target) || !client.level.hasChunkAt(target.identity().pos()))) {
+                visible[part.ordinal()] = false;
+                continue;
+            }
+            Part tracked;
+            var bridgePart = bridgeParts.get(part.ordinal());
+            if (bridgePart != null && bridge != null) {
+                var draw = bridgePart.draw(part, bridge, origin);
+                rigidDraws[part.ordinal()] = draw;
+                tracked = draw == null ? null : draw.part();
+            } else if (cranks.moves(part)) {
+                var draw = cranks.sample(part, client.level, partial, hooks);
+                rigidDraws[part.ordinal()] = draw;
+                tracked = draw == null ? null : draw.part();
+            } else {
+                rigidDraws[part.ordinal()] = null;
+                tracked = cranks.hiddenStatic(part, client.level) ? null : platforms.atTrackedPose(part);
+            }
+            visible[part.ordinal()] = tracked != null && view.sees(tracked)
+                    && !(hideCaveWall && part.ordinal() == caveWallPart);
         }
         shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, modelView, projection, client.getWindow());
         Vec3 sceneOffset = origin.subtract(eye);
         setSceneOffset(shader, sceneOffset);
+        shader.safeGetUniform("SceneTransform").set(IDENTITY);
         shader.safeGetUniform("SourceUnitsPerBlock").set((float) (1 / blocksPerUnit));
-        shader.safeGetUniform("LevelFogDistance").set(fog.near(), fog.far());
-        shader.safeGetUniform("LevelFogIntensity").set(fog.nearIntensity() / 255, fog.farIntensity() / 255);
-        int rgb = fog.rgb();
+        boolean submerged = AuthoredWater.contains(client.level, event.getCamera().getEntity(), eye);
+        shader.safeGetUniform("LevelFogDistance").set(submerged ? 0 : fog.near(),
+                submerged ? (float) (18 / blocksPerUnit) : fog.far());
+        shader.safeGetUniform("LevelFogIntensity").set(submerged ? 0 : fog.nearIntensity() / 255,
+                submerged ? 1 : fog.farIntensity() / 255);
+        int rgb = submerged ? client.level.getBiome(BlockPos.containing(eye)).value().getWaterFogColor() : fog.rgb();
         shader.safeGetUniform("LevelFogColor").set((rgb >>> 16 & 255) / 255f, (rgb >>> 8 & 255) / 255f, (rgb & 255) / 255f);
         int departureTiles = 0;
         var departure = hooks.departureMarker();
@@ -188,6 +260,7 @@ final class NovalisLevelRender implements AutoCloseable {
                 RenderSystem.depthMask(false);
                 drawBlended(shader, view, departureTiles, sceneOffset);
                 setSceneOffset(shader, sceneOffset); // water shares the program but uses the stationary origin
+                shader.safeGetUniform("SceneTransform").set(IDENTITY);
                 long tick = client.level.getGameTime();
                 if (waterStarted == Long.MIN_VALUE) {
                     waterStarted = tick;
@@ -196,7 +269,7 @@ final class NovalisLevelRender implements AutoCloseable {
                         + event.getPartialTick().getGameTimeDeltaPartialTick(false);
                 var renderer = event.getLevelRenderer();
                 boolean separateTargets = Minecraft.useShaderTransparency();
-                water.draw(view, elapsed * sourceFramesPerTick,
+                water.draw(view, sceneOffset.scale(-1), elapsed * sourceFramesPerTick,
                         separateTargets ? renderer.getTranslucentTarget() : null,
                         separateTargets ? renderer.getParticlesTarget() : null,
                         (material, opacity) -> apply(shader, material, opacity, 0));
@@ -216,6 +289,29 @@ final class NovalisLevelRender implements AutoCloseable {
         }
     }
 
+    void drawSwingGlints(RenderLevelStageEvent event, Minecraft client) {
+        if (swingGlints.isEmpty()) return;
+        var material = SwingshotTargetGlint.material();
+        if (material == null) return;
+        var camera = event.getCamera();
+        var buffers = client.renderBuffers().bufferSource();
+        double tick = client.level.getGameTime() + (double) event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        var pose = new PoseStack();
+        // AFTER_PARTICLES already has the camera view matrix; submit camera-relative world positions.
+        swingGlints.forEach((ordinal, anchor) -> {
+            if (!visible[ordinal]) return;
+            var offset = anchor.center().subtract(camera.getPosition());
+            pose.pushPose();
+            try {
+                pose.translate(offset.x, offset.y, offset.z);
+                SwingshotTargetGlint.render(pose, buffers, camera, material, anchor, blocksPerUnit, tick);
+            } finally {
+                pose.popPose();
+            }
+        });
+        buffers.endBatch(material.type());
+    }
+
     private boolean drawOpaque(ShaderInstance shader, int departureTiles, Vec3 sceneOffset) {
         Material current = null;
         for (GpuPage page : pages) {
@@ -225,7 +321,8 @@ final class NovalisLevelRender implements AutoCloseable {
             offsets.clear();
             count.clear();
             for (Span span : page.spans()) {
-                if (visible[span.part().ordinal()] && !platforms.moves(span.part())) {
+                if (visible[span.part().ordinal()] && dryMotion.selects(span)
+                        && !moves(span.part())) {
                     offsets.put((long) span.first() * Short.BYTES);
                     count.put(span.count());
                 }
@@ -241,8 +338,9 @@ final class NovalisLevelRender implements AutoCloseable {
         boolean drawn = current != null;
         for (SpanDraw draw : movingOpaque) {
             Part part = draw.span.part();
-            if (!visible[part.ordinal()]) continue;
+            if (!visible[part.ordinal()] || !moves(part)) continue;
             setSceneOffset(shader, sceneOffset.add(platforms.offset(part)));
+            shader.safeGetUniform("SceneTransform").set(transform(part));
             apply(shader, draw.page.material(), -1, departureTiles);
             draw.page.buffer().bind();
             draw.page.buffer().draw(draw.span.first(), draw.span.count());
@@ -255,20 +353,26 @@ final class NovalisLevelRender implements AutoCloseable {
     private void drawBlended(ShaderInstance shader, NovalisLevelView view, int departureTiles, Vec3 sceneOffset) {
         visibleBlended.clear();
         for (SpanDraw draw : blended) {
-            if (visible[draw.span.part().ordinal()]) {
-                draw.depth = view.depth(platforms.atTrackedPose(draw.span.part()).bounds());
+            if (visible[draw.span.part().ordinal()] && dryMotion.selects(draw.span)) {
+                var rigid = rigidDraws[draw.span.part().ordinal()];
+                draw.depth = view.depth((rigid == null ? platforms.atTrackedPose(draw.span.part()) : rigid.part()).bounds());
                 visibleBlended.add(draw);
             }
         }
         visibleBlended.sort(BLEND_ORDER);
         GpuPage current = null;
         Vec3 previousOffset = Vec3.ZERO;
+        Matrix4f previousTransform = IDENTITY;
         for (SpanDraw draw : visibleBlended) {
             Vec3 offset = platforms.offset(draw.span.part());
-            if (current == null || !draw.page.material().equals(current.material()) || !offset.equals(previousOffset)) {
+            Matrix4f transform = transform(draw.span.part());
+            if (current == null || !draw.page.material().equals(current.material()) || !offset.equals(previousOffset)
+                    || transform != previousTransform) {
                 setSceneOffset(shader, sceneOffset.add(offset));
+                shader.safeGetUniform("SceneTransform").set(transform);
                 apply(shader, draw.page.material(), -1, departureTiles);
                 previousOffset = offset;
+                previousTransform = transform;
             }
             if (draw.page != current) {
                 current = draw.page;
@@ -276,6 +380,15 @@ final class NovalisLevelRender implements AutoCloseable {
             }
             current.buffer().draw(draw.span.first(), draw.span.count());
         }
+    }
+
+    private Matrix4f transform(Part part) {
+        var draw = rigidDraws[part.ordinal()];
+        return draw == null ? IDENTITY : draw.transform();
+    }
+
+    private boolean moves(Part part) {
+        return platforms.moves(part) || cranks.moves(part) || rigidDraws[part.ordinal()] != null;
     }
 
     private static void setSceneOffset(ShaderInstance shader, Vec3 offset) {

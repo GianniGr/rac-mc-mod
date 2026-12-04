@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.ryno;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -199,13 +200,14 @@ public final class RynoMissile extends Projectile {
         terminal = true;
         Vec3 before = position();
         Vec3 motion = getDeltaMovement();
-        var block = contact instanceof BlockHitResult hit ? hit : null;
+        boolean surface = contact instanceof BlockHitResult || contact instanceof TriangleRays.MeshHit;
         var entity = contact instanceof EntityHitResult hit ? hit.getEntity() : null;
         try {
-            if (EventHooks.onProjectileImpact(this, contact) || !validOwner(level) || isRemoved()
+            if (!(contact instanceof TriangleRays.MeshHit) && EventHooks.onProjectileImpact(this, contact)
+                    || !validOwner(level) || isRemoved()
                     || !before.equals(position()) || !motion.equals(getDeltaMovement())) return;
             Vec3 point = contact.getLocation();
-            Vec3 normal = block == null ? Vec3.ZERO : Vec3.atLowerCornerOf(block.getDirection().getNormal());
+            Vec3 normal = surface ? TriangleRays.normal(contact) : Vec3.ZERO;
             setPos(point);
             setDeltaMovement(Vec3.ZERO);
             if (entity instanceof LivingEntity living && mayStrike(living)

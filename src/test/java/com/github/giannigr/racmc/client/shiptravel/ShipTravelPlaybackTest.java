@@ -2,13 +2,17 @@ package com.github.giannigr.racmc.client.shiptravel;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Camera;
+import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.CaptionText;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Vec4;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Transform;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia.Vec3;
+import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import net.minecraft.resources.ResourceLocation;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
@@ -29,6 +33,24 @@ class ShipTravelPlaybackTest {
 
         assertSequence(60, new int[]{3, 1, 4});
         assertSequence(50, new int[]{2, 0, 4});
+    }
+
+    @Test void everyAcceptedRouteSelectsItsOwnApproachArtwork() {
+        assertEquals(Rac1ArtLevel.NOVALIS, ShipTravelScreen.arrivalArtLevel(ShipTravelNetwork.NOVALIS));
+        assertEquals(Rac1ArtLevel.ARIDIA, ShipTravelScreen.arrivalArtLevel(ShipTravelNetwork.ARIDIA));
+        assertEquals(Rac1ArtLevel.KERWAN, ShipTravelScreen.arrivalArtLevel(ShipTravelNetwork.KERWAN));
+        assertEquals(Rac1ArtLevel.RILGAR_RACE_COURSE, ShipTravelScreen.arrivalArtLevel(ShipTravelNetwork.RILGAR));
+        assertThrows(IllegalArgumentException.class,
+                () -> ShipTravelScreen.arrivalArtLevel(ResourceLocation.withDefaultNamespace("kerwan")));
+    }
+
+    @Test void aridiaFallbackUsesTheSelectedLanguageEvenWithoutAResourceOverride() {
+        assertNull(ShipTravelScene.localizedCaption(CaptionText.NONE));
+        assertEquals("Planet Aridia", ShipTravelScene.localizedCaption(CaptionText.ARIDIA_GERMAN).getString());
+        assertEquals("Planeta Aridia", ShipTravelScene.localizedCaption(CaptionText.ARIDIA_SPANISH).getString());
+        assertEquals(3, ShipTravelScreen.gameLanguage("de_DE"));
+        assertEquals(4, ShipTravelScreen.gameLanguage("es_mx"));
+        assertEquals(0, ShipTravelScreen.gameLanguage("pt_br"));
     }
 
     @Test void isolatedApproachHasOnlyCueFourAndKeepsTheLastAuthoredFrameDuringFade() {

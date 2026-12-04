@@ -1,5 +1,9 @@
 package com.github.giannigr.racmc.clank;
 
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.TriangleMovement;
+import com.github.giannigr.racmc.novalis.terrain.NovalisWaterVolume;
+import com.github.giannigr.racmc.water.AuthoredWater;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.effect.MobEffects;
@@ -37,10 +41,26 @@ public final class Rac1HydroWater {
         }
         var eye=player.getEyePosition();var eyePos=BlockPos.containing(eye);
         var eyeFluid=level.getFluidState(eyePos);
-        boolean eyes=eyeFluid.is(FluidTags.WATER)&&eye.y<eyePos.getY()+eyeFluid.getHeight(level,eyePos);
+        boolean nativeEye=!eyeFluid.isEmpty()&&eye.y<eyePos.getY()+eyeFluid.getHeight(level,eyePos);
+        boolean eyes=nativeEye&&eyeFluid.is(FluidTags.WATER);
+        var authored = AuthoredWater.volume(level) instanceof NovalisWaterVolume
+                ? AuthoredWater.contact(player, box) : null;
+        if (authored != null) {
+            water = true;
+            top = Math.max(top, box.minY + authored.depth());
+            if (!nativeEye) eyes = AuthoredWater.contains(level, player, eye);
+            flow |= authored.current().lengthSqr() > 0;
+        }
         var down=new Vec3(0,-32,0);
         double floor=-Entity.collideBoundingBox(player,down,box,level,
-                level.getEntityCollisions(player,box.expandTowards(down))).y;
+                 level.getEntityCollisions(player,box.expandTowards(down))).y;
+        if (authored != null) {
+            var mesh = LevelTriangleMeshes.get(level).orElse(null);
+            if (mesh != null) {
+                // Use the untrimmed collision box for the same grounding decision as Clank movement.
+                floor = TriangleMovement.floorDistance(mesh, player.getBoundingBox(), floor, 1e-5);
+            }
+        }
         // Native low swim pose can outlive the Sprint-dependent swim flag on surfacing.
         // Pose alone never qualifies: actual immersion and unsupported deep water are still required.
         boolean swimBody=player.isSwimming()||player.getPose()==net.minecraft.world.entity.Pose.SWIMMING;

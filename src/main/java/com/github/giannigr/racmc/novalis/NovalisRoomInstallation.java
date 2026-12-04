@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.novalis;
 
 import java.util.ArrayList;
+import java.util.Map;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -15,8 +16,13 @@ final class NovalisRoomInstallation {
 
     static boolean ready(NovalisCollisionBlock block, Predicate<ChunkPos> loaded,
                          Function<BlockPos, BlockState> read) {
+        return ready(block, loaded, read, NovalisRoomLayout.CELLS);
+    }
+
+    static boolean ready(NovalisCollisionBlock block, Predicate<ChunkPos> loaded,
+                         Function<BlockPos, BlockState> read, Map<BlockPos, Integer> cells) {
         return NovalisRoomLayout.CHUNKS.stream().allMatch(loaded)
-                && NovalisRoomLayout.CELLS.entrySet().stream().allMatch(entry ->
+                && cells.entrySet().stream().allMatch(entry ->
                         matches(read.apply(entry.getKey()), expected(block, entry.getValue())));
     }
 

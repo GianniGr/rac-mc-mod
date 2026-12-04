@@ -5,12 +5,14 @@ import com.github.giannigr.racmc.asset.hud.Rac1BoltHudDefinition;
 import com.github.giannigr.racmc.cache.Rac1CacheContent;
 import com.github.giannigr.racmc.client.Rac1BoltHudLayout.Row;
 import com.github.giannigr.racmc.client.Rac1BoltHudLayout.Text;
+import com.github.giannigr.racmc.client.Rac1BoltHudVisibility.GameplayDisplay;
 import com.github.giannigr.racmc.client.gold.Rac1GoldBoltClient;
 import com.github.giannigr.racmc.client.gold.Rac1GoldBoltRendering;
 import com.github.giannigr.racmc.client.pda.Rac1PdaOriginalScreen;
 import com.github.giannigr.racmc.client.pda.Rac1PdaScreen;
 import com.github.giannigr.racmc.client.render.Rac1HudDrawing;
 import com.github.giannigr.racmc.client.render.Rac1HudTextures;
+import com.github.giannigr.racmc.client.settings.RacClientPreferences;
 import com.github.giannigr.racmc.client.shop.Rac1ShopPreviewScreen;
 import java.util.OptionalLong;
 import net.minecraft.client.Minecraft;
@@ -75,9 +77,10 @@ public final class Rac1BoltHud {
                     long now = System.nanoTime();
                     refresh(mc, now);
                     if (mc.player == null || mc.level == null || mc.options.hideGui) return;
-                    boolean pinned = VISIBILITY.visible(now);
-                    renderPickup(graphics, mc, now, !pinned);
-                    if (pinned && mc.screen == null) {
+                    boolean showHud = RacClientPreferences.snapshot().boltHudVisible();
+                    var display = VISIBILITY.gameplayDisplay(now, showHud);
+                    renderPickup(graphics, mc, now, display == GameplayDisplay.PICKUP);
+                    if (display == GameplayDisplay.PINNED && mc.screen == null) {
                         drawPinned(graphics, mc, now, Rac1GoldBoltClient.trustedCount(), graphics.guiHeight());
                     }
                 });
@@ -96,7 +99,7 @@ public final class Rac1BoltHud {
 
             long now = System.nanoTime();
             refresh(mc, now);
-            if (!VISIBILITY.visible(now)) return;
+            if (!VISIBILITY.screenBalanceVisible(now, RacClientPreferences.snapshot().boltHudVisible())) return;
             var gold = Rac1GoldBoltClient.trustedCount();
             if (screen instanceof Rac1PdaOriginalScreen pda) {
                 drawPinnedText(graphics, mc, mc.player.getPersistentData().getLong("racmcBolts"),

@@ -45,6 +45,7 @@ public abstract class NativeTerrainGenerator extends ChunkGenerator {
 
     protected abstract boolean containsChunk(ChunkPos pos);
     protected abstract Column column(int bottom, int top);
+    protected void generatedTerrain(ChunkAccess chunk) {}
 
     @Override
     public final CompletableFuture<ChunkAccess> fillFromNoise(
@@ -66,6 +67,7 @@ public abstract class NativeTerrainGenerator extends ChunkGenerator {
                 }
             }
         }
+        generatedTerrain(chunk);
         return CompletableFuture.completedFuture(chunk);
     }
 
@@ -105,7 +107,7 @@ public abstract class NativeTerrainGenerator extends ChunkGenerator {
     public final void buildSurface(WorldGenRegion level, StructureManager structures, RandomState random, ChunkAccess chunk) {}
 
     @Override
-    public final void spawnOriginalMobs(WorldGenRegion level) {}
+    public void spawnOriginalMobs(WorldGenRegion level) {}
 
     @Override
     public final int getMinY() { return minY; }

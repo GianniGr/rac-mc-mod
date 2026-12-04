@@ -1,17 +1,27 @@
 package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.asset.Rac1Texture;
+import com.github.giannigr.racmc.asset.SwingshotMedia;
+import com.github.giannigr.racmc.asset.level.NovalisCaveWallMedia;
+import com.github.giannigr.racmc.asset.level.NovalisCrankArt;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Bounds;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Material;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Mesh;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.SceneryKind;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureKey;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Vertex;
 import com.github.giannigr.racmc.asset.level.Rac1LevelFog;
 import com.github.giannigr.racmc.asset.level.Rac1LevelVisibility;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelWaterRender.Surface;
+import com.github.giannigr.racmc.client.swingshot.SwingshotTargetGlint;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
+import com.github.giannigr.racmc.novalis.terrain.NovalisWaterVolume;
+import com.github.giannigr.racmc.sound.NovalisCrankAudio;
+import com.github.giannigr.racmc.swingshot.AuthoredVersaTargets;
+import com.github.giannigr.racmc.swingshot.SwingshotTarget;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -23,6 +33,7 @@ import java.util.Map;
 import java.util.TreeSet;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix3d;
 import org.joml.Matrix4d;
 import org.joml.Matrix4dc;
@@ -32,7 +43,12 @@ import org.joml.Vector3d;
 record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerUnit, Rac1LevelVisibility visibility,
                          Rac1LevelFog fog, List<Part> parts, List<Page> pages, List<Texture> textures,
                          List<Surface> waterSurfaces, double sourceFramesPerTick, AABB originalPadBounds,
-                         Map<Integer, NovalisPlatformRenderPose.Anchor> movingAnchors) {
+                         Map<Integer, NovalisPlatformRenderPose.Anchor> movingAnchors,
+                         Map<Integer, Integer> staticCranks, Map<Integer, NovalisCrankRenderPose.Binding> crankParts,
+                         NovalisCrankArt crankArt, NovalisCrankAudio crankAudio,
+                           Map<Integer, NovalisDryMotionDraw.Binding> dryMotion,
+                           Map<Integer, SwingshotTargetGlint.Anchor> swingGlints, int caveWallPart,
+                           Map<Integer, ChairmanBridgeRenderPose.Binding> bridgeParts) {
     static final int VERTEX_BYTES = 28;
     static final int MAX_VERTICES_PER_PAGE = 32760;
     static final int MAX_INDICES_PER_PAGE = 65532;
@@ -46,8 +62,15 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
             .thenComparing(Material::texture, TEXTURE_ORDER).thenComparing(Material::clampS)
             .thenComparing(Material::clampT).thenComparingInt(Material::mipBias).thenComparing(Material::chrome);
 
-    record Part(int ordinal, AABB bounds, int visibilityBit, double drawDistance) {}
-    record Span(Part part, int first, int count) {}
+    record Part(int ordinal, AABB bounds, int visibilityBit, double drawDistance,
+                @Nullable SwingshotTarget versaTarget) {
+        Part(int ordinal, AABB bounds, int visibilityBit, double drawDistance) {
+            this(ordinal, bounds, visibilityBit, drawDistance, null);
+        }
+    }
+    record Span(Part part, int first, int count, int dryFrame) {
+        Span(Part part, int first, int count) { this(part, first, count, 0); }
+    }
     record Page(Material material, byte[] vertices, byte[] indices, List<Span> spans) {
         int bytes() { return vertices.length + indices.length; }
     }
@@ -60,25 +83,54 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
 
     static NovalisLevelScene prepare(Rac1LevelArt art, Matrix4dc sourceToWorld, double blocksPerUnit,
                                      Rac1LevelPresentation.Hooks hooks) throws InterruptedException {
+        return prepare(art, sourceToWorld, blocksPerUnit, hooks, null, null);
+    }
+
+    static NovalisLevelScene prepare(Rac1LevelArt art, Matrix4dc sourceToWorld, double blocksPerUnit,
+            Rac1LevelPresentation.Hooks hooks, NovalisCrankArt crankArt, NovalisCrankAudio crankAudio)
+            throws InterruptedException {
+        return prepare(art, sourceToWorld, blocksPerUnit, hooks, crankArt, crankAudio, null);
+    }
+
+    static NovalisLevelScene prepare(Rac1LevelArt art, Matrix4dc sourceToWorld, double blocksPerUnit,
+            Rac1LevelPresentation.Hooks hooks, NovalisCrankArt crankArt, NovalisCrankAudio crankAudio,
+            @Nullable NovalisWaterVolume liquid) throws InterruptedException {
         var translation = sourceToWorld.getTranslation(new Vector3d());
         var origin = new Vec3(translation.x, translation.y, translation.z);
         var parts = new ArrayList<Part>();
         var packing = new HashMap<Material, PageBuilder>();
         var movingAnchors = new HashMap<Integer, NovalisPlatformRenderPose.Anchor>();
+        var staticCranks = new HashMap<Integer, Integer>();
+        var crankParts = new HashMap<Integer, NovalisCrankRenderPose.Binding>();
+        var dryMotion = new HashMap<Integer, NovalisDryMotionDraw.Binding>();
+        var swingGlints = new HashMap<Integer, SwingshotTargetGlint.Anchor>();
+        var bridgeParts = new HashMap<Integer, ChairmanBridgeRenderPose.Binding>();
         long bytes = 0;
+        int caveWallPart = -1;
         AABB originalPadBounds = null;
         var terrain = art.terrain().stream().sorted(Comparator.comparingInt(Rac1LevelArt.Fragment::id)).toList();
         for (var fragment : terrain) {
-            Part part = addPart(parts, fragment.mesh().bounds(), sourceToWorld, fragment.visibilityBit(), 0);
+            Part part = addPart(parts, fragment.mesh().bounds(), sourceToWorld, fragment.visibilityBit(), 0, null);
             bytes = append(fragment.mesh(), sourceToWorld, origin, List.of(), part, bytes, packing);
         }
+        var targetPlacements = AuthoredVersaTargets.forArt(art.level());
         for (var instance : exteriorInstances(art, hooks)) {
             Mesh mesh = art.scenery().get(instance.key());
             if (mesh == null) {
                 throw new IllegalArgumentException("Unresolved level scenery mesh.");
             }
             Part part = addPart(parts, instance.bounds(), sourceToWorld, instance.visibilityBit(),
-                    instance.drawDistance() * blocksPerUnit);
+                    instance.drawDistance() * blocksPerUnit,
+                    targetPlacements == null ? null : targetPlacements.forInstance(instance));
+            if (art.level() == Rac1ArtLevel.NOVALIS && instance.key().kind() == SceneryKind.MOBY
+                    && instance.id() == NovalisCaveWallMedia.PLACEMENT
+                    && instance.key().id() == NovalisCaveWallMedia.MOBY_CLASS) {
+                caveWallPart = part.ordinal();
+            }
+            if (art.level() == Rac1ArtLevel.NOVALIS
+                    && instance.key().id() == 280 && NovalisCrankArt.matches(instance)) {
+                staticCranks.put(part.ordinal(), instance.id());
+            }
             if (hooks.isArrivalPad(instance)
                     && mesh.faces().stream().anyMatch(face -> face.material().alpha() != Rac1LevelArt.Alpha.BLEND)) {
                 originalPadBounds = part.bounds();
@@ -88,14 +140,49 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
             if (movingPlacement >= 0) {
                 var pivot = sourceToWorld.transformPosition(new Vector3d(m.x(), m.y(), m.z()));
                 movingAnchors.put(part.ordinal(),
-                        new NovalisPlatformRenderPose.Anchor(movingPlacement, new Vec3(pivot.x, pivot.y, pivot.z)));
+                        new NovalisPlatformRenderPose.Anchor(movingPlacement,
+                                hooks.movingAnchor(new Vec3(pivot.x, pivot.y, pivot.z)), hooks.showUntrackedSupport()));
             }
-            var localToWorld = new Matrix4d(sourceToWorld).mul(new Matrix4d(
-                    m.xx(), m.yx(), m.zx(), 0, m.xy(), m.yy(), m.zy(), 0, m.xz(), m.yz(), m.zz(), 0,
-                    m.x(), m.y(), m.z(), 1));
+            var localToWorld = instanceMatrix(sourceToWorld, m);
+            if (hooks.isAcceptedRigidPart(instance)) {
+                crankParts.put(part.ordinal(), NovalisCrankRenderPose.Binding.accepted(instance.id(), mesh.bounds(), localToWorld));
+            }
+            if (instance.key().kind() == SceneryKind.MOBY && instance.key().id() == SwingshotMedia.SWING_TARGET) {
+                var center = localToWorld.getTranslation(new Vector3d());
+                var across = localToWorld.transformDirection(new Vector3d(0, 1, 0));
+                swingGlints.put(part.ordinal(), new SwingshotTargetGlint.Anchor(
+                        new Vec3(center.x, center.y, center.z), new Vec3(across.x, across.y, across.z).normalize()));
+            }
+            if (art.level() == Rac1ArtLevel.NOVALIS && ChairmanBridgeRenderPose.matches(instance)) {
+                bridgeParts.put(part.ordinal(), new ChairmanBridgeRenderPose.Binding(instance.id(), mesh.bounds(), localToWorld));
+            }
             bytes = append(mesh, localToWorld, origin, instance.lightArgb(), part, bytes, packing);
+            if (mesh.dryMotion() != null) {
+                var motion = mesh.dryMotion();
+                var pivot = sourceToWorld.transformPosition(new Vector3d(m.x(), m.y(), m.z()));
+                dryMotion.put(part.ordinal(), NovalisDryMotionDraw.Binding.from(new Vec3(pivot.x, pivot.y, pivot.z), motion));
+                for (int i = 0; i < motion.poses().size(); i++) {
+                    bytes = append(motion.poses().get(i).mesh(), localToWorld, origin, instance.lightArgb(),
+                            part, i + 1, bytes, packing);
+                }
+            }
         }
-        var water = NovalisLevelWaterRender.prepare(art.waters(), sourceToWorld, origin, blocksPerUnit);
+        if (crankArt != null) {
+            for (var instance : crankArt.instances()) {
+                Mesh mesh = crankArt.meshes().get(instance.key());
+                var binding = NovalisCrankRenderPose.Binding.from(instance.id(), mesh.bounds(),
+                        instanceMatrix(sourceToWorld, instance.transform()));
+                var part = addPart(parts, mesh.bounds(), binding.rest(),
+                        Rac1LevelVisibility.ALWAYS_VISIBLE, instance.drawDistance() * blocksPerUnit, null);
+                crankParts.put(part.ordinal(), binding);
+                bytes = append(mesh, binding.rest(), origin, instance.lightArgb(), part, bytes, packing);
+            }
+        }
+        var water = new ArrayList<Surface>();
+        if (liquid != null) {
+            water.addAll(NovalisWaterSurfaceFallback.prepare(liquid, art.waters(), sourceToWorld, origin, blocksPerUnit));
+        }
+        water.addAll(NovalisLevelWaterRender.prepare(art.waters(), sourceToWorld, origin, blocksPerUnit));
         var pages = new ArrayList<Page>();
         var usedTextures = new TreeSet<>(TEXTURE_ORDER);
         for (Material material : packing.keySet().stream().sorted(MATERIAL_ORDER).toList()) {
@@ -115,6 +202,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         for (TextureKey key : usedTextures) {
             var chain = key == null ? List.of(new Rac1Texture(1, 1, new byte[] {-1, -1, -1, -1}))
                     : art.textures().get(key);
+            if (chain == null && crankArt != null) chain = crankArt.textures().get(key);
             if (chain == null) {
                 throw new IllegalArgumentException("Unresolved level material texture.");
             }
@@ -127,8 +215,15 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         }
         double framesPerTick = art.revision() == Rac1DiscRevision.PAL_V2_00 ? 2.5 : 3;
         return new NovalisLevelScene(new Matrix4d(sourceToWorld).invert(), origin, blocksPerUnit, art.visibility(), art.fog(),
-                List.copyOf(parts), List.copyOf(pages), List.copyOf(textures), water, framesPerTick, originalPadBounds,
-                Map.copyOf(movingAnchors));
+                List.copyOf(parts), List.copyOf(pages), List.copyOf(textures), List.copyOf(water), framesPerTick, originalPadBounds,
+                Map.copyOf(movingAnchors), Map.copyOf(staticCranks), Map.copyOf(crankParts), crankArt, crankAudio,
+                Map.copyOf(dryMotion), Map.copyOf(swingGlints), caveWallPart, Map.copyOf(bridgeParts));
+    }
+
+    static Matrix4d instanceMatrix(Matrix4dc sourceToWorld, Rac1LevelArt.Transform m) {
+        return new Matrix4d(sourceToWorld).mul(new Matrix4d(
+                m.xx(), m.yx(), m.zx(), 0, m.xy(), m.yy(), m.zy(), 0, m.xz(), m.yz(), m.zz(), 0,
+                m.x(), m.y(), m.z(), 1));
     }
 
     static List<Instance> exteriorInstances(Rac1LevelArt art) {
@@ -142,11 +237,11 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
     }
 
     private static Part addPart(List<Part> parts, Bounds source, Matrix4dc sourceToWorld,
-                                int visibilityBit, double drawDistance) {
+                                int visibilityBit, double drawDistance, @Nullable SwingshotTarget versaTarget) {
         if (parts.size() >= PART_LIMIT) {
             throw new IllegalArgumentException("Too many level draw bounds.");
         }
-        var part = new Part(parts.size(), worldBounds(source, sourceToWorld), visibilityBit, drawDistance);
+        var part = new Part(parts.size(), worldBounds(source, sourceToWorld), visibilityBit, drawDistance, versaTarget);
         parts.add(part);
         return part;
     }
@@ -161,6 +256,12 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
 
     private static long append(Mesh mesh, Matrix4dc localToWorld, Vec3 origin, List<Integer> palette,
                                Part part, long bytes, Map<Material, PageBuilder> packing) throws InterruptedException {
+        return append(mesh, localToWorld, origin, palette, part, 0, bytes, packing);
+    }
+
+    private static long append(Mesh mesh, Matrix4dc localToWorld, Vec3 origin, List<Integer> palette,
+                               Part part, int dryFrame, long bytes, Map<Material, PageBuilder> packing)
+            throws InterruptedException {
         var linear = new Matrix3d(localToWorld);
         if (linear.determinant() == 0) {
             throw new IllegalArgumentException("Noninvertible level scenery placement.");
@@ -174,7 +275,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
                 throw new InterruptedException("Level preparation cancelled.");
             }
             var target = packing.computeIfAbsent(face.material(), PageBuilder::new);
-            target.beginFace(part, mesh.vertices().size());
+            target.beginFace(part, mesh.vertices().size(), dryFrame);
             int before = target.bytes();
             target.index(face.a(), mesh, localToWorld, normalMatrix, origin, palette, point, normal);
             target.index(face.b(), mesh, localToWorld, normalMatrix, origin, palette, point, normal);
@@ -211,6 +312,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         private ByteBuffer indices = buffer(1024);
         private int[] remap = new int[0];
         private Part current;
+        private int frame;
         private int start;
 
         PageBuilder(Material material) {
@@ -221,16 +323,17 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
             return vertices.position() + indices.position();
         }
 
-        void beginFace(Part part, int vertexCount) {
+        void beginFace(Part part, int vertexCount, int dryFrame) {
             int vertexLimit = MAX_VERTICES_PER_PAGE * VERTEX_BYTES;
             int indexLimit = MAX_INDICES_PER_PAGE * Short.BYTES;
             if (vertices.position() + 3 * VERTEX_BYTES > vertexLimit
                     || indices.position() + 3 * Short.BYTES > indexLimit) {
                 seal();
             }
-            if (part != current) {
+            if (part != current || frame != dryFrame) {
                 finishSpan();
                 current = part;
+                frame = dryFrame;
                 start = indices.position() / Short.BYTES;
                 if (remap.length < vertexCount) {
                     remap = new int[vertexCount];
@@ -261,7 +364,7 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
 
         private void finishSpan() {
             if (current != null) {
-                spans.add(new Span(current, start, indices.position() / Short.BYTES - start));
+                spans.add(new Span(current, start, indices.position() / Short.BYTES - start, frame));
             }
         }
 

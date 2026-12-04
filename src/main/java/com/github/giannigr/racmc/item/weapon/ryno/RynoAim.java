@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.ryno;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.Set;
 import java.util.UUID;
@@ -16,7 +17,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -132,12 +132,12 @@ public final class RynoAim {
         return loaded(level, from, to) && contact(level, context, from, to, false).getType() == HitResult.Type.MISS;
     }
 
-    static BlockHitResult terrain(Level level, Entity context, Vec3 from, Vec3 to) {
-        return level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, context));
+    static HitResult terrain(Level level, Entity context, Vec3 from, Vec3 to) {
+        return TriangleRays.clip(level, new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, context));
     }
 
     static HitResult contact(Level level, Entity context, Vec3 from, Vec3 to, boolean living) {
-        BlockHitResult wall = terrain(level, context, from, to);
+        HitResult wall = terrain(level, context, from, to);
         boolean solid = wall.getType() == HitResult.Type.BLOCK;
         Vec3 limit = solid ? wall.getLocation() : to;
         double nearest = solid ? limit.distanceToSqr(from) : Double.POSITIVE_INFINITY;

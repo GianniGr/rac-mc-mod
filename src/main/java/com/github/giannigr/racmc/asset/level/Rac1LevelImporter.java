@@ -5,10 +5,14 @@ import static com.github.giannigr.racmc.asset.level.Rac1LevelDecode.coreBlock;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.disc.DiscFormatException;
+import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
+import com.github.giannigr.racmc.sound.NovalisCrankAudio;
 import com.github.giannigr.racmc.wad.WadFormatException;
+import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Optional;
 
 /** Verified-media entry point. Call once per active client media generation on an asset worker. */
 public final class Rac1LevelImporter {
@@ -21,7 +25,39 @@ public final class Rac1LevelImporter {
      */
     public static Rac1LevelArt load(Rac1MediaLease lease, Rac1ArtLevel level)
             throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
-        var source = Rac1LevelMedia.read(lease, level);
+        return load(lease, level, Rac1LevelMedia.read(lease, level));
+    }
+
+    public record NovalisVisit(Rac1LevelArt level, NovalisCrankArt cranks, NovalisCrankAudio cues) {}
+
+    /** Reads crank components alongside the ordinary visit, without a second core or gameplay read. */
+    public static NovalisVisit loadNovalisVisit(Rac1MediaLease lease)
+            throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
+        var source = Rac1LevelMedia.read(lease, Rac1ArtLevel.NOVALIS);
+        var art = load(lease, Rac1ArtLevel.NOVALIS, source);
+        NovalisCrankArt cranks = null;
+        NovalisCrankAudio cues = null;
+        try {
+            cranks = NovalisCrankArt.read(source, lease);
+        } catch (AssetFormatException | IOException unavailable) {
+            lease.checkValid();
+            LogUtils.getLogger().debug("Original Novalis crank meshes or rig are unavailable", unavailable);
+        }
+        try {
+            var index = source.index();
+            var bytes = new byte[index.limit()];
+            index.get(0, bytes);
+            cues = NovalisCrankAudio.readFromLevel(lease, source.data(), bytes, source.assets());
+        } catch (DiscFormatException | IOException unavailable) {
+            lease.checkValid();
+            LogUtils.getLogger().debug("Original Novalis crank cues are unavailable", unavailable);
+        }
+        lease.checkValid();
+        return new NovalisVisit(art, cranks, cues);
+    }
+
+    private static Rac1LevelArt load(Rac1MediaLease lease, Rac1ArtLevel level, Rac1LevelMedia source)
+            throws AssetFormatException, IOException {
         var visibility = Rac1LevelVisibility.read(coreBlock(source, 12, 16), source.profile().visibilityMasks());
         var mapping = mapping(source);
         var lights = new Rac1LevelLights(source);
@@ -36,11 +72,41 @@ public final class Rac1LevelImporter {
         for (var fragment : terrain) bounds = bounds.union(fragment.mesh().bounds());
         for (var instance : scenery.instances()) bounds = bounds.union(instance.bounds());
         for (var strip : water) bounds = bounds.union(strip.bounds());
+        var rilgarSea = readRilgarSea(level, source, lease, placements, textures);
+        var aridiaLiquid = readAridiaLiquid(level, source, lease);
         var art = new Rac1LevelArt(level, lease.generation(), lease.revision(), bounds, terrain,
                 scenery.meshes(), scenery.instances(), textures.textures(), visibility,
-                Rac1LevelFog.read(source.gameplay()), water);
+                Rac1LevelFog.read(source.gameplay()), water, rilgarSea, aridiaLiquid);
         lease.checkValid();
         return art;
+    }
+
+    private static Optional<AridiaLiquidMedia.Controller> readAridiaLiquid(Rac1ArtLevel level,
+            Rac1LevelMedia source, Rac1MediaLease lease) throws IOException {
+        if (level != Rac1ArtLevel.ARIDIA || lease.revision() != Rac1DiscRevision.NTSC_U_V1_00) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(AridiaLiquidMedia.read(source, lease));
+        } catch (AssetFormatException | IOException unavailable) {
+            lease.checkValid();
+            LogUtils.getLogger().debug("Original Aridia liquid controller metadata is unavailable", unavailable);
+            return Optional.empty();
+        }
+    }
+
+    private static Optional<RilgarSeaMedia.Presentation> readRilgarSea(Rac1ArtLevel level, Rac1LevelMedia source,
+            Rac1MediaLease lease, ByteBuffer placements, Rac1LevelTextures textures) throws IOException {
+        if (level != Rac1ArtLevel.RILGAR_RACE_COURSE || lease.revision() != Rac1DiscRevision.NTSC_U_V1_00) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(RilgarSeaMedia.readPresentation(source, lease, placements, textures));
+        } catch (AssetFormatException | IOException unavailable) {
+            lease.checkValid();
+            LogUtils.getLogger().debug("Original Rilgar sea inputs are unavailable", unavailable);
+            return Optional.empty();
+        }
     }
 
     static ByteBuffer mapping(Rac1LevelMedia source) throws AssetFormatException {

@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.shiptravel;
 
+import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay;
 import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
@@ -81,6 +82,10 @@ class ShipTravelProgressTest {
 
     @Test
     void revealTargetsOnlyTheExteriorAndWaitsForTerrainAndAnOpaqueFrame() {
+        var aridia = AridiaLevel.KEY;
+        assertTrue(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.ARIDIA, aridia));
+        assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.ARIDIA, NovalisLevel.LEVEL));
+        assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, aridia));
         assertTrue(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, NovalisLevel.LEVEL));
         assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, NovalisGoldRoom.LEVEL));
         assertFalse(ShipTravelScreen.isArrivalDimension(ShipTravelNetwork.NOVALIS, Level.OVERWORLD));

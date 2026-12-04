@@ -17,6 +17,9 @@ import java.util.Set;
 /** Authored overlay water strips; descriptor layouts in ReRAC ae1e343 world_animation.md §1. */
 final class Rac1LevelWater {
     private static final int STRIP_SIZE = 0x60;
+    private static final int RIPPLE_CLASS = 751;
+    private static final int RIPPLE_PATCH_STRIDE = 0x1190;
+    private static final int RIPPLE_PATCH_COUNT = 21;
     private static final WaterProfile NOVALIS = new WaterProfile(new Bounds(0, 0, 0, 512, 512, 160),
             Set.of(43, 44), List.of(
             new StripTable(676, 0x1e2fc0, 0x1e32a0, 8, WaterMotion.STATIC),
@@ -25,22 +28,24 @@ final class Rac1LevelWater {
             new StripTable(1225, 0x202d80, 0x203040, 3, WaterMotion.DARK_POOL_BOB)),
             Map.of(676, WaterCoverage.AUTHORED_STRIPS, 678, WaterCoverage.AUTHORED_STRIPS,
                     761, WaterCoverage.AUTHORED_STRIPS, 1225, WaterCoverage.AUTHORED_STRIPS,
-                    751, WaterCoverage.UNSUPPORTED_RIPPLE_SIMULATION));
+                    RIPPLE_CLASS, WaterCoverage.MASKED_RIPPLE_SURFACES));
 
     private Rac1LevelWater() {}
 
     private static WaterProfile profile(Rac1ArtLevel level) {
         return switch (level) {
             case NOVALIS -> NOVALIS;
-            case KERWAN, RILGAR_RACE_COURSE -> null;
+            case ARIDIA, KERWAN, RILGAR_RACE_COURSE -> null;
         };
     }
 
     static Map<Integer, WaterCoverage> coverage(Rac1ArtLevel level) {
         return switch (level) {
             case NOVALIS -> NOVALIS.coverage();
+            case ARIDIA -> Map.of(AridiaLiquidMedia.CLASS_ID, WaterCoverage.UNSUPPORTED_LIQUID_GRID);
             case KERWAN -> Map.of(994, WaterCoverage.UNSUPPORTED_LIQUID_GRID);
-            case RILGAR_RACE_COURSE -> Map.of();
+            case RILGAR_RACE_COURSE -> Map.of(RilgarSeaMedia.CLASS_ID, WaterCoverage.UNSUPPORTED_LIQUID_GRID,
+                    831, WaterCoverage.MASKED_RIPPLE_COVERAGE_ONLY);
         };
     }
 
@@ -50,19 +55,84 @@ final class Rac1LevelWater {
         if (profile == null) return List.of();
         var overlay = overlay(source.overlay(lease));
         var result = new ArrayList<Water>();
+        boolean ntsc = lease.revision() == Rac1DiscRevision.NTSC_U_V1_00;
         for (var table : profile.tables()) {
-            int matches = 0;
-            for (int at = 0; at < placements.limit(); at += Rac1LevelMobys.STRIDE) {
-                if (placements.getInt(at + 0x18) == table.classId()) matches++;
-            }
-            require(matches == 1, "wrong water controller placement count for class " + table.classId());
-            int address = lease.revision() == Rac1DiscRevision.NTSC_U_V1_00 ? table.ntsc() : table.pal();
+            requireController(placements, table.classId());
+            int address = ntsc ? table.ntsc() : table.pal();
             for (int id = 0; id < table.count(); id++) {
                 checkpoint(lease);
                 result.add(strip(overlay, profile, table, address + id * STRIP_SIZE, id, textures));
             }
+            if (table.classId() == 678) {
+                requireController(placements, RIPPLE_CLASS);
+                appendRipples(result, overlay, lease, ntsc, profile.bounds(), textures);
+            }
         }
         return result;
+    }
+
+    private static void requireController(ByteBuffer placements, int classId) throws AssetFormatException {
+        int matches = 0;
+        for (int at = 0; at < placements.limit(); at += Rac1LevelMobys.STRIDE) {
+            if (placements.getInt(at + 0x18) == classId) matches++;
+        }
+        require(matches == 1, "wrong water controller placement count for class " + classId);
+    }
+
+    private static void appendRipples(List<Water> result, List<Section> overlay, Rac1MediaLease lease,
+                                      boolean ntsc, Bounds admitted, Rac1LevelTextures textures)
+            throws AssetFormatException, IOException {
+        int patches = ntsc ? 0x1e34c0 : 0x1e3780;
+        var masks = section(overlay, ntsc ? 0x1fa590 : 0x1fa850, RIPPLE_PATCH_COUNT * Integer.BYTES);
+        for (int id = 0; id < RIPPLE_PATCH_COUNT; id++) {
+            checkpoint(lease);
+            int mask = rippleMask(masks, id);
+            if (mask == 0) continue;
+            var header = section(overlay, patches + id * RIPPLE_PATCH_STRIDE, 0x20);
+            float x = finite(header, 0) - 8, y = finite(header, 4) - 8, z = finite(header, 8);
+            require(x >= admitted.minX() && x + 16 <= admitted.maxX() && y >= admitted.minY()
+                    && y + 16 <= admitted.maxY() && z >= admitted.minZ() && z <= admitted.maxZ(),
+                    "ripple patch coordinates outside the admitted level bounds");
+            var water = rippleLayer(header, 0x18, 0x1d, -.0016f, id >= 13 && id <= 16 ? 0 : 1, textures);
+            var reflection = rippleLayer(header, 0x14, 0x1c, 0, 0, textures);
+            var vertices = new ArrayList<WaterVertex>(6 * Integer.bitCount(mask) - 2);
+            Bounds extent = null;
+            for (int tile = 0; tile < 16; tile++) {
+                if ((mask & (1 << tile)) == 0) continue;
+                float left = x + (tile & 3) * 4, top = y + (tile >> 2) * 4;
+                var first = new WaterVertex(left, top, z, z, 0, 0);
+                if (!vertices.isEmpty()) {
+                    // Join tiles in the same draw without adding a face across a masked-out tile.
+                    vertices.add(vertices.getLast());
+                    vertices.add(first);
+                }
+                vertices.add(first);
+                vertices.add(new WaterVertex(left, top + 4, z, z, 0, 1));
+                vertices.add(new WaterVertex(left + 4, top, z, z, 1, 0));
+                vertices.add(new WaterVertex(left + 4, top + 4, z, z, 1, 1));
+                var tileBounds = new Bounds(left, top, z, left + 4, top + 4, z);
+                extent = extent == null ? tileBounds : extent.union(tileBounds);
+            }
+            // Flat patch shading and scroll; the original heightfield simulation is separate.
+            result.add(new Water(RIPPLE_CLASS, id, extent, vertices, List.of(water, reflection),
+                    0xff8b8b8b, WaterMotion.FLAT_RIPPLE, 1, .03f, 0));
+        }
+    }
+
+    static int rippleMask(ByteBuffer masks, int patch) {
+        // The overlay table stores a 32-bit entry per patch. Only its low 16 bits select tiles.
+        return masks.getInt(patch * Integer.BYTES) & 0xffff;
+    }
+
+    private static WaterLayer rippleLayer(ByteBuffer header, int textureOffset, int fixOffset,
+                                           float speed, float directionT, Rac1LevelTextures textures)
+            throws AssetFormatException {
+        int fx = header.getInt(textureOffset);
+        int fix = u8(header, fixOffset);
+        require(fx >= 40 && fx <= 43 && fix <= 128, "invalid ripple texture or FIX");
+        var texture = new TextureKey(TextureTable.FX, fx);
+        textures.material(texture, false, false, 0, false);
+        return new WaterLayer(texture, fix, speed, 1, directionT);
     }
 
     private static Water strip(List<Section> overlay, WaterProfile profile, StripTable table, int address, int id,
@@ -120,7 +190,8 @@ final class Rac1LevelWater {
         return result;
     }
 
-    private static List<Section> overlay(ByteBuffer bytes) throws AssetFormatException {
+    static List<Section> overlay(ByteBuffer bytes) throws AssetFormatException {
+        require(fits(bytes, 0, 16), "missing level overlay header");
         int entry = bytes.getInt(12);
         var sections = new ArrayList<Section>(8);
         int at = 0;
@@ -135,7 +206,7 @@ final class Rac1LevelWater {
         return sections;
     }
 
-    private static ByteBuffer section(List<Section> sections, int address, int length) throws AssetFormatException {
+    static ByteBuffer section(List<Section> sections, int address, int length) throws AssetFormatException {
         for (var section : sections) {
             long delta = (long) address - section.address();
             if (fits(section.data(), delta, length)) return slice(section.data(), (int) delta, length);
@@ -143,7 +214,7 @@ final class Rac1LevelWater {
         throw new AssetFormatException("Water descriptor reference outside overlay");
     }
 
-    private record Section(int address, ByteBuffer data) {}
+    record Section(int address, ByteBuffer data) {}
 
     private record StripTable(int classId, int ntsc, int pal, int count, WaterMotion motion) {}
 

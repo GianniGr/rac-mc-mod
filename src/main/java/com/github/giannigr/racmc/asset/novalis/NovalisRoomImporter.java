@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.asset.novalis;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
+import com.github.giannigr.racmc.asset.level.Rac1MobyPlacement;
 import com.github.giannigr.racmc.disc.DiscFormatException;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.wad.WadFormatException;
@@ -16,7 +17,7 @@ public final class NovalisRoomImporter {
         var media = NovalisRoomMedia.read(lease);
         var fog = NovalisRoomFog.read(media.gameplay());
         var lights = new NovalisRoomLights(media);
-        var placements = NovalisRoomProps.placements(media.gameplay());
+        var placements = Rac1MobyPlacement.table(media.source());
         var pad = NovalisRoomProps.pad(media.gameplay(), placements);
         var terrain = NovalisRoomTerrain.read(media, lights, pad);
         var textures = new NovalisRoomTextures(media);

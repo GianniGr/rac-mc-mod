@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.devastator;
 
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.TriangleRays;
 import java.util.Comparator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -12,7 +14,6 @@ import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -66,7 +67,7 @@ final class DevastatorFlight {
                     return false;
             }
         }
-        return true;
+        return LevelTriangleMeshes.get(level).flatMap(mesh -> mesh.clip(root, muzzle)).isEmpty();
     }
 
     // Clip only loaded segments; a distant missing chunk must not disable closer aim or be loaded by it.
@@ -166,8 +167,8 @@ final class DevastatorFlight {
         return loaded(level, new AABB(from, to)) && clip(level, source, from, to).getType() == HitResult.Type.MISS;
     }
 
-    static BlockHitResult clip(ServerLevel level, Entity source, Vec3 from, Vec3 to) {
-        return level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, source));
+    static HitResult clip(ServerLevel level, Entity source, Vec3 from, Vec3 to) {
+        return TriangleRays.clip(level, new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, source));
     }
 
     static boolean loaded(ServerLevel level, AABB bounds) {

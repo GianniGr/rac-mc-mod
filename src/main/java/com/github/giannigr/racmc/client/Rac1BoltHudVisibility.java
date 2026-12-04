@@ -4,6 +4,8 @@ import org.lwjgl.glfw.GLFW;
 
 /** Client-local reveals. Pickup animation and timestamps live separately. */
 final class Rac1BoltHudVisibility {
+    enum GameplayDisplay { HIDDEN, PICKUP, PINNED }
+
     private static final long TAB_NANOS = 2_000_000_000L;
     private Object level, player;
     private boolean commerce;
@@ -41,6 +43,15 @@ final class Rac1BoltHudVisibility {
             }
             tabDown = true;
         }
+    }
+
+    GameplayDisplay gameplayDisplay(long now, boolean showHud) {
+        if (!showHud) return GameplayDisplay.HIDDEN;
+        return visible(now) ? GameplayDisplay.PINNED : GameplayDisplay.PICKUP;
+    }
+
+    boolean screenBalanceVisible(long now, boolean showHud) {
+        return commerce || showHud && visible(now);
     }
 
     boolean visible(long now) {

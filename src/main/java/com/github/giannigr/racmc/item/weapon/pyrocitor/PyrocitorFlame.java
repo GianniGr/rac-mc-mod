@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.pyrocitor;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.ArrayList;
 import java.util.List;
@@ -67,12 +68,13 @@ final class PyrocitorFlame {
         if (!loaded(level, bounds)
                 || !level.getWorldBorder().isWithinBounds(BlockPos.containing(muzzle))
                 || clip(level, owner, eye, muzzle).getType() != HitResult.Type.MISS) return null;
-        BlockHitResult terminal = clip(level, owner, muzzle, far);
+        HitResult terminal = clip(level, owner, muzzle, far);
         boolean blocked = terminal.getType() != HitResult.Type.MISS;
         Vec3 cutoff = blocked ? terminal.getLocation() : far;
         Vec3 end = blocked ? muzzle.add(forward.scale(Math.max(0, muzzle.distanceTo(cutoff) - WALL_CLEARANCE))) : far;
         var contacts = new ArrayList<Consumer<BooleanSupplier>>();
-        if (blocked) captureGrounded(contacts, owner, level, muzzle, far, terminal.getBlockPos());
+        if (blocked && terminal instanceof BlockHitResult block)
+            captureGrounded(contacts, owner, level, muzzle, far, block.getBlockPos());
         captureEntities(contacts, owner, level, muzzle, cutoff, gold ? 2 * DAMAGE : DAMAGE);
         return new Sample(eye, muzzle, end, forward, owner.getMainArm(), bounds, contacts);
     }
@@ -84,7 +86,7 @@ final class PyrocitorFlame {
         contacts.add(current -> crate.commit(owner, RangedCrateHits.Fuse.SHORT, () -> {
             if (!current.getAsBoolean()) return false;
             var terminal = clip(level, owner, muzzle, far);
-            return terminal.getType() == HitResult.Type.BLOCK && terminal.getBlockPos().equals(pos);
+            return TriangleRays.hitsBlock(terminal, pos);
         }));
     }
 
@@ -146,7 +148,7 @@ final class PyrocitorFlame {
                 ? point : null;
     }
 
-    private static BlockHitResult clip(ServerLevel level, Player owner, Vec3 from, Vec3 to) {
-        return level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, owner));
+    private static HitResult clip(ServerLevel level, Player owner, Vec3 from, Vec3 to) {
+        return TriangleRays.clip(level, new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, owner));
     }
 }

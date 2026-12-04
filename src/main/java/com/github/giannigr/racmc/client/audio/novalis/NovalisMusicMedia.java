@@ -4,10 +4,12 @@ import static com.github.giannigr.racmc.disc.Rac1DiscTables.SECTOR_SIZE;
 
 import com.github.giannigr.racmc.disc.DiscFormatException;
 import com.github.giannigr.racmc.disc.Rac1DiscTables;
+import com.github.giannigr.racmc.disc.Rac1LevelData;
 import com.github.giannigr.racmc.disc.Rac1LevelHeader;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.wad.WadDecoder;
 import com.github.giannigr.racmc.wad.WadFormatException;
+import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -31,9 +33,15 @@ final class NovalisMusicMedia {
 
     private record Edition(int gameplayField, int gameplayBytes, int compressedBytes) {}
 
+    record Visit(NovalisMusicScore music, List<NovalisDryAmbience.Emitter> ambience) {}
+
     private NovalisMusicMedia() {}
 
     static NovalisMusicScore read(Rac1MediaLease lease) throws IOException, DiscFormatException, WadFormatException {
+        return readVisit(lease).music();
+    }
+
+    static Visit readVisit(Rac1MediaLease lease) throws IOException, DiscFormatException, WadFormatException {
         var edition = switch (lease.revision()) {
             case NTSC_U_V1_00 -> new Edition(0x10, 1_430_528, 510_928);
             case PAL_V2_00 -> new Edition(0x18, 1_431_104, 511_578);
@@ -45,7 +53,8 @@ final class NovalisMusicMedia {
         require(headerSector > Rac1DiscTables.TOC_SECTOR
                 && fits(lease.imageSizeBytes(), headerOffset, 5L * SECTOR_SIZE), "level header range");
         byte[] headerBytes = lease.readSectors(headerSector, 5);
-        require(Rac1LevelHeader.of(headerBytes).id() == LEVEL, "level identity");
+        var level = Rac1LevelHeader.of(headerBytes);
+        require(level.id() == LEVEL, "level identity");
         ByteBuffer header = littleEndian(headerBytes);
         long[] music = trackOffsets(header, headerOffset);
 
@@ -71,8 +80,15 @@ final class NovalisMusicMedia {
             require(payloadBytes == BODY_BYTES[slot], "VAG slot extent");
             pcm.put(slot, NovalisVag.decode(lease.readBytes(start, NovalisVag.HEADER_BYTES + payloadBytes)));
         }
+        List<NovalisDryAmbience.Emitter> ambience = List.of();
+        try {
+            ambience = NovalisDryAmbience.read(lease, Rac1LevelData.read(lease, level),
+                    level.dataSectors() * (long) SECTOR_SIZE, view);
+        } catch (IOException | DiscFormatException invalid) {
+            LogUtils.getLogger().debug("Original Novalis local ambience unavailable", invalid);
+        }
         lease.checkValid();
-        return new NovalisMusicScore(0, boxes, pcm);
+        return new Visit(new NovalisMusicScore(0, boxes, pcm), ambience);
     }
 
     static long[] trackOffsets(ByteBuffer header, long limit) throws IOException {
@@ -138,13 +154,13 @@ final class NovalisMusicMedia {
         return new NovalisMusicBox.Request(track, stinger);
     }
 
-    private static Vec3 vector(ByteBuffer bytes, int start, int stride) throws IOException {
+    static Vec3 vector(ByteBuffer bytes, int start, int stride) throws IOException {
         float x = bytes.getFloat(start), y = bytes.getFloat(start + stride), z = bytes.getFloat(start + 2 * stride);
         require(Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z), "non-finite music volume");
         return new Vec3(x, y, z);
     }
 
-    private static ByteBuffer section(ByteBuffer gameplay, int field) throws IOException {
+    static ByteBuffer section(ByteBuffer gameplay, int field) throws IOException {
         require(gameplay.limit() >= 0x94, "gameplay header");
         int start = gameplay.getInt(field);
         require(start >= 0x94 && start < gameplay.limit(), "gameplay section offset");

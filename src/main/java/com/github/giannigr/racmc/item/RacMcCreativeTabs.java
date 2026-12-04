@@ -4,6 +4,8 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.Rac1CrateDefinition;
 import com.github.giannigr.racmc.asset.Rac1Crates;
 import com.github.giannigr.racmc.block.RacMcBlocks;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.github.giannigr.racmc.rescue.Rac1PodRegistration;
 import com.github.giannigr.racmc.ship.Rac1Ships;
 import java.util.List;
@@ -70,8 +72,11 @@ public final class RacMcCreativeTabs {
                     .title(Component.translatable(TITLE_KEY))
                     .icon(() -> new ItemStack(RacMcItems.TAB_ICON.get()))
                     .displayItems((parameters, output) -> {
-                        weaponRows().forEach(item -> output.accept(item.get()));
-                        ammoRows().forEach(item -> output.accept(item.get()));
+                         weaponRows().forEach(item -> output.accept(item.get()));
+                         for (var family : Rac1GoldWeapon.values()) {
+                             output.accept(Rac1GoldWeaponVariants.creativeStack(family));
+                         }
+                         ammoRows().forEach(item -> output.accept(item.get()));
                         output.accept(RacMcItems.PDA.get());
                         output.accept(RacMcItems.VENDOR.get());
                         output.accept(RacMcItems.SHIFTY_SALESMAN_PLACEMENT.get());
@@ -94,6 +99,8 @@ public final class RacMcCreativeTabs {
                         output.accept(RacMcItems.SWINGSHOT_SWING_TARGET.get());
                         output.accept(RacMcItems.BIG_AL_SPAWN_EGG.get());
                         output.accept(RacMcItems.HELGA_SPAWN_EGG.get());
+                        output.accept(RacMcItems.PLUMBER_SPAWN_EGG.get());
+                        output.accept(RacMcItems.CHAIRMAN_SPAWN_EGG.get());
                     })
                     .build());
 
@@ -115,6 +122,8 @@ public final class RacMcCreativeTabs {
         if (event.getTabKey().equals(CreativeModeTabs.SPAWN_EGGS)) {
             event.accept(RacMcItems.SHIFTY_SALESMAN_PLACEMENT.get());
             event.accept(RacMcItems.HELGA_SPAWN_EGG.get());
+            event.accept(RacMcItems.PLUMBER_SPAWN_EGG.get());
+            event.accept(RacMcItems.CHAIRMAN_SPAWN_EGG.get());
         }
     }
 }

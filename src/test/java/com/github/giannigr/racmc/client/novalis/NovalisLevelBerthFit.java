@@ -111,6 +111,7 @@ final class NovalisLevelBerthFit {
             var vertices = ByteBuffer.wrap(page.vertices()).order(ByteOrder.nativeOrder());
             var indices = ByteBuffer.wrap(page.indices()).order(ByteOrder.nativeOrder());
             for (var span : page.spans()) {
+                if (span.dryFrame() != 0) continue;
                 var matching = route.stream().filter(probe -> probe.region().intersects(span.part().bounds())).toList();
                 if (matching.isEmpty()) {
                     continue;

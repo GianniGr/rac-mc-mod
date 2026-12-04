@@ -1,0 +1,7 @@
+// Add after integration.init.gradle and triangle-mesh.init.gradle to run movement in runServer.
+allprojects {
+    afterEvaluate {
+        neoForge.runs.server.systemProperty('racmc.triangleMeshDedicatedProbe', 'false')
+        neoForge.runs.server.systemProperty('racmc.triangleMovementDedicatedProbe', 'true')
+    }
+}

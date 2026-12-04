@@ -15,6 +15,18 @@ record RaceRoute(List<RaceGate> gates, List<Leg> legs, int laps, boolean startBe
         }
     }
 
+    boolean facesBackward(int nextGate, Vec3 point, float yaw) {
+        // A missed checkpoint can leave progression on a distant leg, even after the rider
+        // has reached a bend. Use the local driving direction; prefer the expected leg on ties.
+        Projection nearest = legs.get(nextGate).project(point);
+        for (int index = 0; index < legs.size(); index++) {
+            if (index == nextGate) continue;
+            Projection candidate = legs.get(index).project(point);
+            if (candidate.separation < nearest.separation) nearest = candidate;
+        }
+        return nearest.direction.normalize().dot(Vec3.directionFromRotation(0, yaw)) < -1e-6;
+    }
+
     record Leg(List<Segment> segments, double length) {
         static Leg along(List<Vec3> points) {
             List<Segment> segments = new ArrayList<>();
@@ -57,10 +69,6 @@ record RaceRoute(List<RaceGate> gates, List<Leg> legs, int laps, boolean startBe
         double progress(Vec3 point) {
             // Ranking can approach the next gate, but never rank as if it was actually crossed.
             return Math.min(0.999, project(point).distance / length);
-        }
-
-        boolean facesBackward(Vec3 point, float yaw) {
-            return project(point).direction.normalize().dot(Vec3.directionFromRotation(0, yaw)) < -1e-6;
         }
 
         double distanceToSqr(Vec3 point) {

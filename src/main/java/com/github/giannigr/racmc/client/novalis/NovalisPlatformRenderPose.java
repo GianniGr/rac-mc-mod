@@ -16,7 +16,11 @@ import org.jetbrains.annotations.Nullable;
 
 /** Reposition the verified local instance by the tracked native support pose. */
 final class NovalisPlatformRenderPose {
-    record Anchor(int placement, Vec3 authoredPivot) {
+    record Anchor(int placement, Vec3 authoredPivot, boolean showUntracked) {
+        Anchor(int placement, Vec3 authoredPivot) {
+            this(placement, authoredPivot, true);
+        }
+
         @Nullable Vec3 translation(Map<Integer, Vec3> tracking) {
             Vec3 deck = tracking.get(placement);
             return deck == null ? null : deck.subtract(authoredPivot);
@@ -42,12 +46,13 @@ final class NovalisPlatformRenderPose {
         return originalPlacements;
     }
 
-    void sample(Map<Integer, Vec3> tracking) {
+    void sample(Map<Integer, Vec3> tracking, java.util.function.IntPredicate requiresTrackedPose) {
         for (int ordinal : movingOrdinals) {
             Vec3 offset = anchors[ordinal].translation(tracking);
             if (offset != null) trackedOnce[ordinal] = true;
             // The authored rest art covers first tracking. Losing a known body must not restore a stale rest pose.
-            offsets[ordinal] = offset == null && !trackedOnce[ordinal] ? Vec3.ZERO : offset;
+            offsets[ordinal] = offset == null && !trackedOnce[ordinal] && anchors[ordinal].showUntracked()
+                    && !requiresTrackedPose.test(anchors[ordinal].placement()) ? Vec3.ZERO : offset;
         }
     }
 

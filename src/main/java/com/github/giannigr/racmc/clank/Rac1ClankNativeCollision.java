@@ -1,12 +1,16 @@
 package com.github.giannigr.racmc.clank;
 
+import com.github.giannigr.racmc.collision.MovingTriangleViews;
+import com.github.giannigr.racmc.collision.TriangleMovement;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.effect.MobEffects;
 
-/** Native hitbox/voxel/entity probes. No block-center height guesses or alternate collision body. */
+/** Observes vanilla and admitted terrain against the same player hitbox used by movement. */
 public final class Rac1ClankNativeCollision {
+    private static final double GROUND_EPSILON = 1e-5;
+
     private Rac1ClankNativeCollision() {}
     public static boolean compatible(Player player) {
         return player.isAlive()&&!player.isRemoved()&&!player.isSpectator()&&!player.isPassenger()
@@ -17,15 +21,25 @@ public final class Rac1ClankNativeCollision {
                 &&!player.hasEffect(MobEffects.LEVITATION);
     }
     public static Rac1ClankMotion.Observation observe(Player player,Rac1ClankMotion.Vector initialVelocity) {
-        var box=player.getBoundingBox();
-        Vec3 downward=new Vec3(0,-32,0);
-        var entities=player.level().getEntityCollisions(player,box.expandTowards(downward));
-        double ground=-Entity.collideBoundingBox(player,downward,box,player.level(),entities).y;
-        double yaw=Math.toRadians(player.getYRot());
-        Vec3 ahead=new Vec3(-Math.sin(yaw)*2.5,0,Math.cos(yaw)*2.5);
-        boolean blocked=!player.level().noCollision(player,box.expandTowards(ahead).deflate(1e-6));
-        return new Rac1ClankMotion.Observation(ground<1e-5,Math.max(0,ground),blocked,
-                compatible(player),player.hurtTime>0,2,initialVelocity);
+        var level = player.level();
+        var box = player.getBoundingBox();
+        Vec3 downward = new Vec3(0, -32, 0);
+        var entities = level.getEntityCollisions(player, box.expandTowards(downward));
+        double ground = -Entity.collideBoundingBox(player, downward, box, level, entities).y;
+        var floor = MovingTriangleViews.movement(level, box.expandTowards(0, -ground, 0).inflate(GROUND_EPSILON), box);
+        if (floor.mesh() != null) {
+            ground = TriangleMovement.floorDistance(floor.mesh(), box, ground, GROUND_EPSILON);
+        }
+
+        double yaw = Math.toRadians(player.getYRot());
+        Vec3 ahead = new Vec3(-Math.sin(yaw) * 2.5, 0, Math.cos(yaw) * 2.5);
+        var forwardArea = box.expandTowards(ahead);
+        var forward = MovingTriangleViews.movement(level, forwardArea.inflate(GROUND_EPSILON), box);
+        boolean blocked = !forward.ready() || !level.noCollision(player, forwardArea.deflate(1e-6))
+                || (forward.mesh() != null && TriangleMovement.blocksSweep(forward.mesh(), box, ahead));
+        // An unavailable deck is not evidence that the player is airborne and can start a glide.
+        return new Rac1ClankMotion.Observation(ground < GROUND_EPSILON, Math.max(0, ground), blocked,
+                floor.ready() && compatible(player), player.hurtTime > 0, 2, initialVelocity);
     }
     public static Vec3 minecraftDelta(Rac1ClankMotion.Vector velocity) {
         return new Vec3(velocity.x()*3,velocity.y()*3,velocity.z()*3);

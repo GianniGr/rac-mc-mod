@@ -1,0 +1,66 @@
+// Opt-in native fixture. Use a fresh private directory and run write, then read in separate launches.
+// .\gradlew.bat --no-configuration-cache -I src/test/fixtures/story/story.init.gradle "-PstoryFixtureDirectory=$case" -PstoryFixtureStage=write runGameTestServer
+// .\gradlew.bat --no-configuration-cache -I src/test/fixtures/story/story.init.gradle "-PstoryFixtureDirectory=$case" -PstoryFixtureStage=read runGameTestServer
+allprojects {
+    def path = project.findProperty('storyFixtureDirectory')
+    def stage = project.findProperty('storyFixtureStage')
+    if (path == null || !new File(path).isAbsolute() || !(stage in ['write', 'read'])) {
+        throw new GradleException('Supply an absolute private -PstoryFixtureDirectory and -PstoryFixtureStage=write/read')
+    }
+    def root = file(path).canonicalFile
+    if (root.toPath().startsWith(project.projectDir.canonicalFile.toPath())) {
+        throw new GradleException('Story fixture directory must be outside the worktree')
+    }
+    layout.buildDirectory.set(new File(root, 'build'))
+    afterEvaluate {
+        def resources = new File(root, 'resources')
+        def structure = new File(resources, 'data/racmc_story_fixture/structure/empty.nbt')
+        def runtime = new File(root, stage)
+        def savedData = 'world/data/racmc_story_progress.dat'
+        sourceSets.main.resources.srcDir(resources)
+        tasks.named('generateModMetadata').configure { into(layout.buildDirectory.dir('generated/sources/modMetadata')) }
+        tasks.register('generateStoryFixture') {
+            outputs.file(structure)
+            doLast {
+                structure.parentFile.mkdirs()
+                // Original synthetic empty structure.
+                new DataOutputStream(new java.util.zip.GZIPOutputStream(new FileOutputStream(structure))).withCloseable { out ->
+                    out.writeByte(10); out.writeUTF('')
+                    out.writeByte(3); out.writeUTF('DataVersion'); out.writeInt(3955)
+                    out.writeByte(9); out.writeUTF('size'); out.writeByte(3); out.writeInt(3)
+                    out.writeInt(5); out.writeInt(5); out.writeInt(5)
+                    out.writeByte(9); out.writeUTF('palette'); out.writeByte(10); out.writeInt(1)
+                    out.writeByte(8); out.writeUTF('Name'); out.writeUTF('minecraft:air'); out.writeByte(0)
+                    out.writeByte(9); out.writeUTF('blocks'); out.writeByte(10); out.writeInt(0)
+                    out.writeByte(9); out.writeUTF('entities'); out.writeByte(10); out.writeInt(0)
+                    out.writeByte(0)
+                }
+            }
+        }
+        tasks.named('processResources') { dependsOn('generateStoryFixture') }
+        neoForge.runs.gameTestServer.gameDirectory = runtime
+        neoForge.runs.gameTestServer.systemProperty('neoforge.enabledGameTestNamespaces', 'racmc_story_fixture')
+        neoForge.runs.gameTestServer.systemProperty('racmc.storyFixtureStage', stage)
+        neoForge.runs.gameTestServer.systemProperty('racmc.storyFixtureMarker', new File(root, 'writer-runs.txt').absolutePath)
+        tasks.named('runGameTestServer') {
+            doFirst {
+                def target = new File(runtime, savedData)
+                def marker = new File(root, 'writer-runs.txt')
+                if (target.exists() || (stage == 'write' && marker.exists())) {
+                    throw new GradleException('Use a fresh stage directory; preserve previous fixture evidence')
+                }
+                if (stage == 'read') {
+                    if (!marker.isFile()) throw new GradleException('Run the writer through normal shutdown first')
+                    target.parentFile.mkdirs()
+                    java.nio.file.Files.copy(new File(root, "write/$savedData").toPath(), target.toPath())
+                }
+            }
+        }
+    }
+}
+
+gradle.projectsEvaluated {
+    allprojects {
+        sourceSets.main.java.srcDir(project.file('src/test/fixtures/story/java'))
+    }
+}

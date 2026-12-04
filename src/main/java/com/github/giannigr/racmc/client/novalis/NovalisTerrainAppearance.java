@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.client.novalis;
 
+import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainBlock;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -15,13 +17,18 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ModelEvent;
+import net.neoforged.neoforge.client.event.RenderHighlightEvent;
 import net.neoforged.neoforge.client.model.BakedModelWrapper;
 import net.neoforged.neoforge.client.model.data.ModelData;
 import net.neoforged.neoforge.client.model.data.ModelProperty;
 import org.jetbrains.annotations.Nullable;
 
 /** Provides visible recovery surfaces until the current exterior's original art has drawn. */
+@EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
 final class NovalisTerrainAppearance {
     private static final ModelProperty<Boolean> HIDDEN = new ModelProperty<>();
     private static volatile Coverage coverage;
@@ -54,6 +61,16 @@ final class NovalisTerrainAppearance {
                 NovalisTerrainBlock.ID.equals(location.id())
                         && !ModelResourceLocation.INVENTORY_VARIANT.equals(location.variant())
                         ? new FallbackModel(model) : model);
+    }
+
+    @SubscribeEvent
+    public static void highlight(RenderHighlightEvent.Block event) {
+        var current = coverage;
+        if (current == null || !current.level.dimension().equals(NovalisLevel.LEVEL) || !current.isLive()) return;
+        BlockPos pos = event.getTarget().getBlockPos();
+        if (current.bounds.isInside(pos) && NovalisTerrainBlock.hasRetailSurface(current.level.getBlockState(pos))) {
+            event.setCanceled(true);
+        }
     }
 
     private record Coverage(ClientLevel level, LevelRenderer renderer, BoundingBox bounds) {

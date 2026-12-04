@@ -70,6 +70,7 @@ public final class Rac1Hoverboard extends Entity {
     private Vec3 trackingTarget;
     private float trackingYaw;
     private int trackingSteps;
+    private final RiderTracking riderTracking = new RiderTracking();
     private float priorBank;
     private float visualBank;
     private int visualAirTicks;
@@ -270,6 +271,13 @@ public final class Rac1Hoverboard extends Entity {
         return passenger.position();
     }
 
+    @Override protected void addPassenger(Entity passenger) {
+        super.addPassenger(passenger);
+        if (level().isClientSide && passenger instanceof Player rider && rider.isLocalPlayer()) {
+            riderTracking.startSeat();
+        }
+    }
+
     @Override protected void removePassenger(Entity passenger) {
         super.removePassenger(passenger);
         if (level().isClientSide) return;
@@ -427,7 +435,10 @@ public final class Rac1Hoverboard extends Entity {
     }
 
     @Override public void lerpTo(double x, double y, double z, float yaw, float pitch, int steps) {
-        trackingTarget = new Vec3(x, y, z);
+        var target = new Vec3(x, y, z);
+        riderTracking.sample(target.distanceToSqr(trackingTarget == null ? position() : trackingTarget),
+                Mth.wrapDegrees(yaw - lerpTargetYRot()));
+        trackingTarget = target;
         trackingYaw = yaw;
         trackingSteps = 2;
     }
@@ -439,9 +450,15 @@ public final class Rac1Hoverboard extends Entity {
 
     @Override public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
         super.onSyncedDataUpdated(key);
-        if (level().isClientSide && REBASE.equals(key) && trackingTarget != null) {
-            snap(trackingTarget, trackingYaw);
-            trackingSteps = 0;
+        if (level().isClientSide) {
+            if (INPUT_EPOCH.equals(key)) riderTracking.reset();
+            if (REBASE.equals(key)) {
+                riderTracking.rebase();
+                if (trackingTarget != null) {
+                    snap(trackingTarget, trackingYaw);
+                    trackingSteps = 0;
+                }
+            }
         }
     }
 
@@ -449,8 +466,14 @@ public final class Rac1Hoverboard extends Entity {
         priorBank = visualBank;
         visualBank = entityData.get(BANK);
         visualAirTicks = isVehicle() && isReleased() && !isBoardGrounded() ? visualAirTicks + 1 : 0;
-        if (trackingSteps == 0) return;
-        float weight = 1F / trackingSteps--;
+        if (trackingSteps == 0) {
+            riderTracking.reset();
+            return;
+        }
+        boolean localReleasedRide = isReleased() && getFirstPassenger() instanceof Player rider && rider.isLocalPlayer();
+        float weight = riderTracking.weight(localReleasedRide, trackingSteps, position().distanceToSqr(trackingTarget),
+                Mth.wrapDegrees(trackingYaw - getYRot()));
+        trackingSteps = weight == 1 ? 0 : trackingSteps - 1;
         setPos(position().lerp(trackingTarget, weight));
         setYRot(Mth.rotLerp(weight, getYRot(), trackingYaw));
     }

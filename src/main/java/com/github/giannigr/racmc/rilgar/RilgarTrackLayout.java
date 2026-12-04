@@ -10,9 +10,15 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /** Authored deck, bank, and ramp cross-sections fitted to the visible L05 race district. */
 final class RilgarTrackLayout {
+    private static final double CHECKPOINT_EDGE_MARGIN = 2.5;
+    // A held flat-ground hop peaks at about 2.9 blocks. Allow extra rise from the
+    // approach grade and ramp launches where they meet this road-level window.
+    private static final double ROAD_HEADROOM = 6;
+
     static final Pose ENTRY = pose(248.5, 288.8, 76, -2.1);
     static final Pose EXIT = pose(244.8, 288, 76, -2.1);
     static final List<Pose> START_GRID = List.of(
@@ -134,10 +140,23 @@ final class RilgarTrackLayout {
             pose(306.75, 388.2, 76, -2.14),
             pose(276.6, 335.9, 73, -2.1));
 
-    private static final List<Slice> CHECKPOINTS = List.of(
-            FIRST_BEND, NARROW_WEST, WEST_TURN, LOWER_TUNNEL, NORTH_TURN, INTERIOR, EAST_TURN, RETURN_TURN, FINISH);
+    // Signed lateral edges in blocks from each existing gate midpoint. R43 stations
+    // 30/80/120/160/200/240/320/360/0 were projected onto these planes; keep the larger
+    // fitted road edge where the native deck has demonstrated support. At North Turn,
+    // stop at the road instead of treating the lower side bank as a second track.
+    private static final List<Checkpoint> CHECKPOINTS = List.of(
+            new Checkpoint(FIRST_BEND, -5.9, 5.95, ROAD_HEADROOM, null),
+            // These lower roads stay below their separate upper decks, with a gap in credit.
+            new Checkpoint(NARROW_WEST, -2.9, 2.95, 5.125, opening(3.2, 8.75, 64.25, 69.25)),
+            new Checkpoint(WEST_TURN, -3, 2.82, ROAD_HEADROOM, opening(-8, -2.75, 62.5, 71)),
+            new Checkpoint(LOWER_TUNNEL, -5.85, 6, 4.25, opening(-.75, 1.8, 64, 69.5)),
+            new Checkpoint(NORTH_TURN, -5.75, 5.9, ROAD_HEADROOM, opening(-5.5, 0, 64, 70)),
+            new Checkpoint(INTERIOR, -5.9, 5.95, ROAD_HEADROOM, opening(-3, 3, 64, 71)),
+            new Checkpoint(EAST_TURN, -6, 6.05, ROAD_HEADROOM, null),
+            new Checkpoint(RETURN_TURN, -5.35, 5.16, ROAD_HEADROOM, opening(1.5, 6.25, 67.5, 74)),
+            new Checkpoint(FINISH, -5.9, 5.95, ROAD_HEADROOM, null));
 
-    static final List<Gate> GATES = CHECKPOINTS.stream().map(RilgarTrackLayout::gate).toList();
+    static final List<Gate> GATES = CHECKPOINTS.stream().map(Checkpoint::gate).toList();
     static final List<List<Vec3>> RANK_LEGS = rankLegs();
     static final RilgarTrackGeometry GEOMETRY = buildGeometry();
 
@@ -269,13 +288,8 @@ final class RilgarTrackLayout {
         return new Pose(new Vec3(feet.x, Math.round(feet.y * 8) / 8.0, feet.z), sourceToWorldYaw(yawRadians));
     }
 
-    private static Gate gate(Slice slice) {
-        var edge = slice.left.subtract(slice.right);
-        var midpoint = slice.left.lerp(slice.right, .5);
-        var forward = new Vec3(-edge.z, 0, edge.x);
-        return new Gate(new Vec3(midpoint.x, slice.center.y, midpoint.z), forward, edge.horizontalDistance() / 2,
-                Math.min(slice.left.y, slice.right.y) - 0.5,
-                Math.max(slice.left.y, slice.right.y) + (slice == LOWER_TUNNEL ? 3.75 : 5));
+    private static Gate.Opening opening(double rightEdge, double leftEdge, double minY, double maxY) {
+        return new Gate.Opening(rightEdge - CHECKPOINT_EDGE_MARGIN, leftEdge + CHECKPOINT_EDGE_MARGIN, minY, maxY);
     }
 
     private static List<List<Vec3>> rankLegs() {
@@ -284,7 +298,7 @@ final class RilgarTrackLayout {
         var next = 0;
         leg.add(GATES.getLast().center());
         for (Slice section : MAIN_DECK.subList(1, MAIN_DECK.size())) {
-            if (section == CHECKPOINTS.get(next)) {
+            if (section == CHECKPOINTS.get(next).slice) {
                 var endpoint = GATES.get(next++).center();
                 leg.add(endpoint);
                 legs.add(List.copyOf(leg));
@@ -298,4 +312,16 @@ final class RilgarTrackLayout {
     }
 
     private record Slice(Vec3 left, Vec3 center, Vec3 right) {}
+
+    private record Checkpoint(Slice slice, double rightEdge, double leftEdge, double rise,
+                              @Nullable Gate.Opening alternate) {
+        Gate gate() {
+            var edge = slice.left.subtract(slice.right);
+            var midpoint = slice.left.lerp(slice.right, .5);
+            var forward = new Vec3(-edge.z, 0, edge.x);
+            var road = opening(rightEdge, leftEdge, Math.min(slice.left.y, slice.right.y) - 0.5,
+                    Math.max(slice.left.y, slice.right.y) + rise);
+            return new Gate(new Vec3(midpoint.x, slice.center.y, midpoint.z), forward, road, alternate);
+        }
+    }
 }

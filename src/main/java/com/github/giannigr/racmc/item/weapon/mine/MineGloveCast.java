@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.mine;
 
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.bomb.BombGlovePose;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import net.minecraft.core.BlockPos;
@@ -31,7 +33,7 @@ public record MineGloveCast(Vec3 origin, Vec3 velocity) {
         double reach = gold ? 12 : 6;
         var aim = eye.add(player.getLookAngle().scale(reach));
         if (loaded(player.level(), new AABB(eye, aim))) {
-            var contact = player.level().clip(new ClipContext(eye, aim, ClipContext.Block.COLLIDER,
+            var contact = TriangleRays.clip(player.level(), new ClipContext(eye, aim, ClipContext.Block.COLLIDER,
                     ClipContext.Fluid.NONE, player));
             if (contact.getType() != HitResult.Type.MISS) aim = contact.getLocation();
         }
@@ -65,7 +67,7 @@ public record MineGloveCast(Vec3 origin, Vec3 velocity) {
                 e -> RangedCrateHits.eligible(e.getBlockState()))) {
             if (obstructs(crate.getBoundingBox(), from, to)) return false;
         }
-        return true;
+        return LevelTriangleMeshes.get(level).flatMap(mesh -> mesh.clip(from, to)).isEmpty();
     }
 
     static boolean obstructs(AABB box, Vec3 from, Vec3 to) {

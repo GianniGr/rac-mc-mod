@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.github.giannigr.racmc.kerwan.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["KerwanCablePlayerMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

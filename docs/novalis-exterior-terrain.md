@@ -1,5 +1,9 @@
 # Novalis native exterior terrain
 
+This describes the native terrain profile used in existing saves and ordinary
+dedicated hosting. [Original collision in eligible new worlds](novalis-baked-collision.md#original-collision-in-new-worlds)
+uses the same exterior transform and native travel infrastructure.
+
 The exterior runs on bounded, independently authored Minecraft shapes. No original triangles,
 collision grids, sampled heightmaps, extracted assets, or disc access are needed by the server.
 The R36 and R41 both-disc surveys provide landmarks, approximate surface and opening heights,

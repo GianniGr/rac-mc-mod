@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.actions.WrenchActions;
 import com.github.giannigr.racmc.item.Rac1WrenchBlockPolicy;
 import com.github.giannigr.racmc.item.Rac1WrenchCrateHits;
 import com.github.giannigr.racmc.item.Rac1WrenchEvents;
+import com.github.giannigr.racmc.worldgen.Rac1AuthoredObjects;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -72,6 +73,9 @@ public class Rac1CrateBlock extends FallingBlock implements EntityBlock {
         try {
             if (!explosive()) {
                 super.tick(state, level, pos, random);
+                if (entity instanceof Rac1CrateBlockEntity crate && crate.isRemoved()) {
+                    Rac1AuthoredObjects.crateFell(level, crate);
+                }
             } else if (isFree(level.getBlockState(pos.below()))
                     && pos.getY() >= level.getMinBuildHeight()) {
                 Rac1FallingExplosive.fall(level, pos, state);

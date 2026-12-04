@@ -7,6 +7,9 @@ import com.github.giannigr.racmc.actions.WrenchActionState;
 import com.github.giannigr.racmc.actions.WrenchActions;
 import com.github.giannigr.racmc.actions.WrenchActionInput;
 import com.github.giannigr.racmc.actions.WrenchGroundNetwork;
+import com.github.giannigr.racmc.crank.CrankNetwork;
+import com.github.giannigr.racmc.crank.CrankRequest;
+import com.github.giannigr.racmc.crank.CrankSnapshot;
 import com.github.giannigr.racmc.item.Rac1WrenchBlockPolicy;
 import com.github.giannigr.racmc.item.Rac1WrenchEvents;
 import com.github.giannigr.racmc.sound.WrenchAudioGate;
@@ -34,6 +37,7 @@ public final class WrenchActionClient {
     private static final Map<UUID, WrenchActionNetwork.Snapshot> PREVIOUS = new HashMap<>();
     private static long intentSerial;
     private static boolean pressed;
+    private static boolean crankPress;
     private static int airTicks;
     private static net.minecraft.client.multiplayer.ClientLevel world;
 
@@ -127,12 +131,19 @@ public final class WrenchActionClient {
         if (!event.isAttack()) return;
         boolean repeated = pressed;
         pressed = true;
-        if (mc.player == null || mc.screen != null
-                || !WrenchActions.isWrench(mc.player.getMainHandItem())) return;
+        if (mc.player == null || mc.screen != null) return;
+        // A held crank press stays consumed even if the player switches items before releasing it.
+        // Creative's continuous block attack can destroy immediately.
+        if (repeated && crankPress) {
+            consume(event, WrenchActionInput.Route.NATIVE, true);
+            return;
+        }
+        if (!WrenchActions.isWrench(mc.player.getMainHandItem())) return;
         WrenchActionNetwork.Snapshot snapshot = STATES.get(mc.player.getUUID());
         boolean legacy = snapshot != null && snapshot.available();
         boolean legacyBusy = legacyPresentation(mc.player).phase() != WrenchActionPresentation.Phase.IDLE;
         boolean groundBusy = WrenchGroundClient.frame(mc.player, 1) != null;
+        if (dispatchCrank(event, mc, repeated, legacyBusy || groundBusy)) return;
         boolean crouching = mc.player.isShiftKeyDown();
         boolean grounded = mc.player.onGround();
         boolean ground = WrenchGroundClient.supported(mc) && !mc.player.isSpectator()
@@ -160,6 +171,20 @@ public final class WrenchActionClient {
                         == net.minecraft.client.resources.PlayerSkin.Model.SLIM));
     }
 
+    private static boolean dispatchCrank(InputEvent.InteractionKeyMappingTriggered event, Minecraft mc,
+            boolean repeated, boolean wrenchBusy) {
+        var connection = mc.getConnection();
+        if (connection == null || !connection.hasChannel(CrankRequest.TYPE)
+                || !connection.hasChannel(CrankSnapshot.TYPE)) return false;
+        boolean operating = CrankNetwork.ownsClientTravel(mc.player);
+        if (!repeated) {
+            var request = wrenchBusy && !operating ? null : CrankNetwork.attackRequest();
+            crankPress = request != null;
+            if (request != null) PacketDistributor.sendToServer(request);
+        }
+        return (crankPress || operating) && consume(event, WrenchActionInput.Route.NATIVE, true);
+    }
+
     private static WrenchActionInput.Target observedTarget(Minecraft mc) {
         if (mc.hitResult instanceof BlockHitResult block && block.getType() == HitResult.Type.BLOCK) {
             var policy = Rac1WrenchEvents.action(mc.level.getBlockState(block.getBlockPos()));
@@ -179,6 +204,7 @@ public final class WrenchActionClient {
         if (event.getAction() == org.lwjgl.glfw.GLFW.GLFW_RELEASE
                 && Minecraft.getInstance().options.keyAttack.matches(event.getKey(), event.getScanCode())) {
             pressed = false;
+            crankPress = false;
         }
     }
 
@@ -187,6 +213,7 @@ public final class WrenchActionClient {
         if (event.getAction() == org.lwjgl.glfw.GLFW.GLFW_RELEASE
                 && Minecraft.getInstance().options.keyAttack.matchesMouse(event.getButton())) {
             pressed = false;
+            crankPress = false;
         }
     }
 
@@ -207,9 +234,12 @@ public final class WrenchActionClient {
             world = mc.level;
             airTicks = 0;
             pressed = mc.options.keyAttack.isDown();
+            crankPress = false;
         }
-        if (!mc.options.keyAttack.isDown()) pressed = false;
-        else if (mc.screen != null || mc.player == null
+        if (!mc.options.keyAttack.isDown()) {
+            pressed = false;
+            crankPress = false;
+        } else if (mc.screen != null || mc.player == null
                 || !WrenchActions.isWrench(mc.player.getMainHandItem())) pressed = true;
         WrenchGroundClient.tick(mc.level);
         airTicks = mc.player == null || mc.player.onGround() ? 0 : Math.min(100, airTicks + 1);
@@ -225,6 +255,7 @@ public final class WrenchActionClient {
         PREVIOUS.clear();
         intentSerial = 0;
         pressed = false;
+        crankPress = false;
         airTicks = 0;
         world = null;
         WrenchGroundClient.setWorld(null);

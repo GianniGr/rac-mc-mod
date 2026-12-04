@@ -1,7 +1,9 @@
 package com.github.giannigr.racmc.ship.travel;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.BlastOff;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
@@ -71,6 +73,23 @@ class ShipTravelNetworkTest {
         roundTrip(Presentation.CODEC, new Presentation(SEAT, route, REQUEST, ShipTravelNetwork.NO_OFFER, false));
         roundTrip(Status.CODEC, new Status(SEAT, route, REQUEST, OFFER, Stage.ARRIVED, Failure.NONE, 630));
         roundTrip(Status.CODEC, new Status(SEAT, route, REQUEST, OFFER, Stage.CANCELLED, Failure.ARRIVAL_BLOCKED, 630));
+    }
+
+    @Test
+    void aridiaUsesAsynchronousPreparationAndTheExistingWireFormat() {
+        var route = ShipTravelNetwork.ARIDIA;
+        assertEquals("racmc:aridia", route.toString());
+        assertTrue(ShipTravelNetwork.supportsRoute(route));
+        assertTrue(ShipTravelNetwork.usesAsyncArrival(route));
+        assertFalse(ShipTravelNetwork.supportsRoute(ResourceLocation.withDefaultNamespace("aridia")));
+        assertTrue(ShipTravelNetwork.supportsRoute(ShipTravelNetwork.NOVALIS));
+        assertFalse(ShipTravelNetwork.usesAsyncArrival(ShipTravelNetwork.NOVALIS));
+        assertTrue(ShipTravelNetwork.usesAsyncArrival(ShipTravelNetwork.KERWAN));
+        assertTrue(ShipTravelNetwork.usesAsyncArrival(ShipTravelNetwork.RILGAR));
+        roundTrip(Probe.CODEC, new Probe(SEAT, route, REQUEST));
+        roundTrip(BlastOff.CODEC, new BlastOff(SEAT, route, REQUEST, OFFER));
+        roundTrip(Presentation.CODEC, new Presentation(SEAT, route, REQUEST, OFFER, true));
+        roundTrip(Status.CODEC, new Status(SEAT, route, REQUEST, OFFER, Stage.ARRIVED, Failure.NONE, 630));
     }
 
     private static <T> void roundTrip(StreamCodec<FriendlyByteBuf, T> codec, T packet) {

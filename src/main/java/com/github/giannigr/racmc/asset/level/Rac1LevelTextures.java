@@ -6,13 +6,14 @@ import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.*;
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.Rac1TextureReader;
+import com.github.giannigr.racmc.disc.Rac1LevelAssets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /** Level-local indexed textures, interned by table and ID rather than by placement or material. */
-final class Rac1LevelTextures {
+public final class Rac1LevelTextures {
     private static final long MAX_TEXELS = 16_000_000;
     private final Rac1LevelMedia media;
     private final Map<TextureKey, List<Rac1Texture>> textures = new LinkedHashMap<>();
@@ -20,7 +21,7 @@ final class Rac1LevelTextures {
     private final Map<Material, Material> materials = new LinkedHashMap<>();
     private long texels;
 
-    Rac1LevelTextures(Rac1LevelMedia media) {
+    public Rac1LevelTextures(Rac1LevelMedia media) {
         this.media = media;
     }
 
@@ -30,16 +31,41 @@ final class Rac1LevelTextures {
 
     Material material(TextureKey key, boolean clampS, boolean clampT, int mipBias, boolean chrome)
             throws AssetFormatException {
-        if (key != null && !textures.containsKey(key)) {
-            List<Rac1Texture> chain = read(key);
-            textures.put(key, chain);
-            alpha.put(key, classify(chain.getFirst()));
+        if (key != null && !alpha.containsKey(key)) {
+            alpha.put(key, classify(lookup(key).getFirst()));
         }
         var material = new Material(key, clampS, clampT, mipBias, alpha.getOrDefault(key, Alpha.OPAQUE), chrome);
         return materials.computeIfAbsent(material, value -> value);
     }
 
-    private List<Rac1Texture> read(TextureKey key) throws AssetFormatException {
+    public List<Rac1Texture> lookup(TextureKey key) throws AssetFormatException {
+        var chain = textures.get(key);
+        if (chain == null) {
+            chain = read(key, false);
+            textures.put(key, chain);
+        }
+        return chain;
+    }
+
+    /** The Gold Room's props render at the base level only. */
+    public Rac1Texture lookupBase(TextureKey key) throws AssetFormatException {
+        var chain = textures.get(key);
+        return chain == null ? read(key, true).getFirst() : chain.getFirst();
+    }
+
+    /** Native class assets already hold graphics; keep their single-level texture contract. */
+    public static Rac1Texture classTexture(Rac1LevelAssets assets, TextureKey key) throws AssetFormatException {
+        var index = assets.coreIndex();
+        var entries = switch (key.table()) {
+            case MOBY -> index.mobyTextures();
+            case TIE -> index.tieTextures();
+            default -> throw new IllegalArgumentException("Expected a MOBY or TIE class texture");
+        };
+        require(key.id() >= 0 && key.id() < entries.size(), "Missing class texture descriptor " + key);
+        return Rac1TextureReader.read(assets.coreData(), index.texturesBase(), assets.gsRam(), entries.get(key.id()));
+    }
+
+    private List<Rac1Texture> read(TextureKey key, boolean baseOnly) throws AssetFormatException {
         var index = media.index();
         if (key.table() == TextureTable.CHROME) {
             require(key.id() == 0, "invalid chrome texture selector");
@@ -63,7 +89,7 @@ final class Rac1LevelTextures {
         int pixelOffset = index.getInt(at);
         int palette = u16(index, at + 10) * 256;
         int base = media.coreIndex().texturesBase();
-        int levels = u16(index, at + 8);
+        int levels = baseOnly ? 1 : u16(index, at + 8);
         require(levels >= 1 && levels <= 4 && width >= 1 << (levels - 1) && height >= 1 << (levels - 1),
                 "invalid mip descriptor for " + key);
         int pixels = width * height;
@@ -83,6 +109,23 @@ final class Rac1LevelTextures {
     }
 
     private Rac1Texture fx(int id) throws AssetFormatException {
+        var image = fxImage(id);
+        texels += (long) image.width * image.height;
+        require(texels <= MAX_TEXELS, "texture pixel budget exceeded");
+        return Rac1TextureReader.readIndexed(media.coreBytes(), image.pixels, image.width, image.height,
+                media.coreBytes(), image.palette);
+    }
+
+    Rac1LiquidGridImage.Frame liquidGridFrame(int id) throws AssetFormatException {
+        var image = fxImage(id);
+        require(image.width == Rac1LiquidGridImage.SIDE && image.height == Rac1LiquidGridImage.SIDE,
+                "Unexpected liquid grid FX frame size");
+        return new Rac1LiquidGridImage.Frame(media.coreBytes(), image.pixels, image.palette);
+    }
+
+    private record FxImage(int width, int height, int pixels, int palette) {}
+
+    private FxImage fxImage(int id) throws AssetFormatException {
         var index = media.index();
         int table = index.getInt(0x5c);
         require(id >= 0 && id < index.getInt(0x58) && table > 0 && fits(index, table + (long) id * 16, 16),
@@ -95,11 +138,9 @@ final class Rac1LevelTextures {
                 && base > 0 && base < media.coreBytes().length && palette >= 0 && pixels >= 0,
                 "invalid FX texture descriptor");
         int size = media.coreIndex().blockSize(base);
-        require(palette <= size - 1024 && pixels <= size - width * height, "FX texture outside bank");
-        texels += (long) width * height;
-        require(texels <= MAX_TEXELS, "texture pixel budget exceeded");
-        return Rac1TextureReader.readIndexed(media.coreBytes(), base + pixels, width, height,
-                media.coreBytes(), base + palette);
+        require(size > 0 && (long) base + size <= media.coreBytes().length
+                && palette <= size - 1024 && pixels <= size - width * height, "FX texture outside bank");
+        return new FxImage(width, height, base + pixels, base + palette);
     }
 
     private Rac1Texture decode(byte[] bytes, int start, int width, int height, int palette)

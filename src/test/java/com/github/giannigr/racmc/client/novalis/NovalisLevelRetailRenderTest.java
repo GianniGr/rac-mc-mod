@@ -7,6 +7,7 @@ import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Alpha;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.SceneryKind;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureTable;
+import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.asset.novalis.NovalisLevelImporter;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.iso.Rac1DiscCatalog;
@@ -14,6 +15,7 @@ import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.terrain.NovalisWaterVolume;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Path;
@@ -53,18 +55,34 @@ class NovalisLevelRetailRenderTest {
             }
             assertTrue(media.isReady(), "Retail source failed complete media validation");
             try (var lease = media.lease(media.configuredPath().orElseThrow(), Rac1DiscIdentity.key(revision, profile))) {
+                long before = System.nanoTime();
                 var art = NovalisLevelImporter.load(lease);
+                long imported = System.nanoTime();
                 var scene = NovalisLevelScene.prepare(art, NovalisLevelDisplay.sourceToWorld(),
                         NovalisLevel.BLOCKS_PER_SOURCE_UNIT);
+                long packed = System.nanoTime();
                 lease.checkValid();
+                assertEquals(128, scene.dryMotion().size());
+                assertEquals(125, scene.dryMotion().values().stream().filter(NovalisDryMotionDraw.Binding::reactive).count());
+                assertTrue(scene.pages().stream().flatMap(page -> page.spans().stream())
+                        .anyMatch(span -> span.dryFrame() == 61));
                 assertEquals(art.terrain().size() + art.instances().size() - 4, scene.parts().size());
                 assertEquals(3, NovalisLevelScene.exteriorInstances(art).stream()
                         .filter(i -> i.parentPlacementId() == 961).count());
                 assertEquals(0, NovalisLevelScene.exteriorInstances(art).stream()
                         .filter(i -> i.parentPlacementId() == 962).count());
-                assertEquals(17, scene.waterSurfaces().size());
-                assertEquals(2, scene.textures().stream()
+                assertEquals(35, scene.waterSurfaces().size());
+                assertEquals(art.waters().stream().flatMap(water -> water.layers().stream())
+                        .map(Rac1LevelArt.WaterLayer::texture).distinct().count(), scene.textures().stream()
                         .filter(t -> t.key() != null && t.key().table() == TextureTable.FX).count());
+                var liquid = new NovalisWaterVolume(Rac1StaticCollision.load(lease, NovalisLevel.SOURCE_LEVEL_ID,
+                        NovalisLevel.EXTERIOR_COLLISION));
+                var fallback = NovalisWaterSurfaceFallback.prepare(liquid, art.waters(),
+                        NovalisLevelDisplay.sourceToWorld(), scene.origin(), NovalisLevel.BLOCKS_PER_SOURCE_UNIT);
+                assertFalse(fallback.isEmpty());
+                assertTrue(fallback.stream().allMatch(surface -> surface.points().size() <= 78));
+                assertTrue(fallback.stream().noneMatch(surface -> surface.part().bounds().contains(NovalisLevel.WORLD_ORIGIN)));
+                System.out.printf("%s bed-backed fallback batches: %d%n", revision, fallback.size());
                 assertTrue(scene.pages().stream().allMatch(page -> page.bytes() <= NovalisLevelScene.PAGE_BYTES));
                 assertTrue(scene.parts().stream().anyMatch(part -> part.bounds().maxY > 145.5));
                 var room = art.terrain().stream().filter(f -> art.visibility().visible(1992, f.visibilityBit())).toList();
@@ -93,6 +111,8 @@ class NovalisLevelRetailRenderTest {
                 checkDepartureSurface(scene);
                 NovalisLevelBerthFit.verify(art, scene);
                 NovalisLevelVisibilitySweep.report(scene);
+                System.out.printf("%s verified CPU stages: %.1f ms decode/import; %.1f ms scene packing%n",
+                        revision, (imported - before) / 1e6, (packed - imported) / 1e6);
                 System.out.printf("%s CPU resident set: %,d parts, %,d pages, %,d textures, "
                                 + "%,d geometry bytes, %,d texture bytes%n",
                         revision, scene.parts().size(), scene.pages().size(), scene.textures().size(),
@@ -141,7 +161,7 @@ class NovalisLevelRetailRenderTest {
         for (var page : scene.pages()) {
             int visible = 0;
             for (var span : page.spans()) {
-                if (view.sees(span.part())) {
+                if (span.dryFrame() == 0 && view.sees(span.part())) {
                     visible++;
                     selectedFaces += span.count() / 3;
                 }

@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.loot;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltProgress;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.LongArgumentType;
@@ -76,6 +77,7 @@ public final class Rac1BoltCommands {
                 continue;
             }
             int available = ledger.availableGoldBolts(id, collected);
+            Rac1GoldBoltNetwork.syncSpendable(player);
             source.sendSuccess(() -> Component.translatable("commands.racmc.goldbolts.added",
                     amount, player.getDisplayName(), available), false);
             credited++;

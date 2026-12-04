@@ -182,7 +182,7 @@ final class NovalisLevelVisibilitySweep {
         for (var page : scene.pages()) {
             int spans = 0;
             for (var span : page.spans()) {
-                if (selected[span.part().ordinal()]) {
+                if (span.dryFrame() == 0 && selected[span.part().ordinal()]) {
                     spans++;
                     frame[2] += span.count() / 3;
                 }

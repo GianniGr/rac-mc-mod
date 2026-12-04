@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.client.shiptravel;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
@@ -76,9 +77,11 @@ class RealDiscShipTravelPlaybackTest {
         var approach = media.variant(4);
         assertEquals(148, approach.endTickExclusive());
         assertEquals(96, approach.chunks().get(1).startTick());
-        assertEquals(77, media.novalis().captionEntry());
-        assertEquals(128, media.novalis().planet().width());
-        assertEquals(256, media.novalis().caption().width());
+        var quad = approach.scenery(60).planetQuad().orElseThrow();
+        assertArrival(media.arrival(Rac1ArtLevel.NOVALIS), quad, 77, 160);
+        assertArrival(media.arrival(Rac1ArtLevel.ARIDIA), quad, 78, 144);
+        assertArrival(media.arrival(Rac1ArtLevel.KERWAN), quad, 79, 224);
+        assertArrival(media.arrival(Rac1ArtLevel.RILGAR_RACE_COURSE), quad, 81, 176);
         assertEquals(6, media.sky().size());
         assertEquals(0, approach.scenery(60).captionAlpha());
         assertEquals(1f / 64f, approach.scenery(61).captionAlpha());
@@ -98,10 +101,25 @@ class RealDiscShipTravelPlaybackTest {
         var sceneProjection = view.project(ShipTravelCamera.projectionAspect(hz), false);
         var projected = sceneProjection.transformProject(new Vector3f(hull.x(), hull.y(), hull.z()));
         assertTrue(Math.abs(projected.x) < .1 && Math.abs(projected.y) < .1);
-        var planet = approach.scenery(60).planetQuad().orElseThrow().topLeft();
+        var planet = quad.topLeft();
         assertTrue(sceneProjection.transformProject(new Vector3f(planet.x(), planet.y(), planet.z())).x
                 < projected.x);
         for (int id = 531; id <= 533; id++) checkClass(media, approach, id, view.eye());
+    }
+
+    private static void assertArrival(ShipTravelMedia.ArrivalArtwork artwork, ShipTravelMedia.Quad shared,
+                                      int captionEntry, float width) {
+        assertEquals(captionEntry, artwork.captionEntry());
+        assertEquals(128, artwork.planet().width());
+        assertEquals(256, artwork.caption().width());
+        var scaled = artwork.approachQuad(shared);
+        assertEquals(width, scaled.topRight().x() - scaled.topLeft().x(), .0001f);
+        assertEquals(width, scaled.topLeft().z() - scaled.bottomLeft().z(), .0001f);
+        assertEquals(shared.topLeft().x() + shared.bottomRight().x(),
+                scaled.topLeft().x() + scaled.bottomRight().x(), .0001f);
+        assertEquals(shared.topLeft().y(), scaled.topLeft().y(), .0001f);
+        assertEquals(shared.topLeft().z() + shared.bottomRight().z(),
+                scaled.topLeft().z() + scaled.bottomRight().z(), .0001f);
     }
 
     private static void checkClass(ShipTravelMedia media, ShipTravelMedia.Variant approach, int id, Vector3f eye) {

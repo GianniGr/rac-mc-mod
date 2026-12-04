@@ -24,7 +24,6 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
@@ -95,10 +94,10 @@ final class RivalPresentation {
         normals = null;
     }
 
-    static void render(RenderLevelStageEvent event, ClientLevel world, RaceScene previous, RaceScene frame) {
-        if (frame.racers().stream().noneMatch(RaceScene.Racer::rival)) return;
-        var camera = event.getCamera().getPosition();
+    static void render(RenderLevelStageEvent event, ClientLevel world, RivalPlayback playback) {
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        var sample = playback.sample(partial);
+        var camera = event.getCamera().getPosition();
         var pose = new PoseStack();
         var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
         boolean original = actor != null && generation == RacMcClient.media().generation() && RacMcClient.media().isReady();
@@ -110,19 +109,18 @@ final class RivalPresentation {
                             "rilgar_rival_" + i, actor.textures()[i]);
                 }
             }
-            float seconds = frame.elapsedTicks() / 20f;
+            float seconds = sample.elapsedTicks() / 20f;
             Rac1AnimationEvaluator.pose(actor.mesh(),
                     Rac1AnimationEvaluator.evaluate(actor.skeleton(), ride, seconds, Rac1AssetExtractor.UNIT_SCALE),
                     positions, normals);
         }
-        for (var rival : frame.racers()) {
-            if (!rival.rival()) continue;
-            var prior = previous == null ? rival : previous.racers().stream()
-                    .filter(sample -> sample.rival() && sample.slot() == rival.slot()).findFirst().orElse(rival);
-            var feet = prior.feet().lerp(rival.feet(), partial);
+        for (int slot = 0; slot < RaceScene.GRID_SIZE; slot++) {
+            var rival = playback.pose(sample, slot);
+            if (rival == null) continue;
+            var feet = rival.feet();
             if (!world.hasChunkAt(BlockPos.containing(feet))
                     || !event.getFrustum().isVisible(HoverboardVisuals.rivalCullingBox(feet))) continue;
-            float yaw = Mth.rotLerp(partial, prior.yaw(), rival.yaw());
+            float yaw = rival.yaw();
             int light = LevelRenderer.getLightColor(world, BlockPos.containing(feet.add(0, 0.7, 0)));
             pose.pushPose();
             var relative = feet.subtract(camera);

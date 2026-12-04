@@ -34,18 +34,12 @@ public final class EffectWorldRenderer {
                     double depth = (draw.position().x() - camera.x()) * forward.x
                             + (draw.position().y() - camera.y()) * forward.y
                             + (draw.position().z() - camera.z()) * forward.z;
-                    var window = net.minecraft.client.Minecraft.getInstance().getWindow();
                     double globalFar = net.minecraft.client.Minecraft.getInstance().gameRenderer.getMainCamera()
                             .getFluidInCamera() == net.minecraft.world.level.material.FogType.WATER ? 64 : 500;
-                    var quad = EffectSpriteProjection.project(draw.size(), draw.rotation().z(), depth,
-                            window.getWidth() / (double) window.getHeight(), draw.near(), Math.min(globalFar, draw.far()));
-                    if (quad == null) continue;
-                    int rgba = (draw.rgba() & ~255) | (int) ((draw.rgba() & 255) * quad.alpha());
-                    VertexConsumer vertex = buffers.getBuffer(type);
-                    for (int corner = 0; corner < 4; corner++)
-                        put(vertex, pose, quad.xy()[corner * 2], quad.xy()[corner * 2 + 1], 0,
-                                quad.uv()[corner * 2], quad.uv()[corner * 2 + 1], rgba);
-                    buffers.endBatch(type);
+                    if (billboard(pose, buffers, type, draw.size(), draw.rotation().z(), depth,
+                            draw.near(), Math.min(globalFar, draw.far()), draw.rgba())) {
+                        buffers.endBatch(type);
+                    }
                 } else {
                     var asset = catalog.mesh(draw.asset());
                     if (asset == null) continue;
@@ -71,6 +65,22 @@ public final class EffectWorldRenderer {
                 pose.popPose();
             }
         }
+    }
+
+    /** Submit a sprite with the pose already centered and rotated to face the camera. */
+    public static boolean billboard(PoseStack pose, MultiBufferSource buffers, RenderType type, float size,
+                                    double angle, double depth, double near, double far, int tint) {
+        var window = net.minecraft.client.Minecraft.getInstance().getWindow();
+        var quad = EffectSpriteProjection.project(size, angle, depth,
+                window.getWidth() / (double) window.getHeight(), near, far);
+        if (quad == null) return false;
+        int rgba = (tint & ~255) | (int) ((tint & 255) * quad.alpha());
+        VertexConsumer vertex = buffers.getBuffer(type);
+        for (int corner = 0; corner < 4; corner++) {
+            put(vertex, pose, quad.xy()[corner * 2], quad.xy()[corner * 2 + 1], 0,
+                    quad.uv()[corner * 2], quad.uv()[corner * 2 + 1], rgba);
+        }
+        return true;
     }
     static Quaternionf meshRotation(EffectRuntime.Geometry geometry, EffectSignal.Point rotation) {
         float x = (float) rotation.x(), y = (float) rotation.y(), z = (float) rotation.z();

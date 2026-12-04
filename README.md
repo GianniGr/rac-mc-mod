@@ -4,8 +4,8 @@ A community-made Minecraft Java Edition mod project inspired by **Ratchet & Clan
 
 ## Project status
 
-See the [beta scope and playtest checklist](docs/beta-scope.md) for included features,
-known limitations, and checks that still need live playtesting. The first milestone (M1) covers
+See the [0.4.0-beta playtest and known limitations](docs/0.4.0-beta.md) for the current planet build.
+The [earlier beta checklist](docs/beta-scope.md) covers the original arsenal candidate. The first milestone (M1) covers
 the asset import pipeline and the first rendering of original assets. The local disc importer reads and
 verifies a validated disc image, and the game keeps the disc image mandatory and asks for it in
 the main menu. The assets of the first level are converted out of the image and kept in a local
@@ -50,6 +50,19 @@ Morph-o-Ray. Purchases require explicit confirmation.
 The [Shifty Salesman](docs/ryno.md#acquisition-and-ammo) is a persistent NPC placed with his
 Creative spawn egg. In Survival and Creative, his confirmed offer costs 150,000 bolts for
 one R.Y.N.O. and 25 rounds when the buyer is not carrying a launcher.
+
+## RaC Settings
+
+Open **Mods → Ratchet & Clank: Getting Wood → Config** to reach **RaC Settings**.
+Under **Camera & Accessibility**, **Reduced Camera Motion** levels crank camera roll and
+stops the Visibomb camera's static from scrolling. It is off by default. Under **HUD**,
+**Show Bolt HUD** is on by default. Turning it off hides the pickup and Tab displays and
+the brief display after leaving the shop or PDA. Balances still appear inside the shop and PDA.
+
+**Save** applies the camera and HUD choices immediately and keeps them across restarts in
+`config/racmc/racmc-cutscenes.properties` in your Minecraft instance, alongside the cutscene
+preferences. **Reset Defaults** changes the current section's draft; **Cancel** or **Esc**
+discards unsaved edits across all sections.
 
 ## Vision
 

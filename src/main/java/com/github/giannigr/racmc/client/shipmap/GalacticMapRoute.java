@@ -31,6 +31,7 @@ final class GalacticMapRoute {
     static @Nullable ResourceLocation destination(int mapId) {
         return switch (mapId) {
             case 1 -> ShipTravelNetwork.NOVALIS;
+            case 2 -> ShipTravelNetwork.ARIDIA;
             case 3 -> ShipTravelNetwork.KERWAN;
             case 5 -> ShipTravelNetwork.RILGAR;
             default -> null;

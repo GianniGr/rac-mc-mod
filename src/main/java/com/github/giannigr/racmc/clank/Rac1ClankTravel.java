@@ -1,6 +1,11 @@
 package com.github.giannigr.racmc.clank;
 
+import com.github.giannigr.racmc.crank.CrankNetwork;
+import com.github.giannigr.racmc.crank.CrankServer;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
+import com.github.giannigr.racmc.kerwan.KerwanCablePose;
+import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
+import com.github.giannigr.racmc.novalis.traversal.WallJumpTraversal;
 import com.github.giannigr.racmc.swingshot.SwingshotNetwork;
 import com.github.giannigr.racmc.swingshot.SwingshotServer;
 import java.util.function.Predicate;
@@ -15,11 +20,18 @@ public final class Rac1ClankTravel {
     public static void prediction(Predicate<Player> delegate) {prediction=java.util.Objects.requireNonNull(delegate);}
     public static Result replace(Player player) {
         if (player.level().isClientSide()) {
-            if (SwingshotNetwork.ownsClientTravel(player)) return Result.OTHER_REPLACEMENT;
-            return prediction.test(player) ? Result.LOCAL_CLANK_PREDICTION : Result.VANILLA;
+            if (KerwanCablePose.of(player) != KerwanCablePose.IDLE
+                    || SwingshotNetwork.ownsClientTravel(player) || CrankNetwork.ownsClientTravel(player)) {
+                WallJumpTraversal.predict(player, true);
+                return Result.OTHER_REPLACEMENT;
+            }
+            boolean clank = prediction.test(player);
+            return WallJumpTraversal.predict(player, clank) || clank ? Result.LOCAL_CLANK_PREDICTION : Result.VANILLA;
         }
         return player instanceof net.minecraft.server.level.ServerPlayer server
                 && (Rac1GoldBoltStage.blocks(server) || Rac1ClankRuntime.ownsTravel(server)
-                    || SwingshotServer.replacesTravel(server)) ? Result.OTHER_REPLACEMENT : Result.VANILLA;
+                    || SwingshotServer.replacesTravel(server) || CrankServer.ownsTravel(server)
+                    || KerwanCableTravel.ownsTravel(server) || WallJumpTraversal.ownsTravel(server))
+                ? Result.OTHER_REPLACEMENT : Result.VANILLA;
     }
 }

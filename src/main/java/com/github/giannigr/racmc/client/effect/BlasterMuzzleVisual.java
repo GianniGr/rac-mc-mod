@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.effect;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.client.Rac1BlasterHand;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.mixin.BlasterGameRendererAccess;
@@ -131,7 +132,7 @@ final class BlasterMuzzleVisual {
     }
 
     static boolean clear(Minecraft mc, Vec3 from, Vec3 to) {
-        return mc.level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER,
+        return TriangleRays.clip(mc.level, new ClipContext(from, to, ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE, mc.player)).getType() == HitResult.Type.MISS;
     }
 

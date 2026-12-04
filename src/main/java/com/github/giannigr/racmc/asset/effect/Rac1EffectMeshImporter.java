@@ -1,6 +1,9 @@
 package com.github.giannigr.racmc.asset.effect;
 
 import com.github.giannigr.racmc.asset.*;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureKey;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.TextureTable;
+import com.github.giannigr.racmc.asset.level.Rac1LevelTextures;
 import com.github.giannigr.racmc.disc.*;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,8 +37,7 @@ public final class Rac1EffectMeshImporter {
                 int id = entry.textureSlots()[slot] & 255;
                 if (id >= assets.coreIndex().mobyTextures().size())
                     throw new AssetFormatException("Effect moby texture outside table");
-                textures.add(Rac1TextureReader.read(assets.coreData(), assets.coreIndex().texturesBase(),
-                        assets.gsRam(), assets.coreIndex().mobyTextures().get(id)));
+                textures.add(Rac1LevelTextures.classTexture(assets, new TextureKey(TextureTable.MOBY, id)));
             }
             return new EffectMeshAsset(new EffectAssetRef(sha1, assets.level(),
                     EffectAssetRef.Bank.MOBY, classId), new Rac1Mesh(positions, normals, source.uvs(),

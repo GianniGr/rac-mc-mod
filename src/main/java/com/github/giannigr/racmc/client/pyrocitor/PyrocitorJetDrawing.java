@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.pyrocitor;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.asset.effect.EffectAssetRef;
 import com.github.giannigr.racmc.asset.pyrocitor.PyrocitorMedia;
 import com.github.giannigr.racmc.client.RacMcClient;
@@ -146,7 +147,7 @@ final class PyrocitorJetDrawing {
 
     private static Vec3 collision(Player owner, Vec3 from, Vec3 to) {
         if (from.distanceToSqr(to) < 1e-10) return null;
-        var hit = owner.level().clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, owner));
+        var hit = TriangleRays.clip(owner.level(), new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, owner));
         return hit.getType() == HitResult.Type.MISS ? null : hit.getLocation();
     }
 

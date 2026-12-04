@@ -14,7 +14,6 @@ import java.util.Map;
 
 /** Authored inert placements, in the bind pose. ReRAC ae1e343 gameplay.rs and moby_skinning_lighting.md. */
 public final class NovalisRoomProps {
-    private static final int PLACEMENTS = 983;
     private static final int PLACEMENT_BYTES = 0x78;
     private static final int PAD_CLASS = 1135;
     private static final int ENTRY_PAD = 961;
@@ -27,13 +26,6 @@ public final class NovalisRoomProps {
     /** The exterior and isolated Gold room both rely on the same pair of source pads. */
     public static void verifyPads(ByteBuffer gameplay, ByteBuffer placements) throws AssetFormatException {
         pad(gameplay, placements);
-    }
-
-    static ByteBuffer placements(ByteBuffer gameplay) throws AssetFormatException {
-        int section = gameplay.getInt(0x44);
-        require(section > 0 && fits(gameplay, section, 16) && gameplay.getInt(section) == PLACEMENTS,
-                "Missing Novalis placed art");
-        return slice(gameplay, section + 16, PLACEMENTS * PLACEMENT_BYTES);
     }
 
     static Pad pad(ByteBuffer gameplay, ByteBuffer placements) throws AssetFormatException {
@@ -206,7 +198,7 @@ public final class NovalisRoomProps {
         }
     }
 
-    private record Placement(double x, double y, double z, double scale, int r, int g, int b, double[] rows) {
+    record Placement(double x, double y, double z, double scale, int r, int g, int b, double[] rows) {
         static Placement read(ByteBuffer placements, int id, int clazz) throws AssetFormatException {
             var bytes = slice(placements, id * PLACEMENT_BYTES, PLACEMENT_BYTES);
             require(bytes.getInt(0) == PLACEMENT_BYTES && bytes.getInt(0x18) == clazz

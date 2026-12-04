@@ -3,11 +3,15 @@ package com.github.giannigr.racmc.clank;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.lang.reflect.Field;
+import java.util.Optional;
 import java.util.function.Predicate;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.WalkAnimationState;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.entity.player.Player;
@@ -22,6 +26,7 @@ class Rac1ClankTravelAnimationTest {
         field(Level.class, "isClientSide").setBoolean(level, true);
         var player = allocate(ProbePlayer.class);
         field(Entity.class, "level").set(player, level);
+        field(Entity.class, "entityData").set(player, player.initialSynchedData());
         field(Player.class, "abilities").set(player, new Abilities());
         field(LivingEntity.class, "walkAnimation").set(player, new WalkAnimationState());
         var position = field(Entity.class, "position");
@@ -115,6 +120,26 @@ class Rac1ClankTravelAnimationTest {
 
         private ProbePlayer() {
             super(null, null, null, null, null, false, false);
+        }
+
+        SynchedEntityData initialSynchedData() throws ReflectiveOperationException {
+            var builder = new SynchedEntityData.Builder(this);
+            // Entity's constructor seeds these entries before the virtual definition hook.
+            builder.define(baseData("DATA_SHARED_FLAGS_ID"), (byte) 0);
+            builder.define(baseData("DATA_AIR_SUPPLY_ID"), getMaxAirSupply());
+            builder.define(baseData("DATA_CUSTOM_NAME_VISIBLE"), false);
+            builder.define(baseData("DATA_CUSTOM_NAME"), Optional.empty());
+            builder.define(baseData("DATA_SILENT"), false);
+            builder.define(baseData("DATA_NO_GRAVITY"), false);
+            builder.define(baseData("DATA_POSE"), Pose.STANDING);
+            builder.define(baseData("DATA_TICKS_FROZEN"), 0);
+            defineSynchedData(builder);
+            return builder.build();
+        }
+
+        @SuppressWarnings("unchecked")
+        private static <T> EntityDataAccessor<T> baseData(String name) throws ReflectiveOperationException {
+            return (EntityDataAccessor<T>) field(Entity.class, name).get(null);
         }
 
         void nextTick() {

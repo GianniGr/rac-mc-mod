@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.render;
 
 import com.github.giannigr.racmc.asset.Rac1AnimatedAsset;
+import com.github.giannigr.racmc.asset.Rac1CrankRig;
 import com.github.giannigr.racmc.cache.Rac1CacheContent;
 import com.github.giannigr.racmc.client.Rac1ImportedItemPose;
 import com.github.giannigr.racmc.client.RacMcClient;
@@ -15,14 +16,21 @@ import net.minecraft.world.item.ItemStack;
 import com.github.giannigr.racmc.client.actions.WrenchActionClient;
 import com.github.giannigr.racmc.client.actions.WrenchPlayerPoseHook;
 import com.github.giannigr.racmc.client.actions.WrenchGroundRendering;
+import com.github.giannigr.racmc.client.crank.CrankClient;
+import com.github.giannigr.racmc.client.crank.CrankActorPose;
 import com.github.giannigr.racmc.actions.WrenchActionPresentation;
 import net.minecraft.world.entity.HumanoidArm;
 import com.github.giannigr.racmc.actions.WrenchActionGeometry;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.world.level.block.Blocks;
 
 /** One accepted action snapshot drives held and detached imported sequence sampling. */
 public final class Rac1WrenchItemRenderer extends BlockEntityWithoutLevelRenderer {
+    private static final Rac1ItemTextureLease<ResourceLocation> CRANK_TEXTURES =
+            Rac1ImportedItemDrawing.textures("crank_omniwrench_item");
     private final Rac1ItemTextureLease<ResourceLocation> textures =
             Rac1ImportedItemDrawing.textures("omniwrench_item");
     private Object sampledSource;
@@ -43,6 +51,20 @@ public final class Rac1WrenchItemRenderer extends BlockEntityWithoutLevelRendere
         boolean primary = actor != null && (context == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND)
                 == (actor.getMainArm() == HumanoidArm.RIGHT);
         if (third && primary) {
+            var crank = WrenchPlayerPoseHook.crankItem();
+            if (crank != null && buffers instanceof MultiBufferSource.BufferSource source) {
+                var asset = crank.wrench();
+                if (asset == null) {
+                    renderCrankFallback(context, poses, buffers, light, crank.adjustment());
+                    return;
+                }
+                var mesh = WrenchActionGeometry.mesh(asset, Rac1CrankRig.WRENCH_LATCH, crank.seconds());
+                var locations = CRANK_TEXTURES.get(asset, Rac1ImportedItemDrawing.epoch(), asset.textures());
+                Rac1ImportedItemDrawing.draw(poses, source, asset, mesh.positions(), mesh.normals(),
+                        locations.toArray(ResourceLocation[]::new), context, light, false,
+                        frame -> applyItemSocket(frame, context, crank.adjustment()));
+                return;
+            }
             float partial = WrenchPlayerPoseHook.actorPartialTick();
             var view = WrenchActionClient.presentation(actor, partial);
             if (view.phase() == WrenchActionPresentation.Phase.NORMAL) {
@@ -64,7 +86,45 @@ public final class Rac1WrenchItemRenderer extends BlockEntityWithoutLevelRendere
                 return;
             }
         }
+        if (context.firstPerson() && CrankClient.localOperating()
+                && RacMcClient.assets().content().map(Rac1CacheContent::wrench).orElse(null) == null) {
+            renderCrankFallback(context, poses, buffers, light, null);
+            return;
+        }
         renderSequence(context, poses, buffers, light, 1, 0);
+    }
+
+    public static void clearCrankTextures() {
+        CRANK_TEXTURES.clear();
+    }
+
+    private static void renderCrankFallback(ItemDisplayContext context, PoseStack poses,
+            MultiBufferSource buffers, int light, Matrix4f adjustment) {
+        poses.pushPose();
+        try {
+            Rac1ImportedItemDrawing.restoreSocketOrigin(poses);
+            applyItemSocket(poses, context, adjustment);
+            float jaw = CrankActorPose.FALLBACK_JAW;
+            fallbackBar(poses, buffers, light, -.16, -.045, -.045, jaw + .08, .09, .09);
+            fallbackBar(poses, buffers, light, jaw - .08, -.04, -.16, .08, .08, .32);
+            fallbackBar(poses, buffers, light, jaw, -.04, -.16, .14, .08, .065);
+            fallbackBar(poses, buffers, light, jaw, -.04, .095, .14, .08, .065);
+        } finally {
+            poses.popPose();
+        }
+    }
+
+    private static void fallbackBar(PoseStack poses, MultiBufferSource buffers, int light,
+            double x, double y, double z, double width, double height, double depth) {
+        poses.pushPose();
+        try {
+            poses.translate(x, y, z);
+            poses.scale((float) width, (float) height, (float) depth);
+            Minecraft.getInstance().getBlockRenderer().renderSingleBlock(Blocks.IRON_BLOCK.defaultBlockState(),
+                    poses, buffers, light, OverlayTexture.NO_OVERLAY);
+        } finally {
+            poses.popPose();
+        }
     }
 
     /** Read-only item drawing seam for the one P28 presentation clock after consolidation. */

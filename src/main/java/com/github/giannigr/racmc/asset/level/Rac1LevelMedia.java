@@ -25,15 +25,17 @@ public final class Rac1LevelMedia {
     private static final int SECTOR_BYTES = Rac1DiscTables.SECTOR_SIZE;
     private final Rac1LevelProfile profile;
     private final Rac1LevelAssets assets;
+    private final Rac1LevelData data;
     private final ByteBuffer index, gameplay, mapping, normalTable;
     private final long containerBase;
     private final int overlayOffset, overlaySize;
 
-    private Rac1LevelMedia(Rac1LevelProfile profile, Rac1LevelAssets assets, ByteBuffer index,
+    private Rac1LevelMedia(Rac1LevelProfile profile, Rac1LevelAssets assets, Rac1LevelData data, ByteBuffer index,
             ByteBuffer gameplay, ByteBuffer mapping, ByteBuffer normalTable,
             long containerBase, int overlayOffset, int overlaySize) {
         this.profile = profile;
         this.assets = assets;
+        this.data = data;
         this.index = index;
         this.gameplay = gameplay;
         this.mapping = mapping;
@@ -50,6 +52,34 @@ public final class Rac1LevelMedia {
 
     static Rac1LevelMedia read(Rac1MediaLease lease, Rac1ArtLevel level)
             throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
+        var archive = locate(lease, level);
+        var data = archive.data();
+        byte[] index = lease.readBytes(archive.base() + data.coreIndexOffset(), data.coreIndexSize());
+        var assets = Rac1LevelAssets.loadGraphics(lease, level.number(), data, index, archive.sizes().coreBytes());
+        var gameplay = gameplay(lease, archive);
+        byte[] mapping = lease.readSectors(archive.mappingSector(), archive.sizes().mappingSectors());
+        byte[] boot = lease.readFile(archive.region().boot(), 2 * 1024 * 1024);
+        var normals = readNormalTable(view(boot), lease.revision() == Rac1DiscRevision.NTSC_U_V1_00);
+        lease.checkValid();
+        return new Rac1LevelMedia(Rac1LevelProfile.of(level), assets, data, view(index), gameplay, view(mapping), normals,
+                archive.base(), archive.overlayOffset(), archive.overlaySize());
+    }
+
+    static ByteBuffer readGameplay(Rac1MediaLease lease, Rac1ArtLevel level)
+            throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
+        var gameplay = gameplay(lease, locate(lease, level));
+        lease.checkValid();
+        return gameplay;
+    }
+
+    private static ByteBuffer gameplay(Rac1MediaLease lease, ArchiveLocation archive)
+            throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
+        return view(WadDecoder.decode(lease.readSectors(archive.gameplaySector(), archive.sizes().gameplaySectors()),
+                archive.sizes().gameplayBytes()));
+    }
+
+    private static ArchiveLocation locate(Rac1MediaLease lease, Rac1ArtLevel level)
+            throws AssetFormatException, DiscFormatException, IOException {
         lease.checkValid();
         var profile = Rac1LevelProfile.of(level);
         var archive = profile.archive(lease.revision());
@@ -89,20 +119,14 @@ public final class Rac1LevelMedia {
         checkRange(lease.imageSizeBytes(), headerView, 0x10, ntscGameplay, archive.gameplaySectors());
         checkRange(lease.imageSizeBytes(), headerView, 0x18, palGameplay, archive.gameplaySectors());
         checkRange(lease.imageSizeBytes(), headerView, 0x20, mappingSector, archive.mappingSectors());
-        byte[] index = lease.readBytes(base + data.coreIndexOffset(), data.coreIndexSize());
-        var assets = Rac1LevelAssets.loadGraphics(lease, level.number(), data, index, archive.coreBytes());
-        byte[] gameplay = WadDecoder.decode(lease.readSectors(headerView.getInt(region.gameplayField()),
-                archive.gameplaySectors()),
-                archive.gameplayBytes());
-        byte[] mapping = lease.readSectors(mappingSector, archive.mappingSectors());
-        byte[] boot = lease.readFile(region.boot(), 2 * 1024 * 1024);
-        var normals = readNormalTable(view(boot), lease.revision() == Rac1DiscRevision.NTSC_U_V1_00);
-        lease.checkValid();
-        return new Rac1LevelMedia(profile, assets, view(index), view(gameplay), view(mapping), normals,
-                base, overlayOffset, overlaySize);
+        return new ArchiveLocation(archive, region, data, base, overlayOffset, overlaySize,
+                headerView.getInt(region.gameplayField()), mappingSector);
     }
 
     private record Region(int gameplayField, String boot) {}
+    private record ArchiveLocation(Rac1LevelProfile.Archive sizes, Region region, Rac1LevelData data,
+                                   long base, int overlayOffset, int overlaySize,
+                                   long gameplaySector, long mappingSector) {}
 
     static void section(int offset, int size, int extent) throws AssetFormatException {
         require(offset >= Rac1LevelData.HEADER_SIZE && size > 0 && offset <= extent - size,
@@ -116,6 +140,10 @@ public final class Rac1LevelMedia {
     }
 
     Rac1LevelProfile profile() { return profile; }
+
+    Rac1LevelAssets assets() { return assets; }
+
+    Rac1LevelData data() { return data; }
 
     public ByteBuffer index() { return index; }
 

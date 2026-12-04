@@ -1,9 +1,10 @@
 package com.github.giannigr.racmc.novalis.platform.mixin;
 
-import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames;
+import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames.Scope;
 import com.github.giannigr.racmc.novalis.platform.PlatformMovement;
+import com.github.giannigr.racmc.rilgar.lift.RilgarLiftDistrict;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerPlayer;
@@ -22,11 +23,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class PlatformMovePlayerMixin implements PlatformMovement {
     @Shadow public ServerPlayer player;
     @Shadow private Vec3 awaitingPositionFromClient;
+    @Shadow private int awaitingTeleport;
     @Unique private final PlatformCarryFrames racmc$platformFrames = new PlatformCarryFrames();
 
     @Override
     public boolean canCarryOnPlatform() {
-        return awaitingPositionFromClient == null && racmc$platformFrames.hasCapacity();
+        return awaitingPositionFromClient == null && racmc$platformFrames.hasCapacity()
+                && !racmc$platformFrames.hasRetiredScope(this::racmc$isCurrentCarryScope);
     }
 
     @Override
@@ -39,16 +42,90 @@ abstract class PlatformMovePlayerMixin implements PlatformMovement {
         racmc$platformFrames.acknowledge(sequence);
     }
 
+    @Override
+    public boolean canCarryOnPlatform(Scope scope) {
+        return racmc$isCurrentCarryScope(scope) && canCarryOnPlatform()
+                && !racmc$platformFrames.hasVanillaRetirement(scope)
+                && RilgarLiftDistrict.permitsScopedCarry(player, scope);
+    }
+
+    @Override
+    public long recordPlatformStep(Scope scope, Vec3 displacement) {
+        if (!canCarryOnPlatform(scope)) throw new IllegalStateException("Scoped carry was not preflighted");
+        return racmc$platformFrames.add(scope, displacement);
+    }
+
+    @Override
+    public boolean acknowledgePlatformStep(Scope scope, long sequence) {
+        return racmc$isCurrentCarryScope(scope)
+                && ((awaitingPositionFromClient == null && racmc$platformFrames.acknowledge(scope, sequence))
+                || racmc$platformFrames.acknowledgeVanillaRetirement(scope, sequence, awaitingTeleport));
+    }
+
+    @Override
+    public boolean correctPlatformStep(Scope scope, long sequence) {
+        if (awaitingPositionFromClient != null || !racmc$isCurrentCarryScope(scope)) return false;
+        boolean retiredHead = racmc$platformFrames.isVanillaRetiredHead(scope, sequence, awaitingTeleport);
+        if (!retiredHead && !racmc$platformFrames.canCorrect(scope, sequence)) return false;
+        long retiredThrough = racmc$platformFrames.lastSequence();
+        // A relative XYZ packet can preserve the client/server offset of the missing carry.
+        boolean correcting = retiredHead && racmc$platformFrames.retirementHasAbsolutePosition()
+                ? RilgarLiftDistrict.resumePlatformCarry(player, scope, sequence, retiredThrough, awaitingTeleport)
+                : RilgarLiftDistrict.correctPlatformCarry(player, scope, sequence, retiredThrough);
+        if (correcting) racmc$platformFrames.clear(); // The baseline now owns retirement; do not replay it.
+        return correcting;
+    }
+
+    @Override
+    public boolean hasPendingPlatformCarry(Scope scope) {
+        return racmc$isCurrentCarryScope(scope) && racmc$platformFrames.hasPending(scope);
+    }
+
+    @Override
+    public boolean hasPlatformStep(Scope scope, long sequence) {
+        return racmc$isCurrentCarryScope(scope) && racmc$platformFrames.contains(scope, sequence);
+    }
+
+    @Override
+    public boolean hasPendingPlatformCarry() {
+        return racmc$platformFrames.hasPending();
+    }
+
+    @Override
+    public boolean hasPlatformStep(long sequence) {
+        return racmc$platformFrames.contains(sequence);
+    }
+
+    @Override
+    public int platformTeleportId() {
+        return awaitingTeleport;
+    }
+
     @Inject(method = "teleport(DDDFFLjava/util/Set;)V", at = @At("HEAD"))
     private void racmc$resetPlatformInput(double x, double y, double z, float yaw, float pitch,
                                          Set<RelativeMovement> flags, CallbackInfo callback) {
-        racmc$platformFrames.clear();
+        racmc$platformFrames.retireForVanillaTeleport(this::racmc$isCurrentCarryScope);
+    }
+
+    @Inject(method = "teleport(DDDFFLjava/util/Set;)V", at = @At("RETURN"))
+    private void racmc$bindPlatformRetirement(double x, double y, double z, float yaw, float pitch,
+                                              Set<RelativeMovement> flags, CallbackInfo callback) {
+        boolean absolutePosition = !flags.contains(RelativeMovement.X)
+                && !flags.contains(RelativeMovement.Y) && !flags.contains(RelativeMovement.Z);
+        racmc$platformFrames.bindVanillaRetirement(awaitingTeleport, absolutePosition);
+    }
+
+    @Unique
+    private boolean racmc$isCurrentCarryScope(Scope scope) {
+        // Lift is the only enrolled scoped producer. Future producers need their own live-owner check here.
+        return RilgarLiftDistrict.hasCurrentCarryScope(player, scope);
     }
 
     @Unique
     private Vec3 racmc$platformOffset(ServerboundMovePlayerPacket packet) {
-        return packet.hasPosition() && player.level().dimension().equals(NovalisLevel.LEVEL)
-                ? racmc$platformFrames.offset() : Vec3.ZERO;
+        return packet.hasPosition() ? racmc$platformFrames.offset(
+                NovalisPlatforms.supportsLevel(player.level()) || RilgarLiftDistrict.carries(player),
+                this::racmc$isCurrentCarryScope) : Vec3.ZERO;
     }
 
     // Ordinal 0 checks the raw packet for invalid values. Only rebase the input to vanilla collision.

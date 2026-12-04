@@ -68,9 +68,12 @@ public final class Rac1BoltEntity extends Entity {
             return;
         }
         var ledger = Rac1BoltLedger.get(level);
-        if (ledger.pickup(getUUID()) == null) { discard(); return; }
+        var record = ledger.pickup(getUUID());
+        if (record == null || NovalisLooseBolts.idleObstructed(level, record)) {
+            discard();
+            return;
+        }
         if (motion == null) {
-            var record = ledger.pickup(getUUID());
             restoreMotion(record.motion() == null
                     ? Rac1BoltMotion.legacy(new V(getX(), getY(), getZ())) : record.motion());
         }

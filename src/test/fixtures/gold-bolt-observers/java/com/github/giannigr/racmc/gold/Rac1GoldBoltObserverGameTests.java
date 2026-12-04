@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.gold;
 import com.github.giannigr.racmc.block.RacMcBlocks;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.CountSnapshot;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.PickupFeedback;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.SpendableSnapshot;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.StageEnded;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltObserverNetwork.End;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltObserverNetwork.Key;
@@ -69,9 +70,10 @@ public final class Rac1GoldBoltObserverGameTests {
                     var ownerTraffic = owner.drain();
                     var observerTraffic = observer.drain();
                     var untrackedTraffic = late.drain();
-                    var privateFeedback = only(h, ownerTraffic, PickupFeedback.class);
-                    h.assertTrue(privateFeedback.count() == 1 && privateFeedback.stage() != null
-                                    && level.getBlockState(site).isAir(),
+                     var privateFeedback = only(h, ownerTraffic, PickupFeedback.class);
+                     h.assertTrue(privateFeedback.count() == 1 && privateFeedback.stage() != null
+                                     && only(h, ownerTraffic, SpendableSnapshot.class).balance() == 1
+                                     && level.getBlockState(site).isAir(),
                             "Native transaction did not consume and stage exactly one Gold Bolt");
                     var start = only(h, observerTraffic, Start.class);
                     watched.add(start);
@@ -126,8 +128,8 @@ public final class Rac1GoldBoltObserverGameTests {
     }
 
     private static boolean hasPrivate(List<Object> traffic) {
-        return traffic.stream().anyMatch(p -> p instanceof CountSnapshot || p instanceof PickupFeedback
-                || p instanceof StageEnded);
+        return traffic.stream().anyMatch(p -> p instanceof CountSnapshot || p instanceof SpendableSnapshot
+                || p instanceof PickupFeedback || p instanceof StageEnded);
     }
 
     private static <T> T only(GameTestHelper h, List<Object> traffic, Class<T> type) {

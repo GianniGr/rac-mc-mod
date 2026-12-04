@@ -61,33 +61,57 @@ public final class NovalisTerrainSupport {
      * Does not load chunks, check other occupants or move the entity.
      */
     public static boolean hasSafeSupport(ServerLevel level, Entity entity, AABB body) {
+        return hasSafePose(level, entity, body, true);
+    }
+
+    /** The same loaded, dry clearance check when another body provides footing. */
+    public static boolean hasSafeClearance(ServerLevel level, Entity entity, AABB body) {
+        return hasSafePose(level, entity, body, false);
+    }
+
+    private static boolean hasSafePose(ServerLevel level, Entity entity, AABB body, boolean requireSupport) {
         if (!level.getServer().isSameThread()) {
             return false;
         }
-        List<ChunkPos> chunks = requiredChunks(body);
-        if (chunks.isEmpty() || body.minY - CONTACT_DEPTH < level.getMinBuildHeight()
-                || body.maxY > level.getMaxBuildHeight() || !level.getWorldBorder().isWithinBounds(body)) {
-            return false;
+        CollisionGetter blocks = loadedBlocks(level, body.expandTowards(0, -CONTACT_DEPTH, 0));
+        return blocks != null && NovalisExteriorWater.contact(level, body) == null && safePose(blocks, entity, body,
+                NovalisMeshContacts.clear(level, body),
+                requireSupport && NovalisMeshContacts.supports(level, body, CONTACT_DEPTH), requireSupport);
+    }
+
+    /** A bounded block/shape view. Null means clearance cannot be established without a chunk load. */
+    public static CollisionGetter loadedBlocks(ServerLevel level, AABB bounds) {
+        List<ChunkPos> chunks = requiredChunks(bounds);
+        var border = level.getWorldBorder();
+        if (chunks.isEmpty() || bounds.minY < level.getMinBuildHeight()
+                || bounds.maxY > level.getMaxBuildHeight() || bounds.minX < border.getMinX()
+                || bounds.maxX > border.getMaxX() || bounds.minZ < border.getMinZ() || bounds.maxZ > border.getMaxZ()) {
+            return null;
         }
         var available = new HashMap<Long, LevelChunk>();
         for (ChunkPos pos : chunks) {
             LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
             if (chunk == null || !chunk.getFullStatus().isOrAfter(FullChunkStatus.FULL)) {
-                return false;
+                return null;
             }
             available.put(pos.toLong(), chunk);
         }
-        return safeBlocks(new LoadedBlocks(level, available), entity, body);
+        return new LoadedBlocks(level, available);
     }
 
     static boolean safeBlocks(CollisionGetter level, Entity entity, AABB body) {
+        return safePose(level, entity, body, true, false, true);
+    }
+
+    private static boolean safePose(CollisionGetter level, Entity entity, AABB body,
+                                    boolean meshClear, boolean meshSupport, boolean requireSupport) {
         double centerX = (body.minX + body.maxX) / 2;
         double centerZ = (body.minZ + body.maxZ) / 2;
         double radius = Math.min(0.125, Math.min(body.getXsize(), body.getZsize()) / 4);
         var contact = new AABB(centerX - radius, body.minY - CONTACT_DEPTH, centerZ - radius,
                 centerX + radius, body.minY, centerZ + radius);
-        return level.noBlockCollision(entity, body)
-                && level.getBlockCollisions(entity, contact).iterator().hasNext()
+        return meshClear && level.noBlockCollision(entity, body)
+                && (!requireSupport || meshSupport || level.getBlockCollisions(entity, contact).iterator().hasNext())
                 && BlockPos.betweenClosedStream(body.expandTowards(0, -CONTACT_DEPTH, 0).deflate(EPSILON))
                         .noneMatch(pos -> EntityType.PLAYER.isBlockDangerous(level.getBlockState(pos))
                                 || !level.getFluidState(pos).isEmpty());

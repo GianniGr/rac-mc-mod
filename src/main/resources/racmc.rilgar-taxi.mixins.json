@@ -4,5 +4,6 @@
   "package": "com.github.giannigr.racmc.rilgar.taxi.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": ["TaxiSneakMixin"],
+  "client": ["TaxiPromptFocusMixin"],
   "injectors": {"defaultRequire": 1}
 }

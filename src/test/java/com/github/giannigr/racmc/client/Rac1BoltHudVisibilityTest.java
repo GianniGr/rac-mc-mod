@@ -1,5 +1,7 @@
 package com.github.giannigr.racmc.client;
 
+import static com.github.giannigr.racmc.client.Rac1BoltHudVisibility.GameplayDisplay.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.lwjgl.glfw.GLFW.GLFW_PRESS;
@@ -118,6 +120,27 @@ class Rac1BoltHudVisibilityTest {
         assertTrue(visibility.visible(SECOND));
         visibility.focusLost();
         assertFalse(visibility.visible(2 * SECOND));
+    }
+
+    @Test void hidingIsLiveForTabAndCommerceCarryButKeepsTheOpenCommerceWallet() {
+        visibility.update(level, player, false, true, 0);
+        assertEquals(PICKUP, visibility.gameplayDisplay(0, true));
+        assertEquals(HIDDEN, visibility.gameplayDisplay(0, false));
+        assertEquals(PICKUP, visibility.gameplayDisplay(0, true));
+
+        tab(GLFW_PRESS, 0);
+        assertEquals(PINNED, visibility.gameplayDisplay(SECOND, true));
+        assertEquals(HIDDEN, visibility.gameplayDisplay(SECOND, false));
+        assertFalse(visibility.screenBalanceVisible(SECOND, false));
+        assertEquals(PINNED, visibility.gameplayDisplay(SECOND + 1, true));
+
+        visibility.update(level, player, true, true, 2 * SECOND);
+        assertTrue(visibility.screenBalanceVisible(2 * SECOND, false));
+        assertEquals(HIDDEN, visibility.gameplayDisplay(2 * SECOND, false));
+        visibility.update(level, player, false, true, 3 * SECOND);
+        assertFalse(visibility.screenBalanceVisible(4 * SECOND, false));
+        assertTrue(visibility.screenBalanceVisible(4 * SECOND, true));
+        assertFalse(visibility.screenBalanceVisible(7 * SECOND, true));
     }
 
     @Test void changingLevelOrPlayerDropsTransientStateAndCannotLeakToTitle() {

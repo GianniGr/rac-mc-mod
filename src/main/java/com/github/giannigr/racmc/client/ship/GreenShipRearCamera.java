@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.ship;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.ship.Rac1TravelShip;
 import java.util.function.Predicate;
@@ -59,7 +60,7 @@ public final class GreenShipRearCamera {
         for (int corner = 0; corner < 8 && distance > 0; corner++) {
             var start = eye.add((corner & 1) == 0 ? -.1 : .1, (corner & 2) == 0 ? -.1 : .1,
                     (corner & 4) == 0 ? -.1 : .1);
-            var hit = level.clip(new ClipContext(start, start.add(away.scale(distance)),
+            var hit = TriangleRays.clip(level, new ClipContext(start, start.add(away.scale(distance)),
                     ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, viewer));
             if (hit.getType() != HitResult.Type.MISS) {
                 distance = Math.min(distance, Math.max(0, hit.getLocation().distanceTo(start) - .10));

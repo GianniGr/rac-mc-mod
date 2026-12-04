@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.gold.weapon;
 
 import com.github.giannigr.racmc.RacMcMod;
+import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltProgress;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import com.github.giannigr.racmc.item.weapon.Rac1AmmoPolicy;
@@ -52,6 +53,7 @@ public final class Rac1GoldWeaponCommerce {
         } catch (RuntimeException failure) {
             RacMcMod.LOGGER.warn("Gold weapon purchase committed; wallet sync failed for {}", id, failure);
         }
+        Rac1GoldBoltNetwork.syncSpendable(player);
         Rac1GoldWeaponNetwork.Sync.purchased(player, ledger);
         return result;
     }

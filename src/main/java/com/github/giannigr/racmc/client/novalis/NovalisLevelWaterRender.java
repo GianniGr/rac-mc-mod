@@ -22,7 +22,7 @@ import org.joml.Matrix4dc;
 import org.joml.Vector3d;
 import org.lwjgl.opengl.GL11C;
 
-/** The original overlay strips and layers, with a small reused streaming buffer for their motion. */
+/** Authored water surfaces and layers, with one reused streaming buffer for their motion. */
 final class NovalisLevelWaterRender implements AutoCloseable {
     private static final double SOURCE_DRAW_DISTANCE = 400;
     private final List<Surface> surfaces;
@@ -45,8 +45,8 @@ final class NovalisLevelWaterRender implements AutoCloseable {
     }
 
     static List<Surface> prepare(List<Water> incoming, Matrix4dc sourceToWorld, Vec3 origin, double blocksPerUnit) {
-        if (incoming.size() > 32) {
-            throw new IllegalArgumentException("Too many Novalis water strips.");
+        if (incoming.size() > 38) { // 17 strips and at most 21 ripple patches.
+            throw new IllegalArgumentException("Too many imported water surfaces.");
         }
         var surfaces = new ArrayList<Surface>(incoming.size());
         var point = new Vector3d();
@@ -75,7 +75,7 @@ final class NovalisLevelWaterRender implements AutoCloseable {
         return List.copyOf(surfaces);
     }
 
-    void draw(NovalisLevelView view, double sourceFrame, @Nullable RenderTarget blockTranslucency,
+    void draw(NovalisLevelView view, Vec3 relativeEye, double sourceFrame, @Nullable RenderTarget blockTranslucency,
               @Nullable RenderTarget particles, BiConsumer<Material, Float> apply) {
         draws.clear();
         BufferBuilder vertices = null;
@@ -93,14 +93,16 @@ final class NovalisLevelWaterRender implements AutoCloseable {
                 vertices = new BufferBuilder(staging, VertexFormat.Mode.TRIANGLES,
                         DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL);
             }
+            boolean ripple = surface.motion() == WaterMotion.FLAT_RIPPLE;
             double weight = switch (surface.motion()) {
-                case STATIC -> surface.zBlend();
+                case STATIC, FLAT_RIPPLE -> surface.zBlend();
                 case RAPIDS_BOB -> NovalisLevelWaterMotion.bobWeight(sourceFrame);
                 case DARK_POOL_BOB -> sourceFrame < 1 ? surface.zBlend()
                         : NovalisLevelWaterMotion.bobWeight(sourceFrame - 1);
             };
             for (int group = 0; group < wobbleS.length; group++) {
-                double angle = NovalisLevelWaterMotion.wobbleAngle(group, surface.phaseStep(), sourceFrame);
+                double angle = ripple ? Math.PI / 2 + sourceFrame * .02
+                        : NovalisLevelWaterMotion.wobbleAngle(group, surface.phaseStep(), sourceFrame);
                 wobbleS[group] = surface.wobbleAmplitude() * Math.sin(angle);
                 wobbleT[group] = surface.wobbleAmplitude() * Math.cos(angle);
             }
@@ -111,9 +113,17 @@ final class NovalisLevelWaterRender implements AutoCloseable {
                 double t = NovalisLevelWaterMotion.scroll(source.speed(), source.directionT(), sourceFrame);
                 for (Point v : surface.points()) {
                     float y = (float) NovalisLevelWaterMotion.height(v.y0(), v.y1(), weight);
-                    vertices.addVertex(v.x(), y, v.z()).setUv(
-                                    (float) (v.u() + s + sign * wobbleS[v.wobble()]),
-                                    (float) (v.v() + t + sign * wobbleT[v.wobble()]))
+                    float u = (float) (v.u() + s + sign * wobbleS[v.wobble()]);
+                    float texV = (float) (v.v() + t + sign * wobbleT[v.wobble()]);
+                    if (ripple && sign < 0) {
+                        // Reflecting about a flat surface leaves the horizontal components
+                        // unchanged. The Novalis basis maps original XY to world X,-Z.
+                        double dx = relativeEye.x - v.x(), dy = relativeEye.y - y, dz = relativeEye.z - v.z();
+                        double scale = .45 / Math.max(1e-8, Math.sqrt(dx * dx + dy * dy + dz * dz));
+                        u = (float) (.5 + dx * scale);
+                        texV = (float) (.5 - dz * scale);
+                    }
+                    vertices.addVertex(v.x(), y, v.z()).setUv(u, texV)
                             .setColor(surface.argb()).setNormal(0, 1, 0);
                 }
                 int count = surface.points().size();

@@ -30,6 +30,14 @@ class NovalisLevelImporterTest {
     @TempDir Path temp;
 
     @Test
+    void rippleMasksReadTheLowHalfOfEachFourByteEntry() {
+        var masks = view(new byte[12]).putInt(0, 0xffff0123).putInt(4, 0x12340000).putInt(8, 0x8000);
+        assertEquals(0x0123, Rac1LevelWater.rippleMask(masks, 0));
+        assertEquals(0, Rac1LevelWater.rippleMask(masks, 1));
+        assertEquals(0x8000, Rac1LevelWater.rippleMask(masks, 2));
+    }
+
+    @Test
     void levelSectionsMustStayInsideTheProfileAndImage() throws Exception {
         Rac1LevelMedia.section(0x58, 64, 0x98);
         assertThrows(AssetFormatException.class, () -> Rac1LevelMedia.section(0x57, 64, 0x98));
@@ -302,7 +310,24 @@ class NovalisLevelImporterTest {
         assertEquals(51, art.scenery().keySet().stream().filter(k -> k.kind() == SceneryKind.SHRUB).count());
         assertEquals(1508, instances.get(SceneryKind.TIE));
         assertEquals(1208, instances.get(SceneryKind.SHRUB));
-        assertEquals(85, instances.get(SceneryKind.MOBY));
+        assertEquals(214, instances.get(SceneryKind.MOBY));
+        for (var entry : Map.of(687, 1, 724, 89, 725, 36, 747, 3).entrySet()) {
+            var key = new ClassKey(SceneryKind.MOBY, entry.getKey());
+            assertEquals(entry.getValue().longValue(),
+                    art.instances().stream().filter(instance -> instance.key().equals(key)).count());
+            var mesh = art.scenery().get(key);
+            if (entry.getKey() == 687) {
+                assertNull(mesh.dryMotion());
+            } else {
+                var motion = mesh.dryMotion();
+                boolean grass = entry.getKey() != 747;
+                assertEquals(grass, motion.reactsToRunning());
+                assertEquals(grass ? 13 : 61, motion.poses().size());
+                assertEquals(grass ? 13 / 15f : 61 / 15f, motion.duration(), 0.00001);
+                assertNotEquals(motion.poses().getFirst().mesh().vertices(), motion.poses().get(6).mesh().vertices());
+                for (var pose : motion.poses()) checked(pose.mesh(), art, used);
+            }
+        }
         assertEquals(624_706, placedFaces.get(SceneryKind.TIE));
         assertEquals(430_644, placedFaces.get(SceneryKind.SHRUB));
         assertTrue(art.bounds().maxZ() >= 167.442825 && art.bounds().maxZ() < 200,
@@ -335,27 +360,36 @@ class NovalisLevelImporterTest {
         assertEquals(new Rac1LevelFog(0x697fb4, 0, 240, 255, 102), art.fog());
         verifyWater(art);
         System.out.printf("%s source LOD0: %d terrain faces; %s unique scenery faces; %s placements; "
-                        + "%s placed scenery faces; %d mesh-referenced textures; 17 water strips%n",
-                art.revision(), terrainFaces, faces, instances, placedFaces, used.size());
+                         + "%s placed scenery faces; %d mesh-referenced textures; %d water surfaces%n",
+                 art.revision(), terrainFaces, faces, instances, placedFaces, used.size(), art.waters().size());
     }
 
     private void verifyWater(Rac1LevelArt art) {
-        assertEquals(17, art.waters().size());
-        assertEquals(WaterCoverage.UNSUPPORTED_RIPPLE_SIMULATION, art.waterCoverage().get(751));
+        var strips = art.waters().stream().filter(w -> w.classId() != 751).toList();
+        var ripples = art.waters().stream().filter(w -> w.classId() == 751).toList();
+        assertEquals(WaterCoverage.MASKED_RIPPLE_SURFACES, art.waterCoverage().get(751));
+        assertEquals(18, ripples.size());
+        assertEquals(180, ripples.stream().mapToInt(patch -> (patch.vertices().size() + 2) / 6).sum());
+        for (var patch : ripples) {
+            assertEquals(WaterMotion.FLAT_RIPPLE, patch.motion());
+            assertEquals(2, patch.layers().size());
+            assertTrue(patch.vertices().stream().allMatch(v -> v.z0() == v.z1()));
+            assertTrue(patch.layers().stream().allMatch(layer -> art.textures().containsKey(layer.texture())));
+        }
         assertEquals(List.of(38, 30, 38, 30, 38, 30, 38, 30, 4, 4, 48, 48, 48, 40, 94, 70, 82),
-                art.waters().stream().map(w -> w.vertices().size()).toList());
-        assertEquals(38.463, art.waters().stream().filter(w -> w.classId() == 676)
+                 strips.stream().map(w -> w.vertices().size()).toList());
+        assertEquals(38.463, strips.stream().filter(w -> w.classId() == 676)
                 .mapToDouble(w -> w.bounds().minZ()).min().orElseThrow(), 0.001);
-        assertEquals(82.25, art.waters().get(8).bounds().minZ());
-        assertEquals(WaterMotion.RAPIDS_BOB, art.waters().get(10).motion());
-        assertTrue(art.waters().get(10).vertices().stream().allMatch(v -> Math.abs(v.z0() - v.z1()) > 0.09f));
-        var rapids = art.waters().get(10).vertices();
+        assertEquals(82.25, strips.get(8).bounds().minZ());
+        assertEquals(WaterMotion.RAPIDS_BOB, strips.get(10).motion());
+        assertTrue(strips.get(10).vertices().stream().allMatch(v -> Math.abs(v.z0() - v.z1()) > 0.09f));
+        var rapids = strips.get(10).vertices();
         assertTrue(rapids.get(0).z0() < rapids.get(0).z1());
         assertTrue(rapids.get(1).z0() > rapids.get(1).z1());
         assertTrue(rapids.get(2).z0() > rapids.get(2).z1());
-        assertTrue(art.waters().get(11).vertices().getFirst().z0() > art.waters().get(11).vertices().getFirst().z1());
-        assertEquals(WaterMotion.DARK_POOL_BOB, art.waters().getLast().motion());
-        for (var water : art.waters()) {
+        assertTrue(strips.get(11).vertices().getFirst().z0() > strips.get(11).vertices().getFirst().z1());
+        assertEquals(WaterMotion.DARK_POOL_BOB, strips.getLast().motion());
+        for (var water : strips) {
             assertEquals(WaterCoverage.AUTHORED_STRIPS, art.waterCoverage().get(water.classId()));
             assertEquals(2, water.layers().size());
             for (var layer : water.layers()) {

@@ -78,12 +78,13 @@ class Rac1CommerceSelectorWiringTest {
         int post=hud.indexOf("render(ScreenEvent.Render.Post event)");
         assertTrue(post>=0);
         var worldLayer=hud.substring(0,post);
-        assertTrue(worldLayer.contains("if (pinned && mc.screen == null)"),
+        assertTrue(worldLayer.contains("if (display == GameplayDisplay.PINNED && mc.screen == null)"),
                 "The world pinned route does not also draw on the kiosk screen");
         int postEnd=hud.indexOf("private static Rac1CacheContent boltArt()",post);
         assertTrue(postEnd>post);
         var screenLayer=hud.substring(post,postEnd);
-        int visible=screenLayer.indexOf("if (!VISIBILITY.visible(now)) return;");
+        int visible=screenLayer.indexOf(
+                "if (!VISIBILITY.screenBalanceVisible(now, RacClientPreferences.snapshot().boltHudVisible())) return;");
         int gold=screenLayer.indexOf("var gold = Rac1GoldBoltClient.trustedCount();");
         int bounds=screenLayer.indexOf("screen instanceof Rac1ShopPreviewScreen shop ? shop.walletBottom()");
         String pinnedCall="drawPinned(graphics, mc, now, gold, bottom);";

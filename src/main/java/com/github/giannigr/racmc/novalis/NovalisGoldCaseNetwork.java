@@ -66,6 +66,15 @@ public final class NovalisGoldCaseNetwork {
         @Override public Type<Decision> type() { return TYPE; }
     }
 
+    /** A main-hand click at a non-block case; the server independently traces the target. */
+    public record Use(Rac1GoldWeapon weapon) implements CustomPacketPayload {
+        public static final Type<Use> TYPE = new Type<>(id("novalis_gold_case_use"));
+        public static final StreamCodec<FriendlyByteBuf, Use> CODEC = StreamCodec.of(
+                (buf, packet) -> buf.writeVarInt(packet.weapon.index()), buf -> new Use(readWeapon(buf)));
+
+        @Override public Type<Use> type() { return TYPE; }
+    }
+
     public record Result(UUID quoteId, Status status) implements CustomPacketPayload {
         public static final Type<Result> TYPE = new Type<>(id("novalis_gold_case_result"));
         public static final StreamCodec<FriendlyByteBuf, Result> CODEC = StreamCodec.of((buf, result) -> {
@@ -103,6 +112,9 @@ public final class NovalisGoldCaseNetwork {
                 var result = NovalisGoldCaseSale.decide(player, packet);
                 if (result != null) send(player, result);
             }
+        });
+        registrar.playToServer(Use.TYPE, Use.CODEC, (packet, context) -> {
+            if (context.player() instanceof ServerPlayer player) NovalisGoldCaseSale.openOriginal(player, packet.weapon());
         });
         registrar.playToClient(Offer.TYPE, Offer.CODEC, (packet, context) -> {
             var sink = client;

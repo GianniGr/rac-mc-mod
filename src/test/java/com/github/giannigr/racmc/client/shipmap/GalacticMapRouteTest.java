@@ -65,7 +65,6 @@ class GalacticMapRouteTest {
 
     @Test
     void switchingDestinationDiscardsTheOldOfferAndCancelsKerwanPreparation() {
-        assertNull(GalacticMapRoute.destination(2));
         route.view(GalacticMapRoute.destination(1));
         var novalis = route.probe(5, 800);
         assertTrue(route.receive(status(novalis, offer, Stage.AVAILABLE, Failure.NONE, 800), 6));
@@ -83,6 +82,26 @@ class GalacticMapRouteTest {
         assertEquals(ShipTravelNetwork.KERWAN, route.blastOff(7, 801).route());
         assertTrue(route.receive(status(kerwan, kerwanOffer, Stage.ACCEPTED, Failure.NONE, 802), 8));
         assertNull(route.abandon(), "The accepted flight screen takes ownership of this trip");
+    }
+
+    @Test
+    void aridiaUsesDestinationTwoAndRequiresAnOfferForItsOwnProbe() {
+        assertEquals(2, Rac1ArtLevel.ARIDIA.number());
+        assertEquals(ShipTravelNetwork.ARIDIA, GalacticMapRoute.destination(2));
+        route.view(GalacticMapRoute.destination(2));
+        var aridia = route.probe(5, 800);
+        assertEquals(ShipTravelNetwork.ARIDIA, aridia.route());
+        assertEquals(new ShipTravelNetwork.Presentation(seat, aridia.route(), aridia.requestId(),
+                ShipTravelNetwork.NO_OFFER, false), route.abandon());
+        assertFalse(route.receive(new Status(seat, ShipTravelNetwork.NOVALIS, aridia.requestId(),
+                offer, Stage.AVAILABLE, Failure.NONE, 800), 6));
+        assertNull(route.blastOff(6, 800));
+        assertTrue(route.receive(status(aridia, offer, Stage.AVAILABLE, Failure.NONE, 800), 6));
+        assertEquals(new ShipTravelNetwork.BlastOff(seat, aridia.route(), aridia.requestId(), offer),
+                route.blastOff(7, 801));
+        assertNull(route.blastOff(7, 801));
+        route.view(GalacticMapRoute.destination(3));
+        assertFalse(route.receive(status(aridia, offer, Stage.ACCEPTED, Failure.NONE, 802), 8));
     }
 
     @Test

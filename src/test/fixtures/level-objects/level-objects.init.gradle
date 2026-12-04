@@ -1,0 +1,62 @@
+import groovy.json.JsonOutput
+
+// Opt-in only. GameTestServer has no player connector; both stages use the same private world.
+allprojects {
+    def path = findProperty('authoredObjectDirectory')
+    def edition = findProperty('authoredObjectEdition')
+    def stage = findProperty('authoredObjectStage')
+    if (path == null || !new File(path).isAbsolute()
+            || !(edition in ['NTSC_U_V1_00', 'PAL_V2_00']) || !(stage in ['write', 'read'])) {
+        throw new GradleException('Supply a private absolute authoredObjectDirectory and an edition and stage')
+    }
+    def root = file(path)
+    def resources = new File(root, 'resources')
+    def preset = new File(resources, 'data/minecraft/worldgen/world_preset/flat.json')
+    def structure = new File(resources, 'data/racmc_authored_test/structure/empty.nbt')
+    layout.buildDirectory.set(new File(root, 'fixture-build'))
+
+    afterEvaluate {
+        sourceSets.main.java.srcDir('src/test/fixtures/level-objects/java')
+        sourceSets.main.java.destinationDirectory.set(layout.buildDirectory.dir('classes/java/main'))
+        tasks.named('compileJava').configure {
+            destinationDirectory.set(layout.buildDirectory.dir('classes/java/main'))
+        }
+        sourceSets.main.resources.srcDir(resources)
+        tasks.named('generateModMetadata').configure {
+            into(layout.buildDirectory.dir('generated/sources/modMetadata'))
+        }
+        tasks.register('generateAuthoredObjectFixture') {
+            outputs.files(preset, structure)
+            doLast {
+                structure.parentFile.mkdirs()
+                new DataOutputStream(new java.util.zip.GZIPOutputStream(new FileOutputStream(structure))).withCloseable { out ->
+                    out.writeByte(10); out.writeUTF('')
+                    out.writeByte(3); out.writeUTF('DataVersion'); out.writeInt(3955)
+                    out.writeByte(9); out.writeUTF('size'); out.writeByte(3); out.writeInt(3)
+                    out.writeInt(1); out.writeInt(1); out.writeInt(1)
+                    out.writeByte(9); out.writeUTF('palette'); out.writeByte(10); out.writeInt(1)
+                    out.writeByte(8); out.writeUTF('Name'); out.writeUTF('minecraft:air'); out.writeByte(0)
+                    out.writeByte(9); out.writeUTF('blocks'); out.writeByte(10); out.writeInt(0)
+                    out.writeByte(9); out.writeUTF('entities'); out.writeByte(10); out.writeInt(0)
+                    out.writeByte(0)
+                }
+                preset.parentFile.mkdirs()
+                def flat = [type: 'minecraft:overworld', generator: [type: 'minecraft:flat', settings: [
+                    biome: 'minecraft:the_void', features: false, lakes: false,
+                    layers: [[block: 'minecraft:stone', height: 1]], structure_overrides: []
+                ]]]
+                preset.text = JsonOutput.toJson(dimensions: [
+                    'minecraft:overworld': flat, 'racmc_authored_test:alternate': flat, 'racmc:novalis': flat,
+                    'racmc_authored_test:generator': [type: 'racmc:novalis', generator: [
+                        type: 'racmc:novalis_terrain', biome: 'minecraft:the_void'
+                    ]]
+                ])
+            }
+        }
+        tasks.named('processResources') { dependsOn('generateAuthoredObjectFixture') }
+        neoForge.runs.gameTestServer.gameDirectory = new File(root, "runtime-$edition")
+        neoForge.runs.gameTestServer.systemProperty('neoforge.enabledGameTestNamespaces', 'racmc_authored_test')
+        neoForge.runs.gameTestServer.systemProperty('racmc.authoredEdition', edition)
+        neoForge.runs.gameTestServer.systemProperty('racmc.authoredStage', stage)
+    }
+}

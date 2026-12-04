@@ -8,6 +8,7 @@ import com.github.giannigr.racmc.client.render.Rac1ImportedItemDrawing;
 import com.github.giannigr.racmc.client.render.Rac1ItemTextureLease;
 import com.github.giannigr.racmc.client.shop.Rac1ShopMetalGeometry;
 import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeapon;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -17,7 +18,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
@@ -62,24 +62,21 @@ public final class Rac1GoldWeaponDrawing {
     }
 
     public static boolean isGold(ItemStack stack, ItemDisplayContext display) {
-        if (display == ItemDisplayContext.GUI) return isLocalInventoryGold(stack);
+        if (display == ItemDisplayContext.GUI) {
+            return Rac1GoldWeaponVariants.isCreativeGold(stack) || isLocalInventoryGold(stack);
+        }
         return held != null && held.stack() == stack && held.display() == display && held.gold();
     }
 
     public static boolean isLocalInventoryGold(ItemStack stack) {
         var client = Minecraft.getInstance();
         var player = client == null ? null : client.player;
-        if (player == null || family(stack) == null) return false;
+        if (player == null || Rac1GoldWeaponVariants.family(stack) == null) return false;
         var inventory = player.getInventory();
         for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
             if (inventory.getItem(slot) == stack) return Rac1GoldWeaponClient.isGold(player, stack);
         }
         return false;
-    }
-
-    static Rac1GoldWeapon family(ItemStack stack) {
-        return stack.isEmpty() ? null : Rac1GoldWeapon.byBaseItemId(
-                BuiltInRegistries.ITEM.getKey(stack.getItem()).toString()).orElse(null);
     }
 
     static ResourceLocation icon(Rac1GoldWeapon family) {

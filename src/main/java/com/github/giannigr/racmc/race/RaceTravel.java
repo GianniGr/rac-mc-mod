@@ -3,11 +3,14 @@ package com.github.giannigr.racmc.race;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.novalis.terrain.ArrivalOccupancy;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.rilgar.RilgarCity;
+import com.github.giannigr.racmc.rilgar.RilgarCityUpgrade;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
@@ -23,7 +26,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
-/** Operator-only Overworld/test-course access; requests only the collision halo of the destination. */
+/** Operator-only Rilgar travel; requests only the collision halo of the destination. */
 final class RaceTravel {
     private static final String RETURN_TAG = RacMcConstants.MOD_ID + ":rilgar_test_return";
     private static final TicketType<UUID> TICKET =
@@ -39,27 +42,36 @@ final class RaceTravel {
     }
 
     enum Request { WAITING, FORBIDDEN, BUSY, UNSAFE_SOURCE, UNAVAILABLE, NO_RETURN }
+    enum Route { WATERFRONT, COURSE, RETURN }
 
-    Request request(ServerPlayer player, boolean enter) {
+    Request request(ServerPlayer player, Route route) {
         var source = player.serverLevel();
-        if (!player.hasPermissions(2) || (enter ? source != player.server.overworld()
-                : !source.dimension().equals(course.level()))) return Request.FORBIDDEN;
+        if (!player.hasPermissions(2) || (route == Route.RETURN ? !source.dimension().equals(course.level())
+                : source != player.server.overworld())) return Request.FORBIDDEN;
         if (pending.containsKey(player)) return Request.BUSY;
         if (!grounded(player) || !RaceServer.safeStanding(source, player, player.position())) {
             return Request.UNSAFE_SOURCE;
         }
 
         var origin = new Berth(player.position(), player.getYRot(), player.getXRot());
-        var target = enter ? player.server.getLevel(course.level()) : player.server.overworld();
-        var destination = enter ? new Berth(course.entry().feet(), course.entry().yaw(), 0) : saved(player);
-        if (destination == null) return Request.NO_RETURN;
-        if (target == null || !origin.valid() || !destination.valid()) return Request.UNAVAILABLE;
+        var target = route == Route.RETURN ? player.server.overworld() : player.server.getLevel(course.level());
+        if (target == null || !origin.valid()) return Request.UNAVAILABLE;
+        var destination = switch (route) {
+            case WATERFRONT -> {
+                var feet = RilgarCity.landing(target);
+                yield feet == null ? null : new Berth(feet, RilgarCity.LANDING_YAW, 0);
+            }
+            case COURSE -> new Berth(course.entry().feet(), course.entry().yaw(), 0);
+            case RETURN -> saved(player);
+        };
+        if (destination == null) return route == Route.RETURN ? Request.NO_RETURN : Request.UNAVAILABLE;
+        if (!destination.valid()) return Request.UNAVAILABLE;
         var box = standingAt(player, destination);
         var chunks = NovalisTerrainSupport.requiredChunks(box);
         if (chunks.isEmpty() || chunks.size() > 4 || !target.getWorldBorder().isWithinBounds(box)) {
             return Request.UNAVAILABLE;
         }
-        var transfer = new Transfer(source, target, origin, destination, enter, chunks, UUID.randomUUID(),
+        var transfer = new Transfer(source, target, origin, destination, route, chunks, UUID.randomUUID(),
                 player.server.getTickCount());
         pending.put(player, transfer);
         for (ChunkPos chunk : chunks) target.getChunkSource().addRegionTicket(TICKET, chunk, FULL_CHUNK, transfer.token);
@@ -99,9 +111,13 @@ final class RaceTravel {
                 report(player, "blocked");
                 return;
             }
-            if (transfer.enter) player.getPersistentData().put(RETURN_TAG, transfer.origin.save());
-            else player.getPersistentData().remove(RETURN_TAG);
-            report(player, transfer.enter ? "entered" : "returned");
+            if (transfer.route == Route.RETURN) player.getPersistentData().remove(RETURN_TAG);
+            else player.getPersistentData().put(RETURN_TAG, transfer.origin.save());
+            report(player, switch (transfer.route) {
+                case WATERFRONT -> "entered";
+                case COURSE -> "entered_course";
+                case RETURN -> "returned";
+            });
         } finally {
             transfer.reservedBody = null;
             close(player, transfer);
@@ -119,7 +135,7 @@ final class RaceTravel {
                 && readyChunks(transfer)
                 && ArrivalOccupancy.clear(transfer.target, player, body)
                 && RaceServer.safeStanding(transfer.target, player, transfer.destination.feet)
-                && (!transfer.enter || course.ready(transfer.target, course.entry()));
+                && (transfer.route != Route.COURSE || course.ready(transfer.target, course.entry()));
     }
 
     boolean allowNativeTransfer(ServerPlayer player, ResourceKey<Level> target) {
@@ -146,7 +162,10 @@ final class RaceTravel {
             if (full == null || !full.getFullStatus().isOrAfter(FullChunkStatus.FULL)
                     || !level.areEntitiesLoaded(chunk.toLong())) return false;
         }
-        return true;
+        if (transfer.route != Route.WATERFRONT) return true;
+        var pos = new ChunkPos(BlockPos.containing(transfer.destination.feet));
+        var landing = level.getChunkSource().getChunkNow(pos.x, pos.z);
+        return landing != null && RilgarCityUpgrade.settled(level, landing);
     }
 
     void dimensionChanged(ServerPlayer player) {
@@ -216,19 +235,19 @@ final class RaceTravel {
         final ServerLevel target;
         final Berth origin;
         final Berth destination;
-        final boolean enter;
+        final Route route;
         final List<ChunkPos> chunks;
         final UUID token;
         final int startTick;
         @Nullable AABB reservedBody;
 
         Transfer(ServerLevel source, ServerLevel target, Berth origin, Berth destination,
-                 boolean enter, List<ChunkPos> chunks, UUID token, int startTick) {
+                 Route route, List<ChunkPos> chunks, UUID token, int startTick) {
             this.source = source;
             this.target = target;
             this.origin = origin;
             this.destination = destination;
-            this.enter = enter;
+            this.route = route;
             this.chunks = chunks;
             this.token = token;
             this.startTick = startTick;

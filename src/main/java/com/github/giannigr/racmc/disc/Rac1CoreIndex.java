@@ -188,6 +188,39 @@ public final class Rac1CoreIndex {
         return Math.max(0, end - offset);
     }
 
+    public record CollisionRange(int offset, int size) {}
+
+    /** Bounds the baked world collision by the next known start in decompressed core data. */
+    public CollisionRange bakedCollisionRange() throws DiscFormatException {
+        int start = DiscBytes.i32(index, 0x14);
+        if (start <= 0 || start >= decompressedSize || boundaries.last() != decompressedSize) {
+            throw new DiscFormatException("Invalid baked collision start or core boundary.");
+        }
+        int end = start + blockSize(start);
+        // Unlike the class readers, collision must also account for separate shrubs and gadgets.
+        int count = DiscBytes.i32(index, 0x28);
+        int table = DiscBytes.i32(index, 0x2c);
+        int shrubStride = 0x30;
+        if (count < 0 || count > index.length / shrubStride
+                || count > 0 && (table < HEADER_SIZE || !DiscBytes.inBounds(index, table, count * shrubStride))) {
+            throw new DiscFormatException("Invalid shrub table while bounding baked collision.");
+        }
+        for (int i = 0; i < count; i++) {
+            end = collisionEnd(start, end, DiscBytes.i32(index, table + i * shrubStride));
+        }
+        for (Rac1GadgetEntry gadget : gadgets) {
+            end = collisionEnd(start, end, gadget.offset());
+        }
+        return new CollisionRange(start, end - start);
+    }
+
+    private int collisionEnd(int start, int end, int candidate) throws DiscFormatException {
+        if (candidate < 0 || candidate >= decompressedSize || candidate == start) {
+            throw new DiscFormatException("Invalid class boundary while bounding baked collision.");
+        }
+        return candidate > start ? Math.min(candidate, end) : end;
+    }
+
     /**
      * The entry of the table of the moby classes with the given number.
      *

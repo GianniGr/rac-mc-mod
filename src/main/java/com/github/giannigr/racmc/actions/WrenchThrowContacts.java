@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.actions;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.loot.Rac1BoltEntity;
 import com.github.giannigr.racmc.serverassets.Rac1WrenchServerData;
 import java.util.List;
@@ -8,6 +9,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 
@@ -98,28 +100,24 @@ final class WrenchThrowContacts {
 
     static ActionVector surface(ServerPlayer owner, ActionVector from, ActionVector to) {
         double nearest = Double.POSITIVE_INFINITY;
+        double length = to.subtract(from).length();
         ActionVector cursor = from;
         var segment = new WrenchContact.Segment(from, to);
         for (int ignoredCrates = 0; ignoredCrates < 8; ignoredCrates++) {
-            var hit = owner.level().clip(new ClipContext(WrenchActions.vec(cursor), WrenchActions.vec(to),
+            var hit = TriangleRays.clip(owner.level(), new ClipContext(WrenchActions.vec(cursor), WrenchActions.vec(to),
                     ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, owner));
             if (hit.getType() == HitResult.Type.MISS) break;
-            var policy = com.github.giannigr.racmc.item.Rac1WrenchEvents.action(
-                    owner.level().getBlockState(hit.getBlockPos()));
-            if (policy == com.github.giannigr.racmc.item.Rac1WrenchBlockPolicy.Action.INSTANT_CRATE
-                    || policy == com.github.giannigr.racmc.item.Rac1WrenchBlockPolicy.Action.EXPLOSIVE_ADAPTER_REQUIRED) {
-                var p = hit.getBlockPos();
-                var cube = new WrenchContact.Box(new ActionVector(p.getX(), p.getY(), p.getZ()),
-                        new ActionVector(p.getX() + 1, p.getY() + 1, p.getZ() + 1));
-                double exit = 1 - WrenchContact.intersection(new WrenchContact.Segment(to, from), cube);
-                if (!Double.isFinite(exit) || exit >= 1) break;
-                cursor = from.lerp(to, Math.min(1, exit + 1.0e-5));
-            } else {
-                double length = to.subtract(from).length();
+            if (!(hit instanceof BlockHitResult block) || !isCrate(owner, block.getBlockPos())) {
                 nearest = length < 1.0e-9 ? 0
                         : WrenchActions.vector(hit.getLocation()).subtract(from).length() / length;
                 break;
             }
+            var p = block.getBlockPos();
+            var cube = new WrenchContact.Box(new ActionVector(p.getX(), p.getY(), p.getZ()),
+                    new ActionVector(p.getX() + 1, p.getY() + 1, p.getZ() + 1));
+            double exit = 1 - WrenchContact.intersection(new WrenchContact.Segment(to, from), cube);
+            if (!Double.isFinite(exit) || exit >= 1) break;
+            cursor = from.lerp(to, Math.min(1, exit + 1.0e-5));
         }
         AABB broad = new AABB(WrenchActions.vec(from), WrenchActions.vec(to)).inflate(0.001);
         for (var entity : owner.level().getEntitiesOfClass(LivingEntity.class, broad,
@@ -127,6 +125,12 @@ final class WrenchThrowContacts {
             nearest = Math.min(nearest, WrenchContact.intersection(segment, box(entity.getBoundingBox())));
         }
         return Double.isFinite(nearest) ? from.lerp(to, Math.clamp(nearest, 0, 1)) : null;
+    }
+
+    private static boolean isCrate(ServerPlayer owner, BlockPos pos) {
+        var policy = com.github.giannigr.racmc.item.Rac1WrenchEvents.action(owner.level().getBlockState(pos));
+        return policy == com.github.giannigr.racmc.item.Rac1WrenchBlockPolicy.Action.INSTANT_CRATE
+                || policy == com.github.giannigr.racmc.item.Rac1WrenchBlockPolicy.Action.EXPLOSIVE_ADAPTER_REQUIRED;
     }
 
     private static List<LivingEntity> sphere(ServerPlayer owner, ActionVector center) {

@@ -19,6 +19,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
 public final class ShipTravelNetwork {
     public static final ResourceLocation NOVALIS = id("novalis");
+    public static final ResourceLocation ARIDIA = id("aridia");
     public static final ResourceLocation KERWAN = id("kerwan");
     public static final ResourceLocation RILGAR = id("rilgar");
     public static final UUID NO_OFFER = new UUID(0, 0);
@@ -111,7 +112,7 @@ public final class ShipTravelNetwork {
     }
 
     public static boolean usesAsyncArrival(ResourceLocation route) {
-        return KERWAN.equals(route) || RILGAR.equals(route);
+        return ARIDIA.equals(route) || KERWAN.equals(route) || RILGAR.equals(route);
     }
 
     /** Receives status on the client main thread with its actual packet connection. */

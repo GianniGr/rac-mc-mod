@@ -1,0 +1,78 @@
+initscript {
+    dependencies {
+        classpath files(new File(gradle.gradleHomeDir, 'lib').listFiles().findAll {
+            it.name ==~ /asm-(tree-)?[0-9].*\.jar/
+        })
+    }
+}
+
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.tree.ClassNode
+
+// NeoForge JUnit side-strips Camera while Mixin discovers its targets, then disables
+// the dist cleaner. Lift that one restriction before discovery in this private build.
+allprojects {
+    def path = project.findProperty('triangleCameraDirectory')
+    if (path == null || !new File(path).isAbsolute()) {
+        throw new GradleException('Supply -PtriangleCameraDirectory=<absolute private directory outside Git>')
+    }
+    def directory = file(path).canonicalFile
+    if (directory.toPath().startsWith(rootDir.canonicalFile.toPath())) {
+        throw new GradleException('Camera fixture build must be outside the repository')
+    }
+    layout.buildDirectory.set(new File(directory, 'build'))
+    afterEvaluate {
+        tasks.named('createMinecraftArtifacts').configure {
+            inputs.property('triangleCameraFixture', true)
+            doLast {
+                def runtime = layout.buildDirectory.file("moddev/artifacts/neoforge-${project.neo_version}.jar").get().asFile
+                def patched = new File(runtime.parentFile, 'camera-test-runtime.tmp')
+                new ZipFile(runtime).withCloseable { jar ->
+                    new ZipOutputStream(patched.newOutputStream()).withCloseable { output ->
+                        jar.entries().each { entry ->
+                            output.putNextEntry(new ZipEntry(entry.name))
+                            jar.getInputStream(entry).withCloseable { input ->
+                                if (entry.name == 'net/minecraft/client/Camera.class') {
+                                    def camera = new ClassNode()
+                                    new ClassReader(input).accept(camera, 0)
+                                    if (!camera.visibleAnnotations.removeIf { it.desc == 'Lnet/neoforged/api/distmarker/OnlyIn;' }) {
+                                        throw new GradleException('Expected Camera side marker is missing')
+                                    }
+                                    def writer = new ClassWriter(0)
+                                    camera.accept(writer)
+                                    output.write(writer.toByteArray())
+                                } else {
+                                    input.transferTo(output)
+                                }
+                            }
+                            output.closeEntry()
+                        }
+                    }
+                }
+                Files.move(patched.toPath(), runtime.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+        tasks.named('generateModMetadata').configure {
+            into(layout.buildDirectory.dir('generated/sources/modMetadata'))
+        }
+        tasks.named('processResources').configure {
+            inputs.property('triangleCameraFixture', true)
+            doLast {
+                def config = new File(destinationDir, 'racmc.triangle-rays.mixins.json')
+                def contents = new groovy.json.JsonSlurper().parse(config)
+                contents.mixins.addAll(contents.remove('client'))
+                config.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(contents))
+            }
+        }
+        tasks.named('test').configure {
+            workingDir new File(directory, 'runtime').tap { mkdirs() }
+            systemProperty 'racmc.triangleCameraFixture', 'true'
+        }
+    }
+}

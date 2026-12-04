@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.github.giannigr.racmc.client.storyscene.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "StorySceneCameraMixin",
+    "StorySceneGameRendererMixin",
+    "StorySceneChannelMixin",
+    "StorySceneFocusMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

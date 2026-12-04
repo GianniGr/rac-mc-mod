@@ -1,15 +1,23 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+
 // Opt-in: use a private GameTestServer world and the production terrain codec.
 allprojects {
     def path = project.findProperty('novalisTerrainTestDirectory')
     def stage = project.findProperty('novalisTerrainTestStage')
     def testCase = project.findProperty('novalisTerrainTestCase') ?: 'native'
+    def runtime = project.findProperty('novalisMechanismRuntime') == 'true'
+    def originalRuntime = runtime && providers.environmentVariable('RACMC_P146_ORIGINAL_ISO').isPresent()
+    def dimensionFiles = fileTree('src/main/resources/data/racmc/dimension') { include '*.json' }
+    def namespace = runtime ? 'racmc_novalis_mechanism_runtime' : project.findProperty('novalisTerrainCrankFixture') == 'true'
+            ? 'racmc_novalis_mechanism_test' : 'racmc_novalis_test'
     if (path == null || !new File(path).isAbsolute() || !(stage in ['write', 'read'])
             || !(testCase ==~ /[A-Za-z0-9_-]+/)) {
         throw new GradleException('Supply an absolute private novalisTerrainTestDirectory and stage write or read')
     }
     def root = file(path)
     def resources = new File(root, 'fixture-resources')
-    def structure = new File(resources, 'data/racmc_novalis_test/structure/empty.nbt')
+    def structure = new File(resources, "data/$namespace/structure/empty.nbt")
     def preset = new File(resources, 'data/minecraft/worldgen/world_preset/flat.json')
     layout.buildDirectory.set(new File(root, "build-${stage}"))
     afterEvaluate {
@@ -19,6 +27,10 @@ allprojects {
             into(layout.buildDirectory.dir('generated/sources/modMetadata'))
         }
         tasks.register('generateNovalisTerrainFixture') {
+            inputs.property('namespace', namespace)
+            inputs.property('runtime', runtime)
+            inputs.property('originalRuntime', originalRuntime)
+            if (originalRuntime) inputs.files(dimensionFiles)
             outputs.files(structure, preset)
             doLast {
                 structure.parentFile.mkdirs()
@@ -35,7 +47,8 @@ allprojects {
                 }
                 // GameTestServer creates its dimensions from the flat preset. Install this preset only in the fixture.
                 preset.parentFile.mkdirs()
-                preset.text = '''{
+                def parser = new JsonSlurper()
+                def world = parser.parseText('''{
                   "dimensions": {
                     "minecraft:overworld": {
                       "type": "minecraft:overworld",
@@ -53,13 +66,24 @@ allprojects {
                       "generator": {"type": "racmc:novalis_terrain", "biome": "minecraft:the_void"}
                     }
                   }
-                }'''
+                }'''.replace('racmc_novalis_test:terrain', runtime ? 'racmc:novalis' : 'racmc_novalis_test:terrain'))
+                if (originalRuntime) {
+                    // A fresh admitted Original launch validates every catalog dimension.
+                    dimensionFiles.files.sort { it.name }.each { definition ->
+                        def level = definition.name.replaceFirst(/\.json$/, '')
+                        world.dimensions["racmc:${level}".toString()] = parser.parse(definition)
+                    }
+                }
+                preset.text = JsonOutput.toJson(world)
             }
         }
         tasks.named('processResources') { dependsOn('generateNovalisTerrainFixture') }
         neoForge.runs.gameTestServer.gameDirectory = new File(root, "$testCase/$stage")
-        neoForge.runs.gameTestServer.systemProperty('neoforge.enabledGameTestNamespaces', 'racmc_novalis_test')
+        neoForge.runs.gameTestServer.systemProperty('neoforge.enabledGameTestNamespaces', namespace)
         neoForge.runs.gameTestServer.systemProperty('racmc.novalisTerrainTestStage', stage)
+        neoForge.runs.gameTestServer.systemProperty('racmc.novalisMechanismRuntime', runtime.toString())
+        neoForge.runs.gameTestServer.systemProperty('racmc.novalisWaterworksDuring',
+                project.findProperty('novalisWaterworksDuring') ?: 'false')
         neoForge.runs.gameTestServer.systemProperty('racmc.novalisTerrainExpectLegacy',
                 project.findProperty('novalisTerrainExpectLegacy') ?: 'false')
     }

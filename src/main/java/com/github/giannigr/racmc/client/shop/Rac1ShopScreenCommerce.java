@@ -12,6 +12,7 @@ public final class Rac1ShopScreenCommerce {
     private final Rac1ShopClientFlow flow;
     private final Rac1CommerceSelection catalog;
     private final List<Rac1ShopOffer> stock;
+    private final boolean landing;
     private final Rac1ShopQuantity quantity=new Rac1ShopQuantity();
     // Bridge the receipt/inventory packet ordering visually; ownership always returns to inventory.
     private static final int INVENTORY_SYNC_TICKS=40;
@@ -26,13 +27,18 @@ public final class Rac1ShopScreenCommerce {
         this(token,Arrays.stream(Rac1ShopOffer.values()).filter(offer -> offer.permitted(false)).filter(available).toList());
     }
     Rac1ShopScreenCommerce(UUID token,List<Rac1ShopOffer> stock) {
+        this(token,stock,false);
+    }
+    Rac1ShopScreenCommerce(UUID token,List<Rac1ShopOffer> stock,boolean landing) {
         flow=new Rac1ShopClientFlow(token);
         this.stock=List.copyOf(stock);
+        this.landing=landing;
         catalog=new Rac1CommerceSelection(visibleStock(offer -> false));
     }
     List<Rac1ShopOffer> stock() { return stock; }
     private List<Rac1ShopOffer> visibleStock(Predicate<Rac1ShopOffer> owns) {
-        return stock.stream().filter(offer -> !offer.ammoOnly() || owns.test(offer)).toList();
+        return stock.stream().filter(offer -> !(offer.ammoOnly() || landing && offer==Rac1ShopOffer.BOMB_AMMO)
+                || owns.test(offer)).toList();
     }
     boolean refresh(Predicate<Rac1ShopOffer> owns) {
         var old=catalog.offer();

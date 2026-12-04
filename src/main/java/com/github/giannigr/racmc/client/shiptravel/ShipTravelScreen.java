@@ -1,6 +1,8 @@
 package com.github.giannigr.racmc.client.shiptravel;
 
+import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.shiptravel.ShipTravelMedia;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay;
@@ -201,6 +203,7 @@ public final class ShipTravelScreen extends Screen {
     }
 
     static boolean isArrivalDimension(ResourceLocation route, ResourceKey<Level> dimension) {
+        if (ShipTravelNetwork.ARIDIA.equals(route)) return AridiaLevel.KEY.equals(dimension);
         if (ShipTravelNetwork.RILGAR.equals(route)) return RilgarRaceCourse.LEVEL.equals(dimension);
         return ShipTravelNetwork.supportsRoute(route) && route.equals(dimension.location());
     }
@@ -266,7 +269,7 @@ public final class ShipTravelScreen extends Screen {
                     return;
                 }
                 gui.flush();
-                scene.render(frame);
+                scene.render(frame, gui, font);
                 if (trip != null && clock.finished()) {
                     send(trip.complete());
                     release();
@@ -298,7 +301,7 @@ public final class ShipTravelScreen extends Screen {
         installScene(result);
         if (scene == null) return;
         LOGGER.info("Ship travel preview {}: class {}, {} Hz, Novalis caption entry {}",
-                mode, shipClass, media.ticksPerSecond(), media.novalis().captionEntry());
+                mode, shipClass, media.ticksPerSecond(), media.arrival(Rac1ArtLevel.NOVALIS).captionEntry());
         if (media.canopyGeometry(shipClass).isEmpty()) {
             LOGGER.info("Ship travel preview: original canopy geometry unavailable for class {}", shipClass);
         }
@@ -311,8 +314,8 @@ public final class ShipTravelScreen extends Screen {
         int[] lengths = new int[5];
         for (int i = 0; i < lengths.length; i++) lengths[i] = result.variant(i).endTickExclusive();
         var timeline = new ShipTravelClock(result.ticksPerSecond(), lengths, order);
-        var prepared = new ShipTravelScene(result, shipClass,
-                trip == null || ShipTravelNetwork.NOVALIS.equals(trip.route()));
+        var destination = trip == null ? Rac1ArtLevel.NOVALIS : arrivalArtLevel(trip.route());
+        var prepared = new ShipTravelScene(result, shipClass, destination);
         if (!ownsPresentation()) {
             prepared.close();
             onClose();
@@ -321,6 +324,14 @@ public final class ShipTravelScreen extends Screen {
         scene = prepared;
         media = result;
         clock = timeline;
+    }
+
+    static Rac1ArtLevel arrivalArtLevel(ResourceLocation route) {
+        if (ShipTravelNetwork.NOVALIS.equals(route)) return Rac1ArtLevel.NOVALIS;
+        if (ShipTravelNetwork.ARIDIA.equals(route)) return Rac1ArtLevel.ARIDIA;
+        if (ShipTravelNetwork.KERWAN.equals(route)) return Rac1ArtLevel.KERWAN;
+        if (ShipTravelNetwork.RILGAR.equals(route)) return Rac1ArtLevel.RILGAR_RACE_COURSE;
+        throw new IllegalArgumentException("Unsupported ship travel destination: " + route);
     }
 
     private void renderHandoff(GuiGraphics gui) {

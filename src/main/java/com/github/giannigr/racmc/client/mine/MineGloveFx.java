@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.client.mine;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.asset.effect.EffectAssetRef;
 import com.github.giannigr.racmc.asset.mine.MineGloveArt;
 import com.github.giannigr.racmc.client.effect.EffectGpuCatalog;
@@ -130,9 +131,10 @@ final class MineGloveFx {
             quad(buffers.getBuffer(type), center, vector(right), vector(up), argb);
         }
         if (preview != null) {
-            var normal = Vec3.atLowerCornerOf(preview.getDirection().getNormal());
-            var basis = Math.abs(normal.y) > .5 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
-            var other = basis.cross(normal);
+            var normal = TriangleRays.normal(preview);
+            var axis = Math.abs(normal.y) > .5 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
+            var other = axis.cross(normal).normalize();
+            var basis = normal.cross(other);
             Vec3 center = preview.getLocation().add(normal.scale(.018)).subtract(camera);
             double angle = (tick + partial) * .17;
             for (int id : new int[]{17, 18}) {
@@ -148,7 +150,7 @@ final class MineGloveFx {
         used.forEach(buffers::endBatch);
     }
 
-    private static net.minecraft.world.phys.BlockHitResult landing(net.minecraft.world.entity.player.Player player) {
+    private static HitResult landing(net.minecraft.world.entity.player.Player player) {
         var cast = MineGloveCast.resolve(player,
                 Rac1GoldWeaponClient.isGold(player, InteractionHand.MAIN_HAND, player.getMainHandItem()));
         if (cast == null) return null;
@@ -158,7 +160,7 @@ final class MineGloveFx {
         for (int i = 0; i < 40; i++) {
             var to = from.add(movement);
             if (!MineGloveCast.loaded(level, new AABB(from, to))) return null;
-            var hit = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.WATER, player));
+            var hit = TriangleRays.clip(level, new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.WATER, player));
             if (hit.getType() != HitResult.Type.MISS) return hit;
             from = to;
             movement = movement.add(0, -MineGloveCast.GRAVITY, 0);

@@ -83,7 +83,10 @@ public final class WrenchActions {
 
     public static boolean normalAttackAllowed(ServerPlayer player) {
         Session session = SESSIONS.get(player.getUUID());
-        return !Rac1GoldBoltStage.blocks(player) && (session == null || session.ground == null
+        return !Rac1GoldBoltStage.blocks(player)
+                && !com.github.giannigr.racmc.crank.CrankServer.ownsTravel(player)
+                && !com.github.giannigr.racmc.kerwan.KerwanCableTravel.ownsTravel(player)
+                && (session == null || session.ground == null
                 && session.state.canStartAt(player.serverLevel().getGameTime()));
     }
 
@@ -170,6 +173,8 @@ public final class WrenchActions {
     static boolean valid(ServerPlayer player) {
         return !player.isSpectator() && !player.isSleeping() && !player.isPassenger()
                 && !Rac1GoldBoltStage.blocks(player)
+                && !com.github.giannigr.racmc.crank.CrankServer.ownsTravel(player)
+                && !com.github.giannigr.racmc.kerwan.KerwanCableTravel.ownsTravel(player)
                 && !player.isUsingItem()
                 && (player.getPose() == net.minecraft.world.entity.Pose.STANDING
                         || player.getPose() == net.minecraft.world.entity.Pose.CROUCHING)
@@ -476,7 +481,9 @@ public final class WrenchActions {
     /** Rechecked by P27's removal seam AFTER native BreakEvent, including with no reward handler. */
     public static boolean validHarvestLifecycle(net.minecraft.world.level.Level level,
             net.minecraft.core.BlockPos pos, Player player) {
-        if (player instanceof ServerPlayer server && Rac1GoldBoltStage.blocks(server)) return false;
+        if (player instanceof ServerPlayer server && (Rac1GoldBoltStage.blocks(server)
+                || com.github.giannigr.racmc.crank.CrankServer.ownsTravel(server)
+                || com.github.giannigr.racmc.kerwan.KerwanCableTravel.ownsTravel(server))) return false;
         Harvest context = harvest;
         if (context == null) return true; // Ordinary native mining is still P27-owned.
         var expected = context.candidate;

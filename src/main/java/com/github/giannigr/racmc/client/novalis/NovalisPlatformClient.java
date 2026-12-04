@@ -2,9 +2,11 @@ package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.client.RacMcClient;
-import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatformEntity;
+import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryNetwork;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksStoneEntity;
 import java.util.Set;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -31,6 +33,7 @@ public final class NovalisPlatformClient {
     @SubscribeEvent
     public static void registerRenderer(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(NovalisPlatformEntity.registeredType(), NovalisPlatformFallback::new);
+        event.registerEntityRenderer(WaterworksStoneEntity.registeredType(), WaterworksStoneFallback::new);
     }
 
     static void publishOriginal(NovalisLevelRender owner, Set<Integer> placements) {
@@ -45,9 +48,9 @@ public final class NovalisPlatformClient {
         }
     }
 
-    static boolean drawsFallback(NovalisPlatformEntity platform, int placement) {
-        return !(platform.level() instanceof ClientLevel world)
-                || drawsFallback(NovalisLevelDisplay.status(world, RacMcClient.media().generation()),
+    static boolean drawsFallback(net.minecraft.world.entity.Entity entity, int placement) {
+        return !(entity.level() instanceof ClientLevel world)
+                || drawsFallback(Rac1LevelDisplay.status(world, RacMcClient.media().generation()),
                     originalPlacements.contains(placement));
     }
 
@@ -56,11 +59,13 @@ public final class NovalisPlatformClient {
     }
 
     private static void receive(Player recipient, PlatformCarryNetwork.Carry frame) {
-        if (!(recipient instanceof LocalPlayer player) || !player.level().dimension().equals(NovalisLevel.LEVEL)) {
+        if (!(recipient instanceof LocalPlayer player) || !NovalisPlatforms.supportsLevel(player.level())) {
             return;
         }
         var step = frame.displacement();
-        if (player.level().getEntity(frame.entityId()) instanceof NovalisPlatformEntity platform) {
+        if (frame.entityId() == PlatformCarryNetwork.GROUND_FLOW) {
+            WaterworksSlide.acceptLocalFrame(player);
+        } else if (player.level().getEntity(frame.entityId()) instanceof NovalisPlatformEntity platform) {
             platform.alignLocalRider(frame.top(), step);
         }
         // Keep local walking/jumping input; this applies only the displacement accepted by the server.

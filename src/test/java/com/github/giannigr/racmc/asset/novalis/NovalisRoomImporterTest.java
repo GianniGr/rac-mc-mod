@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
+import com.github.giannigr.racmc.asset.Rac1TextureReader;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.disc.Rac1DiscTables;
 import com.github.giannigr.racmc.disc.Rac1LevelData;
@@ -62,12 +63,12 @@ class NovalisRoomImporterTest {
         palette[65] = 2;
         palette[66] = 3;
         palette[67] = 64;
-        var image = NovalisRoomTextures.indexed(new byte[] {8}, 0, 1, 1, palette, 0);
+        var image = Rac1TextureReader.readIndexed(new byte[] {8}, 0, 1, 1, palette, 0);
         assertEquals(0x80010203, image.pixel(0, 0));
         assertThrows(AssetFormatException.class, () ->
-                NovalisRoomTextures.indexed(new byte[] {8}, 1, 1, 1, palette, 0));
+                Rac1TextureReader.readIndexed(new byte[] {8}, 1, 1, 1, palette, 0));
         assertThrows(AssetFormatException.class, () ->
-                NovalisRoomTextures.indexed(new byte[] {8}, 0, 1, 1, palette, 1));
+                Rac1TextureReader.readIndexed(new byte[] {8}, 0, 1, 1, palette, 1));
     }
 
     @Test

@@ -106,11 +106,20 @@ public final class Rac1SoundBank {
     }
 
     public Tone tone(int cue) throws IOException {
-        if (cue < 0 || cue >= cues) throw new IOException("Missing bank cue");
-        int c = cueTable + cue * 12, grainOffset = b.getInt(c + 8);
-        if ((bytes[c + 4] & 255) != 1 || grainOffset < 0 || grainOffset % 40 != 0
-                || grainOffset / 40 >= grains) throw new IOException("Unsupported cue program");
-        int g = grainTable + grainOffset;
+        if (Byte.toUnsignedInt(cueHeader(cue).get(4)) != 1) throw new IOException("Unsupported cue program");
+        return toneAt(cue, 0);
+    }
+
+    /** Read a tone from an already identified and checked cue program. */
+    Tone toneAt(int cue, int relativeGrain) throws IOException {
+        var header = cueHeader(cue);
+        int first = header.getInt(8);
+        if (relativeGrain < 0 || relativeGrain >= Byte.toUnsignedInt(header.get(4))
+                || first < 0 || first % 40 != 0 || first / 40 + relativeGrain >= grains) {
+            throw new IOException("Invalid cue grain");
+        }
+        int c = cueTable + cue * 12;
+        int g = grainTable + first + relativeGrain * 40;
         if (b.getInt(g) != 1) throw new IOException("Unsupported cue opcode");
         int start = b.getInt(g + 8 + 0x10);
         SoundBytes.range(start, 16, sampleSize);
@@ -126,7 +135,7 @@ public final class Rac1SoundBank {
         var decoded = PsAdpcm.decode(Arrays.copyOfRange(bytes, samples, samples + sampleSize), start, end);
         String hash = SoundBytes.hash(Arrays.copyOfRange(bytes, samples + start,
                 samples + start + decoded.frames() * 16));
-        return new Tone(cue, grainOffset / 40, bytes[c] & 255, bytes[g + 9] & 255,
+        return new Tone(cue, first / 40 + relativeGrain, bytes[c] & 255, bytes[g + 9] & 255,
                 bytes[g + 10], bytes[g + 11] & 255, Short.toUnsignedInt(b.getShort(g + 22)),
                 Arrays.copyOfRange(bytes, c, c + 12), Arrays.copyOfRange(bytes, g, g + 40), hash, decoded);
     }

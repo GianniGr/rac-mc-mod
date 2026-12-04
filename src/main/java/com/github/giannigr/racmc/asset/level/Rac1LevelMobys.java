@@ -6,19 +6,23 @@ import static com.github.giannigr.racmc.asset.level.Rac1LevelDecode.*;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.MobyClassReader;
+import com.github.giannigr.racmc.asset.MobySequenceReader;
 import com.github.giannigr.racmc.asset.Rac1Animation;
 import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 import com.github.giannigr.racmc.asset.Rac1Skeleton;
 import com.github.giannigr.racmc.asset.Rac1SkinnedMesh;
 import com.github.giannigr.racmc.disc.Rac1ClassEntry;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
+import com.github.giannigr.racmc.swingshot.AuthoredVersaTargets;
+import com.github.giannigr.racmc.swingshot.SwingshotTarget;
+import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
-/** Mesh-backed, inert gameplay placements. */
+/** Draw meshes from the gameplay placement table. World behavior is admitted separately. */
 final class Rac1LevelMobys {
     static final int STRIDE = 0x78;
     private Rac1LevelMobys() {}
@@ -26,7 +30,8 @@ final class Rac1LevelMobys {
     static ByteBuffer read(Rac1LevelMedia source, Rac1MediaLease lease, ByteBuffer mapping, Rac1LevelScenery scenery)
             throws AssetFormatException, IOException {
         var profile = source.profile();
-        var placements = table(source.gameplay(), 0x44, profile.mobys(), STRIDE);
+        var placements = Rac1MobyPlacement.table(source);
+        var versaTargets = AuthoredVersaTargets.forArt(profile.level());
         var bits = new HashMap<Integer, Integer>();
         for (int at = (profile.terrain() + profile.ties()) * 8;
              at < mapping.limit(); at += 8) {
@@ -34,19 +39,24 @@ final class Rac1LevelMobys {
         }
         for (int id = 0; id < profile.mobys(); id++) {
             int at = id * STRIDE;
-            require(placements.getInt(at) == STRIDE, "invalid moby placement record size");
-            int clazz = placements.getInt(at + 0x18);
-            if (!profile.staticMobys().contains(clazz)) continue;
+            int clazz = Rac1MobyPlacement.classId(placements, id);
+            var target = versaTargets == null ? null : versaTargets.entryAt(id);
+            if (target == null && !profile.staticMobys().contains(clazz)) continue;
             checkpoint(lease);
             try {
                 var key = new ClassKey(SceneryKind.MOBY, clazz);
-                var transform = transform(placements, at);
+                var placement = Rac1MobyPlacement.decode(profile.level(), placements, id);
+                if (target != null) {
+                    validateTargetPlacement(target, placement, placements.getInt(at + 0x0c));
+                }
                 var mesh = scenery.meshes().get(key);
                 if (mesh == null) {
                     var entry = source.coreIndex().mobyClass(clazz);
-                    var tint = new Tint(placements.getInt(at + 0x64), placements.getInt(at + 0x68),
-                            placements.getInt(at + 0x6c), u8(placements, at + 0x70));
-                    mesh = mesh(scenery.blob(entry), entry, scenery, tint, -1);
+                    var blob = scenery.blob(entry);
+                    var tint = tint(placements, at);
+                    mesh = profile.level() == Rac1ArtLevel.NOVALIS && NovalisDryMotion.includes(clazz)
+                            ? NovalisDryMotion.read(blob, entry, scenery, tint) : mesh(blob, entry, scenery, tint, -1);
+                    if (target != null) validateTargetMesh(target.kind(), mesh);
                     scenery.meshes().put(key, mesh);
                 }
                 float distance = placements.getInt(at + 0x20);
@@ -54,8 +64,13 @@ final class Rac1LevelMobys {
                 int bit = placements.getInt(at + 0x5c) == 0
                         ? bits.getOrDefault(placements.getInt(at + 0x0c), Rac1LevelVisibility.ALWAYS_VISIBLE)
                         : Rac1LevelVisibility.ALWAYS_VISIBLE;
-                scenery.addInstance(id, key, bit, distance, transform, mesh, List.of());
+                scenery.addInstance(placement.row(), key, bit, distance, placement.sourcePose(), mesh, List.of());
             } catch (AssetFormatException malformed) {
+                if (target != null) {
+                    LogUtils.getLogger().debug("Original {} Versa-Target art at row {} unavailable",
+                            profile.level(), id, malformed);
+                    continue;
+                }
                 throw new AssetFormatException("Moby " + id + " (class " + clazz + "): "
                         + malformed.getMessage(), malformed);
             }
@@ -64,15 +79,25 @@ final class Rac1LevelMobys {
         return placements;
     }
 
+    static void validateTargetPlacement(AuthoredVersaTargets.Entry target, Rac1MobyPlacement placement, int uid)
+            throws AssetFormatException {
+        require(placement.row() == target.row() && placement.classId() == target.kind().classId()
+                && target.matches(placement.sourcePose())
+                && (target.uid().isEmpty() || target.uid().getAsInt() == uid),
+                "mismatched authored Versa-Target placement");
+    }
+
+    static void validateTargetMesh(SwingshotTarget.Kind kind, Mesh mesh) throws AssetFormatException {
+        int triangles = kind == SwingshotTarget.Kind.PULL ? 264 : 528;
+        require(mesh.faces().size() == triangles
+                        && mesh.faces().stream().allMatch(face -> face.material().texture() != null),
+                "incomplete authored Versa-Target mesh");
+    }
+
     static Mesh mesh(ByteBuffer blob, Rac1ClassEntry entry, Rac1LevelScenery scenery,
                      Tint tint, int poseSequence) throws AssetFormatException {
-        require(fits(blob, 0, MobyClassReader.HEADER_SIZE), "missing moby class header");
-        byte[] raw = new byte[blob.limit()];
-        blob.get(0, raw);
-        var reader = MobyClassReader.of(raw);
+        var reader = reader(blob);
         var geometry = reader.readMesh();
-        var metadata = reader.readMaterialMetadata();
-        require(geometry.vertexCount() > 0 && geometry.triangleCount() > 0, "missing moby draw mesh");
         float[] positions = geometry.positions();
         float[] normals = geometry.normals();
         if (poseSequence >= 0) {
@@ -80,6 +105,20 @@ final class Rac1LevelMobys {
             normals = new float[normals.length];
             pose(reader, geometry, poseSequence, positions, normals);
         }
+        return mesh(reader, geometry, entry, scenery, tint, positions, normals);
+    }
+
+    static MobyClassReader reader(ByteBuffer blob) throws AssetFormatException {
+        require(fits(blob, 0, MobyClassReader.HEADER_SIZE), "missing moby class header");
+        byte[] raw = new byte[blob.limit()];
+        blob.get(0, raw);
+        return MobyClassReader.of(raw);
+    }
+
+    static Mesh mesh(MobyClassReader reader, MobyClassReader.Mesh geometry, Rac1ClassEntry entry,
+            Rac1LevelScenery scenery, Tint tint, float[] positions, float[] normals) throws AssetFormatException {
+        var metadata = reader.readMaterialMetadata();
+        require(geometry.vertexCount() > 0 && geometry.triangleCount() > 0, "missing moby draw mesh");
         var vertices = new ArrayList<Vertex>(geometry.vertexCount());
         var materials = new HashMap<Integer, Material>();
         require(((tint.r() | tint.g() | tint.b()) & ~255) == 0 && tint.set() <= 15,
@@ -132,15 +171,25 @@ final class Rac1LevelMobys {
         require(sequence > 0, "missing scenery pose");
         var keys = reader.readSequence(sequence);
         require(keys.times().length == 1, "scenery pose must have one key");
+        var animation = animation(keys);
+        float[] matrices = Rac1AnimationEvaluator.evaluate(skeleton(reader), animation, 0, reader.scale());
+        Rac1AnimationEvaluator.pose(skin(geometry), matrices, positions, normals);
+    }
+
+    static Rac1Skeleton skeleton(MobyClassReader reader) throws AssetFormatException {
         var rig = reader.readSkeleton();
-        var skeleton = new Rac1Skeleton(rig.inverseBind(), rig.parents(), rig.restTranslations());
-        var animation = new Rac1Animation("scenery_pose", keys.times(), false, keys.rotations(),
+        return new Rac1Skeleton(rig.inverseBind(), rig.parents(), rig.restTranslations());
+    }
+
+    static Rac1Animation animation(MobySequenceReader.Keys keys) {
+        return new Rac1Animation("scenery_pose", keys.times(), keys.loop(), keys.rotations(),
                 keys.translationKeys(), keys.translationJoints(), keys.translationValues(),
                 keys.scaleKeys(), keys.scaleJoints(), keys.scaleValues(), keys.scaleInherited());
-        var skin = new Rac1SkinnedMesh(geometry.positions(), geometry.normals(), geometry.uvs(), geometry.indices(),
+    }
+
+    static Rac1SkinnedMesh skin(MobyClassReader.Mesh geometry) {
+        return new Rac1SkinnedMesh(geometry.positions(), geometry.normals(), geometry.uvs(), geometry.indices(),
                 geometry.materials(), geometry.joints(), geometry.weights());
-        float[] matrices = Rac1AnimationEvaluator.evaluate(skeleton, animation, 0, reader.scale());
-        Rac1AnimationEvaluator.pose(skin, matrices, positions, normals);
     }
 
     private static int multiply(int color, byte[] factors, int at) {
@@ -152,7 +201,12 @@ final class Rac1LevelMobys {
         return result;
     }
 
-    private static Transform transform(ByteBuffer data, int at) throws AssetFormatException {
+    static Tint tint(ByteBuffer placements, int at) {
+        return new Tint(placements.getInt(at + 0x64), placements.getInt(at + 0x68),
+                placements.getInt(at + 0x6c), u8(placements, at + 0x70));
+    }
+
+    static Transform transform(ByteBuffer data, int at) throws AssetFormatException {
         double scale = data.getFloat(at + 0x1c);
         double x = data.getFloat(at + 0x30), y = data.getFloat(at + 0x34), z = data.getFloat(at + 0x38);
         double ax = data.getFloat(at + 0x3c), ay = data.getFloat(at + 0x40), az = data.getFloat(at + 0x44);

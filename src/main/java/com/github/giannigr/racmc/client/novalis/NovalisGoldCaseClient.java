@@ -2,27 +2,31 @@ package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.RacMcMod;
+import com.github.giannigr.racmc.novalis.NovalisGoldCaseGeometry;
 import com.github.giannigr.racmc.novalis.NovalisGoldCaseGeometry.Target;
 import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork;
 import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork.Decision;
 import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork.Offer;
 import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork.Result;
+import com.github.giannigr.racmc.novalis.NovalisGoldCaseNetwork.Use;
 import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-/** Present only replies to this client's current, explicit native case use. */
+/** Present only replies to this client's current, explicit case use. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
 public final class NovalisGoldCaseClient implements NovalisGoldCaseNetwork.ClientSink {
     private static final long OPEN_WINDOW = TimeUnit.SECONDS.toNanos(5);
@@ -43,7 +47,8 @@ public final class NovalisGoldCaseClient implements NovalisGoldCaseNetwork.Clien
         }
 
         boolean matches(Minecraft game, Offer offer) {
-            return current(game) && target.weapon() == offer.weapon() && target.hit().getBlockPos().equals(offer.pos())
+            return current(game) && target.weapon() == offer.weapon()
+                    && (NovalisGoldRoom.original(scope.level()) || target.hit().getBlockPos().equals(offer.pos()))
                     && scope.level().getGameTime() < offer.expiresAt();
         }
     }
@@ -56,7 +61,29 @@ public final class NovalisGoldCaseClient implements NovalisGoldCaseNetwork.Clien
             var client = new NovalisGoldCaseClient();
             NovalisGoldCaseNetwork.client(client);
             NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, client::tick);
+            NeoForge.EVENT_BUS.addListener(InputEvent.InteractionKeyMappingTriggered.class, client::click);
         });
+    }
+
+    private void click(InputEvent.InteractionKeyMappingTriggered event) {
+        if (!event.isUseItem() || event.getHand() != InteractionHand.MAIN_HAND) return;
+        var game = Minecraft.getInstance();
+        var connection = game.getConnection();
+        if (game.screen != null || game.player == null || game.level == null || connection == null
+                || !connection.hasChannel(Use.TYPE) || !NovalisGoldRoom.original(game.level)) return;
+        var scope = new Scope(game.player, game.level, connection);
+        if (!scope.current(game)) return;
+        var target = NovalisGoldCaseGeometry.firstHit(game.level, game.player);
+        if (target == null) return;
+        expected = new Expected(scope, target, System.nanoTime());
+        event.setCanceled(true);
+        event.setSwingHand(false);
+        try {
+            PacketDistributor.sendToServer(new Use(target.weapon()));
+        } catch (RuntimeException failure) {
+            expected = null;
+            RacMcMod.LOGGER.warn("Gold Weapons case use could not be sent", failure);
+        }
     }
 
     private void tick(ClientTickEvent.Post event) {

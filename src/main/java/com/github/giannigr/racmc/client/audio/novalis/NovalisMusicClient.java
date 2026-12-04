@@ -13,6 +13,7 @@ import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
@@ -92,6 +93,7 @@ public final class NovalisMusicClient {
         int previousTrack;
         NovalisMusicPlayback playback;
         NovalisMusicRoute route;
+        NovalisDryAmbiencePlayback ambience;
         boolean unavailable;
         long nextCheck;
         long engineGeneration = ENGINE_GENERATION.get();
@@ -122,14 +124,16 @@ public final class NovalisMusicClient {
             if (job != null && job.owner == selection) job.worker.interrupt();
             if (playback != null) previousTrack = playback.currentTrack();
             suspend();
+            if (ambience != null) ambience.suspend();
             route = null;
             playback = null;
+            ambience = null;
             selection = null;
             unavailable = false;
         }
     }
 
-    private record Prepared(String key, NovalisMusicScore score) {}
+    private record Prepared(String key, NovalisMusicScore score, List<NovalisDryAmbience.Emitter> ambience) {}
     private record Job(Selection owner, Thread worker, CompletableFuture<Prepared> result) {}
 
     private NovalisMusicClient() {}
@@ -162,6 +166,15 @@ public final class NovalisMusicClient {
             // A generation change after the playback gate opened must not replay the entry intro.
             visit.opening = false;
         }
+        if (visit.ambience != null) {
+            if (mc.screen instanceof ShipTravelScreen || mc.options.getSoundSourceVolume(SoundSource.MASTER) <= 0
+                    || mc.options.getSoundSourceVolume(SoundSource.AMBIENT) <= 0) {
+                visit.ambience.suspend();
+            } else if (!mc.isPaused() && mc.gameRenderer.getMainCamera().isInitialized()) {
+                visit.ambience.tick(mc.getSoundManager(), mc.gameRenderer.getMainCamera().getPosition(),
+                        visit.activeNanos);
+            }
+        }
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -184,6 +197,7 @@ public final class NovalisMusicClient {
         if (visit.engineGeneration != engine) {
             visit.engineGeneration = engine;
             visit.suspend();
+            if (visit.ambience != null) visit.ambience.suspend();
         }
         boolean blocked = !mayPlay(mc);
         if (blocked && !visit.blocked) visit.suspend();
@@ -247,6 +261,7 @@ public final class NovalisMusicClient {
                 HANDOFF.play(mc, sound);
                 return sound;
             }, track, visit.opening);
+            if (!prepared.ambience.isEmpty()) visit.ambience = new NovalisDryAmbiencePlayback(prepared.ambience);
             visit.discKey = prepared.key;
         } catch (CompletionException failure) {
             var cause = failure.getCause();
@@ -265,11 +280,18 @@ public final class NovalisMusicClient {
                 try (var lease = open(media, owner, verifyKey)) {
                     if (lease.generation() != owner.generation) throw new IOException("Stale original music lease");
                     NovalisMusicScore score = null;
+                    List<NovalisDryAmbience.Emitter> ambience = List.of();
                     if (verifyKey == null) {
-                        score = kerwan ? KerwanMusicMedia.read(lease) : NovalisMusicMedia.read(lease);
+                        if (kerwan) {
+                            score = KerwanMusicMedia.read(lease);
+                        } else {
+                            var visit = NovalisMusicMedia.readVisit(lease);
+                            score = visit.music();
+                            ambience = visit.ambience();
+                        }
                     }
                     lease.checkValid();
-                    prepared = new Prepared(lease.discKey(), score);
+                    prepared = new Prepared(lease.discKey(), score, ambience);
                 }
                 result.complete(prepared);
             } catch (Exception failure) {

@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.rilgar.host;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.novalis.terrain.ArrivalOccupancy;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import com.github.giannigr.racmc.race.RilgarRaceLobby;
@@ -8,7 +9,6 @@ import com.github.giannigr.racmc.rilgar.RilgarCourseTransform;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -16,7 +16,6 @@ import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -105,9 +104,9 @@ final class RilgarHostSite {
     }
 
     private static @Nullable Vec3 floor(ServerLevel level, Vec3 point) {
-        var hit = level.clip(new ClipContext(point.add(0, SNAP_DEPTH, 0), point.add(0, -SNAP_DEPTH, 0),
+        var hit = TriangleRays.clip(level, new ClipContext(point.add(0, SNAP_DEPTH, 0), point.add(0, -SNAP_DEPTH, 0),
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
-        return hit.getType() == HitResult.Type.BLOCK && hit.getDirection() == Direction.UP
+        return !TriangleRays.misses(hit) && TriangleRays.normal(hit).y >= Math.sqrt(.5)
                 ? new Vec3(point.x, hit.getLocation().y, point.z) : null;
     }
 }

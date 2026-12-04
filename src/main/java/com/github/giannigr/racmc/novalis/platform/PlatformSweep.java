@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.novalis.platform;
 
+import com.github.giannigr.racmc.novalis.terrain.NovalisMeshContacts;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import java.util.List;
 import net.minecraft.server.level.FullChunkStatus;
@@ -8,7 +9,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-final class PlatformSweep {
+public final class PlatformSweep {
     private static final double EPSILON = 1E-7;
 
     private PlatformSweep() {}
@@ -34,11 +35,12 @@ final class PlatformSweep {
                 if (hits(start, step, obstacle)) return false;
             }
         }
-        return occupied.stream().noneMatch(body -> hits(start, step, body));
+        return NovalisMeshContacts.clearSweep(level, start, step)
+                && occupied.stream().noneMatch(body -> hits(start, step, body));
     }
 
     /** Sweep the center against the obstacle expanded by the moving body's half size. */
-    static boolean hits(AABB body, Vec3 step, AABB obstacle) {
+    public static boolean hits(AABB body, Vec3 step, AABB obstacle) {
         Vec3 start = body.getCenter();
         Vec3 end = start.add(step);
         AABB expanded = obstacle.inflate(body.getXsize() * 0.5 - EPSILON,

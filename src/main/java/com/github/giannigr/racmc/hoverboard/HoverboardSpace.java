@@ -1,5 +1,8 @@
 package com.github.giannigr.racmc.hoverboard;
 
+import com.github.giannigr.racmc.collision.TriangleMovement;
+import com.github.giannigr.racmc.rilgar.RilgarLiquid;
+import com.github.giannigr.racmc.rilgar.RilgarTerrain;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -12,12 +15,13 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
-/** Uses the same native shapes on a course and in an ordinary world. */
+/** Clips the board and standing rider together, including the admitted Rilgar terrain. */
 final class HoverboardSpace {
     static final float WIDTH = 0.78F;
     static final float HEIGHT = 0.24F;
     static final double DECK = 0.18;
-    private static final double STEP = 0.35;
+    static final double RAMP_STEP = 0.35;
+    private static final double BLOCK_STEP = 1.0;
     private static final double CONTACT = 0.08;
     private static final double EPSILON = 1.0E-6;
 
@@ -51,9 +55,12 @@ final class HoverboardSpace {
     }
 
     private static boolean safeStand(ServerLevel level, ServerPlayer rider, AABB bounds) {
+        var mesh = RilgarTerrain.mesh(level);
         if (!loaded(level, bounds.expandTowards(0, -CONTACT, 0)) || !level.noCollision(rider, bounds)
+                || (mesh != null && mesh.overlaps(bounds))
                 || !supported(level, rider, bounds, 0.001)) return false;
         var area = bounds.deflate(EPSILON).expandTowards(0, -0.02, 0);
+        if (RilgarLiquid.depth(level, area) > 0) return false;
         for (var pos : BlockPos.betweenClosed(BlockPos.containing(area.minX, area.minY, area.minZ),
                 BlockPos.containing(area.maxX, area.maxY, area.maxZ))) {
             var state = level.getBlockState(pos);
@@ -89,25 +96,22 @@ final class HoverboardSpace {
 
     static Path move(ServerLevel level, ServerPlayer rider, AABB bounds, Vec3 delta, boolean walking) {
         AABB sweep = bounds.expandTowards(delta).expandTowards(0, -CONTACT, 0);
-        if (walking) sweep = sweep.expandTowards(0, STEP, 0);
+        if (walking) sweep = sweep.expandTowards(0, RAMP_STEP, 0);
         if (!loaded(level, sweep)) return new Path(List.of(), Vec3.ZERO, true);
 
         Vec3 flat = clip(level, rider, bounds, delta);
         boolean clipped = flat.horizontalDistanceSqr() + EPSILON < delta.horizontalDistanceSqr();
         if (clipped && walking) {
-            double rise = clip(level, rider, bounds, new Vec3(0, STEP, 0)).y;
-            Vec3 across = clip(level, rider, bounds.move(0, rise, 0), new Vec3(delta.x, 0, delta.z));
-            AABB above = bounds.move(across).move(0, rise, 0);
-            double down = clip(level, rider, above, new Vec3(0, -rise - CONTACT, 0)).y;
-            double elevation = rise + down;
-            if (elevation > EPSILON && across.horizontalDistanceSqr() > flat.horizontalDistanceSqr() + EPSILON
-                    && supported(level, rider, above.move(0, down, 0), 0.001)) {
-                List<Vec3> offsets = new ArrayList<>(4);
-                appendAxes(offsets, across.add(0, rise, 0), delta);
-                appendAxis(offsets, 0, down, 0);
-                return new Path(offsets, across.add(0, elevation, 0),
-                        across.horizontalDistanceSqr() + EPSILON < delta.horizontalDistanceSqr());
+            // Keep the low route for short steps under an overhang. Only try the full rise
+            // when the short step cannot carry the whole movement.
+            var ramp = stepUp(level, rider, bounds, delta, RAMP_STEP, flat.horizontalDistanceSqr());
+            if (ramp != null && !ramp.blocked()) return ramp;
+            if (loaded(level, sweep.expandTowards(0, BLOCK_STEP - RAMP_STEP, 0))) {
+                var previous = ramp == null ? flat : ramp.end();
+                var step = stepUp(level, rider, bounds, delta, BLOCK_STEP, previous.horizontalDistanceSqr());
+                if (step != null) return step;
             }
+            if (ramp != null) return ramp;
         }
         List<Vec3> offsets = new ArrayList<>(4);
         appendAxes(offsets, flat, delta);
@@ -121,9 +125,38 @@ final class HoverboardSpace {
         return new Path(offsets, flat, clipped);
     }
 
+    private static @Nullable Path stepUp(ServerLevel level, ServerPlayer rider, AABB bounds, Vec3 delta,
+                                         double maxRise, double previousDistanceSqr) {
+        double rise = clip(level, rider, bounds, new Vec3(0, maxRise, 0)).y;
+        Vec3 across = clip(level, rider, bounds.move(0, rise, 0), new Vec3(delta.x, 0, delta.z));
+        double distanceSqr = across.horizontalDistanceSqr();
+        if (distanceSqr <= previousDistanceSqr + EPSILON) return null;
+
+        AABB above = bounds.move(across).move(0, rise, 0);
+        double down = clip(level, rider, above, new Vec3(0, -rise - CONTACT, 0)).y;
+        double elevation = rise + down;
+        if (elevation <= EPSILON || !supported(level, rider, above.move(0, down, 0), 0.001)) return null;
+
+        List<Vec3> offsets = new ArrayList<>(4);
+        appendAxes(offsets, across.add(0, rise, 0), delta);
+        appendAxis(offsets, 0, down, 0);
+        return new Path(offsets, across.add(0, elevation, 0),
+                distanceSqr + EPSILON < delta.horizontalDistanceSqr());
+    }
+
     private static Vec3 clip(ServerLevel level, Entity context, AABB bounds, Vec3 delta) {
+        var area = bounds.expandTowards(delta);
+        var entities = level.getEntityCollisions(context, area);
+        var mesh = RilgarTerrain.mesh(level);
+        if (mesh != null && TriangleMovement.near(mesh, area)) {
+            var shapes = new ArrayList<>(entities);
+            level.getBlockCollisions(context, area).forEach(shapes::add);
+            // The board emits the individual Y/major/minor segments to race timing.
+            // Only stepUp may add rise and descent; the kernel must not slide along a face.
+            return TriangleMovement.resolve(mesh, bounds, delta, shapes, false, 0).displacement();
+        }
         return Entity.collideBoundingBox(context, delta, bounds, level,
-                level.getEntityCollisions(context, bounds.expandTowards(delta)));
+                entities);
     }
 
     private static void appendAxes(List<Vec3> offsets, Vec3 actual, Vec3 requested) {

@@ -2,11 +2,14 @@ package com.github.giannigr.racmc.client.novalis;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.iso.Rac1MediaState;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
+import com.github.giannigr.racmc.novalis.NovalisGoldRoom;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import com.mojang.blaze3d.systems.RenderSystem;
 import java.lang.reflect.Field;
 import java.nio.file.Path;
@@ -79,6 +82,22 @@ class NovalisLevelTeardownTest {
             field(Minecraft.class, "instance").set(null, null);
             field(RenderSystem.class, "renderThread").set(null, oldRenderThread);
         }
+    }
+
+    @Test
+    void nativePresentationSelectionPreservesLevelSpecificFallback() throws Exception {
+        var select = Rac1LevelDisplay.class.getDeclaredMethod("presentation", ClientLevel.class);
+        select.setAccessible(true);
+        var dimension = field(Level.class, "dimension");
+        assertSame(NovalisLevelDisplay.PRESENTATION, select.invoke(null, level));
+        dimension.set(level, KerwanLevel.LEVEL);
+        assertSame(KerwanLevelPresentation.PROFILE, select.invoke(null, level));
+        dimension.set(level, RilgarRaceCourse.LEVEL);
+        assertSame(RilgarLevelPresentation.PROFILE, select.invoke(null, level));
+        dimension.set(level, AridiaLevel.KEY);
+        assertNull(select.invoke(null, level));
+        dimension.set(level, NovalisGoldRoom.LEVEL);
+        assertNull(select.invoke(null, level));
     }
 
     @Test
@@ -207,7 +226,8 @@ class NovalisLevelTeardownTest {
             var started = new CountDownLatch(1);
             var interrupted = new CountDownLatch(1);
             var prepared = new NovalisLevelScene(new Matrix4d(), Vec3.ZERO, 1, null, null,
-                    List.of(), List.of(), List.of(), List.of(), 3, null, Map.of());
+                    List.of(), List.of(), List.of(), List.of(), 3, null, Map.of(), Map.of(), Map.of(),
+                    null, null, Map.of(), Map.of(), -1, Map.of());
             load.start(level, generation, () -> {
                 started.countDown();
                 for (;;) {
@@ -270,7 +290,8 @@ class NovalisLevelTeardownTest {
 
     private static CountingPages installUnuploadedRender() throws ReflectiveOperationException {
         var scene = new NovalisLevelScene(new Matrix4d(), Vec3.ZERO, 1, null, null,
-                List.of(), List.of(), List.of(), List.of(), 3, PAD, Map.of());
+                List.of(), List.of(), List.of(), List.of(), 3, PAD, Map.of(), Map.of(), Map.of(),
+                null, null, Map.of(), Map.of(), -1, Map.of());
         var render = new NovalisLevelRender(scene, NovalisLevelDisplay.PRESENTATION.hooks());
         NovalisPlatformClient.publishOriginal(render, Set.of(1));
         var resources = new CountingPages();

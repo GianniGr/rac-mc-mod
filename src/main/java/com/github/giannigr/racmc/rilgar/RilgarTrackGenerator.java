@@ -1,7 +1,14 @@
 package com.github.giannigr.racmc.rilgar;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
+import com.github.giannigr.racmc.collision.OriginalCollisionGenerator;
+import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
+import com.github.giannigr.racmc.collision.TriangleMovement;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionStorage;
 import com.mojang.serialization.MapCodec;
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -36,14 +43,17 @@ import net.neoforged.neoforge.registries.RegisterEvent;
 
 /** Generates the existing course and independent city terrain in ordinary worldgen. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
-public final class RilgarTrackGenerator extends ChunkGenerator {
+public final class RilgarTrackGenerator extends ChunkGenerator implements OriginalCollisionGenerator {
     private static final ResourceLocation ID =
             ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "rilgar_track");
     private static final int MIN_Y = 0;
     private static final int HEIGHT = 160;
+    private static final BlockPos RETURN_MARKER = BlockPos.containing(RilgarCity.LANDING);
     private static final MapCodec<RilgarTrackGenerator> CODEC =
             Biome.CODEC.fieldOf("biome").xmap(RilgarTrackGenerator::new, generator -> generator.biome).stable();
     private final Holder<Biome> biome;
+    private OriginalCollisionProfile originalProfile;
+    private volatile NovalisCollisionIdentity original = NovalisCollisionIdentity.NATIVE;
 
     private RilgarTrackGenerator(Holder<Biome> biome) {
         super(new FixedBiomeSource(biome));
@@ -61,8 +71,44 @@ public final class RilgarTrackGenerator extends ChunkGenerator {
     }
 
     @Override
+    public void validateOriginal(OriginalCollisionProfile profile, Rac1StaticCollision.Result collision) throws IOException {
+        var mesh = collision.mesh();
+        if (!RilgarCollisionProfile.supports(profile) || RilgarCity.originalLanding(mesh) == null) {
+            throw new IOException("Original Rilgar waterfront arrival is not supported");
+        }
+        var grid = Stream.concat(RilgarRaceCourse.startGrid().stream(), Stream.of(RilgarRaceCourse.entry(), RilgarRaceCourse.exit()));
+        boolean unsafeGrid = grid.map(pose -> RilgarRaceCourse.boardEnvelope(pose.position()))
+                .anyMatch(body -> mesh.overlaps(body) || !TriangleMovement.supported(mesh, body));
+        if (unsafeGrid || RilgarRaceCourse.recoverySpots().stream().anyMatch(pose ->
+                RilgarRaceCourse.fitRecoveryFeet(mesh, pose.position()) == null)) {
+            throw new IOException("Original Rilgar course stance is not supported");
+        }
+    }
+
+    @Override
+    public void enableOriginal(OriginalCollisionProfile profile, NovalisCollisionIdentity identity) {
+        if (!RilgarCollisionProfile.supports(profile) || original.original() || !identity.original()
+                || identity.profile() != profile.version() || !profile.digests().contains(identity.digest())) {
+            throw new IllegalStateException("Rilgar generation mode is already fixed or invalid");
+        }
+        originalProfile = profile;
+        original = identity;
+    }
+
+    boolean usesOriginalCollision() {
+        return original.original();
+    }
+
+    @Override
     public CompletableFuture<ChunkAccess> fillFromNoise(
             Blender blender, RandomState random, StructureManager structures, ChunkAccess chunk) {
+        if (usesOriginalCollision()) {
+            NovalisCollisionStorage.stamp(originalProfile, chunk, original);
+            if (chunk.getPos().equals(new ChunkPos(RETURN_MARKER)) && !chunk.isOutsideBuildHeight(RETURN_MARKER)) {
+                chunk.setBlockState(RETURN_MARKER, RilgarLandingBlock.plateState(), false);
+            }
+            return CompletableFuture.completedFuture(chunk);
+        }
         var city = RilgarCityTerrain.cells(chunk.getPos());
         city.forEach((pos, state) -> {
             if (!chunk.isOutsideBuildHeight(pos)) chunk.setBlockState(pos, state, false);
@@ -82,6 +128,12 @@ public final class RilgarTrackGenerator extends ChunkGenerator {
         int bottom = height.getMinBuildHeight();
         var states = new BlockState[height.getHeight()];
         Arrays.fill(states, Blocks.AIR.defaultBlockState());
+        if (usesOriginalCollision()) {
+            if (x == RETURN_MARKER.getX() && z == RETURN_MARKER.getZ() && !height.isOutsideBuildHeight(RETURN_MARKER)) {
+                states[RETURN_MARKER.getY() - bottom] = RilgarLandingBlock.plateState();
+            }
+            return new NoiseColumn(bottom, states);
+        }
         var chunk = new ChunkPos(x >> 4, z >> 4);
         RilgarCityTerrain.cells(chunk).forEach((pos, cell) -> {
             if (pos.getX() == x && pos.getZ() == z && !height.isOutsideBuildHeight(pos)) {

@@ -75,12 +75,22 @@ final class KerwanTerrainLayout {
                 paint(58.25, 62.25, false);
             }
 
+            paintDeparture(x, z);
+            return states;
+        }
+
+        BlockState[] fillOriginal(int x, int z) {
+            Arrays.fill(states, AIR);
+            paintDeparture(x, z);
+            return states;
+        }
+
+        private void paintDeparture(int x, int z) {
             var departure = KerwanLevel.DEPARTURE_FLOOR;
             int marker = departure.getY() - bottom;
             if (departure.getX() == x && departure.getZ() == z && marker >= 0 && marker < states.length) {
                 states[marker] = DEPARTURE_FLOOR;
             }
-            return states;
         }
 
         private void paint(double low, double high, boolean covered) {

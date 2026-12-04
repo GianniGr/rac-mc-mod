@@ -31,6 +31,7 @@ public final class Rac1ShopPurchases {
     public interface Account {
         long balance();
         long revision();
+        default boolean carries(Rac1ShopOffer offer) { return true; }
         boolean commit(Rac1ShopDelivery delivery,long expectedBalance,long expectedRevision);
     }
     private record Request(boolean buy,UUID quote,int quantity,Rac1ShopOffer offer) {}
@@ -141,6 +142,7 @@ public final class Rac1ShopPurchases {
         return result;
     }
     private Rac1ShopDelivery.Staged stage(Inventory inventory,Item weapon,Rac1ShopOffer offer,int quantity,Account account) {
+        if (!account.carries(offer)) return new Rac1ShopDelivery.Staged(null,Rac1ShopDelivery.Failure.STALE_OFFER);
         return offer==Rac1ShopOffer.BLASTER
                 ? planner.stage(inventory,weapon,Rac1ShopDelivery.offer(inventory,weapon),quantity)
                 : selectedPlanner.stage(inventory,offer,quantity,false);

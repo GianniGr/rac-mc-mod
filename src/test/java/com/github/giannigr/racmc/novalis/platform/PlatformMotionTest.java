@@ -4,12 +4,49 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.giannigr.racmc.aridia.AridiaLiftRoutes;
+import java.util.List;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class PlatformMotionTest {
+    @Test
+    void runtimeInterpolationAndActivationComeFromAuthoredData() {
+        var route = new PlatformRoute(42, 651, 1, .1, 40, 4, 8, PlatformRoute.Activation.CYCLIC,
+                false, 0, List.of(Vec3.ZERO, new Vec3(4, 0, 0), new Vec3(4, 0, 3)),
+                List.of(0d, .25, 1d));
+        assertEquals(new Vec3(2, 0, 0), route.at(.125));
+        assertEquals(new Vec3(4, 0, 1.5), route.at(.625));
+        var home = PlatformMotion.atHome(route);
+        assertEquals(Vec3.ZERO, route.at(home.progress()));
+        for (int i = 0; i < 4; i++) home = home.demand(route, false, false, false);
+        var moving = home.demand(route, false, false, false).advance(route);
+        assertEquals(1, moving.direction());
+        assertEquals(.025, moving.progress());
+    }
+
+    @Test
+    void aridiaLiftsStartAtTheUpperStopAndHonorCallsInBothDirections() {
+        for (var lift : AridiaLiftRoutes.ALL) {
+            var home = PlatformMotion.atHome(lift);
+            assertEquals(lift.stop(true), lift.at(home.progress()));
+            assertTrue(home.armed());
+            var descending = home.demand(lift, false, false, true);
+            assertEquals(-1, descending.direction());
+            assertEquals(home.progress(), PlatformMotion.load(descending.save(), lift).progress());
+            int travel = 0;
+            while (descending.direction() != 0 && travel <= lift.travelTicks() + 10) {
+                descending = descending.advance(lift);
+                travel++;
+            }
+            assertEquals(lift.travelTicks() + 10, travel);
+            assertEquals(lift.stop(false), lift.at(descending.progress()));
+            assertEquals(1, descending.demand(lift, false, false, true).direction());
+        }
+    }
+
     @Test
     void craterRequiresRearmOrCallAndReachesBothAuthoredStops() {
         var lift = PlatformRoute.CRATER;

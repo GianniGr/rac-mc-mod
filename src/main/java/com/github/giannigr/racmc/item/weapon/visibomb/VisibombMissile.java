@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.visibomb;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import com.github.giannigr.racmc.item.weapon.visibomb.VisibombNetwork.Kind;
 import java.util.ArrayList;
@@ -124,17 +125,19 @@ public final class VisibombMissile extends Projectile {
                 blast(server, entity.getLocation(), entity, crate,
                         () -> stillDirect(server, from, to, entity));
             }
-        } else if (solid.getType() == HitResult.Type.BLOCK) {
-            var state = server.getBlockState(solid.getBlockPos());
-            var crate = RangedCrateHits.capture(server, solid);
-            if (EventHooks.onProjectileImpact(this, solid) || !flight.active()
+        } else if (solid instanceof TriangleRays.MeshHit mesh) {
+            blast(server, stop.add(mesh.triangle().normal().scale(.02)), null);
+        } else if (solid instanceof BlockHitResult block && !TriangleRays.misses(block)) {
+            var state = server.getBlockState(block.getBlockPos());
+            var crate = RangedCrateHits.capture(server, block);
+            if (EventHooks.onProjectileImpact(this, block) || !flight.active()
                     || !position().equals(from) || !loaded(server, new AABB(from, stop).inflate(.5))
-                    || state != server.getBlockState(solid.getBlockPos())) {
+                    || state != server.getBlockState(block.getBlockPos())) {
                 VisibombServer.end(flight);
             } else {
-                var normal = solid.getDirection().getNormal();
-                blast(server, stop.add(.02 * normal.getX(), .02 * normal.getY(), .02 * normal.getZ()), solid, crate,
-                        () -> stillDirect(server, from, to, solid));
+                var normal = block.getDirection().getNormal();
+                blast(server, stop.add(.02 * normal.getX(), .02 * normal.getY(), .02 * normal.getZ()), block, crate,
+                        () -> stillDirect(server, from, to, block));
             }
         } else {
             setPos(to);
@@ -263,7 +266,7 @@ public final class VisibombMissile extends Projectile {
 
     private boolean visible(ServerLevel level, Vec3 to, BlockPos allow) {
         var hit = clip(level, position(), to, this);
-        return hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(allow);
+        return TriangleRays.misses(hit) || TriangleRays.hitsBlock(hit, allow);
     }
 
     static boolean clearMuzzle(ServerPlayer owner) {
@@ -275,8 +278,8 @@ public final class VisibombMissile extends Projectile {
                 && clip(level, eye, muzzle, owner).getType() == HitResult.Type.MISS;
     }
 
-    private static net.minecraft.world.phys.BlockHitResult clip(ServerLevel level, Vec3 from, Vec3 to, Entity source) {
-        return level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, source));
+    private static HitResult clip(ServerLevel level, Vec3 from, Vec3 to, Entity source) {
+        return TriangleRays.clip(level, new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, source));
     }
 
     private static boolean loaded(ServerLevel level, AABB area) {

@@ -1,15 +1,7 @@
 {
   "type": "racmc:novalis_gold_room",
   "generator": {
-    "type": "minecraft:flat",
-    "settings": {
-      "biome": "minecraft:the_void",
-      "features": false,
-      "lakes": false,
-      "layers": [
-        { "block": "minecraft:air", "height": 1 }
-      ],
-      "structure_overrides": []
-    }
+    "type": "racmc:novalis_gold_room",
+    "biome": "minecraft:the_void"
   }
 }

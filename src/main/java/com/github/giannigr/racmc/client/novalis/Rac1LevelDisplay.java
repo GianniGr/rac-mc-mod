@@ -1,21 +1,35 @@
 package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.asset.level.NovalisCrankArt;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelImporter;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay.Status;
+import com.github.giannigr.racmc.client.render.Rac1WrenchItemRenderer;
 import com.github.giannigr.racmc.iso.Rac1DiscCatalog;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
+import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorWater;
+import com.github.giannigr.racmc.novalis.terrain.NovalisWaterVolume;
+import com.github.giannigr.racmc.sound.NovalisCrankAudio;
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
+import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
@@ -23,29 +37,28 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
+import org.jetbrains.annotations.Nullable;
 
 /** Owns the one original exterior scene for the exact attached client level and verified selection. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
 public final class Rac1LevelDisplay {
     private static final NovalisLevelLoad<NovalisLevelScene> LOAD = new NovalisLevelLoad<>();
+    private static final NovalisReturnPresentation RETURN = new NovalisReturnPresentation();
+    private static final Component RETURNING = Component.translatable("screen.racmc.novalis_return.loading");
+    private static final Map<ResourceKey<Level>, Rac1LevelPresentation> PRESENTATIONS =
+            Stream.of(NovalisLevelDisplay.PRESENTATION, KerwanLevelPresentation.PROFILE,
+                    AridiaLevelPresentation.PROFILE, RilgarLevelPresentation.PROFILE)
+                    .collect(Collectors.toUnmodifiableMap(Rac1LevelPresentation::dimension, Function.identity()));
     private static NovalisLevelRender render;
 
     private Rac1LevelDisplay() {}
 
-    private static Rac1LevelPresentation presentation(ClientLevel level) {
-        if (level == null) {
-            return null;
-        }
-        var dimension = level.dimension();
-        if (dimension.equals(NovalisLevelDisplay.PRESENTATION.dimension())) {
-            return NovalisLevelDisplay.PRESENTATION;
-        }
-        if (dimension.equals(KerwanLevelPresentation.PROFILE.dimension())) {
-            return KerwanLevelPresentation.PROFILE;
-        }
-        return dimension.equals(RilgarLevelPresentation.PROFILE.dimension()) ? RilgarLevelPresentation.PROFILE : null;
+    private static @Nullable Rac1LevelPresentation presentation(@Nullable ClientLevel level) {
+        var profile = level == null ? null : PRESENTATIONS.get(level.dimension());
+        return profile != null && profile.hooks().available(level) ? profile : null;
     }
 
     /** Client-thread presentation status for the exact arrival level and accepted disc generation. */
@@ -62,14 +75,34 @@ public final class Rac1LevelDisplay {
         return LOAD.status(target, generation);
     }
 
+    public static NovalisCrankArt crankArt(ClientLevel level) {
+        return crankResourcesCurrent(level) ? render.crankArt() : null;
+    }
+
+    public static boolean readyRigidPart(ClientLevel level, long generation, int placement) {
+        return render != null && render.ready() && status(level, generation) == Status.READY
+                && render.hasAcceptedRigidPart(placement);
+    }
+
+    public static NovalisCrankAudio crankAudio(ClientLevel level) {
+        return crankResourcesCurrent(level) ? render.crankAudio() : null;
+    }
+
+    private static boolean crankResourcesCurrent(ClientLevel level) {
+        return level != null && render != null && render.ready()
+                && status(level, RacMcClient.media().generation()) == Status.READY;
+    }
+
     @SubscribeEvent
     public static void onTick(ClientTickEvent.Post event) {
         // Minecraft.stop can post shutdown before the enclosing tick reaches its Post event.
         if (LOAD.isClosed()) {
             return;
         }
-        ClientLevel level = Minecraft.getInstance().level;
+        var client = Minecraft.getInstance();
+        ClientLevel level = client.level;
         var media = RacMcClient.media();
+        observeReturn(client, media, System.nanoTime());
         var presentation = presentation(level);
         if (presentation == null || !mediaAvailable(media)) {
             retire();
@@ -78,9 +111,37 @@ public final class Rac1LevelDisplay {
         long generation = media.generation();
         if (!LOAD.matches(level, generation)) {
             retire();
+            var liquid = NovalisExteriorWater.volume(level);
             media.configuredPath().ifPresent(path ->
-                    LOAD.start(level, generation, () -> prepare(presentation, media, path, generation)));
+                    LOAD.start(level, generation, () -> prepare(presentation, media, path, generation, liquid)));
         }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onGui(RenderGuiEvent.Post event) {
+        if (LOAD.isClosed()) return;
+        var client = Minecraft.getInstance();
+        var media = RacMcClient.media();
+        long now = System.nanoTime();
+        observeReturn(client, media, now);
+        if (!RETURN.covers(client.level, status(client.level, media.generation()), now)) return;
+        var graphics = event.getGuiGraphics();
+        var pose = graphics.pose();
+        pose.pushPose();
+        try {
+            pose.translate(0, 0, 500);
+            graphics.fill(0, 0, graphics.guiWidth(), graphics.guiHeight(), 0xff12151b);
+            graphics.drawCenteredString(client.font, RETURNING, graphics.guiWidth() / 2,
+                    graphics.guiHeight() / 2 - 4, 0xffeeeeee);
+        } finally {
+            pose.popPose();
+        }
+    }
+
+    private static void observeReturn(Minecraft client, Rac1MediaManager media, long now) {
+        ClientLevel level = client.level;
+        RETURN.observe(client.getConnection(), level, level == null ? null : level.dimension(),
+                media.generation(), mediaAvailable(media), now);
     }
 
     @SubscribeEvent
@@ -88,11 +149,16 @@ public final class Rac1LevelDisplay {
         if (LOAD.isClosed()) {
             return;
         }
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+            KerwanReturnAppearance.draw(event);
+            return;
+        }
         boolean opaque = event.getStage() == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS;
         if (!opaque && event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
             return;
         }
-        ClientLevel level = Minecraft.getInstance().level;
+        var client = Minecraft.getInstance();
+        ClientLevel level = client.level;
         var media = RacMcClient.media();
         long generation = media.generation();
         var presentation = presentation(level);
@@ -100,6 +166,10 @@ public final class Rac1LevelDisplay {
             retire();
             return;
         }
+        var renderer = event.getLevelRenderer();
+        if (renderer != client.levelRenderer) return;
+        var view = ((NovalisLevelViewAccess) renderer).racmc$novalisViewArea();
+        if (view == null || view.getLevelHeightAccessor() != level) return;
         if (LOAD.status(level, generation) == Status.UNAVAILABLE) {
             return;
         }
@@ -125,9 +195,10 @@ public final class Rac1LevelDisplay {
                 } else if (render.ready()) {
                     if (render.draw(event, shader, !opaque) && current(level, media, generation)) {
                         LOAD.opaqueDrawn(level, generation);
-                        var renderer = event.getLevelRenderer();
                         presentation.hooks().opaqueDrawn(level, renderer, render);
                         NovalisTerrainAppearance.cover(level, renderer, presentation.nativeArtBounds());
+                    } else if (!opaque && current(level, media, generation)) {
+                        render.drawSwingGlints(event, client);
                     }
                 }
             }
@@ -149,6 +220,7 @@ public final class Rac1LevelDisplay {
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+        RETURN.clear();
         retire();
     }
 
@@ -158,6 +230,7 @@ public final class Rac1LevelDisplay {
             return;
         }
         try {
+            RETURN.clear();
             LOAD.close();
         } finally {
             releaseRender();
@@ -183,7 +256,7 @@ public final class Rac1LevelDisplay {
 
         @SubscribeEvent public static void reload(RegisterClientReloadListenersEvent event) {
             if (!LOAD.isClosed()) {
-                event.registerReloadListener((ResourceManagerReloadListener) resources -> retire());
+                event.registerReloadListener((ResourceManagerReloadListener) resources -> logout(null));
             }
         }
     }
@@ -199,6 +272,11 @@ public final class Rac1LevelDisplay {
 
     static NovalisLevelScene prepare(Rac1LevelPresentation presentation, Rac1MediaManager media,
                                      Path path, long generation) throws Exception {
+        return prepare(presentation, media, path, generation, null);
+    }
+
+    private static NovalisLevelScene prepare(Rac1LevelPresentation presentation, Rac1MediaManager media,
+            Path path, long generation, @Nullable NovalisWaterVolume liquid) throws Exception {
         for (var profile : Rac1DiscCatalog.supported().profiles()) {
             Rac1MediaLease lease;
             try {
@@ -210,13 +288,16 @@ public final class Rac1LevelDisplay {
                 if (lease.generation() != generation) {
                     throw new IOException("Level selection changed.");
                 }
-                var art = Rac1LevelImporter.load(lease, presentation.artLevel());
+                var novalis = presentation.artLevel() == Rac1ArtLevel.NOVALIS
+                        ? Rac1LevelImporter.loadNovalisVisit(lease) : null;
+                var art = novalis == null ? Rac1LevelImporter.load(lease, presentation.artLevel()) : novalis.level();
                 if (art.level() != presentation.artLevel() || art.revision() != lease.revision()
                         || art.generation() != generation) {
                     throw new IOException("Level scene identity does not match the request.");
                 }
                 var scene = NovalisLevelScene.prepare(presentation.hooks().selectArt(art), presentation.sourceToWorld(),
-                        presentation.blocksPerUnit(), presentation.hooks());
+                        presentation.blocksPerUnit(), presentation.hooks(), novalis == null ? null : novalis.cranks(),
+                        novalis == null ? null : novalis.cues(), liquid);
                 lease.checkValid();
                 return scene;
             }
@@ -235,6 +316,7 @@ public final class Rac1LevelDisplay {
     private static void releaseRender() {
         try (var retired = render) {
             render = null;
+            if (retired != null && retired.crankArt() != null) Rac1WrenchItemRenderer.clearCrankTextures();
             NovalisTerrainAppearance.clearCoverage();
         }
     }

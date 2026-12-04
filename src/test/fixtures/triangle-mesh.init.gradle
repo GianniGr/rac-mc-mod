@@ -1,0 +1,23 @@
+// Use together with integration.init.gradle. Fixture code and all runtime data are opt-in.
+allprojects {
+    def path = project.findProperty('integrationDirectory')
+    if (path == null || !new File(path).isAbsolute()) {
+        throw new GradleException('Supply -PintegrationDirectory=<absolute private directory outside Git>')
+    }
+    def directory = file(path).canonicalFile
+    if (directory.toPath().startsWith(rootDir.canonicalFile.toPath())) {
+        throw new GradleException('Fixture build and runtime must be outside the repository')
+    }
+    layout.buildDirectory.set(new File(directory, 'build'))
+    afterEvaluate {
+        if (project.findProperty('integrationNamespace') != 'racmc_triangle_mesh') {
+            throw new GradleException('Supply -PintegrationNamespace=racmc_triangle_mesh')
+        }
+        sourceSets.main.java.srcDir('src/test/fixtures/triangle-mesh/java')
+        tasks.named('generateModMetadata').configure {
+            into(layout.buildDirectory.dir('generated/sources/modMetadata'))
+        }
+        neoForge.runs.server.gameDirectory = new File(directory, 'dedicated')
+        neoForge.runs.server.systemProperty('racmc.triangleMeshDedicatedProbe', 'true')
+    }
+}

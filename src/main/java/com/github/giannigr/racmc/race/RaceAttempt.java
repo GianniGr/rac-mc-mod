@@ -18,8 +18,12 @@ final class RaceAttempt {
     private long elapsed;
 
     RaceAttempt(RaceCourse course, List<RaceRival.Lane> lanes) {
+        this(lanes.stream().map(lane -> new RaceRival(lane, course.route())).toList(), course);
+    }
+
+    RaceAttempt(List<RaceRival> rivals, RaceCourse course) {
         this.course = course;
-        rivals = lanes.stream().map(lane -> new RaceRival(lane, course.route())).toList();
+        this.rivals = List.copyOf(rivals);
     }
 
     record Effect(boolean recover, boolean contact, int boostTicks) {}
@@ -40,13 +44,11 @@ final class RaceAttempt {
         if (sample.hazard() || course.outOfBounds(sample.feet())) return new Effect(true, false, 0);
 
         var progress = rider.progress;
-        for (RaceMotion motion : sample.motions()) {
-            progress.sweep(motion.from(), motion.to(), elapsed - 1 + motion.startFraction(),
-                    elapsed - 1 + motion.endFraction());
-        }
+        progress.sweepTick(sample.motions(), elapsed - 1);
         if (progress.finished()) return new Effect(false, false, 0);
-        boolean reversed = course.route().legs().get(progress.nextGate()).facesBackward(sample.feet(), sample.yaw());
-        rider.wrongWayTicks = sample.grounded() && reversed ? rider.wrongWayTicks + 1 : 0;
+        boolean reversed = sample.grounded()
+                && course.route().facesBackward(progress.nextGate(), sample.feet(), sample.yaw());
+        rider.wrongWayTicks = reversed ? rider.wrongWayTicks + 1 : 0;
         if (rider.wrongWayTicks > WRONG_WAY_RECOVERY_TICKS) return new Effect(true, false, 0);
 
         boolean contact = elapsed >= rider.nextContact && intersects(sample.motions(), rivalMotion);

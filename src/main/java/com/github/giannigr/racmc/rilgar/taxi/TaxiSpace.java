@@ -1,7 +1,12 @@
 package com.github.giannigr.racmc.rilgar.taxi;
 
+import com.github.giannigr.racmc.collision.TriangleMesh;
+import com.github.giannigr.racmc.collision.TriangleMovement;
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.novalis.terrain.ArrivalOccupancy;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.rilgar.RilgarLiquid;
+import com.github.giannigr.racmc.rilgar.RilgarTerrain;
 import java.util.Collection;
 import java.util.List;
 import java.util.function.Predicate;
@@ -16,10 +21,10 @@ import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
-/** Loaded-only clearance against native shapes, independent of the client mesh. */
+/** Loaded-only clearance for the taxi hull and passenger. */
 final class TaxiSpace {
     static final double SEAT_HEIGHT = .58;
     private static final double EPSILON = 1E-6;
@@ -42,6 +47,12 @@ final class TaxiSpace {
 
     static Vec3 seat(Vec3 pivot) { return pivot.add(0, SEAT_HEIGHT, 0); }
 
+    static @Nullable Vec3 fitPad(ServerLevel level, Vec3 anchor) {
+        var mesh = RilgarTerrain.mesh(level);
+        return mesh == null ? anchor : RilgarTerrain.fitFeet(mesh, anchor,
+                EntityType.PLAYER.getDimensions().makeBoundingBox(anchor), .5);
+    }
+
     static boolean ready(ServerLevel level, AABB area) {
         return ready(level, NovalisTerrainSupport.requiredChunks(area))
                 && area.minY >= level.getMinBuildHeight() && area.maxY <= level.getMaxBuildHeight()
@@ -56,14 +67,19 @@ final class TaxiSpace {
         });
     }
 
-    static boolean padPresent(ServerLevel level, TaxiRoute.Stop stop) {
-        var sole = AABB.ofSize(stop.pad.add(0, -.02, 0), .22, .04, .22);
-        return ready(level, sole) && level.getBlockCollisions(null, sole).iterator().hasNext();
+    static boolean padPresent(ServerLevel level, @Nullable Vec3 pad) {
+        if (pad == null) return false;
+        var sole = AABB.ofSize(pad.add(0, -.02, 0), .22, .04, .22);
+        if (!ready(level, sole)) return false;
+        var mesh = RilgarTerrain.mesh(level);
+        if (mesh == null) return level.getBlockCollisions(null, sole).iterator().hasNext();
+        return TriangleMovement.supported(mesh, EntityType.PLAYER.getDimensions().makeBoundingBox(pad), .001);
     }
 
     static boolean safeStand(ServerLevel level, ServerPlayer player, Vec3 feet) {
         AABB body = standing(player, feet);
         return ready(level, body) && NovalisTerrainSupport.hasSafeSupport(level, player, body)
+                && RilgarLiquid.depth(level, body) == 0
                 && ArrivalOccupancy.clear(level, player, body) && noBodies(level, player, body, body::intersects);
     }
 
@@ -75,24 +91,30 @@ final class TaxiSpace {
     }
 
     private static boolean visible(ServerLevel level, ServerPlayer player, Vec3 from, Vec3 to) {
-        return ready(level, new AABB(from, to).inflate(.01)) && level.clip(
-                new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player))
-                .getType() == HitResult.Type.MISS;
+        return ready(level, new AABB(from, to).inflate(.01)) && TriangleRays.misses(TriangleRays.clip(level,
+                new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player)));
     }
 
     static boolean clearStep(ServerLevel level, RilgarTaxiEntity taxi, ServerPlayer rider,
                              TaxiRoute.Pose from, TaxiRoute.Pose to) {
         AABB body = standing(rider, seat(from.pivot())).minmax(standing(rider, seat(to.pivot())));
+        var mesh = RilgarTerrain.mesh(level);
         if (!ready(level, body) || !level.noBlockCollision(taxi, body)
+                || (mesh != null && mesh.overlaps(body))
+                || RilgarLiquid.depth(level, body) > 0
                 || !ArrivalOccupancy.clear(level, rider, body)
                 || !noBodies(level, rider, body, body::intersects)
                 || BlockPos.betweenClosedStream(body.deflate(EPSILON)).anyMatch(pos ->
                     EntityType.PLAYER.isBlockDangerous(level.getBlockState(pos))
                     || !level.getFluidState(pos).isEmpty())) return false;
         for (AABB piece : HULL) {
-            if (!clearHull(level, taxi, rider, swept(piece, from, to))) return false;
+            if (!clearHull(level, taxi, rider, mesh, swept(piece, from, to))) return false;
         }
         return true;
+    }
+
+    static boolean hullClear(TriangleMesh mesh, TaxiRoute.Pose from, TaxiRoute.Pose to) {
+        return HULL.stream().map(piece -> swept(piece, from, to)).noneMatch(hull -> hull.crosses(mesh));
     }
 
     private static Hull swept(AABB piece, TaxiRoute.Pose from, TaxiRoute.Pose to) {
@@ -126,15 +148,20 @@ final class TaxiSpace {
             return overlapsAxis(shape, delta, forward, length) && overlapsAxis(shape, delta, side, width);
         }
 
+        boolean crosses(TriangleMesh mesh) {
+            return mesh.overlaps(bounds());
+        }
+
         private static boolean overlapsAxis(AABB shape, Vec3 delta, Vec3 axis, double extent) {
             double projected = (Math.abs(axis.x) * shape.getXsize() + Math.abs(axis.z) * shape.getZsize()) / 2;
             return Math.abs(delta.dot(axis)) < extent + projected - EPSILON;
         }
     }
 
-    private static boolean clearHull(ServerLevel level, RilgarTaxiEntity taxi, ServerPlayer player, Hull hull) {
+    private static boolean clearHull(ServerLevel level, RilgarTaxiEntity taxi, ServerPlayer player,
+                                     TriangleMesh mesh, Hull hull) {
         AABB area = hull.bounds();
-        if (!ready(level, area)) return false;
+        if (!ready(level, area) || (mesh != null && hull.crosses(mesh)) || RilgarLiquid.depth(level, area) > 0) return false;
         for (var shape : level.getBlockCollisions(taxi, area)) {
             for (AABB box : shape.toAabbs()) {
                 if (hull.overlaps(box)) return false;

@@ -49,6 +49,7 @@ public final class Rac1ClankRuntime {
     }
     private static boolean eligible(Control c) {
         return !Rac1GoldBoltStage.blocks(c.player)
+                && !com.github.giannigr.racmc.kerwan.KerwanCableTravel.ownsTravel(c.player)
                 &&c.player.level()==c.world&&c.session==Rac1ClankServer.session(c.player)
                 &&c.epoch==c.session.epoch()&&c.session.equipment().worn()
                 &&c.player.connection.isAcceptingMessages()

@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.novalis.terrain.ArrivalOccupancy;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
+import com.github.giannigr.racmc.rilgar.RilgarTerrain;
 import com.github.giannigr.racmc.rilgar.taxi.TaxiRoute.Stop;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -31,11 +32,11 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
+import org.jetbrains.annotations.Nullable;
 
 /** One reservation for the two-way link. A second waiting car is present only while the link is idle. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class RilgarTaxis {
-    private static final String RECOVERY = RacMcConstants.MOD_ID + ":rilgar_taxi_origin";
     private static final TicketType<UUID> TICKET =
             TicketType.create("racmc_rilgar_taxi", Comparator.<UUID>naturalOrder());
     private static final int ENTITY_TICKING = 2;
@@ -45,11 +46,15 @@ public final class RilgarTaxis {
     private static final Map<ServerLevel, RilgarTaxis> LEVELS = new IdentityHashMap<>();
 
     private final ServerLevel level;
+    private final Map<Stop, Vec3> pads = new EnumMap<>(Stop.class);
     private final Map<Stop, RilgarTaxiEntity> waiting = new EnumMap<>(Stop.class);
     private final Map<ServerPlayer, Recovery> recoveries = new IdentityHashMap<>();
     private Trip trip;
 
-    private RilgarTaxis(ServerLevel level) { this.level = level; }
+    private RilgarTaxis(ServerLevel level) {
+        this.level = level;
+        for (var stop : Stop.values()) pads.put(stop, TaxiSpace.fitPad(level, stop.pad));
+    }
 
     private static RilgarTaxis get(ServerLevel level) {
         return LEVELS.computeIfAbsent(level, RilgarTaxis::new);
@@ -76,7 +81,15 @@ public final class RilgarTaxis {
     public static void login(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player && origin(player) != null) {
             if (RilgarRaceCourse.LEVEL.equals(player.level().dimension()) && player.isAlive()) {
-                get(player.serverLevel()).recover(player, origin(player));
+                var service = get(player.serverLevel());
+                if (RilgarTaxiRecovery.standing(player.getPersistentData())) {
+                    if (!service.restore(player, origin(player), null)) {
+                        player.connection.disconnect(Component.literal(
+                                "Your Rilgar taxi return requires a loaded, clear dock. Retry once one is available."));
+                    }
+                } else {
+                    service.recover(player, origin(player));
+                }
             } else {
                 clearOrigin(player);
             }
@@ -85,6 +98,7 @@ public final class RilgarTaxis {
 
     @SubscribeEvent public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            RilgarTaxiPromptNetwork.clear(player);
             var service = LEVELS.get(player.serverLevel());
             if (service != null) service.depart(player, true);
         }
@@ -93,6 +107,8 @@ public final class RilgarTaxis {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void death(LivingDeathEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            RilgarTaxiPromptNetwork.clear(player);
+            if (RilgarTaxiRecovery.standing(player.getPersistentData())) clearOrigin(player);
             var service = LEVELS.get(player.serverLevel());
             if (service != null) service.depart(player, false);
         }
@@ -100,6 +116,8 @@ public final class RilgarTaxis {
 
     @SubscribeEvent public static void changedLevel(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            RilgarTaxiPromptNetwork.clear(player);
+            if (RilgarTaxiRecovery.standing(player.getPersistentData())) clearOrigin(player);
             var service = LEVELS.get(player.server.getLevel(event.getFrom()));
             if (service != null) service.depart(player, false);
         }
@@ -157,13 +175,14 @@ public final class RilgarTaxis {
     }
 
     private boolean canBoard(ServerPlayer rider, RilgarTaxiEntity taxi, Stop stop) {
-        return rider.serverLevel() == level && rider.isAlive() && !rider.isRemoved()
+        var pad = pads.get(stop);
+        return pad != null && rider.serverLevel() == level && rider.isAlive() && !rider.isRemoved()
                 && !rider.isSpectator() && !rider.isSleeping() && !rider.isFallFlying() && !rider.getAbilities().flying
                 && !rider.isPassenger() && !rider.isVehicle() && !rider.isShiftKeyDown() && rider.onGround()
                 && rider.connection != null && rider.connection.isAcceptingMessages()
                 && origin(rider) == null && taxi.position().equals(stop.dock) && live(taxi)
-                && rider.position().distanceToSqr(stop.pad) <= 1.65 * 1.65
-                && Math.abs(rider.getY() - stop.pad.y) <= .34
+                && rider.position().distanceToSqr(pad) <= 1.65 * 1.65
+                && Math.abs(rider.getY() - pad.y) <= .34
                 && TaxiSpace.safeStand(level, rider, rider.position()) && TaxiSpace.canReach(level, rider, taxi);
     }
 
@@ -180,7 +199,7 @@ public final class RilgarTaxis {
 
     private void refreshWaiting(Stop stop) {
         var taxi = waiting.get(stop);
-        if (TaxiSpace.padPresent(level, stop) && level.isPositionEntityTicking(BlockPos.containing(stop.dock))) {
+        if (TaxiSpace.padPresent(level, pads.get(stop)) && level.isPositionEntityTicking(BlockPos.containing(stop.dock))) {
             if (taxi == null || !live(taxi)) {
                 if (taxi != null) taxi.discard();
                 waiting.remove(stop);
@@ -209,7 +228,8 @@ public final class RilgarTaxis {
         }
         var from = travel.route.pose(0);
         var to = travel.route.pose(travel.route.length);
-        if (!TaxiSpace.safeStand(level, rider, source.other().pad)
+        var arrival = pads.get(source.other());
+        if (arrival == null || !TaxiSpace.safeStand(level, rider, arrival)
                 || !TaxiSpace.clearStep(level, taxi, rider, from, from)
                 || !TaxiSpace.clearStep(level, taxi, rider, to, to)) {
             finish(travel, "A taxi dock is blocked. Try again when it clears.");
@@ -255,7 +275,7 @@ public final class RilgarTaxis {
             return;
         }
         if (travel.distance >= route.length) {
-            if (stand(rider, taxi, route.source.other().pad)) {
+            if (stand(rider, taxi, pads.get(route.source.other()))) {
                 taxi.travelling(false);
                 waiting.put(route.source.other(), taxi);
                 finish(travel, "Arrived at the " + route.source.destination + ".");
@@ -305,7 +325,8 @@ public final class RilgarTaxis {
         if (message != null) tell(travel.rider, message);
     }
 
-    private boolean stand(ServerPlayer player, RilgarTaxiEntity taxi, Vec3 feet) {
+    private boolean stand(ServerPlayer player, RilgarTaxiEntity taxi, @Nullable Vec3 feet) {
+        if (feet == null) return false;
         var box = TaxiSpace.standing(player, feet);
         if (!TaxiSpace.safeStand(level, player, feet)) return false;
         try (var reservation = ArrivalOccupancy.reserve(level, player, box)) {
@@ -323,10 +344,10 @@ public final class RilgarTaxis {
     private boolean restore(ServerPlayer player, Stop origin, RilgarTaxiEntity taxi) {
         // Only use nearby stands at the same authored surface, never arbitrary terrain below an airborne car.
         for (var stop : List.of(origin, origin.other())) {
-            if (stand(player, taxi, stop.pad)) return true;
+            if (stand(player, taxi, pads.get(stop))) return true;
             for (var offset : List.of(new Vec3(1, 0, 0), new Vec3(-1, 0, 0),
                     new Vec3(0, 0, 1), new Vec3(0, 0, -1))) {
-                if (stand(player, taxi, stop.pad.add(offset))) return true;
+                if (stand(player, taxi, TaxiSpace.fitPad(level, stop.pad.add(offset)))) return true;
             }
         }
         return false;
@@ -380,7 +401,9 @@ public final class RilgarTaxis {
         seat.setInvisible(true);
         // Saved entity storage may not have loaded yet. The hold does not cross chunks and remains
         // unavailable for disembark until the full pad and its occupants have been checked.
-        if (!level.noBlockCollision(seat, box) || !level.addFreshEntity(seat)) return null;
+        var mesh = RilgarTerrain.mesh(level);
+        if (!level.noBlockCollision(seat, box) || (mesh != null && mesh.overlaps(box))
+                || !level.addFreshEntity(seat)) return null;
         if (seat.board(rider)) return seat;
         seat.discard();
         return null;
@@ -407,18 +430,14 @@ public final class RilgarTaxis {
     }
 
     private static void remember(ServerPlayer rider, Stop source) {
-        rider.getPersistentData().putInt(RECOVERY, source == Stop.LANDING ? 2 : 4);
+        RilgarTaxiRecovery.remember(rider.getPersistentData(), source == Stop.LANDING ? 2 : 4, false);
     }
 
     private static Stop origin(ServerPlayer rider) {
-        return switch (rider.getPersistentData().getInt(RECOVERY)) {
-            case 2 -> Stop.LANDING;
-            case 4 -> Stop.PLAZA;
-            default -> null;
-        };
+        return RilgarTaxiRecovery.origin(rider.getPersistentData());
     }
 
-    private static void clearOrigin(ServerPlayer rider) { rider.getPersistentData().remove(RECOVERY); }
+    private static void clearOrigin(ServerPlayer rider) { RilgarTaxiRecovery.clear(rider.getPersistentData()); }
 
     private static Set<ChunkPos> terminalChunks() {
         var chunks = new HashSet<ChunkPos>();

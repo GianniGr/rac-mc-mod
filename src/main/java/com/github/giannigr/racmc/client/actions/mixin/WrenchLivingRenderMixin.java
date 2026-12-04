@@ -1,7 +1,9 @@
 package com.github.giannigr.racmc.client.actions.mixin;
 
+import com.github.giannigr.racmc.client.actions.KerwanCablePlayerPose;
 import com.github.giannigr.racmc.client.actions.WrenchPlayerPoseHook;
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.world.entity.LivingEntity;
@@ -20,5 +22,8 @@ abstract class WrenchLivingRenderMixin {
     private void racmc$connectedWrenchRoot(LivingEntity entity, float yaw, float partialTick,
             PoseStack poses, MultiBufferSource buffers, int light, CallbackInfo callback) {
         WrenchPlayerPoseHook.applyModelRoot(entity, poses);
+        if (((LivingEntityRenderer<?, ?>) (Object) this).getModel() instanceof PlayerModel<?> model) {
+            KerwanCablePlayerPose.apply(model, entity, poses, partialTick);
+        }
     }
 }

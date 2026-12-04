@@ -28,10 +28,7 @@ public final class RaceClient {
     private static LocalPlayer owner;
     private static RaceView view;
     private static int age;
-    private static RaceScene previousScene;
-    private static RaceScene scene;
-    private static long sceneSequence;
-    private static int sceneAge;
+    private static final RivalPlayback rivals = new RivalPlayback();
 
     private RaceClient() {}
 
@@ -70,13 +67,8 @@ public final class RaceClient {
 
     private static void observe(Player recipient, RaceScene frame) {
         sync(Minecraft.getInstance());
-        if (recipient != owner || world == null || !world.dimension().location().equals(frame.dimension())
-                || frame.sequence() <= sceneSequence) return;
-        sceneSequence = frame.sequence();
-        previousScene = scene != null && scene.raceId().equals(frame.raceId())
-                && scene.gameTick() + 1 == frame.gameTick() ? scene : null;
-        scene = frame.racers().isEmpty() ? null : frame;
-        sceneAge = 0;
+        if (recipient != owner || world == null || !world.dimension().location().equals(frame.dimension())) return;
+        rivals.accept(frame);
     }
 
     @SubscribeEvent
@@ -84,23 +76,22 @@ public final class RaceClient {
         var client = Minecraft.getInstance();
         sync(client);
         if (view != null && ++age > (view.phase() == RaceView.Phase.RESULT ? 240 : 20)) view = null;
-        if (scene != null && ++sceneAge > 20) scene = previousScene = null;
-        RivalPresentation.tick(scene != null && scene.racers().stream().anyMatch(RaceScene.Racer::rival));
+        rivals.tick();
+        RivalPresentation.tick(rivals.hasRivals());
     }
 
     @SubscribeEvent
     public static void render(RenderLevelStageEvent event) {
         var client = Minecraft.getInstance();
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES
-                || client.level != world || client.player != owner || world == null || scene == null) return;
-        RivalPresentation.render(event, world, previousScene, scene);
+                || client.level != world || client.player != owner || world == null || !rivals.hasRivals()) return;
+        RivalPresentation.render(event, world, rivals);
     }
 
     private static void sync(Minecraft client) {
         if (client.level != world || client.player != owner) {
             view = null;
-            scene = previousScene = null;
-            sceneSequence = 0;
+            rivals.reset();
             RivalPresentation.reset();
             world = client.level;
             owner = client.player;

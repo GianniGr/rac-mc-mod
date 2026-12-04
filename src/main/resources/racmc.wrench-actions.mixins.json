@@ -5,7 +5,9 @@
   "compatibilityLevel": "JAVA_21",
   "client": [
     "WrenchPlayerModelMixin",
-    "WrenchLivingRenderMixin"
+    "WrenchLivingRenderMixin",
+    "CrankCameraMixin",
+    "CrankLookMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -18,11 +18,17 @@ import org.joml.Matrix4dc;
 record Rac1LevelPresentation(Rac1ArtLevel artLevel, ResourceKey<Level> dimension, Matrix4dc sourceToWorld,
                              double blocksPerUnit, BoundingBox nativeArtBounds, Hooks hooks) {
     interface Hooks {
+        default boolean available(ClientLevel level) { return true; }
         default Rac1LevelArt selectArt(Rac1LevelArt art) { return art; }
         default boolean includes(Instance instance) { return true; }
         default boolean isArrivalPad(Instance instance) { return false; }
         default int movingPlacement(Instance instance) { return -1; }
+        default Vec3 movingAnchor(Vec3 placedOrigin) { return placedOrigin; }
+        default boolean showUntrackedSupport() { return true; }
+        default boolean requiresTrackedPose(ClientLevel level, int placement) { return false; }
         default Map<Integer, Vec3> trackedPoses(ClientLevel level, float partialTick) { return Map.of(); }
+        default boolean isAcceptedRigidPart(Instance instance) { return false; }
+        default @Nullable Matrix4dc acceptedRigidPose(ClientLevel level, int placement, Matrix4dc rest) { return null; }
         default @Nullable NovalisLevelDepartureAppearance.Marker departureMarker() { return null; }
         default void opaqueDrawn(ClientLevel level, LevelRenderer renderer, NovalisLevelRender art) {}
         default void release(NovalisLevelRender art) {}

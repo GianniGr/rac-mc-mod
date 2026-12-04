@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.novalis.NovalisVisitAnchor.Phase;
 import net.minecraft.world.phys.Vec3;
@@ -12,6 +13,20 @@ import org.junit.jupiter.api.Test;
 
 final class NovalisVisitAnchorTest {
     private static final NovalisReturnAnchor BERTH = new NovalisReturnAnchor(new Vec3(21.5, 65, -38.5), 65, 0, true);
+
+    @Test
+    void aridiaPersistsOnlyItsTypedVisitAndExactBerth() {
+        var visit = new NovalisVisitAnchor(BERTH, Phase.ARIDIA);
+        var saved = visit.save();
+        assertEquals(3, saved.getInt("version"));
+        assertEquals("aridia_landing", saved.getString("route"));
+        assertEquals(java.util.Set.of("version", "route", "overworld"), saved.getAllKeys());
+        assertEquals(AridiaLevel.KEY, visit.phase().level);
+        assertTrue(visit.phase().preparesBerthOnDemand());
+        assertEquals(visit, NovalisVisitAnchor.read(saved));
+        saved.put("overworld", new NovalisReturnAnchor(BERTH.feet(), BERTH.yaw(), BERTH.pitch()).save());
+        assertNull(NovalisVisitAnchor.read(saved));
+    }
 
     @Test
     void betaFormatsRemainDirectRoomReturnsEvenForShipBerths() {
@@ -72,7 +87,34 @@ final class NovalisVisitAnchorTest {
         tag.getCompound("overworld").putDouble("y", Double.POSITIVE_INFINITY);
         assertNull(NovalisVisitAnchor.read(tag));
         assertThrows(IllegalArgumentException.class, () -> new NovalisVisitAnchor(
-                new NovalisReturnAnchor(Vec3.ZERO, 0, 0), Phase.EXTERIOR));
+                new NovalisReturnAnchor(Vec3.ZERO, 0, 0), Phase.KERWAN));
+    }
+
+    @Test
+    void operatorPhasesKeepTheOnFootPoseAndRejectShipOnlyRoutes() {
+        var origin = new NovalisReturnAnchor(new Vec3(2.75, 65, -5.25), 27, -16);
+        for (var phase : new Phase[]{Phase.EXTERIOR, Phase.LINKED_ROOM}) {
+            var visit = new NovalisVisitAnchor(origin, phase);
+            assertEquals(4, visit.save().getInt("version"));
+            assertEquals(visit, NovalisVisitAnchor.read(visit.save()));
+        }
+        var tag = new NovalisVisitAnchor(origin, Phase.EXTERIOR).save();
+        tag.putString("route", "rilgar_landing");
+        assertNull(NovalisVisitAnchor.read(tag));
+    }
+
+    @Test
+    void recoveryAndKnownCheckpointSurviveRestartWithoutStoringClientCoordinates() {
+        var visit = new NovalisVisitAnchor(BERTH, Phase.LINKED_ROOM, true, PlanetCheckpoint.NOVALIS_CRATER);
+        var tag = visit.save();
+        assertEquals(visit, NovalisVisitAnchor.read(tag));
+        assertEquals("novalis/crater", tag.getString("checkpoint"));
+        assertEquals(BERTH.save(), tag.getCompound("overworld"));
+        tag.putString("route", "aridia_landing");
+        assertNull(NovalisVisitAnchor.read(tag).checkpoint());
+        tag.putString("route", "novalis_gold_link");
+        tag.putString("checkpoint", "novalis/unverified");
+        assertNull(NovalisVisitAnchor.read(tag).checkpoint());
     }
 
     @Test

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /** A server-run rival: launch lane, fitted race rail, and rate changes from the course's pace rules. */
 final class RaceRival {
@@ -37,7 +38,10 @@ final class RaceRival {
         }
     }
 
-    private final Lane lane;
+    private final @Nullable Lane lane;
+    private final @Nullable OriginalRivalMotion original;
+    private final int number;
+    private final Pace pace;
     private final RaceProgress progress;
     private boolean launching = true;
     private boolean airborne;
@@ -50,19 +54,37 @@ final class RaceRival {
 
     RaceRival(Lane lane, RaceRoute route) {
         this.lane = lane;
+        original = null;
+        number = lane.number;
+        pace = lane.pace;
         progress = new RaceProgress(route);
         position = lane.launch.getFirst().feet;
         yaw = lane.yaw;
     }
 
-    int number() { return lane.number; }
+    RaceRival(int number, Pace pace, OriginalRivalMotion original, RaceRoute route) {
+        lane = null;
+        this.original = original;
+        this.number = number;
+        this.pace = pace;
+        progress = new RaceProgress(route);
+        position = original.feet();
+        yaw = original.yaw();
+    }
+
+    int number() { return number; }
     Vec3 position() { return position; }
     float yaw() { return yaw; }
     RaceProgress progress() { return progress; }
+
+    RaceCourse.Pose stagingPose(RaceCourse.Pose nativePose) {
+        return original == null ? nativePose : new RaceCourse.Pose(position, yaw);
+    }
+
     List<RaceMotion> tick(long elapsed, boolean ahead, List<RacePickup> pickups) {
         if (progress.finished()) return List.of();
-        List<RaceMotion> pieces = move(elapsed);
-        if (elapsed >= lane.pace.boostTicks && elapsed >= nextPickup) {
+        List<RaceMotion> pieces = original != null ? moveOriginal(original, elapsed) : moveNative(lane, elapsed);
+        if (elapsed >= pace.boostTicks && elapsed >= nextPickup) {
             for (RacePickup pickup : pickups) {
                 if (pickup.rivalTouches(pieces, airborne)) {
                     pickupTicks = Math.min(1200, pickupTicks + pickup.rivalBoostTicks());
@@ -72,11 +94,50 @@ final class RaceRival {
             }
         }
         if (pickupTicks > 0) pickupTicks--;
-        speed = lane.pace.approach(speed, elapsed, airborne, ahead, pickupTicks);
+        speed = pace.approach(speed, elapsed, airborne, ahead, pickupTicks);
         return pieces;
     }
 
-    private List<RaceMotion> move(long elapsed) {
+    private List<RaceMotion> moveOriginal(OriginalRivalMotion motion, long elapsed) {
+        if (motion.recoverBelowRoute()) progress.recovered(motion.feet());
+        var pieces = new ArrayList<RaceMotion>(OriginalRivalMotion.STEPS);
+        for (int step = 0; step < OriginalRivalMotion.STEPS; step++) {
+            var from = motion.feet();
+            double start = step / (double) OriginalRivalMotion.STEPS;
+            double end = (step + 1.0) / OriginalRivalMotion.STEPS;
+            var seam = motion.step(speed / OriginalRivalMotion.STEPS);
+            var to = motion.feet();
+            if (seam != null) {
+                double weight = seam.subtract(from).horizontalDistance() / to.subtract(from).horizontalDistance();
+                double split = Mth.lerp(weight, start, end);
+                if (split > start && split < end) {
+                    pieces.add(new RaceMotion(from, seam, start, split));
+                    from = seam;
+                    start = split;
+                }
+            }
+            pieces.add(new RaceMotion(from, to, start, end));
+        }
+        progress.sweepTick(pieces, elapsed - 1);
+        position = motion.feet();
+        yaw = motion.yaw();
+        airborne = motion.airborne();
+        if (progress.finished()) {
+            double finish = progress.finishTick() - (elapsed - 1);
+            pieces.removeIf(piece -> piece.startFraction() >= finish);
+            if (!pieces.isEmpty()) {
+                var last = pieces.getLast();
+                if (last.endFraction() > finish) {
+                    position = last.from().lerp(last.to(),
+                            (finish - last.startFraction()) / (last.endFraction() - last.startFraction()));
+                    pieces.set(pieces.size() - 1, new RaceMotion(last.from(), position, last.startFraction(), finish));
+                }
+            }
+        }
+        return pieces;
+    }
+
+    private List<RaceMotion> moveNative(Lane lane, long elapsed) {
         if (speed == 0) {
             progress.sweep(position, position, elapsed - 1, elapsed);
             return List.of(RaceMotion.stopped(position));

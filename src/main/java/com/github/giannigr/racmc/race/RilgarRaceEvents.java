@@ -34,9 +34,13 @@ public final class RilgarRaceEvents {
         RilgarRaceLobby.install(server -> race(server).lobbies);
         event.getDispatcher().register(Commands.literal("racmc_rilgar")
                 .then(Commands.literal("enter").requires(source -> source.hasPermission(2))
-                        .executes(ctx -> travel(ctx.getSource(), ctx.getSource().getPlayerOrException(), true)))
+                        .executes(ctx -> travel(ctx.getSource(), ctx.getSource().getPlayerOrException(),
+                                RaceTravel.Route.WATERFRONT))
+                        .then(Commands.literal("course").executes(ctx ->
+                                travel(ctx.getSource(), ctx.getSource().getPlayerOrException(), RaceTravel.Route.COURSE))))
                 .then(Commands.literal("leave").requires(source -> source.hasPermission(2))
-                        .executes(ctx -> travel(ctx.getSource(), ctx.getSource().getPlayerOrException(), false)))
+                        .executes(ctx -> travel(ctx.getSource(), ctx.getSource().getPlayerOrException(),
+                                RaceTravel.Route.RETURN)))
                 .then(Commands.literal("return").executes(ctx ->
                         returnFromShipVisit(ctx.getSource(), ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("start").executes(ctx -> start(ctx.getSource(), ctx.getSource().getPlayerOrException())))
@@ -60,14 +64,14 @@ public final class RilgarRaceEvents {
         return 0;
     }
 
-    private static int travel(CommandSourceStack source, ServerPlayer player, boolean enter) {
-        if (!enter && NovalisRoomVisit.isRilgarShipVisitor(player)) {
+    private static int travel(CommandSourceStack source, ServerPlayer player, RaceTravel.Route route) {
+        if (route == RaceTravel.Route.RETURN && NovalisRoomVisit.isRilgarShipVisitor(player)) {
             source.sendFailure(NovalisRoomVisit.rilgarReturnMessage("stand_on_pad"));
             return 0;
         }
         var state = state(player.server);
         RaceTravel.Request result = state.race.active(player) ? RaceTravel.Request.UNSAFE_SOURCE
-                : state.travel.request(player, enter);
+                : state.travel.request(player, route);
         var message = Component.translatable("command.racmc.rilgar.travel." + result.name().toLowerCase(Locale.ROOT));
         if (result != RaceTravel.Request.WAITING) {
             source.sendFailure(message);
@@ -77,9 +81,13 @@ public final class RilgarRaceEvents {
         return 1;
     }
 
-    private static int returnFromShipVisit(CommandSourceStack source, ServerPlayer player) {
+    public static boolean hasActiveRace(ServerPlayer player) {
         var state = SERVERS.get(player.server);
-        var result = state != null && state.race.active(player) ? NovalisRoomVisit.Result.STAND_ON_PAD
+        return state != null && state.race.active(player);
+    }
+
+    private static int returnFromShipVisit(CommandSourceStack source, ServerPlayer player) {
+        var result = hasActiveRace(player) ? NovalisRoomVisit.Result.STAND_ON_PAD
                 : NovalisRoomVisit.requestRilgarReturn(player);
         if (result != NovalisRoomVisit.Result.OK) {
             source.sendFailure(NovalisRoomVisit.rilgarReturnMessage(result.name().toLowerCase(Locale.ROOT)));

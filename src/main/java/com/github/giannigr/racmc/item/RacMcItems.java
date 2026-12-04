@@ -19,6 +19,8 @@ import com.github.giannigr.racmc.item.weapon.suckcannon.SuckCannonMagazine;
 import com.github.giannigr.racmc.item.weapon.taunter.TaunterItem;
 import com.github.giannigr.racmc.item.weapon.visibomb.VisibombGunItem;
 import com.github.giannigr.racmc.item.weapon.walloper.WalloperItem;
+import com.github.giannigr.racmc.novalis.NovalisNpcSite;
+import com.github.giannigr.racmc.novalis.NovalisNpcSpawnEgg;
 import com.github.giannigr.racmc.shifty.ShiftyPlacementItem;
 import com.github.giannigr.racmc.swingshot.SwingshotItem;
 import java.util.Collections;
@@ -141,6 +143,13 @@ public final class RacMcItems {
 
     public static final DeferredItem<HelgaSpawnEgg> HELGA_SPAWN_EGG =
             ITEMS.registerItem("helga_spawn_egg", HelgaSpawnEgg::new, new Item.Properties().stacksTo(1));
+
+    public static final DeferredItem<NovalisNpcSpawnEgg> PLUMBER_SPAWN_EGG =
+            ITEMS.registerItem("plumber_spawn_egg", props -> new NovalisNpcSpawnEgg(props, NovalisNpcSite.PLUMBER),
+                    new Item.Properties().stacksTo(1));
+    public static final DeferredItem<NovalisNpcSpawnEgg> CHAIRMAN_SPAWN_EGG =
+            ITEMS.registerItem("chairman_spawn_egg", props -> new NovalisNpcSpawnEgg(props, NovalisNpcSite.CHAIRMAN),
+                    new Item.Properties().stacksTo(1));
 
     public static final DeferredItem<Rac1WrenchItem> OMNIWRENCH =
             ITEMS.registerItem("omniwrench", Rac1WrenchItem::new, new Item.Properties());

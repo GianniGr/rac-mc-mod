@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.rilgar;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import java.util.List;
 import net.minecraft.core.registries.Registries;
@@ -11,6 +12,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /** Transport- and event-independent geometry in authoritative Minecraft coordinates. */
 public final class RilgarRaceCourse {
@@ -32,14 +34,27 @@ public final class RilgarRaceCourse {
     }
 
     /** A finite race plane with a planar unit forward vector and absolute world Y limits. */
-    public record Gate(Vec3 center, Vec3 forward, double halfWidth, double minY, double maxY) {
+    public record Gate(Vec3 center, Vec3 forward, Gate.Opening road, @Nullable Gate.Opening alternate) {
+        /** Signed left offsets from the gate midpoint, and absolute world heights. */
+        public record Opening(double minLateral, double maxLateral, double minY, double maxY) {
+            public Opening {
+                if (!Double.isFinite(minLateral) || !Double.isFinite(maxLateral) || minLateral >= maxLateral
+                        || !Double.isFinite(minY) || !Double.isFinite(maxY) || minY >= maxY) {
+                    throw new IllegalArgumentException("Invalid course opening");
+                }
+            }
+        }
+
         public Gate {
             if (!finite(center) || !finite(forward) || forward.y != 0 || forward.lengthSqr() < 1.0E-8
-                    || !Double.isFinite(halfWidth) || halfWidth <= 0
-                    || !Double.isFinite(minY) || !Double.isFinite(maxY) || minY > center.y || maxY <= center.y) {
+                    || road == null || road.minY() > center.y || road.maxY() <= center.y) {
                 throw new IllegalArgumentException("Invalid course gate");
             }
             forward = forward.normalize();
+        }
+
+        public double maxY() {
+            return road.maxY();
         }
     }
 
@@ -71,6 +86,15 @@ public final class RilgarRaceCourse {
         return RilgarTrackLayout.RECOVERY_SPOTS;
     }
 
+    public static @Nullable Vec3 fitRecoveryFeet(ServerLevel level, Vec3 feet) {
+        var mesh = RilgarTerrain.mesh(level);
+        return mesh == null ? feet : fitRecoveryFeet(mesh, feet);
+    }
+
+    static @Nullable Vec3 fitRecoveryFeet(TriangleMesh mesh, Vec3 feet) {
+        return RilgarTerrain.fitFeet(mesh, feet, boardEnvelope(feet), .125);
+    }
+
     public static boolean isOutOfBounds(Vec3 feet) {
         return !finite(feet) || !RilgarTrackLayout.RACING_BOUNDS.contains(feet);
     }
@@ -80,11 +104,13 @@ public final class RilgarRaceCourse {
         if (!LEVEL.equals(level.dimension()) || isOutOfBounds(pose.position())) {
             return false;
         }
-        var feet = pose.position();
-        var envelope = new AABB(feet.x - READY_HALF_WIDTH, feet.y, feet.z - READY_HALF_WIDTH,
-                feet.x + READY_HALF_WIDTH, feet.y + READY_HEIGHT, feet.z + READY_HALF_WIDTH);
         // The native support check reads collision and hazard state only from the chunks already in memory.
-        return NovalisTerrainSupport.hasSafeSupport(level, null, envelope);
+        return NovalisTerrainSupport.hasSafeSupport(level, null, boardEnvelope(pose.position()));
+    }
+
+    static AABB boardEnvelope(Vec3 feet) {
+        return new AABB(feet.x - READY_HALF_WIDTH, feet.y, feet.z - READY_HALF_WIDTH,
+                feet.x + READY_HALF_WIDTH, feet.y + READY_HEIGHT, feet.z + READY_HALF_WIDTH);
     }
 
     public static BoundingBox nativeBounds() {

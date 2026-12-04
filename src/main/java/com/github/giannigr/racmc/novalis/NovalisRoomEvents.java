@@ -1,7 +1,8 @@
 package com.github.giannigr.racmc.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
-import com.github.giannigr.racmc.kerwan.KerwanLevel;
+import java.util.Locale;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -19,6 +20,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
@@ -27,22 +29,41 @@ public final class NovalisRoomEvents {
 
     @SubscribeEvent
     public static void register(RegisterCommandsEvent event) {
+        event.getDispatcher().register(Commands.literal("racmc_return").executes(context -> {
+            var source = context.getSource();
+            var result = NovalisRoomVisit.requestReturn(source.getPlayerOrException(), outcome -> reportReturn(source, outcome));
+            return result == NovalisRoomVisit.Result.OK ? 1 : reportReturn(source, result);
+        }));
         event.getDispatcher().register(Commands.literal("racmc_novalis")
-                .requires(source -> source.hasPermission(2))
-                .then(Commands.literal("enter").executes(context -> {
-                    var source = context.getSource();
-                    var result = NovalisRoomVisit.tryEnter(source.getPlayerOrException());
-                    if (result != NovalisRoomVisit.Result.OK) {
-                        source.sendFailure(Component.literal(result.message));
-                        return 0;
-                    }
-                    return 1;
-                })));
+                .then(Commands.literal("recover").executes(context -> reportEntry(context.getSource(),
+                        NovalisRoomVisit.requestDeathRecovery(context.getSource().getPlayerOrException()))))
+                .then(Commands.literal("enter").requires(source -> source.hasPermission(2))
+                        .executes(context -> reportEntry(context.getSource(),
+                        NovalisRoomVisit.tryEnterExterior(context.getSource().getPlayerOrException()))))
+                .then(Commands.literal("enter_gold_room").requires(source -> source.hasPermission(2))
+                        .executes(context -> reportEntry(context.getSource(),
+                        NovalisRoomVisit.tryEnter(context.getSource().getPlayerOrException())))));
+    }
+
+    private static int reportReturn(CommandSourceStack source, NovalisRoomVisit.Result result) {
+        var message = Component.translatable("command.racmc.return." + result.name().toLowerCase(Locale.ROOT));
+        if (result == NovalisRoomVisit.Result.OK) {
+            source.sendSuccess(() -> message, false);
+            return 1;
+        }
+        source.sendFailure(message);
+        return 0;
+    }
+
+    private static int reportEntry(CommandSourceStack source, NovalisRoomVisit.Result result) {
+        if (result == NovalisRoomVisit.Result.OK) return 1;
+        source.sendFailure(Component.literal(result.message));
+        return 0;
     }
 
     @SubscribeEvent
     public static void travel(EntityTravelToDimensionEvent event) {
-        if (NovalisRoomVisit.isVisitLevel(event.getDimension())
+        if (NovalisRoomVisit.guardsVisitEntry(event.getDimension())
                 && (!(event.getEntity() instanceof ServerPlayer player)
                     || !NovalisRoomVisit.isEntering(player, event.getDimension()))) {
             event.setCanceled(true);
@@ -54,28 +75,31 @@ public final class NovalisRoomEvents {
         if (event.getHand() != InteractionHand.MAIN_HAND || event.getUseBlock() == TriState.FALSE
                 || !(event.getEntity() instanceof ServerPlayer player)) return;
         var source = player.serverLevel();
-        boolean kerwan = source.dimension().equals(KerwanLevel.LEVEL);
-        if (!kerwan && !source.dimension().equals(NovalisLevel.LEVEL)) return;
+        var pad = NovalisRoomVisit.departurePad(source.dimension());
+        if (pad == null) return;
         var pos = event.getPos();
         var chunk = new ChunkPos(pos);
         var loaded = source.getChunkSource().getChunkNow(chunk.x, chunk.z);
         if (loaded == null || !source.isInWorldBounds(pos)) return;
         var state = loaded.getBlockState(pos);
-        var use = kerwan
-                ? (KerwanLevel.isDeparture(pos, state) ? NovalisExteriorRoute.UsePoint.OVERWORLD_DEPARTURE : null)
-                : NovalisExteriorRoute.usePoint(pos, state);
+        var use = pad.use(pos, state);
         if (use == null) return;
         event.setCanceled(true);
         event.setCancellationResult(InteractionResult.CONSUME);
         var result = NovalisRoomVisit.useExteriorPad(player, pos, state, use);
         if (result != NovalisRoomVisit.Result.OK) {
-            player.displayClientMessage(Component.literal(result.message(!kerwan)), true);
+            player.displayClientMessage(Component.literal(result.message(pad.destinationName())), true);
         }
     }
 
     @SubscribeEvent
     public static void tick(ServerTickEvent.Post event) {
         NovalisRoomVisit.tick(event.getServer());
+    }
+
+    @SubscribeEvent
+    public static void checkpoint(PlayerTickEvent.Post event) {
+        if (event.getEntity() instanceof ServerPlayer player) NovalisRoomVisit.updateCheckpoint(player);
     }
 
     @SubscribeEvent
@@ -107,14 +131,15 @@ public final class NovalisRoomEvents {
     @SubscribeEvent
     public static void respawned(PlayerEvent.PlayerRespawnEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            NovalisRoomVisit.login(player);
+            NovalisRoomVisit.respawned(player);
         }
     }
 
     @SubscribeEvent
     public static void cloned(PlayerEvent.Clone event) {
-        if (event.isWasDeath() && event.getOriginal() instanceof ServerPlayer player) {
-            NovalisRoomVisit.clearVisit(player);
+        if (event.getOriginal() instanceof ServerPlayer original
+                && event.getEntity() instanceof ServerPlayer replacement) {
+            NovalisRoomVisit.cloneVisit(original, replacement, event.isWasDeath());
         }
     }
 

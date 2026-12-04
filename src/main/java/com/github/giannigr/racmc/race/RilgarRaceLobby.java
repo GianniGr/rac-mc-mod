@@ -14,7 +14,7 @@ public final class RilgarRaceLobby {
     public enum Mode { SOLO, FRIENDS }
     public enum Status {
         OPEN, JOINED, LEFT, STARTED, INVALID_HOST, STALE, BUSY, NOT_OWNER,
-        NOT_ENOUGH_RIDERS, FULL, UNSAFE, MOUNT_DENIED
+        NOT_ENOUGH_RIDERS, FULL, UNSAFE, MOUNT_DENIED, ORIGINAL_UNAVAILABLE
     }
 
     /**

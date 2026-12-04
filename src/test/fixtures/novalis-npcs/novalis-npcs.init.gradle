@@ -1,0 +1,81 @@
+import groovy.json.JsonOutput
+
+// Private headless fixture only. Each edition/mode uses its own disposable runtime.
+allprojects {
+    def path = findProperty('novalisNpcFixtureDirectory')
+    def mode = findProperty('novalisNpcFixtureMode')
+    def stage = findProperty('novalisNpcFixtureStage')
+    if (path == null || !new File(path).isAbsolute()
+            || !(mode in ['native', 'NTSC_U_V1_00', 'PAL_V2_00']) || !(stage in ['write', 'read'])) {
+        throw new GradleException('Supply an absolute private fixture directory, mode and write/read stage')
+    }
+    def root = file(path).canonicalFile
+    if (root.toPath().startsWith(project.projectDir.canonicalFile.toPath())) {
+        throw new GradleException('The fixture must run outside the worktree')
+    }
+    def resources = new File(root, 'resources')
+    def structure = new File(resources, 'data/racmc_novalis_npc_fixture/structure/empty.nbt')
+    def preset = new File(resources, 'data/minecraft/worldgen/world_preset/flat.json')
+    def writer = new File(root, mode)
+    def runtime = mode == 'native' || stage == 'write' ? writer : new File(root, "$mode-reader")
+    layout.buildDirectory.set(new File(root, 'fixture-build'))
+
+    afterEvaluate {
+        sourceSets.main.java.srcDir('src/test/fixtures/novalis-npcs/java')
+        sourceSets.main.resources.srcDir(resources)
+        tasks.named('generateModMetadata').configure {
+            into(layout.buildDirectory.dir('generated/sources/modMetadata'))
+        }
+        tasks.register('generateNovalisNpcFixture') {
+            outputs.files(preset, structure)
+            doLast {
+                structure.parentFile.mkdirs()
+                new DataOutputStream(new java.util.zip.GZIPOutputStream(new FileOutputStream(structure))).withCloseable { out ->
+                    out.writeByte(10); out.writeUTF('')
+                    out.writeByte(3); out.writeUTF('DataVersion'); out.writeInt(3955)
+                    out.writeByte(9); out.writeUTF('size'); out.writeByte(3); out.writeInt(3)
+                    out.writeInt(1); out.writeInt(1); out.writeInt(1)
+                    out.writeByte(9); out.writeUTF('palette'); out.writeByte(10); out.writeInt(1)
+                    out.writeByte(8); out.writeUTF('Name'); out.writeUTF('minecraft:air'); out.writeByte(0)
+                    out.writeByte(9); out.writeUTF('blocks'); out.writeByte(10); out.writeInt(0)
+                    out.writeByte(9); out.writeUTF('entities'); out.writeByte(10); out.writeInt(0)
+                    out.writeByte(0)
+                }
+                preset.parentFile.mkdirs()
+                preset.text = JsonOutput.toJson(dimensions: [
+                    'minecraft:overworld': [type: 'minecraft:overworld', generator: [type: 'minecraft:flat', settings: [
+                        biome: 'minecraft:the_void', features: false, lakes: false, structure_overrides: [],
+                        layers: [[block: 'minecraft:stone', height: 1]]
+                    ]]],
+                    'racmc:novalis': [type: 'racmc:novalis', generator: [
+                        type: 'racmc:novalis_terrain', biome: 'minecraft:the_void'
+                    ]]
+                ])
+            }
+        }
+        tasks.named('processResources') { dependsOn('generateNovalisNpcFixture') }
+        neoForge.runs.gameTestServer.gameDirectory = runtime
+        neoForge.runs.gameTestServer.systemProperty('neoforge.enabledGameTestNamespaces', 'racmc_novalis_npc_fixture')
+        neoForge.runs.gameTestServer.systemProperty('racmc.novalisNpcFixtureMode', mode)
+        neoForge.runs.gameTestServer.systemProperty('racmc.novalisNpcFixtureStage', stage)
+        tasks.named('runGameTestServer') {
+            doFirst {
+                def receipt = new File(runtime, 'world/data/racmc_story_progress.dat')
+                if (mode != 'native' && stage == 'read') {
+                    if (receipt.exists()) throw new GradleException('Reader needs an unused runtime')
+                    // This fixture attaches the verified collider under GameTest, outside the original-mode
+                    // launch interlock. Re-open only its two account stores in an independently generated level.
+                    def copies = ['data/racmc_story_progress.dat', 'data/racmc_bolts.dat', 'novalis-npc-witness.txt']
+                    copies.each { name ->
+                        def saved = new File(writer, "world/$name")
+                        def target = new File(runtime, "world/$name")
+                        target.parentFile.mkdirs()
+                        java.nio.file.Files.copy(saved.toPath(), target.toPath())
+                    }
+                } else if (receipt.isFile() != (stage == 'read')) {
+                    throw new GradleException('Read requires the write fixture; write requires an unused runtime')
+                }
+            }
+        }
+    }
+}

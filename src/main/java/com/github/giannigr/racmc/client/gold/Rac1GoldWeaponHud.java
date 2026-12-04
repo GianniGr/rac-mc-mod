@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.gold;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.gold.weapon.Rac1GoldWeaponVariants;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -18,7 +19,7 @@ public final class Rac1GoldWeaponHud {
     private Rac1GoldWeaponHud() {}
 
     public static Component label(ItemStack stack, Component name) {
-        return Rac1GoldWeaponDrawing.isLocalInventoryGold(stack)
+        return !Rac1GoldWeaponVariants.isCreativeGold(stack) && Rac1GoldWeaponDrawing.isLocalInventoryGold(stack)
                 ? Component.translatable("item.racmc.gold_weapon", name).withStyle(ChatFormatting.GOLD) : name;
     }
 
@@ -32,7 +33,7 @@ public final class Rac1GoldWeaponHud {
 
     public static void hotbar(GuiGraphics graphics, Player owner, ItemStack stack, int x, int y) {
         if (!Rac1GoldWeaponClient.isGold(owner, stack)) return;
-        var icon = Rac1GoldWeaponDrawing.icon(Rac1GoldWeaponDrawing.family(stack));
+        var icon = Rac1GoldWeaponDrawing.icon(Rac1GoldWeaponVariants.family(stack));
         graphics.pose().pushPose();
         try {
             graphics.pose().translate(0, 0, 200);

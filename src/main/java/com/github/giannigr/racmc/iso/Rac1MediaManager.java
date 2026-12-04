@@ -127,6 +127,20 @@ public final class Rac1MediaManager implements Closeable {
                 && state==Rac1MediaState.VALID && !isChecking());
     }
 
+    /** Issues a lease for the actual verified selection, without consulting an attempted replacement. */
+    public synchronized Rac1MediaLease leaseCurrent() throws IOException {
+        var source = verified;
+        if (source == null) throw new IOException("No verified current media selection");
+        return lease(source.image.sourcePath(), source.key);
+    }
+
+    /** Verifies an operator-local image without changing any remembered selection. */
+    public synchronized Future<?> verifyTemporarily(Path image) {
+        requireOpen();
+        begin(Objects.requireNonNull(image), false);
+        return verification;
+    }
+
     private void requireOpen() { if (closed) throw new IllegalStateException("Media manager closed"); }
     private void cancelRequest() {
         request++; generation++;

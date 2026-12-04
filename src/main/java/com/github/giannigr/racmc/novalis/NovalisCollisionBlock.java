@@ -111,7 +111,7 @@ public final class NovalisCollisionBlock extends Block {
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
                                                BlockHitResult hit) {
-        Integer piece = NovalisRoomLayout.CELLS.get(pos);
+        Integer piece = NovalisRoomLayout.cells(level).get(pos);
         if (!level.dimension().equals(NovalisGoldRoom.LEVEL) || piece == null || state != stateFor(piece)
                 || NovalisRoomLayout.PIECES.get(piece).pad().isEmpty()) {
             return InteractionResult.PASS;

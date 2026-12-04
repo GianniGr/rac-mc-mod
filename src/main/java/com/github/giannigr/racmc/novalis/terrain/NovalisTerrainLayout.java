@@ -112,6 +112,10 @@ final class NovalisTerrainLayout {
     }
 
     static void fillColumn(int x, int z, Column column) {
+        fillColumn(x, z, column, false);
+    }
+
+    static void fillColumn(int x, int z, Column column, boolean crankSills) {
         column.reset();
         if (HUB.contains(x, z)) {
             hub(x, z, column);
@@ -121,6 +125,9 @@ final class NovalisTerrainLayout {
         }
         if (MUSHROOM.contains(x, z)) {
             mushroom(x, z, column);
+            if (crankSills) {
+                crankSills(x, z, column);
+            }
         }
         if (CRATER.contains(x, z)) {
             crater(x, z, column);
@@ -129,17 +136,22 @@ final class NovalisTerrainLayout {
             river(x, z, column);
         }
         column.finish();
-        if (inside(x, z, 1, 1, 3, 3)) {
-            column.put(64, DEPARTURE_FLOOR);
+        paintTravel(x, z, column.bottom, column.states);
+    }
+
+    static void paintTravel(int x, int z, int bottom, BlockState[] states) {
+        int departureY = 64 - bottom;
+        if (departureY >= 0 && departureY < states.length && inside(x, z, 1, 1, 3, 3)) {
+            states[departureY] = DEPARTURE_FLOOR;
         }
-        NovalisExteriorPadBlock.paint(x, z, column.bottom, column.states);
+        NovalisExteriorPadBlock.paint(x, z, bottom, states);
     }
 
     private static void hub(int x, int z, Column c) {
         c.terrace(BERTH_STEP, x, z, 65.5, 2.5);
         c.terrace(BERTH, x, z, 66, 2.75);
         if (RUNOUT_WATER.contains(x, z)) {
-            c.solid(61, 64.5);
+            c.retainedSolid(61, 64.5, false);
             c.water(64, 65);
         } else {
             c.terrace(LANDING, x, z, 65, 3);
@@ -166,16 +178,16 @@ final class NovalisTerrainLayout {
         }
         // The bordering shelves are independently supported. The lift columns remain open.
         if (inside(x, z, 32, 8, 39, 10)) {
-            c.solid(66.5, Math.min(70.25, 68.5 + (x - 32) * 0.5));
+            c.retainedSolid(66.5, Math.min(70.25, 68.5 + (x - 32) * 0.5), false);
         }
         if (inside(x, z, 38, 10, 40, 14)) {
-            c.solid(72.5, 73.25);
+            c.retainedSolid(72.5, 73.25, false);
         }
         if (inside(x, z, 44, 11, 47, 15)) {
-            c.solid(75, 76.5);
+            c.retainedSolid(75, 76.5, false);
         }
         if (inside(x, z, 41, 14, 46, 16)) {
-            c.solid(76, 76.5, true);
+            c.retainedSolid(76, 76.5, true);
         }
         c.floor(UPPER_WORKS, x, z, 1.25);
         if (!inside(x, z, 43, 13, 54, 19)) {
@@ -194,13 +206,13 @@ final class NovalisTerrainLayout {
         }
         c.floor(UPPER_GALLERY, x, z, 1.25);
         if (inside(x, z, 72, -7, 75, -4)) {
-            c.solid(82.25, 83.5);
+            c.retainedSolid(82.25, 83.5, false);
         }
         if (inside(x, z, 94, -20, 100, -18)) {
-            c.solid(83, 84.5);
+            c.retainedSolid(83, 84.5, false);
         }
         if (inside(x, z, 93, -16, 97, -14)) {
-            c.solid(85.25, 86.25);
+            c.retainedSolid(85.25, 86.25, false);
         }
         c.floor(WORKER_HALL, x, z, 1.5);
         c.wall(WORKER_HALL, x, z, 1.5, 3.5);
@@ -208,10 +220,10 @@ final class NovalisTerrainLayout {
         c.basin(UPPER_POOL, x, z, 82, 1.75);
         c.cover(UPPER_POOL, x, z, 17, 2.25);
         if (inside(x, z, 93, -32, 95, -31)) {
-            c.solid(87.25, 87.75);
+            c.retainedSolid(87.25, 87.75, false);
         }
         if (inside(x, z, 93, -29, 96, -27)) {
-            c.solid(89.25, 90.75);
+            c.retainedSolid(89.25, 90.75, false);
         }
         // Block-rounded static clearances measured around the lift columns, including rider headroom.
         c.open(x, z, 35, 10, 38, 14, 70, 75.25);        // 703 #715
@@ -223,7 +235,7 @@ final class NovalisTerrainLayout {
         c.open(x, z, 93, -18, 96, -16, 84.5, 88.25);    // 715 #731
         if (x == 85 && z == -9) {
             // Retain the checked #728 boarding height at the end of the shallower bend.
-            c.solid(83.75, 84.25);
+            c.retainedSolid(83.75, 84.25, false);
         } else if (westFloor || RESERVOIR_SHELF.contains(x, z)) {
             // The reservoir lip is a separate, local deck: retain the swimming layer below it.
             c.fittedFloor(83.75, 84, 1);
@@ -267,15 +279,27 @@ final class NovalisTerrainLayout {
         c.cover(CAVE_SECOND_SILL, x, z, 3.5, 2.25);
     }
 
+    private static void crankSills(int x, int z, Column c) {
+        // Keep the entire .7875-block orbit plus a standing body on the native ledges.
+        // Their heights sit inside the strict approach window for the placed crank heads.
+        if (inside(x, z, 7, 33, 10, 36)) {
+            c.solid(65.5, 66.75);
+        }
+        if (inside(x, z, -41, 31, -37, 34)) {
+            c.open(x, z, -41, 31, -37, 34, 63, 65.25);
+            c.solid(61.5, 63);
+        }
+    }
+
     private static void crater(int x, int z, Column c) {
         c.terrace(CRATER_LIFT_BASIN, x, z, 49.75, 3.25);
         c.terrace(CRATER_LIFT_LIP, x, z, 50.25, 2);
         if (inside(x, z, 11, -18, 14, -15)) {
-            c.solid(47, 50);
+            c.retainedSolid(47, 50, false);
         }
         if (inside(x, z, 9, -20, 11, -18)) {
-            c.solid(49.75, 50);
-            c.solid(50, 50.25, true);
+            c.retainedSolid(49.75, 50, false);
+            c.retainedSolid(50, 50.25, true);
         }
         c.terrace(SOUTH_BANK, x, z, 50, 3);
         c.floor(CRATER_RIDGE, x, z, 3.5);
@@ -373,6 +397,7 @@ final class NovalisTerrainLayout {
     static final class Column {
         private final NovalisTerrainBlock support = NovalisTerrainBlock.registered();
         private final int bottom;
+        private final boolean original;
         final BlockState[] states;
         private final int[] solids;
         private final boolean[] wet;
@@ -381,7 +406,12 @@ final class NovalisTerrainLayout {
         private int end;
 
         Column(int bottom, int top) {
+            this(bottom, top, false);
+        }
+
+        Column(int bottom, int top, boolean original) {
             this.bottom = bottom;
+            this.original = original;
             int height = top - bottom;
             states = new BlockState[height];
             solids = new int[height];
@@ -427,6 +457,10 @@ final class NovalisTerrainLayout {
         }
 
         private void solid(double bottomY, double topY, boolean adapted) {
+            if (!original) retainedSolid(bottomY, topY, adapted);
+        }
+
+        private void retainedSolid(double bottomY, double topY, boolean adapted) {
             if (!Double.isFinite(topY)) {
                 return;
             }
@@ -458,6 +492,7 @@ final class NovalisTerrainLayout {
         }
 
         private void fittedFloor(double lower, int capY, int eighths) {
+            if (original) return;
             solid(lower, capY);
             put(capY, support.fittedFloorCap(eighths));
         }
@@ -469,7 +504,7 @@ final class NovalisTerrainLayout {
 
         private void adaptedFloor(Track track, int x, int z, double depth) {
             double y = track.height(x, z, 0);
-            solid(y - depth, y, true);
+            retainedSolid(y - depth, y, true);
         }
 
         private void roof(Track track, int x, int z, double thickness) {
@@ -500,13 +535,13 @@ final class NovalisTerrainLayout {
             } else if (joined == null || !Double.isFinite(joined.height(x, z, 0))) {
                 double edge = track.height(x, z, retainingWidth);
                 if (Double.isFinite(edge)) {
-                    solid(edge - 2, waterTop);
+                    retainedSolid(edge - 2, waterTop, false);
                 }
             }
         }
 
         private void pool(double bed, int waterTop) {
-            solid(bed - 3, bed);
+            retainedSolid(bed - 3, bed, false);
             water((int) Math.floor(bed), waterTop);
         }
 

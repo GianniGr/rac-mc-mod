@@ -49,6 +49,8 @@ public final class RilgarCityUpgrade {
     /** Availability only; callers still have to check the actual blocks and occupants. */
     public static boolean settled(ServerLevel level, LevelChunk chunk) {
         return !RilgarRaceCourse.LEVEL.equals(level.dimension())
+                || (level.getChunkSource().getGenerator() instanceof RilgarTrackGenerator generator
+                    && generator.usesOriginalCollision())
                 || !RilgarCityTerrain.hasFeatures(chunk.getPos()) || chunk.hasData(PROCESSED);
     }
 

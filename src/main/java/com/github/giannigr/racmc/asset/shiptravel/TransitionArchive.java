@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.asset.shiptravel;
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.hud.Rac1HudBankDecoder;
+import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.disc.DiscFormatException;
 import com.github.giannigr.racmc.disc.Rac1DiscTables;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
@@ -14,6 +15,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.List;
 
 /** Global TOC 0x13b8, transition header and its original shared-flight sections. */
@@ -21,7 +23,7 @@ final class TransitionArchive {
     static final int VARIANTS = 5;
     private static final int TOC_TRANSITION = 0x13b8;
     private static final int DECODED_BYTES = 2_863_552;
-    private static final int PICTURE_COUNT = 19 * 7;
+    private static final int PICTURE_COUNT = Rac1DiscTables.LEVEL_COUNT * 7;
 
     private TransitionArchive() {}
 
@@ -62,9 +64,28 @@ final class TransitionArchive {
         Rac1Texture canopy = effect(fxRows, fx, 1, 64);
         var sky = TransitionSky.decode(data.slice(skyStart, picturesStart));
         var pictures = data.slice(picturesStart, header.word(20));
-        int captionEntry = 20 + 19 * Math.max(language - 1, 0);
-        ShipTravelMedia.Novalis novalis = new ShipTravelMedia.Novalis(
-                picture(pictures, 1, 128, 128), picture(pictures, captionEntry, 256, 32), captionEntry);
+        var arrivals = new EnumMap<Rac1ArtLevel, ShipTravelMedia.ArrivalArtwork>(Rac1ArtLevel.class);
+        for (var destination : Rac1ArtLevel.values()) {
+            int planetEntry = destination.number();
+            int captionEntry = Rac1DiscTables.LEVEL_COUNT * Math.max(language, 1) + planetEntry;
+            // Retail flight approach quad scale table, indexed by destination level.
+            float scale = switch (destination) {
+                case NOVALIS -> 1f;
+                case ARIDIA -> .9f;
+                case KERWAN -> 1.4f;
+                case RILGAR_RACE_COURSE -> 1.1f;
+            };
+            var caption = pictureData(pictures, captionEntry, 256, 32);
+            var replacement = ShipTravelMedia.CaptionText.NONE;
+            // Both German slots and NTSC Spanish duplicate the English raster on the same disc.
+            if (destination == Rac1ArtLevel.ARIDIA && (language == 3 || language == 4)
+                    && caption.sameBytes(pictureData(pictures, Rac1DiscTables.LEVEL_COUNT + planetEntry, 256, 32))) {
+                replacement = language == 3 ? ShipTravelMedia.CaptionText.ARIDIA_GERMAN
+                        : ShipTravelMedia.CaptionText.ARIDIA_SPANISH;
+            }
+            arrivals.put(destination, new ShipTravelMedia.ArrivalArtwork(picture(pictures, planetEntry, 128, 128),
+                    indexed(caption, 0x420, caption, 0x20, 256, 32), captionEntry, replacement, scale));
+        }
 
         var rigs = new ArrayList<FlightRig>(3);
         var pixels = data.slice(0, header.word(13));
@@ -95,7 +116,7 @@ final class TransitionArchive {
                     rigs, cues.get(id), rate));
         }
         return new ShipTravelMedia(generation, rate, variants, rigs.stream().map(FlightRig::publicRig).toList(),
-                sky, novalis, trail, canopy, canopies);
+                sky, arrivals, trail, canopy, canopies);
     }
 
     private static Rac1Texture effect(Data rows, Data data, int slot, int size) throws IOException {
@@ -105,6 +126,11 @@ final class TransitionArchive {
     }
 
     private static Rac1Texture picture(Data pictures, int entry, int width, int height) throws IOException {
+        Data pif = pictureData(pictures, entry, width, height);
+        return indexed(pif, 0x420, pif, 0x20, width, height);
+    }
+
+    private static Data pictureData(Data pictures, int entry, int width, int height) throws IOException {
         require(pictures.i32(0) == PICTURE_COUNT, "picture count");
         int tableEnd = 4 + PICTURE_COUNT * 4;
         int offset = pictures.i32(4 + entry * 4);
@@ -113,7 +139,7 @@ final class TransitionArchive {
         Data pif = pictures.slice(offset, next);
         require(pif.i32(0) == 0x50494632 && pif.i32(16) == 0x13
                 && pif.i32(8) == width && pif.i32(12) == height, "flight PIF format");
-        return indexed(pif, 0x420, pif, 0x20, width, height);
+        return pif;
     }
 
     static Rac1Texture indexed(Data pixels, int pixelOffset, Data palette, int paletteOffset,
@@ -285,5 +311,9 @@ final class TransitionArchive {
             return new ShipTravelMedia.Vec3(f32(offset), f32(offset + 4), f32(offset + 8));
         }
         byte[] copy() { return Arrays.copyOfRange(bytes, start, start + size); }
+
+        boolean sameBytes(Data other) {
+            return Arrays.equals(bytes, start, start + size, other.bytes, other.start, other.start + other.size);
+        }
     }
 }

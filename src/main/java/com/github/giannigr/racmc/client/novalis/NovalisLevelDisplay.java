@@ -4,6 +4,8 @@ import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.SceneryKind;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksStoneEntity;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksStones;
 import java.util.Map;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -29,12 +31,24 @@ public final class NovalisLevelDisplay {
                 }
 
                 @Override public int movingPlacement(Instance instance) {
+                    if (instance.key().kind() == SceneryKind.MOBY && instance.key().id() == 701
+                            && WaterworksStones.ROWS.contains(instance.id())) return instance.id();
                     var route = NovalisPlatformRenderPose.matches(instance);
                     return route == null ? -1 : route.placement();
                 }
 
+                @Override public boolean requiresTrackedPose(ClientLevel level, int placement) {
+                    return WaterworksStones.attached(level) && WaterworksStones.ROWS.contains(placement);
+                }
+
                 @Override public Map<Integer, Vec3> trackedPoses(ClientLevel level, float partialTick) {
-                    return NovalisPlatformRenderPose.tracking(level, partialTick);
+                    var positions = NovalisPlatformRenderPose.tracking(level, partialTick);
+                    for (var entity : level.entitiesForRendering()) {
+                        if (entity instanceof WaterworksStoneEntity stone && stone.placement() >= 0 && !stone.isRemoved()) {
+                            positions.put(stone.placement(), stone.position());
+                        }
+                    }
+                    return positions;
                 }
 
                 @Override public NovalisLevelDepartureAppearance.Marker departureMarker() {
@@ -68,4 +82,5 @@ public final class NovalisLevelDisplay {
         return instance.key().kind() == SceneryKind.MOBY && instance.key().id() == 1135
                 && instance.id() == placement;
     }
+
 }

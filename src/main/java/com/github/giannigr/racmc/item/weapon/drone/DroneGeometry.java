@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.drone;
 
+import com.github.giannigr.racmc.collision.TriangleRays;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -64,7 +65,7 @@ final class DroneGeometry {
 
     static boolean clear(ServerLevel level, Entity context, Vec3 from, Vec3 to) {
         var area = new AABB(from, to).inflate(.01);
-        if (!loaded(level, area) || level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER,
+        if (!loaded(level, area) || TriangleRays.clip(level, new ClipContext(from, to, ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE, context)).getType() != HitResult.Type.MISS) return false;
         // Moving solid terrain remains an obstruction and is never a contact receiver.
         return level.getEntitiesOfClass(FallingBlockEntity.class, area,
