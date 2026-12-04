@@ -45,6 +45,7 @@ abstract class PlatformMovePlayerMixin implements PlatformMovement {
     @Override
     public boolean canCarryOnPlatform(Scope scope) {
         return racmc$isCurrentCarryScope(scope) && canCarryOnPlatform()
+                && !racmc$platformFrames.hasVanillaRetirement(scope)
                 && RilgarLiftDistrict.permitsScopedCarry(player, scope);
     }
 
@@ -56,15 +57,24 @@ abstract class PlatformMovePlayerMixin implements PlatformMovement {
 
     @Override
     public boolean acknowledgePlatformStep(Scope scope, long sequence) {
-        return awaitingPositionFromClient == null && racmc$isCurrentCarryScope(scope)
-                && racmc$platformFrames.acknowledge(scope, sequence);
+        return racmc$isCurrentCarryScope(scope)
+                && ((awaitingPositionFromClient == null && racmc$platformFrames.acknowledge(scope, sequence))
+                || racmc$platformFrames.acknowledgeVanillaRetirement(scope, sequence, awaitingTeleport));
     }
 
     @Override
     public boolean correctPlatformStep(Scope scope, long sequence) {
-        return awaitingPositionFromClient == null && racmc$isCurrentCarryScope(scope)
-                && racmc$platformFrames.canCorrect(scope, sequence)
-                && RilgarLiftDistrict.correctPlatformCarry(player, scope, sequence, racmc$platformFrames.lastSequence());
+        if (awaitingPositionFromClient != null || !racmc$isCurrentCarryScope(scope)) return false;
+        long retiredThrough = racmc$platformFrames.lastSequence();
+        boolean correcting;
+        if (racmc$platformFrames.canCorrect(scope, sequence)) {
+            correcting = RilgarLiftDistrict.correctPlatformCarry(player, scope, sequence, retiredThrough);
+        } else {
+            correcting = racmc$platformFrames.isVanillaRetiredHead(scope, sequence, awaitingTeleport)
+                    && RilgarLiftDistrict.resumePlatformCarry(player, scope, sequence, retiredThrough, awaitingTeleport);
+        }
+        if (correcting) racmc$platformFrames.clear(); // The baseline now owns retirement; do not replay it.
+        return correcting;
     }
 
     @Override
@@ -95,7 +105,13 @@ abstract class PlatformMovePlayerMixin implements PlatformMovement {
     @Inject(method = "teleport(DDDFFLjava/util/Set;)V", at = @At("HEAD"))
     private void racmc$resetPlatformInput(double x, double y, double z, float yaw, float pitch,
                                          Set<RelativeMovement> flags, CallbackInfo callback) {
-        racmc$platformFrames.clear();
+        racmc$platformFrames.retireForVanillaTeleport(this::racmc$isCurrentCarryScope);
+    }
+
+    @Inject(method = "teleport(DDDFFLjava/util/Set;)V", at = @At("RETURN"))
+    private void racmc$bindPlatformRetirement(double x, double y, double z, float yaw, float pitch,
+                                              Set<RelativeMovement> flags, CallbackInfo callback) {
+        racmc$platformFrames.bindVanillaRetirement(awaitingTeleport);
     }
 
     @Unique

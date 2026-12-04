@@ -17,7 +17,7 @@ public interface PlatformMovement {
         throw new UnsupportedOperationException("Connection has no scoped carry");
     }
     default boolean acknowledgePlatformStep(Scope scope, long sequence) { return false; }
-    /** Starts a vanilla rebase only for the owned FIFO head; retires all pending offsets. */
+    /** Corrects the owned FIFO head or resumes from its exact acknowledged vanilla retirement. */
     default boolean correctPlatformStep(Scope scope, long sequence) { return false; }
     default boolean hasPendingPlatformCarry(Scope scope) { return false; }
     default boolean hasPlatformStep(Scope scope, long sequence) { return false; }

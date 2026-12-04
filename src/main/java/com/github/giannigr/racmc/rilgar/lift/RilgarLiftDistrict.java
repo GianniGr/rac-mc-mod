@@ -165,6 +165,14 @@ public final class RilgarLiftDistrict implements RilgarLiftLevel.Host {
         return true;
     }
 
+    /** Called only for an exact, retired lift receipt after vanilla accepted this teleport. */
+    public static boolean resumePlatformCarry(ServerPlayer player, Scope owner, long sequence, long retiredThrough,
+                                               int teleportId) {
+        if (!hasCurrentCarryScope(player, owner)) return false;
+        LEVELS.get(player.serverLevel()).watching.get(player).rebasing(sequence, retiredThrough, teleportId);
+        return true;
+    }
+
     private static boolean loaded(ServerPlayer player) {
         var pos = player.chunkPosition();
         return player.serverLevel().getChunkSource().getChunkNow(pos.x, pos.z) != null;

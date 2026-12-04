@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.rilgar.lift;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames;
@@ -12,18 +13,23 @@ import com.github.giannigr.racmc.rilgar.RilgarCollisionProfile;
 import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.dedicated.DedicatedServer;
+import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 import sun.misc.Unsafe;
@@ -112,6 +118,96 @@ final class RilgarLiftScopeTest {
         }
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void delayedRejectionAfterUnrelatedTeleportUsesOnlyTheOwnedRetiredReceipt() throws Exception {
+        var unsafe = (Unsafe) field(Unsafe.class, "theUnsafe").get(null);
+        var level = (ServerLevel) unsafe.allocateInstance(ServerLevel.class);
+        var dimension = RilgarCollisionProfile.DISTRICT.level();
+        field(Level.class, "dimension").set(level, dimension);
+        var server = (MinecraftServer) unsafe.allocateInstance(DedicatedServer.class);
+        field(MinecraftServer.class, "serverThread").set(server, Thread.currentThread());
+        field(ServerLevel.class, "server").set(level, server);
+        var chunks = (ProbeChunks) unsafe.allocateInstance(ProbeChunks.class);
+        chunks.loaded = (LevelChunk) unsafe.allocateInstance(LevelChunk.class);
+        field(ServerLevel.class, "chunkSource").set(level, chunks);
+        var player = (ProbePlayer) unsafe.allocateInstance(ProbePlayer.class);
+        field(Entity.class, "level").set(player, level);
+        field(Entity.class, "chunkPosition").set(player, new ChunkPos(0, 0));
+        var connection = (ProbeConnection) unsafe.allocateInstance(ProbeConnection.class);
+        field(ServerGamePacketListenerImpl.class, "player").set(connection, player);
+        player.connection = connection;
+        var queueField = Arrays.stream(ServerGamePacketListenerImpl.class.getDeclaredFields())
+                .filter(f -> f.getType() == PlatformCarryFrames.class).findFirst().orElseThrow();
+        queueField.setAccessible(true);
+        var queue = new PlatformCarryFrames();
+        queueField.set(connection, queue);
+        var movement = PlatformMovement.class.cast(connection);
+        var scope = new Scope(dimension, Source.LIFT, 11, 12);
+        var watch = new RilgarLiftWatch(scope, 0);
+        var districts = (Map<ServerLevel, RilgarLiftDistrict>) field(RilgarLiftDistrict.class, "LEVELS").get(null);
+        districts.put(level, district(unsafe, level, scope.generation(), Map.of(player, watch)));
+        try {
+            long acknowledged = movement.recordPlatformStep(scope, STEP);
+            assertTrue(movement.acknowledgePlatformStep(scope, acknowledged));
+            long rejected = movement.recordPlatformStep(scope, STEP);
+            long later = movement.recordPlatformStep(scope, STEP);
+            var nack = new RilgarLiftNetwork.Request(scope.generation(), scope.watch(), rejected);
+
+            connection.teleport(0, 0, 0, 0, 0);
+            int teleport = movement.platformTeleportId();
+            RilgarLiftDistrict.request(player, nack);
+            assertFalse(watch.correcting());
+            connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(teleport));
+            assertFalse(movement.canCarryOnPlatform(scope)); // No fresh carry can overtake the retry.
+            assertEquals(Vec3.ZERO, queue.offset());
+
+            RilgarLiftDistrict.request(player, new RilgarLiftNetwork.Request(10, scope.watch(), rejected));
+            RilgarLiftDistrict.request(player, new RilgarLiftNetwork.Request(scope.generation(), 13, rejected));
+            RilgarLiftDistrict.request(player, new RilgarLiftNetwork.Request(scope.generation(), scope.watch(), acknowledged));
+            RilgarLiftDistrict.request(player, new RilgarLiftNetwork.Request(scope.generation(), scope.watch(), later + 1));
+            RilgarLiftDistrict.request(player, new RilgarLiftNetwork.Request(scope.generation(), scope.watch(), later));
+            assertFalse(watch.correcting());
+            assertFalse(movement.correctPlatformStep(new Scope(dimension, Source.TAXI, 11, 12), rejected));
+
+            RilgarLiftDistrict.request(player, nack);
+            assertTrue(watch.correcting());
+            assertEquals(teleport, movement.platformTeleportId());
+            var row = new RilgarLiftNetwork.Row(2, RilgarLiftMotion.State.initial(0, 0));
+            var snapshot = new RilgarLiftNetwork.Snapshot(11, 12, 4, List.of(row, row, row), 0, Vec3.ZERO);
+            var baseline = watch.baseline(movement, () -> {
+                throw new AssertionError("The exact acknowledged vanilla teleport already supplies the baseline");
+            }, snapshot);
+            assertNotNull(baseline);
+            assertEquals(snapshot, baseline.snapshot());
+            assertEquals(rejected, baseline.rejectedCarry());
+            assertEquals(later, baseline.retiredThrough());
+
+            long fresh = movement.recordPlatformStep(scope, STEP);
+            assertTrue(fresh > later);
+            RilgarLiftDistrict.request(player, nack);
+            assertFalse(watch.correcting());
+            assertEquals(STEP, queue.offset());
+            assertTrue(movement.acknowledgePlatformStep(scope, fresh));
+
+            long legacy = movement.recordPlatformStep(STEP);
+            RilgarLiftDistrict.request(player, nack);
+            assertFalse(watch.correcting());
+            assertTrue(movement.hasPlatformStep(legacy));
+            movement.acknowledgePlatformStep(legacy);
+
+            // A client that accepted its pre-teleport carry drains the metadata without a baseline.
+            long accepted = movement.recordPlatformStep(scope, STEP);
+            connection.teleport(0, 0, 0, 0, 0);
+            RilgarLiftDistrict.acknowledge(player, new RilgarLiftNetwork.Ack(11, 12, accepted));
+            connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(movement.platformTeleportId()));
+            assertTrue(movement.canCarryOnPlatform(scope));
+            assertEquals(Vec3.ZERO, queue.offset());
+        } finally {
+            districts.remove(level);
+        }
+    }
+
     private static RilgarLiftDistrict district(Unsafe unsafe, ServerLevel level, long generation,
                                                 Map<ServerPlayer, RilgarLiftWatch> watching) throws Exception {
         var district = (RilgarLiftDistrict) unsafe.allocateInstance(RilgarLiftDistrict.class);
@@ -144,6 +240,22 @@ final class RilgarLiftScopeTest {
 
         @Override public void send(Packet<?> packet) {
             sent = packet;
+        }
+
+        @Override public boolean hasChannel(CustomPacketPayload.Type<?> type) {
+            return type == RilgarLiftNetwork.Snapshot.TYPE || type == RilgarLiftNetwork.Baseline.TYPE;
+        }
+    }
+
+    private static final class ProbeChunks extends ServerChunkCache {
+        LevelChunk loaded;
+
+        private ProbeChunks() {
+            super(null, null, null, null, null, null, 0, 0, false, null, null, null);
+        }
+
+        @Override public LevelChunk getChunkNow(int x, int z) {
+            return loaded;
         }
     }
 }

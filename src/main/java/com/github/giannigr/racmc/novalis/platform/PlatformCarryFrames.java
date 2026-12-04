@@ -22,8 +22,11 @@ public final class PlatformCarryFrames {
     }
 
     private record Step(long sequence, Vec3 displacement, Scope scope) {}
+    private record Receipt(long sequence, Scope scope) {}
 
     private final ArrayDeque<Step> pending = new ArrayDeque<>();
+    private final ArrayDeque<Receipt> vanillaRetired = new ArrayDeque<>();
+    private int retirementTeleport;
     private long sequence;
     private Vec3 offset = Vec3.ZERO;
 
@@ -44,6 +47,7 @@ public final class PlatformCarryFrames {
     }
 
     private long append(Vec3 displacement, Scope scope) {
+        vanillaRetired.clear();
         pending.addLast(new Step(++sequence, displacement, scope));
         offset = offset.add(displacement);
         return sequence;
@@ -112,7 +116,45 @@ public final class PlatformCarryFrames {
         return pending.stream().anyMatch(step -> step.scope() == null && step.sequence() == sequence);
     }
 
+    public void retireForVanillaTeleport(Predicate<Scope> current) {
+        // Scoped admission caps pending carries at CAPACITY. Keep only receipt identities,
+        // never the offsets, and only for the still-admitted lift watcher.
+        vanillaRetired.removeIf(receipt -> !current.test(receipt.scope()));
+        for (var step : pending) {
+            var scope = step.scope();
+            if (scope != null && scope.source() == Source.LIFT && current.test(scope)) {
+                vanillaRetired.addLast(new Receipt(step.sequence(), scope));
+            }
+        }
+        clearPending();
+    }
+
+    public void bindVanillaRetirement(int teleportId) {
+        retirementTeleport = teleportId;
+    }
+
+    public boolean hasVanillaRetirement(Scope scope) {
+        return vanillaRetired.stream().anyMatch(receipt -> receipt.scope().equals(scope));
+    }
+
+    public boolean isVanillaRetiredHead(Scope scope, long sequence, int teleportId) {
+        var head = vanillaRetired.peekFirst();
+        return pending.isEmpty() && head != null && retirementTeleport == teleportId
+                && head.sequence() == sequence && head.scope().equals(scope);
+    }
+
+    public boolean acknowledgeVanillaRetirement(Scope scope, long sequence, int teleportId) {
+        if (!isVanillaRetiredHead(scope, sequence, teleportId)) return false;
+        vanillaRetired.removeFirst();
+        return true;
+    }
+
     public void clear() {
+        vanillaRetired.clear();
+        clearPending();
+    }
+
+    private void clearPending() {
         pending.clear();
         offset = Vec3.ZERO;
     }
