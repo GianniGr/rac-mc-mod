@@ -222,7 +222,8 @@ final class NovalisLevelRender implements AutoCloseable {
                 var draw = swing.sample(part, playerPosition, worldToSource, origin, worldTick, partial);
                 rigidDraws[part.ordinal()] = draw;
                 tracked = draw.part();
-            } else if (bridgePart != null && bridge != null) {
+            } else if (bridgePart != null) {
+                // The flat import pose would show a crossing before there is an accepted collider.
                 var draw = bridgePart.draw(part, bridge, origin);
                 rigidDraws[part.ordinal()] = draw;
                 tracked = draw == null ? null : draw.part();
