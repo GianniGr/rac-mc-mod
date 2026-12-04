@@ -14,7 +14,6 @@ import com.github.giannigr.racmc.asset.level.RilgarSewerMedia;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.Rac1ExplosiveHits;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
-import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.disc.DiscFormatException;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
@@ -115,10 +114,6 @@ public final class NovalisCollisionMedia {
             if (!cables.isEmpty()) KerwanCableTravel.attach(level, mesh(), cables);
             WallJumpRoutes.attach(level, collision, player -> !cables.isEmpty()
                     && KerwanWallJumpEnrollment.cableOwnsTravel(player));
-            if (level instanceof ServerLevel serverLevel
-                    && KerwanWallJumpEnrollment.matches(level.dimension(), profile, identity)) {
-                Rac1LedgeTraversal.enroll(serverLevel, mesh(), identity, null, KerwanCableTravel::ownsTravel);
-            }
             var targets = profile == RilgarCollisionProfile.DISTRICT
                     ? rilgarSewerTargets : AuthoredVersaTargets.forProfile(profile);
             if (targets != null) SwingshotTargets.attach(level, mesh(), targets);
