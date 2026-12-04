@@ -7,6 +7,7 @@ import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.bomb.Rac1Bomb;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.mechanism.NovalisChairmanBridge;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.worldgen.Rac1AuthoredObjects;
 import java.util.Collections;
@@ -35,8 +36,7 @@ public final class NovalisCaveWall {
     private NovalisCaveWall() {}
 
     public static boolean supports(NovalisCollisionIdentity identity) {
-        return identity != null && identity.profile() == NovalisExteriorProfile.CAVE_WALL.version()
-                && NovalisExteriorProfile.CAVE_WALL.digests().contains(identity.digest());
+        return NovalisExteriorProfile.hasCaveWall(identity);
     }
 
     record Geometry(TriangleMesh baked, TriangleMesh intact, AABB bounds) {
@@ -77,8 +77,19 @@ public final class NovalisCaveWall {
         boolean opened = level instanceof ServerLevel server
                 ? Receipt.get(server).matches(identity) : openedForClient;
         var state = new State(geometry, identity, opened);
-        LevelTriangleMeshes.register(level, geometry.baked(), state::mesh, geometry.bounds());
+        if (NovalisExteriorProfile.hasChairmanBridge(identity)) {
+            LevelTriangleMeshes.register(level, geometry.baked(),
+                    () -> NovalisChairmanBridge.compose(level, state.mesh()), geometry.bounds(),
+                    () -> NovalisChairmanBridge.compose(level, geometry.baked()));
+        } else {
+            LevelTriangleMeshes.register(level, geometry.baked(), state::mesh, geometry.bounds());
+        }
         ACTIVE.put(level, state);
+    }
+
+    public static TriangleMesh terrainWithoutBridge(ServerLevel level) {
+        var state = ACTIVE.get(level);
+        return state == null ? null : state.mesh();
     }
 
     public static boolean opened(Level level) {

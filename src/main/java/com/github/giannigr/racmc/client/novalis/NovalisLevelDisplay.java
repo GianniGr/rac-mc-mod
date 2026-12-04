@@ -23,8 +23,7 @@ public final class NovalisLevelDisplay {
             new Rac1LevelPresentation.Hooks() {
                 @Override public boolean includes(Instance instance) {
                     // The linked room's body and generated arm group belong to its own display.
-                    return instance.parentPlacementId() != 962 && !isPad(instance, 962)
-                            && !isChairmanBridgeHalf(instance);
+                    return instance.parentPlacementId() != 962 && !isPad(instance, 962);
                 }
 
                 @Override public boolean isArrivalPad(Instance instance) {
@@ -84,10 +83,4 @@ public final class NovalisLevelDisplay {
                 && instance.id() == placement;
     }
 
-    // The rolling Original Novalis profiles do not enroll this mechanism. Its
-    // static source transform draws a spanning deck without matching support.
-    private static boolean isChairmanBridgeHalf(Instance instance) {
-        return instance.key().kind() == SceneryKind.MOBY && instance.key().id() == 746
-                && (instance.id() == 869 || instance.id() == 870);
-    }
 }

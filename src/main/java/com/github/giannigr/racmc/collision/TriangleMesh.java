@@ -64,20 +64,24 @@ public final class TriangleMesh {
         root = ordered.length == 0 ? null : build(ordered, 0, ordered.length);
     }
 
-    private TriangleMesh(Face[] faces) {
+    private TriangleMesh(Face[] faces, Node root) {
         this.faces = faces;
-        var ordered = faces.clone();
-        root = ordered.length == 0 ? null : build(ordered, 0, ordered.length);
+        this.root = root;
     }
 
     /** Reindex admitted level-local support faces without changing any existing triangle IDs. */
     public TriangleMesh withAdditionalTriangles(List<Triangle> supports) {
+        if (supports.isEmpty()) return this;
         var combined = Arrays.copyOf(faces, faces.length + supports.size());
+        var appended = new Face[supports.size()];
         for (int i = 0; i < supports.size(); i++) {
             int id = faces.length + i;
-            combined[id] = new Face(id, supports.get(i));
+            appended[i] = new Face(id, supports.get(i));
+            combined[id] = appended[i];
         }
-        return new TriangleMesh(combined);
+        var addition = build(appended, 0, appended.length);
+        return new TriangleMesh(combined, root == null ? addition
+                : new Node(root.bounds.minmax(addition.bounds), null, root, addition));
     }
 
     public int size() {

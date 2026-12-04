@@ -113,6 +113,39 @@ class NovalisCollisionStorageTest {
     }
 
     @Test
+    void chairmanDraftInheritsWallAndMarkersWithoutTakingOverFreshAdmission() throws Exception {
+        var bridge = NovalisExteriorProfile.CHAIRMAN_BRIDGE;
+        var identity = new NovalisCollisionIdentity(bridge.version(), bridge.digests().iterator().next());
+        assertTrue(NovalisExteriorProfile.usesTravelMarkersOnly(bridge));
+        assertTrue(NovalisCaveWall.supports(identity));
+        assertFalse(NovalisExteriorProfile.hasChairmanBridge(new NovalisCollisionIdentity(3, identity.digest())));
+        assertSame(NovalisExteriorProfile.CAVE_WALL, OriginalCollisionProfiles.BY_LEVEL.get(NovalisLevel.LEVEL).getFirst());
+        assertThrows(IOException.class, () -> OriginalCollisionProfiles.require(NovalisLevel.LEVEL, identity));
+        assertThrows(IllegalArgumentException.class,
+                () -> new NovalisCollisionMedia.Prepared(bridge, identity, null, null));
+    }
+
+    @Test
+    void chairmanStateCodecIsBoundToV4AndTheVerifiedCollider() {
+        var profile = NovalisExteriorProfile.CHAIRMAN_BRIDGE;
+        var identity = new NovalisCollisionIdentity(profile.version(), profile.digests().iterator().next());
+        var digest = com.github.giannigr.racmc.asset.level.NovalisChairmanBridgeMedia.COLLIDER_DIGEST;
+        var state = new NovalisCollisionNetwork.BridgeState(identity, digest, 20);
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            NovalisCollisionNetwork.BridgeState.CODEC.encode(buffer, state);
+            assertEquals(state, NovalisCollisionNetwork.BridgeState.CODEC.decode(buffer));
+            assertFalse(buffer.isReadable());
+        } finally {
+            buffer.release();
+        }
+        assertThrows(IllegalArgumentException.class, () -> new NovalisCollisionNetwork.BridgeState(
+                new NovalisCollisionIdentity(3, identity.digest()), digest, 20));
+        assertThrows(IllegalArgumentException.class, () -> new NovalisCollisionNetwork.BridgeState(identity, digest, 41));
+        assertThrows(IllegalArgumentException.class, () -> new NovalisCollisionNetwork.BridgeState(identity, DIGEST, 20));
+    }
+
+    @Test
     void savedMarkerExteriorPreflightKeepsIdentityAndRegionUnchanged() throws Exception {
         var markerProfile = NovalisExteriorProfile.MARKERS_ONLY;
         var identity = new NovalisCollisionIdentity(2, markerProfile.digests().iterator().next());

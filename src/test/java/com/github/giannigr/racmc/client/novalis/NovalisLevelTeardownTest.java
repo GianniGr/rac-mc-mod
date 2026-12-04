@@ -227,7 +227,7 @@ class NovalisLevelTeardownTest {
             var interrupted = new CountDownLatch(1);
             var prepared = new NovalisLevelScene(new Matrix4d(), Vec3.ZERO, 1, null, null,
                     List.of(), List.of(), List.of(), List.of(), 3, null, Map.of(), Map.of(), Map.of(),
-                    null, null, Map.of(), Map.of(), -1);
+                    null, null, Map.of(), Map.of(), -1, Map.of());
             load.start(level, generation, () -> {
                 started.countDown();
                 for (;;) {
@@ -291,7 +291,7 @@ class NovalisLevelTeardownTest {
     private static CountingPages installUnuploadedRender() throws ReflectiveOperationException {
         var scene = new NovalisLevelScene(new Matrix4d(), Vec3.ZERO, 1, null, null,
                 List.of(), List.of(), List.of(), List.of(), 3, PAD, Map.of(), Map.of(), Map.of(),
-                null, null, Map.of(), Map.of(), -1);
+                null, null, Map.of(), Map.of(), -1, Map.of());
         var render = new NovalisLevelRender(scene, NovalisLevelDisplay.PRESENTATION.hooks());
         NovalisPlatformClient.publishOriginal(render, Set.of(1));
         var resources = new CountingPages();

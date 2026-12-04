@@ -136,7 +136,7 @@ class NovalisLevelSceneTest {
     }
 
     @Test
-    void originalNovalisPacksNoStaticChairmanBridgeHalves() throws Exception {
+    void originalNovalisBindsOnlyTheChairmanPairAndHasNoStaticFallback() throws Exception {
         var bridge = new ClassKey(SceneryKind.MOBY, 746);
         var tie = new ClassKey(SceneryKind.TIE, 746);
         var shrub = new ClassKey(SceneryKind.SHRUB, 746);
@@ -148,18 +148,23 @@ class NovalisLevelSceneTest {
         var mesh = mesh(OPAQUE, -1);
         var scenery = Map.of(bridge, mesh, tie, mesh, shrub, mesh, otherMoby, mesh, stone, mesh);
         var packed = NovalisLevelScene.prepare(art(List.of(), scenery, instances), new Matrix4d(), 1);
-        var visibleBits = Set.of(12, 13, 14, 15, 16);
-        assertEquals(5, packed.parts().size());
-        assertEquals(visibleBits, Set.copyOf(packed.parts().stream().map(NovalisLevelScene.Part::visibilityBit).toList()));
-        assertEquals(visibleBits, Set.copyOf(packed.pages().stream().flatMap(page -> page.spans().stream())
+        var packedBits = Set.of(10, 11, 12, 13, 14, 15, 16);
+        assertEquals(7, packed.parts().size());
+        assertEquals(packedBits, Set.copyOf(packed.parts().stream().map(NovalisLevelScene.Part::visibilityBit).toList()));
+        assertEquals(packedBits, Set.copyOf(packed.pages().stream().flatMap(page -> page.spans().stream())
                 .map(span -> span.part().visibilityBit()).toList()));
+        assertEquals(Set.of(10, 11), Set.copyOf(packed.bridgeParts().keySet().stream()
+                .map(ordinal -> packed.parts().get(ordinal).visibilityBit()).toList()));
+        packed.bridgeParts().forEach((ordinal, binding) ->
+                assertNull(binding.draw(packed.parts().get(ordinal), null, packed.origin())));
         assertEquals(List.of(711), packed.movingAnchors().values().stream()
                 .map(NovalisPlatformRenderPose.Anchor::placement).toList());
 
         var aridia = new Rac1LevelArt(Rac1ArtLevel.ARIDIA, 7, Rac1DiscRevision.NTSC_U_V1_00,
                 BOUNDS, List.of(), scenery, instances, Map.of(), null, FOG, List.of());
-        assertEquals(instances.size(), NovalisLevelScene.prepare(aridia, new Matrix4d(), 1,
-                AridiaLevelPresentation.PROFILE.hooks()).parts().size());
+        var otherLevel = NovalisLevelScene.prepare(aridia, new Matrix4d(), 1, AridiaLevelPresentation.PROFILE.hooks());
+        assertEquals(instances.size(), otherLevel.parts().size());
+        assertTrue(otherLevel.bridgeParts().isEmpty());
     }
 
     @Test

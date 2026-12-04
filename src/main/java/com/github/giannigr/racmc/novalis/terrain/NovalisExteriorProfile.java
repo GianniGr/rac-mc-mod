@@ -21,6 +21,9 @@ public final class NovalisExteriorProfile {
     public static final OriginalCollisionProfile LEGACY = profile(1);
     public static final OriginalCollisionProfile MARKERS_ONLY = profile(2);
     public static final OriginalCollisionProfile CAVE_WALL = profile(3);
+    // Reserved for the class-746 installation; kept out of the admission catalog
+    // until real loaded motion and native bank traversal have been verified.
+    public static final OriginalCollisionProfile CHAIRMAN_BRIDGE = profile(4);
 
     private NovalisExteriorProfile() {}
 
@@ -30,7 +33,23 @@ public final class NovalisExteriorProfile {
     }
 
     public static boolean usesTravelMarkersOnly(OriginalCollisionProfile profile) {
-        return profile == MARKERS_ONLY || profile == CAVE_WALL;
+        return profile == MARKERS_ONLY || hasCaveWall(profile);
+    }
+
+    public static boolean hasCaveWall(OriginalCollisionProfile profile) {
+        return profile == CAVE_WALL || profile == CHAIRMAN_BRIDGE;
+    }
+
+    public static boolean hasCaveWall(@Nullable NovalisCollisionIdentity identity) {
+        return matches(CAVE_WALL, identity) || hasChairmanBridge(identity);
+    }
+
+    public static boolean hasChairmanBridge(@Nullable NovalisCollisionIdentity identity) {
+        return matches(CHAIRMAN_BRIDGE, identity);
+    }
+
+    private static boolean matches(OriginalCollisionProfile profile, @Nullable NovalisCollisionIdentity identity) {
+        return identity != null && identity.profile() == profile.version() && profile.digests().contains(identity.digest());
     }
 
     public static @Nullable NovalisWaterworksMedia.Ready prepare(OriginalCollisionProfile profile,

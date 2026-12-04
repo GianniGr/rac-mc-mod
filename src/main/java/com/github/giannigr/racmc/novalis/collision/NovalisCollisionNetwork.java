@@ -2,8 +2,11 @@ package com.github.giannigr.racmc.novalis.collision;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.level.NovalisCaveWallMedia;
+import com.github.giannigr.racmc.asset.level.NovalisChairmanBridgeMedia;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.collision.mixin.ConfigurationServerAccess;
+import com.github.giannigr.racmc.novalis.mechanism.NovalisChairmanBridge;
+import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -43,6 +46,7 @@ public final class NovalisCollisionNetwork {
     private static volatile BiConsumer<Offer, IPayloadContext> clientHandler = (offer, context) ->
             context.disconnect(Component.literal("Original collision configuration is unavailable"));
     private static volatile BiConsumer<WallState, IPayloadContext> wallHandler = (wall, context) -> {};
+    private static volatile BiConsumer<BridgeState, IPayloadContext> bridgeHandler = (bridge, context) -> {};
 
     private NovalisCollisionNetwork() {}
 
@@ -102,12 +106,39 @@ public final class NovalisCollisionNetwork {
         @Override public Type<Confirm> type() { return TYPE; }
     }
 
+    /** One accepted sample for both halves. Only bridge-capable profiles negotiate this channel. */
+    public record BridgeState(NovalisCollisionIdentity identity, String colliderDigest, int loweredTicks)
+            implements CustomPacketPayload {
+        static final Type<BridgeState> TYPE = new Type<>(id("novalis_chairman_bridge_state"));
+        static final StreamCodec<FriendlyByteBuf, BridgeState> CODEC = StreamCodec.of((buffer, packet) -> {
+            buffer.writeVarInt(packet.identity.profile());
+            buffer.writeUtf(packet.identity.digest(), 64);
+            buffer.writeUtf(packet.colliderDigest, 64);
+            buffer.writeVarInt(packet.loweredTicks);
+        }, buffer -> new BridgeState(new NovalisCollisionIdentity(buffer.readVarInt(), buffer.readUtf(64)),
+                buffer.readUtf(64), buffer.readVarInt()));
+
+        public BridgeState {
+            if (!NovalisExteriorProfile.hasChairmanBridge(identity)
+                    || !NovalisChairmanBridgeMedia.COLLIDER_DIGEST.equals(colliderDigest)
+                    || !NovalisChairmanBridge.validTicks(loweredTicks)) {
+                throw new IllegalArgumentException("Invalid Novalis Chairman bridge state");
+            }
+        }
+
+        @Override public Type<BridgeState> type() { return TYPE; }
+    }
+
     public static void setClientHandler(BiConsumer<Offer, IPayloadContext> handler) {
         clientHandler = handler;
     }
 
     public static void setWallHandler(BiConsumer<WallState, IPayloadContext> handler) {
         wallHandler = handler;
+    }
+
+    public static void setBridgeHandler(BiConsumer<BridgeState, IPayloadContext> handler) {
+        bridgeHandler = handler;
     }
 
     @SubscribeEvent
@@ -118,6 +149,8 @@ public final class NovalisCollisionNetwork {
         registrar.configurationToServer(Confirm.TYPE, Confirm.CODEC, NovalisCollisionNetwork::confirm);
         event.registrar("novalis-cave-wall-1").optional().commonToClient(
                 WallState.TYPE, WallState.CODEC, (wall, context) -> wallHandler.accept(wall, context));
+        event.registrar("novalis-chairman-bridge-1").optional().commonToClient(
+                BridgeState.TYPE, BridgeState.CODEC, (bridge, context) -> bridgeHandler.accept(bridge, context));
     }
 
     static void wallOpened(ServerLevel level, NovalisCollisionIdentity identity) {
@@ -131,6 +164,9 @@ public final class NovalisCollisionNetwork {
         var level = player.getServer().getLevel(NovalisLevel.LEVEL);
         var identity = NovalisCollisionWorld.identity(player.getServer());
         if (NovalisCaveWall.supports(identity) && NovalisCaveWall.opened(level)) sendWall(player, wallState(identity, true));
+        if (NovalisExteriorProfile.hasChairmanBridge(identity)) {
+            sendBridge(player, bridgeState(identity, NovalisChairmanBridge.loweredTicks(level)));
+        }
     }
 
     private static WallState wallState(NovalisCollisionIdentity identity, boolean opened) {
@@ -144,6 +180,21 @@ public final class NovalisCollisionNetwork {
         }
     }
 
+    public static void bridgeAdvanced(ServerLevel level, NovalisCollisionIdentity identity, int ticks) {
+        var packet = bridgeState(identity, ticks);
+        for (var player : level.getServer().getPlayerList().getPlayers()) sendBridge(player, packet);
+    }
+
+    private static BridgeState bridgeState(NovalisCollisionIdentity identity, int ticks) {
+        return new BridgeState(identity, NovalisChairmanBridgeMedia.COLLIDER_DIGEST, ticks);
+    }
+
+    private static void sendBridge(ServerPlayer player, BridgeState packet) {
+        if (player.connection != null && player.connection.hasChannel(BridgeState.TYPE)) {
+            PacketDistributor.sendToPlayer(player, packet);
+        }
+    }
+
     @SubscribeEvent
     public static void configure(RegisterConfigurationTasksEvent event) {
         var listener = event.getListener();
@@ -151,6 +202,11 @@ public final class NovalisCollisionNetwork {
         var offer = NovalisCollisionWorld.offer(server);
         if (NovalisCaveWall.supports(offer.identities.get(NovalisLevel.LEVEL)) && !listener.hasChannel(WallState.TYPE)) {
             listener.disconnect(Component.literal("This Novalis exterior requires a client with cave wall support"));
+            return;
+        }
+        if (NovalisExteriorProfile.hasChairmanBridge(offer.identities.get(NovalisLevel.LEVEL))
+                && !listener.hasChannel(BridgeState.TYPE)) {
+            listener.disconnect(Component.literal("This Novalis exterior requires a client with Chairman bridge support"));
             return;
         }
         if (!listener.hasChannel(Offer.TYPE) || !listener.hasChannel(Confirm.TYPE)) {
@@ -189,6 +245,9 @@ public final class NovalisCollisionNetwork {
             if (NovalisCaveWall.supports(identity)) {
                 var wallLevel = server.getLevel(NovalisLevel.LEVEL);
                 sender.accept(wallState(identity, NovalisCaveWall.opened(wallLevel)));
+            }
+            if (NovalisExteriorProfile.hasChairmanBridge(identity)) {
+                sender.accept(bridgeState(identity, NovalisChairmanBridge.loweredTicks(server.getLevel(NovalisLevel.LEVEL))));
             }
             sender.accept(offer);
             CompletableFuture.delayedExecutor(NovalisCollisionMedia.LOAD_TIMEOUT_SECONDS + 5, TimeUnit.SECONDS).execute(() -> {

@@ -15,7 +15,8 @@ import net.neoforged.neoforge.event.level.LevelEvent;
 /** Common lookup for immutable, world-space collision geometry on a loaded level instance. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class LevelTriangleMeshes {
-    private record Binding(TriangleMesh baked, Supplier<TriangleMesh> current, AABB additionBounds) {}
+    private record Binding(TriangleMesh baked, Supplier<TriangleMesh> current, AABB additionBounds,
+                           Supplier<TriangleMesh> escape) {}
     private static final Map<Level, Binding> MESHES = new IdentityHashMap<>();
 
     private LevelTriangleMeshes() {}
@@ -36,9 +37,11 @@ public final class LevelTriangleMeshes {
         var binding = MESHES.get(level);
         if (binding == null) return null;
         var mesh = binding.current().get();
-        if (mesh != binding.baked() && binding.additionBounds() != null
-                && binding.additionBounds().intersects(start) && TriangleMovement.hasVolume(start)
-                && mesh.overlaps(start) && !binding.baked().overlaps(start)) return binding.baked();
+        if (mesh != binding.baked() && binding.additionBounds() != null && binding.additionBounds().intersects(start)
+                && TriangleMovement.hasVolume(start) && mesh.overlaps(start)) {
+            var escape = binding.escape().get();
+            if (mesh != escape && !escape.overlaps(start)) return escape;
+        }
         return mesh;
     }
 
@@ -54,8 +57,15 @@ public final class LevelTriangleMeshes {
 
     /** Select a complete immutable view of the same admitted base geometry. */
     public static synchronized void register(Level level, TriangleMesh baked, Supplier<TriangleMesh> current,
-                                             AABB additionBounds) {
-        var binding = new Binding(Objects.requireNonNull(baked), Objects.requireNonNull(current), additionBounds);
+                                              AABB additionBounds) {
+        register(level, baked, current, additionBounds, () -> baked);
+    }
+
+    /** A local escape can remove its own addition while keeping independent accepted geometry. */
+    public static synchronized void register(Level level, TriangleMesh baked, Supplier<TriangleMesh> current,
+                                              AABB additionBounds, Supplier<TriangleMesh> escape) {
+        var binding = new Binding(Objects.requireNonNull(baked), Objects.requireNonNull(current), additionBounds,
+                Objects.requireNonNull(escape));
         if (MESHES.putIfAbsent(Objects.requireNonNull(level), binding) != null) {
             throw new IllegalStateException("Triangle mesh already registered for level " + level.dimension().location());
         }

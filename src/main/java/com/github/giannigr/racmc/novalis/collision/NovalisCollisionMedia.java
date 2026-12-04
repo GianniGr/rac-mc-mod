@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.novalis.collision;
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.level.KerwanCableMedia;
 import com.github.giannigr.racmc.asset.level.NovalisCaveWallMedia;
+import com.github.giannigr.racmc.asset.level.NovalisChairmanBridgeMedia;
 import com.github.giannigr.racmc.asset.level.NovalisWaterworksMedia;
 import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.asset.level.RilgarButtonGeometry;
@@ -19,6 +20,7 @@ import com.github.giannigr.racmc.kerwan.KerwanCableLayout;
 import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
 import com.github.giannigr.racmc.kerwan.KerwanWallJumpEnrollment;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.mechanism.NovalisChairmanBridge;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.rilgar.RilgarCollisionProfile;
 import com.github.giannigr.racmc.rilgar.lift.RilgarLiftDistrict;
@@ -48,12 +50,18 @@ public final class NovalisCollisionMedia {
                            List<RilgarLiftMedia.Definition> rilgarLifts,
                            @Nullable RilgarRacerMedia.Routes rilgarRacers,
                            @Nullable NovalisCaveWall.Geometry caveWall,
+                           @Nullable NovalisChairmanBridgeMedia.Geometry chairmanBridge,
                            @Nullable AuthoredVersaTargets rilgarSewerTargets,
                            Optional<RilgarButtonGeometry.Prepared> rilgarButtons) {
         public Prepared {
             cables = List.copyOf(cables);
             rilgarLifts = List.copyOf(rilgarLifts);
-            if ((profile == NovalisExteriorProfile.CAVE_WALL) != (caveWall != null)) {
+            boolean bridgeProfile = NovalisExteriorProfile.hasChairmanBridge(identity);
+            if (bridgeProfile != (profile == NovalisExteriorProfile.CHAIRMAN_BRIDGE)
+                    || bridgeProfile != (chairmanBridge != null)) {
+                throw new IllegalArgumentException("Invalid Chairman bridge data for original collision profile");
+            }
+            if (NovalisExteriorProfile.hasCaveWall(profile) != (caveWall != null)) {
                 throw new IllegalArgumentException("Invalid cave wall data for original collision profile");
             }
             if (rilgarSewerTargets != null && (profile != RilgarCollisionProfile.DISTRICT
@@ -70,7 +78,7 @@ public final class NovalisCollisionMedia {
         public Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
                         Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
                         List<KerwanCableLayout.Route> cables) {
-            this(profile, identity, collision, waterworks, cables, List.of(), null, null, null, Optional.empty());
+            this(profile, identity, collision, waterworks, cables, List.of(), null, null, null, null, Optional.empty());
         }
 
         public TriangleMesh mesh() {
@@ -82,6 +90,10 @@ public final class NovalisCollisionMedia {
         }
 
         public void attach(Level level, boolean wallOpenedForClient) {
+            attach(level, wallOpenedForClient, 0);
+        }
+
+        public void attach(Level level, boolean wallOpenedForClient, int bridgeTicks) {
             if (caveWall == null) LevelTriangleMeshes.register(level, mesh());
             else NovalisCaveWall.attach(level, identity, caveWall, wallOpenedForClient);
             RilgarCollisionProfile.attach(level, profile, mesh());
@@ -98,6 +110,7 @@ public final class NovalisCollisionMedia {
             var targets = profile == RilgarCollisionProfile.DISTRICT
                     ? rilgarSewerTargets : AuthoredVersaTargets.forProfile(profile);
             if (targets != null) SwingshotTargets.attach(level, mesh(), targets);
+            if (chairmanBridge != null) NovalisChairmanBridge.attach(level, identity, chairmanBridge, bridgeTicks);
         }
     }
 
@@ -152,11 +165,12 @@ public final class NovalisCollisionMedia {
                 var identity = new NovalisCollisionIdentity(profile.version(), digest);
                 var caveWall = prepareCaveWall(profile,
                         () -> NovalisCaveWall.Geometry.prepare(collision.mesh(), NovalisCaveWallMedia.read(lease)));
+                var bridge = NovalisExteriorProfile.hasChairmanBridge(identity) ? NovalisChairmanBridgeMedia.read(lease) : null;
                 prepared.put(profile.level(), new Prepared(profile, identity, collision,
                         NovalisExteriorProfile.prepare(profile, identity, lease),
                         KerwanCableMedia.prepare(profile, collision, lease),
                         RilgarCollisionProfile.prepareLifts(profile, collision, lease),
-                        includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall,
+                         includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall, bridge,
                          prepareSewerTargets(profile, collision, lease),
                          prepareRilgarButtons(profile, collision, lease)));
             }
@@ -203,7 +217,7 @@ public final class NovalisCollisionMedia {
     static NovalisCaveWall.Geometry prepareCaveWall(OriginalCollisionProfile profile,
             Callable<NovalisCaveWall.Geometry> load) throws Exception {
         // Earlier saved identities never depended on this media section.
-        if (profile != NovalisExteriorProfile.CAVE_WALL) return null;
+        if (!NovalisExteriorProfile.hasCaveWall(profile)) return null;
         var wall = load.call();
         if (wall == null) throw new IOException("Verified Novalis cave wall geometry is missing");
         return wall;

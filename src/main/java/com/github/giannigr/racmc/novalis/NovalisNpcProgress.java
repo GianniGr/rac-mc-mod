@@ -60,8 +60,7 @@ public final class NovalisNpcProgress {
         try {
             // This conversation is the non-combat objective. The native use witnesses only its actor.
             if (story.start(player, run)
-                    && story.accept(player, run, SPEAK, npc.getUUID(), Set.of(),
-                            () -> npc.available(player)) == StoryServer.ActionResult.COMPLETED) {
+                    && story.acceptChairmanConversation(player, run, npc) == StoryServer.ActionResult.COMPLETED) {
                 NovalisRoomVisit.earnChairmanCheckpoint(player);
                 say(player, "Chairman: Thank you. Here are the coordinates for Kerwan.");
             }

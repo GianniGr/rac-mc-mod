@@ -1,6 +1,13 @@
 package com.github.giannigr.racmc.story;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.NovalisNpc;
+import com.github.giannigr.racmc.novalis.NovalisNpcProgress;
+import com.github.giannigr.racmc.novalis.NovalisNpcSite;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionWorld;
+import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -158,6 +165,54 @@ public final class StoryServer {
      */
     public ActionResult accept(ServerPlayer actor, UUID id, ResourceLocation objective, UUID event,
                                Set<ServerPlayer> participants, BooleanSupplier apply) {
+        return accept(actor, id, objective, event, participants, apply, null);
+    }
+
+    /** A checked use of the current authored Chairman, through the ordinary solo story run. */
+    public ActionResult acceptChairmanConversation(ServerPlayer actor, UUID id, NovalisNpc chairman) {
+        requireServerThread(server);
+        var run = runs.get(id);
+        if (run == null || !run.mission.equals(NovalisNpcProgress.CHAIRMAN)
+                || !run.roster.keySet().equals(Set.of(actor.getUUID()))
+                || chairman.site() != NovalisNpcSite.CHAIRMAN) return ActionResult.REJECTED;
+        var identity = bridgeInstallation(run.level);
+        var bridge = identity == null ? null : new ChairmanBridgeAction(identity, id);
+        return accept(actor, id, NovalisNpcProgress.CHAIRMAN.objectives().getFirst().id(), chairman.getUUID(), Set.of(),
+                () -> chairman.available(actor), bridge);
+    }
+
+    /** Read this world's accepted action, independently of any player's online presence or receipts. */
+    public Optional<ChairmanBridgeAction> chairmanBridgeAction(ServerLevel level) {
+        requireServerThread(server);
+        var identity = bridgeInstallation(level);
+        return identity == null ? Optional.empty() : StoryProgress.get(server).chairmanBridge()
+                .filter(action -> action.installation().equals(identity));
+    }
+
+    /** A phase is authoritative only alongside its checked action in this world's snapshot. */
+    public Optional<ChairmanBridgePhase> chairmanBridgePhase(ServerLevel level) {
+        requireServerThread(server);
+        var identity = bridgeInstallation(level);
+        return identity == null ? Optional.empty() : StoryProgress.get(server).chairmanBridgePhase()
+                .filter(phase -> phase.action().installation().equals(identity));
+    }
+
+    /** Commit just the next step after the Novalis owner accepts its paired sweep. */
+    public boolean advanceChairmanBridge(ServerLevel level, ChairmanBridgePhase previous) {
+        requireServerThread(server);
+        var identity = bridgeInstallation(level);
+        return previous.action().installation().equals(identity) && StoryProgress.get(server).advanceChairmanBridge(previous);
+    }
+
+    private NovalisCollisionIdentity bridgeInstallation(ServerLevel level) {
+        if (level.getServer() != server || !level.dimension().equals(NovalisLevel.LEVEL)) return null;
+        var identity = NovalisCollisionWorld.identity(server, level.dimension());
+        return NovalisExteriorProfile.hasChairmanBridge(identity) && NovalisCollisionWorld.matchesActiveGeometry(level)
+                ? identity : null;
+    }
+
+    private ActionResult accept(ServerPlayer actor, UUID id, ResourceLocation objective, UUID event,
+                                Set<ServerPlayer> participants, BooleanSupplier apply, ChairmanBridgeAction bridge) {
         requireServerThread(server);
         var run = runs.get(id);
         if (acceptingAction || run == null || !canAct(actor, id, run)
@@ -186,7 +241,7 @@ public final class StoryServer {
             for (var player : witnessed) {
                 if (earns(player, id, run)) recipients.add(player.getUUID());
             }
-            StoryProgress.get(server).complete(recipients, run.mission, id);
+            StoryProgress.get(server).complete(recipients, run.mission, id, actor.getUUID(), bridge);
             close(id, run);
             return ActionResult.COMPLETED;
         } finally {

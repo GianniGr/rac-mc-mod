@@ -78,9 +78,13 @@ final class NovalisCrankRenderPose {
     }
 
     static Draw transform(NovalisLevelScene.Part part, Binding binding, Matrix4dc moved, Vec3 origin) {
+        return transform(part, binding.localBounds(), binding.rest(), moved, origin);
+    }
+
+    static Draw transform(NovalisLevelScene.Part part, Bounds localBounds, Matrix4dc rest, Matrix4dc moved, Vec3 origin) {
         var delta = new Matrix4d().translation(-origin.x, -origin.y, -origin.z)
-                .mul(moved).mul(new Matrix4d(binding.rest()).invert()).translate(origin.x, origin.y, origin.z);
-        var bounds = NovalisLevelScene.worldBounds(binding.localBounds(), moved);
+                .mul(moved).mul(new Matrix4d(rest).invert()).translate(origin.x, origin.y, origin.z);
+        var bounds = NovalisLevelScene.worldBounds(localBounds, moved);
         return new Draw(new NovalisLevelScene.Part(part.ordinal(), bounds, part.visibilityBit(), part.drawDistance()),
                 new Matrix4f(delta));
     }
