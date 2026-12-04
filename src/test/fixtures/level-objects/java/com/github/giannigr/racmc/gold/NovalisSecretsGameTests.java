@@ -76,7 +76,9 @@ public final class NovalisSecretsGameTests {
                     var row = rows.get(i);
                     var anchor = row.worldAnchor(NovalisLevel.EXTERIOR_COLLISION.transform());
                     boolean gold = i < SITES.size();
-                    var expected = gold ? SITES.get(i).origin() : NovalisLooseBolts.SITES.get(i - SITES.size()).origin();
+                    // The shared site stores the pickup 0.45 blocks above the retail placement pivot.
+                    var expected = gold ? SITES.get(i).pickupPoint().subtract(0, .45, 0)
+                            : NovalisLooseBolts.SITES.get(i - SITES.size()).origin();
                     test.assertTrue(row.classId() == (gold ? 1134 : 13) && anchor.distanceTo(expected) < .00001,
                             "Wrong verified placement " + row.row());
                 }
