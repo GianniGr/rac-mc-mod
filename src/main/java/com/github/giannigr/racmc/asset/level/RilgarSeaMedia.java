@@ -11,7 +11,6 @@ import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.wad.WadFormatException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -22,25 +21,30 @@ import net.minecraft.world.phys.Vec3;
 /** Class 879's authored L05 sea inputs; independent of collision faces and class 831. */
 public final class RilgarSeaMedia {
     static final int CLASS_ID = 879;
-    private record Call(int site, int target) {}
-    private record Feed(int order, int st, float scale, String orderSha256, String stSha256) {}
-    private record Identity(int overlayBytes, String overlaySha256, int tableAddress, int classRow,
-                            String tableSha256, String cameraSha256, String framesSha256) {}
-    private record Edition(int descriptor, int update, List<Call> calls, Identity identity, Feed feed) {}
+    record Call(int site, int target) {}
+    record Feed(int order, int st, String orderSha256, String stSha256, String flagsSha256) {}
+    record Identity(int overlayBytes, String overlaySha256, int tableAddress, int classRow,
+                    String tableSha256, String cameraSha256, String framesSha256) {}
+    record Edition(int descriptor, int update, List<Call> calls, Identity identity, Feed feed) {}
 
     // ReRAC ae1e343 §3.3 and sea.rs; NTSC operands confirmed in r8690/r8706.
     private static final Edition NTSC = new Edition(0x211b20, 0x316110, List.of(
             new Call(0x316148, 0x2ce110), new Call(0x3160e4, 0x2ce830), new Call(0x2ce83c, 0x2ce130),
             new Call(0x2ce85c, 0x2775c8), new Call(0x2ce864, 0x277900), new Call(0x2ce86c, 0x2ce720)),
-            null, new Feed(0x1cb280, 0x1cb390, 1, null, null));
-    // PAL r8730: controller, descriptor, cuboids and stored FX. No PAL order/ST pin yet.
+            null, new Feed(0x1cb280, 0x1cb390, null, null, null));
+    // PAL r8730 binds controller, descriptor, cuboids and stored FX; r8732 binds order,
+    // unit-scale ST, and all 30 enabled blocks. The writable ST destination is not an art input.
     private static final Edition PAL = new Edition(0x211e60, 0x3175d8, List.of(
-            new Call(0x317708, 0x228490), new Call(0x31758c, 0x28acd8), new Call(0x3175ac, 0x2cfa68)),
+            new Call(0x317708, 0x228490), new Call(0x31758c, 0x28acd8), new Call(0x3175ac, 0x2cfa68),
+            new Call(0x2cfa8c, 0x22dde8)),
             new Identity(1_905_144, "a726f66e8dc12cb0138b049b7a6edc8a93f176cd2132f067c24775009ccdcaec",
                     0x219000, 0x219510, "31407c21a202edfa4ffcf204045f05ef5b8b8b982137def907e784e4c6136475",
                     "c6030da5a773bd27f32d2e854f185880a357a13aedac44d0a0d6598279f35378",
                     "392c7c4fa0b0e66a21b0dcfe4c04d91dd78cc2692c784c5d951852112466262c"),
-            null);
+            new Feed(0x1cb580, 0x1cb690,
+                    "9bcf6a8f160b7149694620e537e34a165f8e14ca20bc643e6a216a3e9bb5d750",
+                    "5e9594dae50065df4174d7df246df4aaf3fc50b3150f1360bd38ca8a90b5b065",
+                    "5cc7f71eb464de4bb7ad9c0356a7fe564e4e9ea0df09364c54f495d0dc2c12e6"));
 
     /** Native FX frame references, before CLUT blending and upload. */
     public record Animation(int ticksPerFrame, List<TextureKey> frames) {
@@ -72,7 +76,12 @@ public final class RilgarSeaMedia {
     }
 
     /** Verified source art inputs. The client owns the display material and render pass. */
-    public record Presentation(Sea sea, Rac1LiquidGridImage image, List<CameraExclusion> exclusions) {
+    public record Presentation(Sea sea, Rac1LiquidGridImage image, List<CameraExclusion> exclusions,
+                               Rac1DiscRevision revision) {
+        public Presentation(Sea sea, Rac1LiquidGridImage image, List<CameraExclusion> exclusions) {
+            this(sea, image, exclusions, Rac1DiscRevision.NTSC_U_V1_00);
+        }
+
         public Presentation { exclusions = List.copyOf(exclusions); }
 
         public boolean cameraAllows(float sourceX, float sourceY, float sourceZ) {
@@ -114,17 +123,16 @@ public final class RilgarSeaMedia {
         var boxes = cameraExclusions(source.gameplay(), sea.cameraExclusionCuboids);
         var image = new Rac1LiquidGridImage(sea.animation.ticksPerFrame, frames);
         lease.checkValid();
-        return new Presentation(sea, image, boxes);
+        return new Presentation(sea, image, boxes, lease.revision());
     }
 
     static boolean supports(Rac1DiscRevision revision) {
-        var edition = edition(revision);
-        return edition != null && edition.feed != null;
+        return edition(revision) != null;
     }
 
     static Edition requireEdition(Rac1DiscRevision revision) throws AssetFormatException {
         var edition = edition(revision);
-        require(edition != null && edition.feed != null, "Unverified Rilgar sea edition or order/ST feed");
+        require(edition != null, "Unverified Rilgar sea edition");
         return edition;
     }
 
@@ -212,7 +220,7 @@ public final class RilgarSeaMedia {
         return decode(bytes, exclusions, NTSC);
     }
 
-    private static Sea decode(ByteBuffer bytes, List<Integer> exclusions, Edition edition) throws AssetFormatException {
+    static Sea decode(ByteBuffer bytes, List<Integer> exclusions, Edition edition) throws AssetFormatException {
         var identity = edition.identity;
         if (identity != null) {
             require(bytes.remaining() == identity.overlayBytes && sha(bytes).equals(identity.overlaySha256),
@@ -242,16 +250,13 @@ public final class RilgarSeaMedia {
         var indices = Rac1LevelWater.section(overlay, feed.order, Rac1LiquidGrid.ORDER_BYTES);
         var st = Rac1LevelWater.section(overlay, feed.st, Rac1LiquidGrid.ST_BYTES);
         if (identity != null) {
-            require(sha(indices).equals(feed.orderSha256) && sha(st).equals(feed.stSha256),
-                    "Unverified Rilgar sea order or ST bytes");
+            require(sha(indices).equals(feed.orderSha256) && sha(st).equals(feed.stSha256)
+                    && sha(flags).equals(feed.flagsSha256), "Unverified Rilgar sea order, ST or block flags");
         }
-        if (feed.scale != 1) {
-            var scaled = ByteBuffer.allocate(Rac1LiquidGrid.ST_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-            for (int at = 0; at < scaled.limit(); at += Float.BYTES) scaled.putFloat(at, st.getFloat(at) * feed.scale);
-            st = scaled;
-        }
+        // The verified NTSC and PAL initializers both use unit scale.
         var grid = Rac1LiquidGrid.decode(x, y, z, dx, dy, width, height, distanceSquared, flags, colors, indices, st);
         require(!grid.blocks().isEmpty(), "Missing enabled Rilgar sea blocks");
+        if (identity != null) require(grid.blocks().size() == 30, "Unverified Rilgar sea block count");
         return new Sea(grid, new Animation(period, frames), fog, exclusions);
     }
 
@@ -280,10 +285,10 @@ public final class RilgarSeaMedia {
     private static void requireCall(Rac1LevelWater.Section text, int site, int target) throws AssetFormatException {
         int offset = site - text.address();
         require(fits(text.data(), offset, 8) && fits(text.data(), target - text.address(), 4),
-                "Missing NTSC Rilgar sea code range");
+                "Missing Rilgar sea code range");
         int instruction = text.data().getInt(offset);
         require(instruction >>> 26 == 3 && (instruction & 0x03ffffff) << 2 == target,
-                "Unverified NTSC Rilgar sea call");
+                "Unverified Rilgar sea call");
     }
 
     static List<Integer> exclusions(ByteBuffer gameplay, ByteBuffer placements) throws AssetFormatException {

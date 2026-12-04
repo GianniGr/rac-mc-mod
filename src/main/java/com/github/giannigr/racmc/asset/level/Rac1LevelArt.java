@@ -44,6 +44,8 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
         waters = List.copyOf(waters);
         if (level != Rac1ArtLevel.RILGAR_RACE_COURSE || !RilgarSeaMedia.supports(revision)) {
             rilgarSea = Optional.empty();
+        } else {
+            rilgarSea = rilgarSea.filter(sea -> sea.revision() == revision);
         }
         if (level != Rac1ArtLevel.ARIDIA || !AridiaLiquidMedia.matchesController(revision, aridiaLiquid.orElse(null))) {
             aridiaMud = Optional.empty();

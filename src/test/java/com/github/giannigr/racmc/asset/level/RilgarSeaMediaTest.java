@@ -99,6 +99,48 @@ class RilgarSeaMediaTest {
     }
 
     @Test
+    void palDecodesItsOwnVerifiedFeedAndRefusesUnpinnedOrCrossEditionMedia() throws Exception {
+        var pal = RilgarSeaMedia.requireEdition(Rac1DiscRevision.PAL_V2_00);
+        assertEquals(0x1cb580, pal.feed().order());
+        assertEquals(0x1cb690, pal.feed().st());
+        assertEquals("9bcf6a8f160b7149694620e537e34a165f8e14ca20bc643e6a216a3e9bb5d750", pal.feed().orderSha256());
+        assertEquals("5e9594dae50065df4174d7df246df4aaf3fc50b3150f1360bd38ca8a90b5b065", pal.feed().stSha256());
+        assertEquals("5cc7f71eb464de4bb7ad9c0356a7fe564e4e9ea0df09364c54f495d0dc2c12e6", pal.feed().flagsSha256());
+
+        var input = palOverlay();
+        var sections = Rac1LevelWater.overlay(input);
+        var ids = List.of(11, 12, 27);
+        // Generated data cannot match the retail hashes. Pin this fixture independently and
+        // exercise the same edition decoder with the PAL addresses and controller call sites.
+        var fixture = new RilgarSeaMedia.Edition(pal.descriptor(), pal.update(), pal.calls(),
+                new RilgarSeaMedia.Identity(input.limit(), sha256(input), 0x219000, 0x219510,
+                        sha256(sections.get(3).data()), null, null),
+                new RilgarSeaMedia.Feed(pal.feed().order(), pal.feed().st(),
+                        sha256(Rac1LevelWater.section(sections, 0x1cb580, 248)),
+                        sha256(Rac1LevelWater.section(sections, 0x1cb690, 992)),
+                        sha256(Rac1LevelWater.section(sections, 0x211e40, 30))));
+        var sea = RilgarSeaMedia.decode(input, ids, fixture);
+        assertEquals(30, sea.blocks().size());
+        assertEquals(new Rac1LiquidGrid.Vertex(-230, -220, .25f, .75f, 0x80604020),
+                sea.blocks().getFirst().strip().getFirst());
+        assertEquals(60f, sea.initialHeight());
+        assertEquals(15, sea.animation().ticksPerFrame());
+        assertEquals(new TextureKey(TextureTable.FX, 43), sea.animation().frames().getFirst());
+        assertEquals(new TextureKey(TextureTable.FX, 58), sea.animation().frames().getLast());
+        assertEquals(ids, sea.cameraExclusionCuboids());
+
+        assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.decode(bytes(0), ids, pal));
+        assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.decode(overlay(), ids, pal));
+        assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.decode(input, ids, pal));
+        assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.decode(input, ids));
+        var feed = fixture.feed();
+        var mismatch = new RilgarSeaMedia.Edition(fixture.descriptor(), fixture.update(), fixture.calls(), fixture.identity(),
+                new RilgarSeaMedia.Feed(feed.order(), feed.st(), feed.orderSha256(), pal.feed().stSha256(), feed.flagsSha256()));
+        var failure = assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.decode(input, ids, mismatch));
+        assertTrue(failure.getMessage().contains("Unverified Rilgar sea order, ST or block flags"));
+    }
+
+    @Test
     void rangePreparationUsesAuthoredCentersAndRuntimeHeight() throws Exception {
         var sea = RilgarSeaMedia.decode(overlay(), List.of(11));
         assertEquals(List.of(0, 7), sea.grid().blocksInRange(105, 45, 72, 60)
@@ -169,8 +211,9 @@ class RilgarSeaMediaTest {
         gameplay.putFloat(box + 0x50, .25f);
         assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.verifyCuboids(gameplay, List.of(0), pin));
         assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.cameraExclusions(gameplay, List.of(0)));
-        RilgarSeaMedia.requireEdition(Rac1DiscRevision.NTSC_U_V1_00);
-        assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.requireEdition(Rac1DiscRevision.PAL_V2_00));
+        assertTrue(RilgarSeaMedia.supports(Rac1DiscRevision.NTSC_U_V1_00));
+        assertTrue(RilgarSeaMedia.supports(Rac1DiscRevision.PAL_V2_00));
+        assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.requireEdition(null));
     }
 
     @Test
@@ -236,6 +279,45 @@ class RilgarSeaMediaTest {
         data.put(at(FLAGS), (byte) 1).put(at(FLAGS) + 7, (byte) 2);
         data.putInt(at(COLORS) + 7 * 0x200 + 0x10, 0x80604020);
         return data;
+    }
+
+    private static ByteBuffer palOverlay() {
+        int base = 0x1cb580, descriptor = 0x211e60, flags = 0x211e40, colors = 0x20e240;
+        int dataEnd = 16 + descriptor + 0x40 - base;
+        int table = dataEnd + 2 * 20 + 16, tableSize = 0x528;
+        int text = table + tableSize + 2 * 20 + 16, textAddress = 0x228490;
+        var data = bytes(1_905_144);
+        section(data, 0, base, dataEnd - 16);
+        section(data, dataEnd, 0x190000, 4);
+        section(data, dataEnd + 20, 0x190010, 4);
+        section(data, table - 16, 0x219000, tableSize);
+        section(data, table + tableSize, 0x21a000, 4);
+        section(data, table + tableSize + 20, 0x21a010, 4);
+        section(data, text - 16, textAddress, data.limit() - text);
+        data.putInt(table + 0x510, 879).putInt(table + 0x514, 0x3175d8).putInt(table + 0x51c, -1);
+        data.putInt(text + 0x317708 - textAddress, jal(0x228490));
+        data.putInt(text + 0x31758c - textAddress, jal(0x28acd8));
+        data.putInt(text + 0x3175ac - textAddress, jal(0x2cfa68));
+        data.putInt(text + 0x2cfa8c - textAddress, jal(0x22dde8));
+        int state = 16 + descriptor - base;
+        data.putFloat(state, -260).putFloat(state + 4, -220).putFloat(state + 8, 60).putFloat(state + 0xc, 160_000);
+        data.putFloat(state + 0x10, 30).putFloat(state + 0x14, 30);
+        data.putShort(state + 0x18, (short) 42).putShort(state + 0x1a, (short) 35);
+        data.putFloat(state + 0x20, 10_000).putFloat(state + 0x24, 260_080).putFloat(state + 0x28, 255);
+        data.put(state + 0x32, (byte) 0x14).put(state + 0x33, (byte) 15);
+        data.putInt(state + 0x34, colors).putInt(state + 0x38, flags);
+        data.putShort(state + 0x3c, (short) 43).put(state + 0x3e, (byte) 16);
+        data.putShort(16, (short) 8);
+        data.putFloat(16 + 0x110, .25f).putFloat(16 + 0x114, .75f);
+        data.putInt(16 + colors - base + 0x10, 0x80604020);
+        for (int i = 0; i < 30; i++) data.put(16 + flags - base + i, (byte) 1);
+        return data;
+    }
+
+    private static String sha256(ByteBuffer data) throws Exception {
+        var digest = MessageDigest.getInstance("SHA-256");
+        digest.update(data.duplicate());
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     private static void section(ByteBuffer data, int at, int address, int length) {

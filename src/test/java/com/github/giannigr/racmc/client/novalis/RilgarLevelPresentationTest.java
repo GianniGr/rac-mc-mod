@@ -40,7 +40,7 @@ class RilgarLevelPresentationTest {
     }
 
     @Test
-    void submitsOnlyAdmittedNtscBayArtWithItsOwnImageCameraGateAndFog() {
+    void submitsMatchingPalAndNtscArtWithItsImageCameraGateFogAndHeight() {
         var hooks = RilgarLevelPresentation.PROFILE.hooks();
         var image = Rac1LiquidGridFixtures.image();
         var grid = new Rac1LiquidGrid(60, 160_000, List.of(block(0, 0)));
@@ -48,25 +48,29 @@ class RilgarLevelPresentationTest {
         var sea = new RilgarSeaMedia.Sea(grid, new RilgarSeaMedia.Animation(15, List.of()), fog, List.of(11));
         var box = new RilgarSeaMedia.CameraExclusion(11, new Vec3(0, 0, 60),
                 new Vec3(1, 0, 0), new Vec3(0, 1, 0), new Vec3(0, 0, 1));
-        var supplied = Optional.of(new RilgarSeaMedia.Presentation(sea, image, List.of(box)));
+        var blocked = new NovalisLevelLiquidGridRender.Frame(new Vec3(1, 0, 60), 90, true);
+        var outside = new NovalisLevelLiquidGridRender.Frame(new Vec3(1.02, 0, 60), 90, true);
+        for (var revision : List.of(Rac1DiscRevision.NTSC_U_V1_00, Rac1DiscRevision.PAL_V2_00)) {
+            var supplied = Optional.of(new RilgarSeaMedia.Presentation(sea, image, List.of(box), revision));
+            var bay = art(Rac1ArtLevel.RILGAR_RACE_COURSE, revision, supplied);
+            assertEquals(WaterCoverage.AUTHORED_LIQUID_GRID, bay.waterCoverage().get(879));
+            var input = hooks.liquidGrids(bay).getFirst();
+            assertSame(image, input.image());
+            assertEquals(new Rac1LevelFog(0x14, 10_000 / 1024f, 260_080 / 1024f, 255, 0), input.fog());
+            var group = input.groups().getFirst();
+            assertSame(grid, group.grid());
+            assertFalse(group.cameraAllows().test(blocked));
+            assertTrue(group.cameraAllows().test(outside));
+            assertEquals(revision == Rac1DiscRevision.PAL_V2_00 ? 60 : 61.25, group.height().applyAsDouble(outside), .001);
 
-        var ntsc = art(Rac1ArtLevel.RILGAR_RACE_COURSE, Rac1DiscRevision.NTSC_U_V1_00, supplied);
-        assertEquals(WaterCoverage.AUTHORED_LIQUID_GRID, ntsc.waterCoverage().get(879));
-        var input = hooks.liquidGrids(ntsc).getFirst();
-        assertSame(image, input.image());
-        assertEquals(new Rac1LevelFog(0x14, 10_000 / 1024f, 260_080 / 1024f, 255, 0), input.fog());
-        var group = input.groups().getFirst();
-        assertSame(grid, group.grid());
-        assertFalse(group.cameraAllows().test(new NovalisLevelLiquidGridRender.Frame(new Vec3(1, 0, 60), 0, false)));
-        assertTrue(group.cameraAllows().test(new NovalisLevelLiquidGridRender.Frame(new Vec3(1.02, 0, 60), 0, false)));
-
-        var pal = art(Rac1ArtLevel.RILGAR_RACE_COURSE, Rac1DiscRevision.PAL_V2_00, supplied);
-        assertTrue(pal.rilgarSea().isEmpty());
-        assertEquals(WaterCoverage.UNSUPPORTED_LIQUID_GRID, pal.waterCoverage().get(879));
-        assertTrue(hooks.liquidGrids(pal).isEmpty());
-        assertTrue(hooks.liquidGrids(art(Rac1ArtLevel.ARIDIA, Rac1DiscRevision.NTSC_U_V1_00, supplied)).isEmpty());
-        assertTrue(hooks.liquidGrids(art(Rac1ArtLevel.RILGAR_RACE_COURSE, Rac1DiscRevision.NTSC_U_V1_00,
-                Optional.empty())).isEmpty());
+            var other = revision == Rac1DiscRevision.PAL_V2_00 ? Rac1DiscRevision.NTSC_U_V1_00 : Rac1DiscRevision.PAL_V2_00;
+            var mismatch = art(Rac1ArtLevel.RILGAR_RACE_COURSE, other, supplied);
+            assertTrue(mismatch.rilgarSea().isEmpty());
+            assertEquals(WaterCoverage.UNSUPPORTED_LIQUID_GRID, mismatch.waterCoverage().get(879));
+            assertTrue(hooks.liquidGrids(mismatch).isEmpty());
+            assertTrue(hooks.liquidGrids(art(Rac1ArtLevel.ARIDIA, revision, supplied)).isEmpty());
+            assertTrue(hooks.liquidGrids(art(Rac1ArtLevel.RILGAR_RACE_COURSE, revision, Optional.empty())).isEmpty());
+        }
     }
 
     @Test
