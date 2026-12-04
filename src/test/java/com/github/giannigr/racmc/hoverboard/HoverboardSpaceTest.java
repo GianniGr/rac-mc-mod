@@ -23,6 +23,7 @@ import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.junit.jupiter.api.Test;
 
@@ -146,6 +147,29 @@ final class HoverboardSpaceTest {
             motion.contacts(true, motion.displacement().y, 0, false);
         }
         return motion;
+    }
+
+    @Test
+    void raisedRaceSoleClearsALowBakedEdgeButKeepsNativeWallsAndTheOriginalFloor() {
+        var a = new Vec3(-2, 64, 1);
+        var b = new Vec3(2, 64, 1);
+        var c = new Vec3(2, 64.15, 1);
+        var d = new Vec3(-2, 64.15, 1);
+        var floor = Shapes.create(new AABB(-2, 63, -2, 2, 64, 2));
+        var wall = Shapes.create(new AABB(-2, 64, 1, 2, 64.15, 1.5));
+        var mesh = new TriangleMesh(List.of(new TriangleMesh.Triangle(a, c, b),
+                new TriangleMesh.Triangle(a, d, c)));
+        var body = boardAndRider(new Vec3(.5, 64.025, .5));
+        var delta = new Vec3(0, -.05, .2);
+        assertTrue(TriangleMovement.resolve(mesh, body, delta, List.of(floor), false, 0).displacement().z < delta.z);
+        var raised = TriangleMovement.resolveWithRaisedBakedSole(mesh, body, delta, List.of(floor), .25);
+        assertEquals(delta.z, raised.z, EPSILON);
+        assertEquals(-.025, raised.y, EPSILON);
+        var nativeWall = TriangleMovement.resolveWithRaisedBakedSole(mesh, body, delta, List.of(floor, wall), .25);
+        assertTrue(nativeWall.z < delta.z);
+        var tall = new TriangleMesh(List.of(new TriangleMesh.Triangle(a, c.add(0, 1, 0), b),
+                new TriangleMesh.Triangle(a, d.add(0, 1, 0), c.add(0, 1, 0))));
+        assertTrue(TriangleMovement.resolveWithRaisedBakedSole(tall, body, delta, List.of(floor), .25).z < delta.z);
     }
 
     private static void assertStep(Fixture fixture, AABB body, HoverboardSpace.Path path, Vec3 request, double rise) {

@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.hoverboard;
 
 import com.github.giannigr.racmc.item.RacMcItems;
+import com.github.giannigr.racmc.race.RaceProbePreview;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -28,6 +29,8 @@ import org.jetbrains.annotations.Nullable;
 /** Native seating and tracking, with no vanilla controlling passenger and no client movement. */
 public final class Rac1Hoverboard extends Entity {
     public static final double DECK_HEIGHT = HoverboardSpace.DECK;
+    public static final float BOARD_WIDTH = HoverboardSpace.WIDTH;
+    public static final float BOARD_HEIGHT = HoverboardSpace.HEIGHT;
     public record MovementPiece(Vec3 from, Vec3 to, double startFraction, double endFraction) {}
     public record RideSample(long gameTick, int mountSession, float heading, List<MovementPiece> pieces,
                              boolean jumped, boolean landed) {}
@@ -367,6 +370,7 @@ public final class Rac1Hoverboard extends Entity {
 
     private void tickRide(ServerLevel level, ServerPlayer rider, long now, HoverboardInput.Keys keys) {
         boolean automatic = eventOwner != null;
+        double probeRise = automatic ? RaceProbePreview.RISE : 0;
         motion.beginTick(keys, automatic);
         boolean jumped = false;
         boolean landed = false;
@@ -376,7 +380,7 @@ public final class Rac1Hoverboard extends Entity {
             jumped |= takeoff;
             Vec3 delta = motion.displacement();
             AABB body = HoverboardSpace.bounds(this, rider, position());
-            var path = HoverboardSpace.move(level, rider, body, delta, grounded && !takeoff);
+            var path = HoverboardSpace.move(level, rider, body, delta, grounded && !takeoff, probeRise);
             applyPath(pieces, path.offsets(), step);
             boolean support = !takeoff && (delta.y <= 0 || path.end().y <= 0)
                     && HoverboardSpace.supported(level, rider, body.move(path.end()), 0.001);

@@ -96,9 +96,13 @@ final class HoverboardSpace {
         return safeBoard(level, board, rider, board.position()) ? board.position() : null;
     }
 
-    static Path move(ServerLevel level, ServerPlayer rider, AABB bounds, Vec3 delta, boolean walking) {
-        return move(bounds, delta, walking, area -> loaded(level, area),
+    static Path move(ServerLevel level, ServerPlayer rider, AABB bounds, Vec3 delta, boolean walking, double probeRise) {
+        var regular = move(bounds, delta, walking, area -> loaded(level, area),
                 (body, displacement) -> clip(level, rider, body, displacement));
+        if (probeRise <= 0 || !regular.blocked() || delta.horizontalDistanceSqr() == 0) return regular;
+        var raised = move(bounds, delta, walking, area -> loaded(level, area),
+                (body, displacement) -> clip(level, rider, body, displacement, probeRise));
+        return raised.end().horizontalDistanceSqr() > regular.end().horizontalDistanceSqr() + EPSILON ? raised : regular;
     }
 
     static Path move(AABB bounds, Vec3 delta, boolean walking, Predicate<AABB> loaded,
@@ -169,6 +173,10 @@ final class HoverboardSpace {
     }
 
     private static Vec3 clip(ServerLevel level, Entity context, AABB bounds, Vec3 delta) {
+        return clip(level, context, bounds, delta, 0);
+    }
+
+    private static Vec3 clip(ServerLevel level, Entity context, AABB bounds, Vec3 delta, double probeRise) {
         var area = bounds.expandTowards(delta);
         var entities = level.getEntityCollisions(context, area);
         var mesh = RilgarTerrain.mesh(level);
@@ -177,7 +185,10 @@ final class HoverboardSpace {
             level.getBlockCollisions(context, area).forEach(shapes::add);
             // The board emits the individual Y/major/minor segments to race timing.
             // Only stepUp may add rise and descent; the kernel must not slide along a face.
-            return TriangleMovement.resolve(mesh, bounds, delta, shapes, false, 0).displacement();
+            var regular = TriangleMovement.resolve(mesh, bounds, delta, shapes, false, 0).displacement();
+            if (probeRise <= 0 || regular.horizontalDistanceSqr() + EPSILON >= delta.horizontalDistanceSqr()) return regular;
+            var raised = TriangleMovement.resolveWithRaisedBakedSole(mesh, bounds, delta, shapes, probeRise);
+            return raised.horizontalDistanceSqr() > regular.horizontalDistanceSqr() + EPSILON ? raised : regular;
         }
         return Entity.collideBoundingBox(context, delta, bounds, level,
                 entities);

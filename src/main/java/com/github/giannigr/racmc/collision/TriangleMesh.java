@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -227,12 +228,22 @@ public final class TriangleMesh {
         return clipFaces(from, to, 0, faces.length, false);
     }
 
+    /** Nearest two-sided hit whose oriented normal passes the filter. */
+    public Optional<RayHit> clip(Vec3 from, Vec3 to, Predicate<Vec3> normalFilter) {
+        return clipFaces(from, to, 0, faces.length, false, normalFilter);
+    }
+
     /** Nearest front-face hit, using the winding preserved by the original terrain decoder. */
     Optional<RayHit> clipFront(Vec3 from, Vec3 to) {
         return clipFaces(from, to, 0, faces.length, true);
     }
 
     Optional<RayHit> clipFaces(Vec3 from, Vec3 to, int firstFace, int endFace, boolean frontOnly) {
+        return clipFaces(from, to, firstFace, endFace, frontOnly, null);
+    }
+
+    private Optional<RayHit> clipFaces(Vec3 from, Vec3 to, int firstFace, int endFace, boolean frontOnly,
+                                      Predicate<Vec3> normalFilter) {
         requireFinite(from);
         requireFinite(to);
         Vec3 displacement = to.subtract(from);
@@ -255,7 +266,9 @@ public final class TriangleMesh {
                     if (facing > 0) {
                         normal = normal.reverse();
                     }
-                    first = new RayHit(id, fraction, from.add(direction.scale(distance)), normal);
+                    if (normalFilter == null || normalFilter.test(normal)) {
+                        first = new RayHit(id, fraction, from.add(direction.scale(distance)), normal);
+                    }
                 }
             }
         }

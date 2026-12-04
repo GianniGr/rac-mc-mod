@@ -527,6 +527,37 @@ final class RaceRulesTest {
     }
 
     @Test
+    void grazingAnAirHoopUsesBoardAndRiderContactWithoutTurningPadsIntoAirPickups() {
+        var half = new Vec3(2, 2, .4);
+        var hoop = new RacePickup(new Vec3(0, 4, 0), 90, half, half, false, 60, 40, 20);
+        var pad = new RacePickup(hoop.center(), hoop.yaw(), half, half, true, 60, 40, 20);
+        var grazingBoard = List.of(new RaceMotion(new Vec3(-2, 4, 2.25), new Vec3(2, 4, 2.25), 0, 1));
+        var grazingRider = List.of(new RaceMotion(new Vec3(-2, 1, 0), new Vec3(2, 1, 0), 0, 1));
+        var outside = List.of(new RaceMotion(new Vec3(-2, 4, 2.6), new Vec3(2, 4, 2.6), 0, 1));
+        assertTrue(hoop.playerTouches(grazingBoard, true));
+        assertTrue(hoop.playerTouches(grazingRider, true));
+        assertFalse(hoop.playerTouches(outside, true));
+        assertFalse(pad.playerTouches(grazingBoard, true));
+        assertFalse(pad.playerTouches(grazingBoard, false));
+    }
+
+    @Test
+    void boardWidthCreditsAGrazedCheckpointWithoutCreditingAReverseOrSkippedGate() {
+        var rider = new RaceAttempt.Rider(route()).progress();
+        rider.sweep(v(2, 2), v(2, 4), 0, 1);
+        rider.sweep(v(6, 9.9), v(8, 9.9), 1, 2);
+        assertEquals(RaceProgress.Notice.MISSED_GATE, rider.notice());
+        rider.sweep(v(3.9, 8), v(3.9, 6), 2, 3);
+        assertEquals(RaceProgress.Notice.WRONG_WAY, rider.notice());
+        assertEquals(0, rider.nextGate());
+        rider.sweep(v(4.2, 6), v(4.2, 8), 3, 4);
+        assertEquals(0, rider.nextGate());
+        rider.sweep(v(3.9, 6), v(3.9, 8), 4, 5);
+        assertEquals(1, rider.nextGate());
+        assertEquals(RaceProgress.Notice.NONE, rider.notice());
+    }
+
+    @Test
     void rivalStartsFromItsLanePacesDynamicallyAndFinishesWithTheSameGates() {
         var route = route();
         var points = CIRCUIT.subList(0, CIRCUIT.size() - 2).stream().map(feet -> new RaceRival.Point(feet, false)).toList();

@@ -202,7 +202,17 @@ final class OriginalRivalMotion {
 
     private @Nullable TriangleMesh.RayHit clipStep(Vec3 from, Vec3 end) {
         // Lift the ground-following segment just enough to ignore its resting contact.
-        return mesh.clip(from.add(0, SKIN, 0), end.add(0, SKIN, 0)).orElse(null);
+        return clipLateral(mesh, from.add(0, SKIN, 0), end.add(0, SKIN, 0), RaceProbePreview.RISE);
+    }
+
+    static @Nullable TriangleMesh.RayHit clipLateral(TriangleMesh mesh, Vec3 from, Vec3 end, double probeRise) {
+        var low = mesh.clip(from, end).orElse(null);
+        if (probeRise <= 0 || low == null || Math.abs(low.normal().y) >= FLOOR_NORMAL_Y
+                || end.subtract(from).horizontalDistanceSqr() == 0
+                || mesh.clip(from.add(0, probeRise, 0), end.add(0, probeRise, 0)).isPresent()) return low;
+        // A low side hit can be disregarded only if the raised ray clears. Retain any floor or ceiling
+        // behind it at the real height, including the actual hit point used when landing.
+        return mesh.clip(from, end, normal -> Math.abs(normal.y) >= FLOOR_NORMAL_Y).orElse(null);
     }
 
     private static @Nullable Vec3 floor(TriangleMesh mesh, Vec3 column, double top, double bottom) {

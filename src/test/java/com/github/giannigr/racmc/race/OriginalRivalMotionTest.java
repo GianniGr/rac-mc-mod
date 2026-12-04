@@ -74,6 +74,25 @@ class OriginalRivalMotionTest {
     }
 
     @Test
+    void raisedProbeClearsALowSideButStillFindsTheLowerLandingOrARealWall() {
+        var triangles = new ArrayList<Triangle>();
+        surface(triangles, 1.2, 4, -.05, -.05);
+        var low = new Vec3(1, -.2, -10);
+        var high = new Vec3(1, .14, 10);
+        triangles.add(new Triangle(low, new Vec3(1, .14, -10), high));
+        triangles.add(new Triangle(low, high, new Vec3(1, -.2, 10)));
+        var start = new Vec3(0, .1, 0);
+        var end = new Vec3(2, -.1, 0);
+        var mesh = new TriangleMesh(triangles);
+        assertEquals(1, OriginalRivalMotion.clipLateral(mesh, start, end, 0).point().x, 1e-8);
+        var landing = OriginalRivalMotion.clipLateral(mesh, start, end, .25);
+        assertEquals(-.05, landing.point().y, 1e-8);
+        assertEquals(1, landing.normal().y, 1e-8);
+        wall(triangles, 1);
+        assertEquals(1, OriginalRivalMotion.clipLateral(new TriangleMesh(triangles), start, end, .25).point().x, 1e-8);
+    }
+
+    @Test
     void smallCurbPublishesTheRaisedPathToItsSupportedTop() {
         var triangles = new ArrayList<Triangle>();
         surface(triangles, -15, 3, 0, 0);

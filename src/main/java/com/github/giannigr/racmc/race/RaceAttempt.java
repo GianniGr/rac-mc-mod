@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.race;
 
+import com.github.giannigr.racmc.hoverboard.Rac1Hoverboard;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.world.phys.Vec3;
@@ -91,7 +92,7 @@ final class RaceAttempt {
         private int wrongWayTicks;
 
         Rider(RaceRoute route) {
-            progress = new RaceProgress(route);
+            progress = new RaceProgress(route, Rac1Hoverboard.BOARD_WIDTH * .5);
         }
 
         void recovered(Vec3 feet) {
