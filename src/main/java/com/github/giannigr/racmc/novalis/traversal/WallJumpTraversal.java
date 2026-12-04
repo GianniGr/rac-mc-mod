@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.novalis.traversal;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.clank.Rac1ClankConnectionAccess;
 import com.github.giannigr.racmc.clank.Rac1ClankRuntime;
+import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.crank.CrankServer;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
@@ -136,7 +137,7 @@ public final class WallJumpTraversal {
         return !(player.connection instanceof Rac1ClankConnectionAccess access) || access.racmc$clankAwaitingTeleport()
                 || Rac1GoldBoltStage.blocks(player) || Rac1ClankRuntime.ownsTravel(player)
                 || SwingshotServer.replacesTravel(player) || CrankServer.ownsTravel(player)
-                || WaterworksSlide.suppressBasinContact(player);
+                || WaterworksSlide.suppressBasinContact(player) || Rac1LedgeTraversal.hasGrip(player);
     }
 
     public static boolean ownsTravel(ServerPlayer player) {

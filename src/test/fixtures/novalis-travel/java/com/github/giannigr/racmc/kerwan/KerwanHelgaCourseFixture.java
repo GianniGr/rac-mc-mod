@@ -54,7 +54,7 @@ public final class KerwanHelgaCourseFixture {
         System.out.println("P173_COURSE_ORDER " + List.of(Gate.values()));
         if (requireFullCourse) {
             h.fail("P173_COURSE_BLOCKED gate=" + Gate.LOWER_FIRST_ISLAND_WALLS
-                    + " reason=shared live wall-jump runtime and exact Kerwan face admission pending");
+                    + " reason=normal-input kicks and landing through both shafts still lack a route witness");
         }
     }
 

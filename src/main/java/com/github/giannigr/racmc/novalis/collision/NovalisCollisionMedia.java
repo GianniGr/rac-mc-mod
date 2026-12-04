@@ -18,8 +18,8 @@ import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.disc.DiscFormatException;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.kerwan.KerwanCableLayout;
+import com.github.giannigr.racmc.kerwan.KerwanCablePose;
 import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
-import com.github.giannigr.racmc.kerwan.KerwanWallJumpEnrollment;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisChairmanBridge;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
@@ -42,6 +42,7 @@ import java.util.concurrent.TimeUnit;
 import net.minecraft.Util;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 
@@ -113,7 +114,8 @@ public final class NovalisCollisionMedia {
             NovalisExteriorProfile.attach(level, profile, collision, waterworks);
             if (!cables.isEmpty()) KerwanCableTravel.attach(level, mesh(), cables);
             WallJumpRoutes.attach(level, collision, player -> !cables.isEmpty()
-                    && KerwanWallJumpEnrollment.cableOwnsTravel(player));
+                    && (player instanceof ServerPlayer server ? KerwanCableTravel.ownsTravel(server)
+                            : KerwanCablePose.of(player) != KerwanCablePose.IDLE));
             var targets = profile == RilgarCollisionProfile.DISTRICT
                     ? rilgarSewerTargets : AuthoredVersaTargets.forProfile(profile);
             if (targets != null) SwingshotTargets.attach(level, mesh(), targets);

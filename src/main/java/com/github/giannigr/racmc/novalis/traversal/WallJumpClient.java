@@ -31,6 +31,7 @@ public final class WallJumpClient {
     private static long serial = -1;
     private static long lastFrame = -1;
     private static int receivedTick;
+    private static int reconciledTick = -1;
     private static int mirroredTick = -1;
     private static boolean moved;
     private static boolean serverArc;
@@ -65,26 +66,24 @@ public final class WallJumpClient {
                 && connection.hasChannel(WallJumpNetwork.Frame.TYPE);
     }
 
-    public static boolean hasContactPriority(LocalPlayer player) {
-        return player == local && route != null && epoch > 0 && !competing(player)
-                && NovalisWallJumpActor.hasEligibleContact(player, route, mirror.chained());
-    }
-
     /** A received wall frame can reconcile the local pose before the next travel arbitration. */
     public static boolean hasCurrentMirror(LocalPlayer player) {
-        return player == local && route != null && serverArc && !competingTravel
+        return player == local && route != null && !competingTravel
                 && route == WallJumpRoutes.get(player.level())
-                && player.tickCount - receivedTick <= WallJumpTraversal.INPUT_TIMEOUT && !competing(player);
+                && (reconciledTick == player.tickCount
+                    || serverArc && player.tickCount - receivedTick <= WallJumpTraversal.INPUT_TIMEOUT)
+                && !competing(player);
     }
 
     private static boolean travel(Player player, boolean blocked) {
         if (player != local || route == null) return false;
         competingTravel = blocked || competing(local);
-        if (competingTravel || !serverArc
+        if (competingTravel
                 || local.tickCount - receivedTick > WallJumpTraversal.INPUT_TIMEOUT) {
             clearMirror();
             return false;
         }
+        if (!serverArc) return reconciledTick == player.tickCount;
         if (mirroredTick == player.tickCount) return moved;
         if (expectedFeet == null || !TriangleMovement.reaches(player.position(), expectedFeet)) {
             clearMirror();
@@ -139,6 +138,7 @@ public final class WallJumpClient {
         mirror.restore(update.state(), route);
         expectedFeet = local.position();
         serverArc = update.active();
+        reconciledTick = local.tickCount;
         KerwanWallJumpTrace.client(local, update, "mirrored");
     }
 
@@ -168,6 +168,7 @@ public final class WallJumpClient {
     private static void clearMirror() {
         mirror.input(null, true, false, false);
         serverArc = false;
+        reconciledTick = -1;
         moved = false;
         expectedFeet = null;
     }

@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.novalis.traversal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -115,11 +116,50 @@ class WallJumpControlTest {
         assertEquals(List.of("-1:unloaded or native/receiver blocked"), probes);
     }
 
+    @Test
+    void probesOpposingBakedFacesOnEitherShaftAxisBeforeChaining() {
+        // Model the axes of the two retained Kerwan witnesses without assuming their clearance or fit.
+        for (var axis : List.of(new Vec3(0, 0, 1), new Vec3(1, 0, 0))) {
+            var across = new Vec3(axis.z, 0, -axis.x);
+            var triangles = new ArrayList<Triangle>();
+            for (double offset : new double[] {-1, 1}) {
+                var base = axis.scale(offset);
+                var a = base.subtract(across);
+                var b = a.add(0, 4, 0);
+                var c = b.add(across.scale(2));
+                var d = a.add(across.scale(2));
+                triangles.add(new Triangle(a, b, c));
+                triangles.add(new Triangle(a, c, d));
+            }
+            var route = route(new TriangleMesh(triangles), List.of(1, 1, 1, 1), 4);
+            var body = new AABB(-.3, .5, -.3, .3, 2.3, .3);
+            var first = NovalisWallContact.find(route, route.mesh(), body.move(axis.scale(-.55)), axis.reverse(),
+                    false, box -> true, null);
+            assertNotNull(first);
+            assertEquals(1, axis.dot(first.inward()));
+            var jump = new NovalisWallJump(.75);
+            assertFalse(jump.input(first, false, false, true));
+            assertTrue(jump.input(first, true, false, true));
+            for (int step = 0; step < NovalisWallJump.WINDUP_STEPS; step++) jump.step();
+            var second = NovalisWallContact.find(route, route.mesh(), body.move(axis.scale(.55)), axis,
+                    true, box -> true, null);
+            assertNotNull(second);
+            assertEquals(-1, first.inward().dot(second.inward()));
+            assertFalse(jump.input(second, true, false, true));
+            assertFalse(jump.input(second, false, false, true));
+            assertTrue(jump.input(second, true, false, true));
+        }
+    }
+
     private static WallJumpRoutes.Route wall(double x, double height, int type, int bakedCount) {
         Vec3 a = new Vec3(x, 0, -2), b = new Vec3(x, height, -2);
         Vec3 c = new Vec3(x, height, 2), d = new Vec3(x, 0, 2);
         var mesh = new TriangleMesh(List.of(new Triangle(a, b, c), new Triangle(a, c, d)));
-        var collision = new Rac1StaticCollision.Result(mesh, List.of(type, type), List.of(), List.of(),
+        return route(mesh, List.of(type, type), bakedCount);
+    }
+
+    private static WallJumpRoutes.Route route(TriangleMesh mesh, List<Integer> types, int bakedCount) {
+        var collision = new Rac1StaticCollision.Result(mesh, types, List.of(), List.of(),
                 Optional.empty(), "", new Rac1StaticCollision.Census(0, 0, 0, 0, 0, 0, Map.of()), bakedCount, .75);
         return new WallJumpRoutes.Route(collision, player -> false);
     }

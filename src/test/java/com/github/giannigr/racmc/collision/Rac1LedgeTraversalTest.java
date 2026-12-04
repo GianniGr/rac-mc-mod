@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.collision;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
+import com.github.giannigr.racmc.clank.Rac1ClankConnectionAccess;
 import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.Channel;
 import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.Frame;
 import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.Input;
@@ -13,6 +14,7 @@ import com.github.giannigr.racmc.collision.TriangleMesh.Triangle;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionMedia.Prepared;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionWorld;
+import com.github.giannigr.racmc.novalis.traversal.WallJumpTraversal;
 import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
 import java.lang.reflect.Field;
 import java.util.List;
@@ -56,6 +58,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import org.junit.jupiter.api.Test;
 
 class Rac1LedgeTraversalTest {
@@ -66,7 +69,7 @@ class Rac1LedgeTraversalTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void defaultOriginalLoadAdvertisesAndStepsBothDirectionsFromAConfirmedHold() throws Exception {
+    void defaultOriginalLoadArbitratesWallKickAndLedgeGripThenShimmiesAndClimbs() throws Exception {
         var server = allocate(DedicatedServer.class);
         field(MinecraftServer.class, "serverThread").set(server, Thread.currentThread());
         var level = allocate(ProbeLevel.class);
@@ -87,28 +90,64 @@ class Rac1LedgeTraversalTest {
         player.connection = allocate(ProbeConnection.class);
         var transport = (ProbeConnection) player.connection;
         player.setPos(APPROACH);
+        player.setDeltaMovement(Vec3.ZERO);
         player.setYRot(-75); // Catch from an oblique approach.
 
         var active = (Map<MinecraftServer, Map<ResourceKey<Level>, Prepared>>)
                 field(NovalisCollisionWorld.class, "ACTIVE").get(null);
         try {
             NovalisCollisionWorld.loaded(new LevelEvent.Load(level));
+            WallJumpTraversal.before(new PlayerTickEvent.Pre(player));
             assertFalse(Rac1LedgeTraversal.travel(player, false));
             assertNull(transport.frame, "Unadmitted native movement does not start a ledge session");
+            assertNull(transport.wallFrame, "Unadmitted native movement does not start a wall session");
 
             var collision = shelf();
             var profile = new OriginalCollisionProfile(IMPORT, 1,
                     new OriginalCollisionProfile.Footprint(-1, 0, -1, 0, 0, 128),
                     Set.of(DIGEST), lease -> collision);
             var identity = new NovalisCollisionIdentity(profile.version(), DIGEST);
-            active.put(server, Map.of(IMPORT, new Prepared(profile, identity, collision, null)));
+            var admitted = Map.of(IMPORT, new Prepared(profile, identity, collision, null));
+            active.put(server, admitted);
             NovalisCollisionWorld.loaded(new LevelEvent.Load(level)); // The production Original load entry point.
+            WallJumpTraversal.before(new PlayerTickEvent.Pre(player));
             assertFalse(Rac1LedgeTraversal.travel(player, false));
             assertEquals(Phase.IDLE, transport.frame.phase());
             assertEquals(Channel.SHIMMY, transport.channel);
             assertEquals(identity, transport.frame.geometry());
 
+            player.setYRot(90);
+            level.tick++;
+            transport.wallInput(player, 0, false);
+            level.nativeWall = new AABB(-.85, 64, -1, -.8, 69, 1);
+            WallJumpTraversal.before(new PlayerTickEvent.Pre(player));
+            assertFalse(WallJumpTraversal.hasContactPriority(player), "A player-made obstruction cannot supply wall contact");
+
+            level.nativeWall = null;
+            level.tick++;
+            transport.wallInput(player, 1, false);
+            WallJumpTraversal.before(new PlayerTickEvent.Pre(player));
+            assertTrue(WallJumpTraversal.hasContactPriority(player), "The nearby tall baked face is in reach");
             transport.press(player, 0, false, false, false);
+            Rac1LedgeTraversal.acceptedOrdinary(player, new Vec3(0, -.01, 0));
+            assertFalse(Rac1LedgeTraversal.hasGrip(player));
+
+            level.tick++;
+            transport.wallInput(player, 2, true);
+            WallJumpTraversal.before(new PlayerTickEvent.Pre(player));
+            assertTrue(WallJumpTraversal.ownsTravel(player), "Fresh Jump must authorize the baked-face kick");
+            assertFalse(Rac1LedgeTraversal.travel(player, false));
+            assertFalse(Rac1LedgeTraversal.ownsPacket(player));
+            active.remove(server);
+            assertFalse(WallJumpTraversal.ownsTravel(player), "The old baked mesh cannot outlive exact admission");
+            active.put(server, admitted);
+
+            level.tick++;
+            WallJumpTraversal.invalidate(player);
+            player.setPos(APPROACH);
+            player.setDeltaMovement(Vec3.ZERO);
+            player.setYRot(-75);
+            WallJumpTraversal.before(new PlayerTickEvent.Pre(player));
             Rac1LedgeTraversal.acceptedOrdinary(player, new Vec3(0, -.01, 0));
             assertTrue(Rac1LedgeTraversal.hasGrip(player));
 
@@ -118,6 +157,7 @@ class Rac1LedgeTraversalTest {
             assertEquals(Phase.HOLD, transport.frame.phase());
             var center = player.position();
 
+            player.setYRot(90); // The accepted grip keeps ownership even when looking at the tall wall.
             for (int serial = 7; serial <= 10; serial++) advance(level, player, transport, serial, false, true, false);
             var afterLeft = player.position();
             assertTrue(afterLeft.z < center.z - .1, "A did not traverse the admitted lip");
@@ -155,14 +195,18 @@ class Rac1LedgeTraversalTest {
             assertFalse(Rac1LedgeTraversal.ownsPacket(player), "Revoked admission kept packet authority");
         } finally {
             active.remove(server);
+            WallJumpTraversal.invalidate(player);
             NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));
         }
     }
 
     private static void advance(ProbeLevel level, ProbePlayer player, ProbeConnection transport, int serial,
-                                boolean jump, boolean left, boolean right) {
+                                boolean jump, boolean left, boolean right) throws ReflectiveOperationException {
         level.tick++;
         transport.press(player, serial, jump, left, right);
+        transport.wallInput(player, serial - 1, jump);
+        WallJumpTraversal.before(new PlayerTickEvent.Pre(player));
+        assertFalse(WallJumpTraversal.ownsTravel(player), "Wall travel must yield to the existing grip");
         assertTrue(Rac1LedgeTraversal.travel(player, false), "Ledge travel did not run at input " + serial);
     }
 
@@ -171,13 +215,18 @@ class Rac1LedgeTraversalTest {
         var b = new Vec3(0, 64, 3);
         var c = a.add(0, 1.5, 0);
         var d = b.add(0, 1.5, 0);
+        var west = a.add(-1.04, 0, 0);
+        var westFar = b.add(-1.04, 0, 0);
+        var westTop = west.add(0, 5, 0);
+        var westFarTop = westFar.add(0, 5, 0);
         var mesh = new TriangleMesh(List.of(
                 new Triangle(a.add(-6, 0, 0), b.add(-6, 0, 0), b), new Triangle(a.add(-6, 0, 0), b, a),
                 new Triangle(a, b, d), new Triangle(a, d, c),
-                new Triangle(c, d, d.add(4, 0, 0)), new Triangle(c, d.add(4, 0, 0), c.add(4, 0, 0))));
-        return new Rac1StaticCollision.Result(mesh, List.of(31, 31, 31, 31, 31, 31), List.of(), List.of(),
-                Optional.of(new AABB(a.add(-6, 0, 0), d.add(4, 0, 0))), DIGEST,
-                new Rac1StaticCollision.Census(0, 0, 6, 0, 0, 0, Map.of(31, 6)), 6, .75);
+                new Triangle(c, d, d.add(4, 0, 0)), new Triangle(c, d.add(4, 0, 0), c.add(4, 0, 0)),
+                new Triangle(west, westTop, westFarTop), new Triangle(west, westFarTop, westFar)));
+        return new Rac1StaticCollision.Result(mesh, List.of(31, 31, 31, 31, 31, 31, 31, 31), List.of(), List.of(),
+                Optional.of(new AABB(a.add(-6, 0, 0), new Vec3(4, westTop.y, b.z))), DIGEST,
+                new Rac1StaticCollision.Census(0, 0, 8, 0, 0, 0, Map.of(31, 8)), 8, .75);
     }
 
     private static Field field(Class<?> owner, String name) throws ReflectiveOperationException {
@@ -197,6 +246,7 @@ class Rac1LedgeTraversalTest {
         private static final WorldBorder BORDER = new WorldBorder();
         long tick;
         TickRateManager clock;
+        AABB nativeWall;
 
         ProbeLevel() {
             super(null, null, null, null, null, null, null, false, 0, List.of(), false, null);
@@ -211,13 +261,16 @@ class Rac1LedgeTraversalTest {
         @Override public BlockState getBlockState(BlockPos pos) { return Blocks.AIR.defaultBlockState(); }
         @Override public FluidState getFluidState(BlockPos pos) { return Fluids.EMPTY.defaultFluidState(); }
         @Override public boolean containsAnyLiquid(AABB bounds) { return false; }
-        @Override public boolean noCollision(Entity entity, AABB bounds) { return true; }
+        @Override public boolean noCollision(Entity entity, AABB bounds) {
+            return nativeWall == null || !nativeWall.intersects(bounds);
+        }
         @Override public Iterable<VoxelShape> getBlockCollisions(Entity entity, AABB bounds) { return List.of(); }
         @Override public List<VoxelShape> getEntityCollisions(Entity entity, AABB bounds) { return List.of(); }
     }
 
     private static final class ProbeChunks extends ServerChunkCache {
         ProbeChunks() { super(null, null, null, null, null, null, 0, 0, false, null, null, null); }
+        @Override public boolean hasChunk(int x, int z) { return true; }
         @Override public void move(ServerPlayer player) {}
     }
 
@@ -256,14 +309,16 @@ class Rac1LedgeTraversalTest {
         @Override public void checkMovementStatistics(double x, double y, double z) {}
     }
 
-    private static final class ProbeConnection extends ServerGamePacketListenerImpl {
+    private static final class ProbeConnection extends ServerGamePacketListenerImpl implements Rac1ClankConnectionAccess {
         Frame frame;
         Channel channel;
+        Object wallFrame;
 
         ProbeConnection() { super(null, null, null, null); }
 
         @Override public boolean hasChannel(CustomPacketPayload.Type<?> type) { return true; }
-        public boolean hasPendingPlatformCarry() { return false; }
+        @Override public boolean racmc$clankAwaitingTeleport() { return false; }
+        public boolean hasPendingPlatformCarry() { return false; } // Overrides the transformed connection method.
         @Override public void resetPosition() {}
 
         @Override public void send(Packet<?> packet) {
@@ -271,9 +326,21 @@ class Rac1LedgeTraversalTest {
                 switch (custom.payload()) {
                     case Frame update -> { frame = update; channel = Channel.BASE; }
                     case ShimmyFrame update -> { frame = update.base(); channel = Channel.SHIMMY; }
-                    default -> throw new AssertionError(custom.payload());
+                    default -> wallFrame = custom.payload();
                 }
             }
+        }
+
+        void wallInput(ProbePlayer player, long serial, boolean jump) throws ReflectiveOperationException {
+            // Wall payloads are package-private; feed the same server handler as the channel.
+            var epoch = wallFrame.getClass().getDeclaredMethod("epoch");
+            epoch.setAccessible(true);
+            var inputType = Class.forName(WallJumpTraversal.class.getPackageName() + ".WallJumpNetwork$Input");
+            var create = inputType.getDeclaredConstructor(long.class, long.class, boolean.class, boolean.class);
+            create.setAccessible(true);
+            var accept = WallJumpTraversal.class.getDeclaredMethod("accept", ServerPlayer.class, inputType);
+            accept.setAccessible(true);
+            accept.invoke(null, player, create.newInstance(epoch.invoke(wallFrame), serial, jump, true));
         }
 
         void press(ProbePlayer player, int serial, boolean jump, boolean left, boolean right) {

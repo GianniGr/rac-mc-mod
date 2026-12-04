@@ -80,7 +80,7 @@ public final class Rac1LedgeMirror {
         var current = playback.current();
         boolean opensEpoch = current == null || frame.epoch() != current.epoch();
         if (!opensEpoch && offered != channel) return;
-        if (!compatible()) playback.arbitrate(true);
+        playback.arbitrate(!compatible());
         if (!playback.receive(frame, serial)) return;
         if (opensEpoch) {
             serial = -1;
@@ -128,7 +128,7 @@ public final class Rac1LedgeMirror {
                 && Rac1ClankNativeCollision.compatible(local)
                 && !SwingshotNetwork.ownsClientTravel(local) && !CrankNetwork.ownsClientTravel(local)
                 && KerwanCablePose.of(local) == KerwanCablePose.IDLE
-                && !WallJumpClient.hasCurrentMirror(local) && !WallJumpClient.hasContactPriority(local)
+                && !WallJumpClient.hasCurrentMirror(local)
                 && !Rac1GoldBoltClient.movementLocked(local) && !WaterworksSlide.suppressBasinContact(local);
     }
 

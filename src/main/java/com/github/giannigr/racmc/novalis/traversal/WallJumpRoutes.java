@@ -4,10 +4,13 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.TriangleMesh;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionMedia.Prepared;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionWorld;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Predicate;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
@@ -56,7 +59,12 @@ public final class WallJumpRoutes {
 
     static synchronized @Nullable Route get(Level level) {
         var route = ROUTES.get(level);
-        return route != null && LevelTriangleMeshes.baked(level) == route.mesh() ? route : null;
+        if (route == null) return null;
+        if (level instanceof ServerLevel server) {
+            return NovalisCollisionWorld.activeOriginal(server).map(Prepared::collision).orElse(null) == route.collision()
+                    ? route : null;
+        }
+        return LevelTriangleMeshes.baked(level) == route.mesh() ? route : null;
     }
 
     @SubscribeEvent

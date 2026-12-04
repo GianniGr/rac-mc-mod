@@ -47,6 +47,11 @@ The move probes the baked wall in front of an airborne player, admits suitable c
 and requires a fresh Jump. A chained kick requires a nearly opposite face. No shaft needs a hand-written
 coordinate envelope or triangle list. Player-built walls do not qualify.
 
+Ledge grip, A/D shimmy and Jump-to-climb use the shared Original collision rules.
+Before a grip is established, an eligible airborne wall contact has priority.
+An established grip keeps Jump for climbing; an accepted wall arc or cable ride
+prevents ledge travel.
+
 For a diagnostic attempt, add the JVM option `-Dracmc.kerwanWallTrace=true`
 on the server and, for mirror diagnostics, on the client. The default is off.
 Using ordinary movement and a fresh Jump press at the lower wall produces
@@ -55,7 +60,10 @@ mirror outcomes. The trace is limited to 80 samples per side per process.
 Wall jump has no held-item requirement; cable acquisition still requires a
 carried OmniWrench.
 
-The lower and upper shafts still need live route checks, including the landings and the continuous course link to cable 0.
+The retained course fixture records opposing baked-face pairs on both shafts:
+the lower pair faces along Z, and the upper pair along X. Those samples establish
+wall geometry only. Normal-input contact, kicks, landings and the continuous
+course link to cable 0 still need live checks for both shafts.
 
 ### Yellow tower moving blocks
 

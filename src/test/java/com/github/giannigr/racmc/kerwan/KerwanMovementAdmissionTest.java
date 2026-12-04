@@ -1,10 +1,13 @@
 package com.github.giannigr.racmc.kerwan;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionMedia;
+import java.io.IOException;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class KerwanMovementAdmissionTest {
@@ -12,13 +15,22 @@ class KerwanMovementAdmissionTest {
             "a5f2248fd0cce7379fd52b6717e83d4e4224762b9fa59526b3570751bb276290");
 
     @Test
-    void combinedEnrollmentRequiresTheExactKerwanLevelProfileAndDigest() {
-        assertTrue(KerwanWallJumpEnrollment.matches(KerwanLevel.LEVEL, KerwanLevel.ORIGINAL_COLLISION, MEASURED));
-        assertFalse(KerwanWallJumpEnrollment.matches(KerwanLevel.LEVEL, KerwanLevel.BAKED_COLLISION, MEASURED));
-        assertFalse(KerwanWallJumpEnrollment.matches(NovalisLevel.LEVEL, KerwanLevel.ORIGINAL_COLLISION, MEASURED));
-        assertFalse(KerwanWallJumpEnrollment.matches(
-                KerwanLevel.LEVEL, KerwanLevel.ORIGINAL_COLLISION, NovalisCollisionIdentity.NATIVE));
-        assertFalse(KerwanWallJumpEnrollment.matches(
-                KerwanLevel.LEVEL, KerwanLevel.ORIGINAL_COLLISION, new NovalisCollisionIdentity(2, "f".repeat(64))));
+    void sharedTravelUsesTheAdmittedLevelProfileAndDigest() {
+        var noLocalMedia = new IOException("fixture has no media");
+        assertSame(noLocalMedia, assertThrows(IOException.class, () -> NovalisCollisionMedia.loadMatching(
+                () -> { throw noLocalMedia; }, Map.of(KerwanLevel.LEVEL, MEASURED))),
+                "The supported identity reaches media verification");
+        assertThrows(IOException.class, () -> NovalisCollisionMedia.loadMatching(
+                () -> null, Map.of(KerwanLevel.LEVEL, MEASURED)));
+
+        NovalisCollisionMedia.Source unexpected = () -> {
+            throw new AssertionError("An unsupported identity must fail before media is opened");
+        };
+        assertThrows(IOException.class, () -> NovalisCollisionMedia.loadMatching(
+                unexpected, Map.of(NovalisLevel.LEVEL, MEASURED)));
+        assertThrows(IOException.class, () -> NovalisCollisionMedia.loadMatching(
+                unexpected, Map.of(KerwanLevel.LEVEL, NovalisCollisionIdentity.NATIVE)));
+        assertThrows(IOException.class, () -> NovalisCollisionMedia.loadMatching(
+                unexpected, Map.of(KerwanLevel.LEVEL, new NovalisCollisionIdentity(2, "f".repeat(64)))));
     }
 }
