@@ -15,6 +15,7 @@ import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.kerwan.KerwanCableLayout;
 import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
 import com.github.giannigr.racmc.kerwan.KerwanWallJumpEnrollment;
+import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.rilgar.RilgarCollisionProfile;
 import com.github.giannigr.racmc.rilgar.lift.RilgarLiftDistrict;
@@ -97,11 +98,21 @@ public final class NovalisCollisionMedia {
         for (var entry : expected.entrySet()) profiles.add(OriginalCollisionProfiles.require(entry.getKey(), entry.getValue()));
         var prepared = load(source, profiles, false);
         for (var entry : expected.entrySet()) {
-            if (!entry.getValue().equals(prepared.get(entry.getKey()).identity())) {
+            var local = prepared.get(entry.getKey());
+            if (local == null || !entry.getValue().equals(local.identity())) {
                 throw new IOException("Verified local collision does not match the requested identity");
             }
         }
         return prepared;
+    }
+
+    public static String stoneTopDigest(Map<ResourceKey<Level>, Prepared> prepared) {
+        var novalis = prepared.get(NovalisLevel.LEVEL);
+        return novalis == null || novalis.waterworks() == null ? "" : novalis.waterworks().stoneTopDigest();
+    }
+
+    public static void requireMatchingStoneTop(String local, String offered) throws IOException {
+        if (!local.equals(offered)) throw new IOException("Verified Waterworks stone collision does not match the server");
     }
 
     private static Map<ResourceKey<Level>, Prepared> load(Source source, Collection<OriginalCollisionProfile> profiles,
@@ -119,7 +130,7 @@ public final class NovalisCollisionMedia {
                 }
                 var identity = new NovalisCollisionIdentity(profile.version(), digest);
                 prepared.put(profile.level(), new Prepared(profile, identity, collision,
-                        NovalisExteriorProfile.prepare(profile, lease),
+                        NovalisExteriorProfile.prepare(profile, identity, lease),
                         KerwanCableMedia.prepare(profile, collision, lease),
                         RilgarCollisionProfile.prepareLifts(profile, collision, lease),
                         includeRaceSimulation ? prepareRacers(profile, lease) : null));

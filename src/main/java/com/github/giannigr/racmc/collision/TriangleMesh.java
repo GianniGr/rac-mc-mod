@@ -22,6 +22,21 @@ public final class TriangleMesh {
 
     public record Triangle(Vec3 a, Vec3 b, Vec3 c) {}
 
+    /** One immutable local mesh sampled at its accepted world translation. */
+    public record Placed(TriangleMesh mesh, Vec3 origin, AABB bounds) {
+        public boolean near(AABB query) {
+            return bounds.inflate(1e-5).intersects(query);
+        }
+
+        public boolean overlaps(AABB query) {
+            return near(query) && mesh.overlaps(query.move(origin.reverse()));
+        }
+
+        public Sweep sweep(AABB body, Vec3 step) {
+            return mesh.sweep(body.move(origin.reverse()), step);
+        }
+    }
+
     /** Candidate IDs have no ordering guarantee. Counts describe only this broad-phase query. */
     public record Nearby(List<Integer> triangleIds, int nodesVisited, int triangleBoundsTested) {}
 

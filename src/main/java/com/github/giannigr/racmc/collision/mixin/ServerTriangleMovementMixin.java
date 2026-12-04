@@ -4,7 +4,6 @@ import com.github.giannigr.racmc.collision.MovingTriangleViews;
 import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMovement;
-import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -93,7 +92,7 @@ abstract class ServerTriangleMovementMixin {
             AABB bounds = body.expandTowards(delta).inflate(0, player.maxUpStep(), 0);
             var collision = MovingTriangleViews.movement(player.level(), bounds.inflate(1e-4));
             if (!collision.ready() || collision.mesh() != null && TriangleMovement.near(collision.mesh(), bounds)
-                    || !NovalisMechanismCollision.pieces(player.level(), bounds).isEmpty()) {
+                    || TriangleMovement.hasMovingReceivers(player.level(), bounds)) {
                 trial.set(new TriangleMovement.PacketTrial(player));
             }
         }
@@ -146,7 +145,7 @@ abstract class ServerTriangleMovementMixin {
         var collision = MovingTriangleViews.movement(vehicle.level(), bounds.inflate(1e-4));
         if (!vehicle.noPhysics && (!collision.ready()
                 || collision.mesh() != null && TriangleMovement.near(collision.mesh(), bounds)
-                || !NovalisMechanismCollision.pieces(vehicle.level(), bounds).isEmpty())) {
+                || TriangleMovement.hasMovingReceivers(vehicle.level(), bounds))) {
             trial.set(new TriangleMovement.PacketTrial(vehicle));
         }
         original.call(vehicle, type, motion);

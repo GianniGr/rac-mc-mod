@@ -140,12 +140,12 @@ class NovalisCollisionStorageTest {
     void configurationPayloadContainsOnlyBoundedIdentity() {
         var buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
-            var offer = new NovalisCollisionNetwork.Offer(java.util.Map.of(NovalisLevel.LEVEL, ORIGINAL));
+            var offer = new NovalisCollisionNetwork.Offer(java.util.Map.of(NovalisLevel.LEVEL, ORIGINAL), "");
             NovalisCollisionNetwork.Offer.CODEC.encode(buffer, offer);
             assertEquals(68 + NovalisLevel.LEVEL.location().toString().length(), buffer.readableBytes());
             assertEquals(offer, NovalisCollisionNetwork.Offer.CODEC.decode(buffer));
             assertEquals(0, buffer.readableBytes());
-            NovalisCollisionNetwork.Confirm.CODEC.encode(buffer, new NovalisCollisionNetwork.Confirm(java.util.Map.of()));
+            NovalisCollisionNetwork.Confirm.CODEC.encode(buffer, new NovalisCollisionNetwork.Confirm(java.util.Map.of(), ""));
             assertEquals(1, buffer.readableBytes());
             assertEquals(java.util.Map.of(), NovalisCollisionNetwork.Confirm.CODEC.decode(buffer).identities());
             buffer.writeVarInt(33);
@@ -154,7 +154,7 @@ class NovalisCollisionStorageTest {
             var other = com.github.giannigr.racmc.kerwan.KerwanLevel.LEVEL;
             var secondVersion = new NovalisCollisionIdentity(2, DIGEST);
             var paired = new NovalisCollisionNetwork.Offer(java.util.Map.of(
-                    NovalisLevel.LEVEL, ORIGINAL, other, secondVersion));
+                    NovalisLevel.LEVEL, ORIGINAL, other, secondVersion), "");
             NovalisCollisionNetwork.Offer.CODEC.encode(buffer, paired);
             assertEquals(paired, NovalisCollisionNetwork.Offer.CODEC.decode(buffer));
             assertEquals(0, buffer.readableBytes());
@@ -163,6 +163,33 @@ class NovalisCollisionStorageTest {
                 buffer.writeResourceLocation(other.location()).writeVarInt(2).writeUtf(DIGEST);
             }
             assertThrows(IllegalArgumentException.class, () -> NovalisCollisionNetwork.Offer.CODEC.decode(buffer));
+        } finally {
+            buffer.release();
+        }
+    }
+
+    @Test
+    void configurationRequiresTheStoneDigestInBothDirectionsWithoutChangingTheGeometryIdentity() throws Exception {
+        var identities = java.util.Map.of(NovalisLevel.LEVEL, new NovalisCollisionIdentity(2, DIGEST));
+        String stoneTop = "562fada6e095692cdab4408e7c85849a2cfd73ae38b3f787f4f88d026f64eb8c";
+        var offer = new NovalisCollisionNetwork.Offer(identities, stoneTop);
+        var match = new NovalisCollisionNetwork.Confirm(identities, stoneTop);
+        var missing = new NovalisCollisionNetwork.Confirm(identities, "");
+        var different = new NovalisCollisionNetwork.Confirm(identities, "0".repeat(64));
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            NovalisCollisionNetwork.Offer.CODEC.encode(buffer, offer);
+            assertEquals(offer, NovalisCollisionNetwork.Offer.CODEC.decode(buffer));
+            assertFalse(buffer.isReadable());
+            NovalisCollisionNetwork.Confirm.CODEC.encode(buffer, match);
+            assertTrue(offer.matches(NovalisCollisionNetwork.Confirm.CODEC.decode(buffer)));
+            assertFalse(buffer.isReadable());
+            assertFalse(offer.matches(missing));
+            assertFalse(offer.matches(different));
+            assertDoesNotThrow(() -> NovalisCollisionMedia.requireMatchingStoneTop(stoneTop, offer.stoneTopDigest()));
+            assertThrows(IOException.class, () -> NovalisCollisionMedia.requireMatchingStoneTop(stoneTop, ""));
+            assertThrows(IOException.class, () -> NovalisCollisionMedia.requireMatchingStoneTop("", stoneTop));
+            assertThrows(IOException.class, () -> NovalisCollisionMedia.requireMatchingStoneTop(stoneTop, different.stoneTopDigest()));
         } finally {
             buffer.release();
         }

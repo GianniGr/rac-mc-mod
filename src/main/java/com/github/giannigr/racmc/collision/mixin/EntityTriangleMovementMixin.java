@@ -6,6 +6,7 @@ import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.mechanism.MechanismBox;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksStones;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -54,8 +55,9 @@ abstract class EntityTriangleMovementMixin {
         TriangleMesh mesh = collision.mesh();
         if (mesh == null && !NovalisMechanismCollision.active(level)) return original.call(entity, request);
         var receivers = NovalisMechanismCollision.pieces(level, bounds);
+        var moving = WaterworksStones.nativeTops(level, bounds);
         if (!TriangleMovement.hasVolume(start)
-                || receivers.isEmpty() && (mesh == null || !TriangleMovement.near(mesh, bounds))) {
+                || receivers.isEmpty() && moving.isEmpty() && (mesh == null || !TriangleMovement.near(mesh, bounds))) {
             return original.call(entity, request);
         }
         if (mesh != null && mesh.overlaps(start)) {
@@ -63,12 +65,13 @@ abstract class EntityTriangleMovementMixin {
         }
 
         List<VoxelShape> shapes = collectColliders(entity, level, level.getEntityCollisions(entity, bounds), bounds);
-        Vec3 movement = racmc$resolve(entity, mesh, receivers, start, request, shapes, maxStep);
+        Vec3 movement = racmc$resolve(entity, mesh, receivers, moving, start, request, shapes, maxStep);
         if (mover == MoverType.PLAYER && request.y > 0 && request.horizontalDistanceSqr() > 0
                 && !TriangleMovement.reaches(movement, request)) {
             // A packet carries the endpoint, not the original gravity input. An uphill
             // prediction can raise after leaving overhead that blocks a Y-first replay.
-            Vec3 groundMove = racmc$resolve(entity, mesh, receivers, start, new Vec3(request.x, 0, request.z), shapes, maxStep);
+            Vec3 groundMove = racmc$resolve(entity, mesh, receivers, moving, start,
+                    new Vec3(request.x, 0, request.z), shapes, maxStep);
             if (TriangleMovement.reaches(groundMove, request)) {
                 return groundMove;
             }
@@ -77,9 +80,11 @@ abstract class EntityTriangleMovementMixin {
     }
 
     @Unique
-    private static Vec3 racmc$resolve(Entity entity, TriangleMesh mesh, List<MechanismBox> receivers, AABB start, Vec3 request,
+    private static Vec3 racmc$resolve(Entity entity, TriangleMesh mesh, List<MechanismBox> receivers,
+                                     List<TriangleMesh.Placed> moving, AABB start, Vec3 request,
                                      List<VoxelShape> shapes, float maxStep) {
-        TriangleMovement.Path base = TriangleMovement.resolve(mesh, receivers, start, request, shapes, entity.onGround(), maxStep);
+        TriangleMovement.Path base = TriangleMovement.resolve(mesh, receivers, moving,
+                start, request, shapes, entity.onGround(), maxStep);
         Vec3 movement = base.displacement();
         boolean landed = request.y < 0 && base.initialY() != request.y;
         // Retain vanilla's sorted voxel step candidates. Each candidate starts after the
@@ -95,7 +100,7 @@ abstract class EntityTriangleMovementMixin {
             Level level = entity.level();
             List<VoxelShape> stepShapes = collectColliders(entity, level, level.getEntityCollisions(entity, stepBounds), stepBounds);
             for (float height : collectCandidateStepUpHeights(stepStart, stepShapes, maxStep, (float) base.initialY())) {
-                Vec3 attempt = TriangleMovement.resolve(mesh, receivers, stepStart,
+                Vec3 attempt = TriangleMovement.resolve(mesh, receivers, moving, stepStart,
                         new Vec3(request.x, height, request.z), stepShapes, false, 0).displacement();
                 if (attempt.horizontalDistanceSqr() > movement.horizontalDistanceSqr()) {
                     movement = attempt.add(0, fall, 0);
@@ -112,7 +117,7 @@ abstract class EntityTriangleMovementMixin {
     private double racmc$minMovement(double vanilla, @Local(argsOnly = true) Vec3 request) {
         Entity entity = (Entity) (Object) this;
         return LevelTriangleMeshes.get(entity.level()).isPresent()
-                || !NovalisMechanismCollision.pieces(entity.level(), entity.getBoundingBox().expandTowards(request)).isEmpty()
+                || TriangleMovement.hasMovingReceivers(entity.level(), entity.getBoundingBox().expandTowards(request))
                 ? 0 : vanilla;
     }
 

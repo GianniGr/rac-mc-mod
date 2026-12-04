@@ -39,22 +39,32 @@ public final class NovalisCollisionNetwork {
 
     private NovalisCollisionNetwork() {}
 
-    public record Offer(Map<ResourceKey<Level>, NovalisCollisionIdentity> identities) implements CustomPacketPayload {
+    public record Offer(Map<ResourceKey<Level>, NovalisCollisionIdentity> identities, String stoneTopDigest)
+            implements CustomPacketPayload {
         static final Type<Offer> TYPE = new Type<>(id("original_collision_offer"));
         static final StreamCodec<FriendlyByteBuf, Offer> CODEC = StreamCodec.of(
-                (buffer, payload) -> write(buffer, payload.identities), buffer -> new Offer(read(buffer)));
+                (buffer, payload) -> write(buffer, payload.identities, payload.stoneTopDigest),
+                buffer -> new Offer(read(buffer), readStoneTopDigest(buffer)));
         public Offer {
             identities = Map.copyOf(identities);
+            validateStoneTopDigest(stoneTopDigest);
         }
         @Override public Type<Offer> type() { return TYPE; }
+
+        boolean matches(Confirm confirm) {
+            return identities.equals(confirm.identities) && stoneTopDigest.equals(confirm.stoneTopDigest);
+        }
     }
 
-    public record Confirm(Map<ResourceKey<Level>, NovalisCollisionIdentity> identities) implements CustomPacketPayload {
+    public record Confirm(Map<ResourceKey<Level>, NovalisCollisionIdentity> identities, String stoneTopDigest)
+            implements CustomPacketPayload {
         static final Type<Confirm> TYPE = new Type<>(id("original_collision_confirm"));
         static final StreamCodec<FriendlyByteBuf, Confirm> CODEC = StreamCodec.of(
-                (buffer, payload) -> write(buffer, payload.identities), buffer -> new Confirm(read(buffer)));
+                (buffer, payload) -> write(buffer, payload.identities, payload.stoneTopDigest),
+                buffer -> new Confirm(read(buffer), readStoneTopDigest(buffer)));
         public Confirm {
             identities = Map.copyOf(identities);
+            validateStoneTopDigest(stoneTopDigest);
         }
         @Override public Type<Confirm> type() { return TYPE; }
     }
@@ -75,19 +85,19 @@ public final class NovalisCollisionNetwork {
     public static void configure(RegisterConfigurationTasksEvent event) {
         var listener = event.getListener();
         MinecraftServer server = ((ConfigurationServerAccess) listener).racmc$novalisServer();
-        var identities = NovalisCollisionWorld.identities(server);
+        var offer = NovalisCollisionWorld.offer(server);
         if (!listener.hasChannel(Offer.TYPE) || !listener.hasChannel(Confirm.TYPE)) {
-            if (!identities.isEmpty()) {
+            if (!offer.identities.isEmpty()) {
                 listener.disconnect(Component.literal("This server requires a client with original collision support"));
             }
             return;
         }
-        event.register(new Task(server, listener, identities));
+        event.register(new Task(server, listener, offer));
     }
 
     private static void confirm(Confirm packet, IPayloadContext context) {
         Task task = PENDING.remove(context.connection());
-        if (task == null || !packet.identities.equals(task.identities)) {
+        if (task == null || !task.offer.matches(packet)) {
             context.disconnect(Component.literal("Original collision identities do not match the server"));
             return;
         }
@@ -100,7 +110,7 @@ public final class NovalisCollisionNetwork {
     }
 
     private record Task(MinecraftServer server, ServerConfigurationPacketListener listener,
-                        Map<ResourceKey<Level>, NovalisCollisionIdentity> identities)
+                        Offer offer)
             implements ICustomConfigurationTask {
         @Override public Type type() { return TASK; }
 
@@ -108,7 +118,7 @@ public final class NovalisCollisionNetwork {
         public void run(Consumer<CustomPacketPayload> sender) {
             Connection connection = listener.getConnection();
             PENDING.put(connection, this);
-            sender.accept(new Offer(identities));
+            sender.accept(offer);
             CompletableFuture.delayedExecutor(NovalisCollisionMedia.LOAD_TIMEOUT_SECONDS + 5, TimeUnit.SECONDS).execute(() -> {
                 if (PENDING.remove(connection, this) && connection.isConnected()) {
                     server.execute(() -> listener.disconnect(Component.literal("Original collision configuration timed out")));
@@ -117,13 +127,27 @@ public final class NovalisCollisionNetwork {
         }
     }
 
-    private static void write(FriendlyByteBuf buffer, Map<ResourceKey<Level>, NovalisCollisionIdentity> identities) {
+    private static void write(FriendlyByteBuf buffer, Map<ResourceKey<Level>, NovalisCollisionIdentity> identities,
+                              String stoneTopDigest) {
         buffer.writeVarInt(identities.size());
         identities.forEach((level, identity) -> {
             buffer.writeResourceLocation(level.location());
             buffer.writeVarInt(identity.profile());
             buffer.writeUtf(identity.digest(), 64);
         });
+        // Keep the existing wire format for native and legacy profiles. An older client cannot confirm
+        // an enrolled top: its response has no digest, even if it accepts the extended offer.
+        if (!stoneTopDigest.isEmpty()) buffer.writeUtf(stoneTopDigest, 64);
+    }
+
+    private static String readStoneTopDigest(FriendlyByteBuf buffer) {
+        return buffer.isReadable() ? buffer.readUtf(64) : "";
+    }
+
+    private static void validateStoneTopDigest(String digest) {
+        if (!digest.isEmpty() && !digest.matches("[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("Invalid Waterworks stone collision digest");
+        }
     }
 
     private static Map<ResourceKey<Level>, NovalisCollisionIdentity> read(FriendlyByteBuf buffer) {

@@ -5,9 +5,11 @@ import com.github.giannigr.racmc.asset.level.NovalisWaterworksMedia;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile.Footprint;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksStones;
+import java.io.IOException;
 import java.util.Set;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
@@ -15,20 +17,24 @@ import org.jetbrains.annotations.Nullable;
 /** Generation and water behavior for existing and newly admitted Novalis exteriors. */
 public final class NovalisExteriorProfile {
     private static final Footprint FOOTPRINT = new Footprint(-8, 8, -13, 5, 16, 144);
-    private static final Set<String> DIGESTS =
-            Set.of("27da02a2ddcbb41775aa544a412737cdf5742aa30af55a3d89fecdd5d285374e");
+    private static final String GEOMETRY_DIGEST = "27da02a2ddcbb41775aa544a412737cdf5742aa30af55a3d89fecdd5d285374e";
     public static final OriginalCollisionProfile LEGACY = profile(1);
     public static final OriginalCollisionProfile MARKERS_ONLY = profile(2);
 
     private NovalisExteriorProfile() {}
 
     private static OriginalCollisionProfile profile(int version) {
-        return new OriginalCollisionProfile(NovalisLevel.LEVEL, version, FOOTPRINT, DIGESTS,
+        return new OriginalCollisionProfile(NovalisLevel.LEVEL, version, FOOTPRINT, Set.of(GEOMETRY_DIGEST),
                 NovalisLevel.SOURCE_LEVEL_ID, NovalisLevel.EXTERIOR_COLLISION);
     }
 
-    public static @Nullable NovalisWaterworksMedia.Ready prepare(OriginalCollisionProfile profile, Rac1MediaLease lease) throws Exception {
-        return profile == MARKERS_ONLY ? NovalisWaterworksMedia.read(lease) : null;
+    public static @Nullable NovalisWaterworksMedia.Ready prepare(OriginalCollisionProfile profile,
+            NovalisCollisionIdentity identity, Rac1MediaLease lease) throws Exception {
+        if (profile != MARKERS_ONLY) return null;
+        if (identity.profile() != MARKERS_ONLY.version() || !GEOMETRY_DIGEST.equals(identity.digest())) {
+            throw new IOException("Waterworks stone collision requires the reviewed Novalis v2 geometry");
+        }
+        return NovalisWaterworksMedia.read(lease);
     }
 
     public static void attach(Level level, OriginalCollisionProfile profile, Rac1StaticCollision.Result collision,
@@ -37,7 +43,7 @@ public final class NovalisExteriorProfile {
             NovalisExteriorWater.attach(level, new NovalisWaterVolume(collision));
             var ready = java.util.Objects.requireNonNull(waterworks);
             WaterworksSlide.attach(level, collision, ready.route());
-            WaterworksStones.attach(level, ready.stones());
+            WaterworksStones.attach(level, ready.stones(), ready.nativeTops());
         }
     }
 }

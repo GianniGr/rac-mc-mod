@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.collision.MovingTriangleViews;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksStones;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -60,9 +61,10 @@ abstract class PlayerTriangleMovementMixin {
             return true;
         }
         var collision = MovingTriangleViews.movement(player.level(), box.inflate(1e-4));
-        return collision.ready() && (collision.mesh() == null || !collision.mesh().overlaps(box))
-                && NovalisMechanismCollision.pieces(player.level(), box)
-                .stream().noneMatch(piece -> piece.overlaps(box) && !contains(player.getBoundingBox(), box));
+        if (!collision.ready() || collision.mesh() != null && collision.mesh().overlaps(box)) return false;
+        if (contains(player.getBoundingBox(), box)) return true;
+        return NovalisMechanismCollision.pieces(player.level(), box).stream().noneMatch(piece -> piece.overlaps(box))
+                && WaterworksStones.nativeTops(player.level(), box).stream().noneMatch(top -> top.overlaps(box));
     }
 
     private static boolean contains(AABB outer, AABB inner) {

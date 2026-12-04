@@ -84,10 +84,11 @@ public final class NovalisCollisionWorld {
         return activeOriginal(level).filter(prepared -> prepared.rilgarRacers() != null).orElse(null);
     }
 
-    static Map<ResourceKey<Level>, NovalisCollisionIdentity> identities(MinecraftServer server) {
+    static NovalisCollisionNetwork.Offer offer(MinecraftServer server) {
+        var prepared = ACTIVE.getOrDefault(server, Map.of());
         Map<ResourceKey<Level>, NovalisCollisionIdentity> result = new LinkedHashMap<>();
-        ACTIVE.getOrDefault(server, Map.of()).forEach((level, prepared) -> result.put(level, prepared.identity()));
-        return Map.copyOf(result);
+        prepared.forEach((level, local) -> result.put(level, local.identity()));
+        return new NovalisCollisionNetwork.Offer(result, NovalisCollisionMedia.stoneTopDigest(prepared));
     }
 
     /** Both vanilla entry points can write level.dat before the server startup event. */

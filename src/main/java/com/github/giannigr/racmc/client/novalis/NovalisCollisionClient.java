@@ -44,14 +44,21 @@ public final class NovalisCollisionClient {
         cancel(connection);
         READY.remove(connection);
         if (offer.identities().isEmpty()) {
-            context.reply(new NovalisCollisionNetwork.Confirm(Map.of()));
+            if (offer.stoneTopDigest().isEmpty()) {
+                context.reply(new NovalisCollisionNetwork.Confirm(Map.of(), ""));
+            } else {
+                context.disconnect(Component.literal("Unexpected Waterworks stone collision identity"));
+            }
             return;
         }
         var loaded = new CompletableFuture<Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared>>();
         LOADING.put(connection, loaded);
         var worker = Util.backgroundExecutor().submit(() -> {
             try {
-                loaded.complete(NovalisCollisionMedia.loadMatching(RacMcClient.media()::leaseCurrent, offer.identities()));
+                var prepared = NovalisCollisionMedia.loadMatching(RacMcClient.media()::leaseCurrent, offer.identities());
+                NovalisCollisionMedia.requireMatchingStoneTop(
+                        NovalisCollisionMedia.stoneTopDigest(prepared), offer.stoneTopDigest());
+                loaded.complete(prepared);
             } catch (Exception failed) {
                 loaded.completeExceptionally(failed);
             }
@@ -64,7 +71,8 @@ public final class NovalisCollisionClient {
                     context.disconnect(Component.literal("A matching verified local disc is required for original collision"));
                 } else {
                     READY.put(connection, prepared);
-                    context.reply(new NovalisCollisionNetwork.Confirm(offer.identities()));
+                    context.reply(new NovalisCollisionNetwork.Confirm(
+                            offer.identities(), NovalisCollisionMedia.stoneTopDigest(prepared)));
                 }
             });
         });
