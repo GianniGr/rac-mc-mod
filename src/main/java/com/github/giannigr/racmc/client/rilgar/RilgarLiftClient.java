@@ -119,6 +119,19 @@ public final class RilgarLiftClient {
         clear();
     }
 
+    @SubscribeEvent
+    private static void respawn(ClientPlayerNetworkEvent.Clone event) {
+        var binding = current;
+        if (binding != null && event.getOldPlayer().level() == binding.level
+                && event.getNewPlayer().level() == binding.level) {
+            // The new server player gets a different watch even when the admitted level survives death.
+            binding.frames = List.of();
+            binding.generation = 0;
+            binding.rejected = null;
+            binding.requestAfter = Long.MIN_VALUE;
+        }
+    }
+
     private static void clear() {
         var old = current;
         current = null;
@@ -135,7 +148,11 @@ public final class RilgarLiftClient {
         if (!(recipient instanceof LocalPlayer player) || binding == null || player.level() != binding.level
                 || !binding.admitted() || binding.rejected != null) return;
         boolean same = snapshot.generation() == binding.generation && snapshot.watch() == binding.watch;
-        if (binding.generation != 0 && !same || same && snapshot.update() <= binding.update) return;
+        if (binding.generation == 0) {
+            if (snapshot.watch() <= binding.watch || snapshot.carrySequence() != 0) return;
+        } else if (!same || snapshot.update() <= binding.update) {
+            return;
+        }
         if (snapshot.carrySequence() != 0 && snapshot.carrySequence() <= binding.retiredThrough) return;
         if (snapshot.carrySequence() != 0 && (!same || binding.frames.isEmpty()
                 || snapshot.update() != binding.update + 1 || snapshot.carrySequence() <= binding.carrySequence

@@ -20,9 +20,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.joml.Matrix4d;
@@ -54,6 +56,8 @@ final class RilgarLiftResyncTest {
         reset.setAccessible(true);
         var cancel = RilgarLiftClient.class.getDeclaredMethod("cancel", Player.class, Cancellation.class);
         cancel.setAccessible(true);
+        var respawn = RilgarLiftClient.class.getDeclaredMethod("respawn", ClientPlayerNetworkEvent.Clone.class);
+        respawn.setAccessible(true);
         var acknowledgements = new ArrayList<Ack>();
         Consumer<Ack> ack = acknowledgements::add;
         var before = route.pose(0).pivot();
@@ -145,6 +149,18 @@ final class RilgarLiftResyncTest {
             reset.invoke(null, player, new Baseline(snapshot(10, 3, 12, new Row(5, next), 0, Vec3.ZERO), 18, 19));
             assertEquals(5, RilgarLiftClient.frame(level, Lift.PLAZA.row).revision());
             assertEquals(2, acknowledgements.size());
+
+            var replacement = (LocalPlayer) factory.invoke(null, level);
+            replacement.setPos(before);
+            respawn.invoke(null, new ClientPlayerNetworkEvent.Clone(null, (LocalPlayer) player, replacement, null));
+            assertFalse(MovingTriangleViews.movement(level, region).ready());
+            receive.invoke(null, replacement, snapshot(10, 3, 13, new Row(5, next), 0, Vec3.ZERO), ack);
+            assertNull(RilgarLiftClient.frame(level, Lift.PLAZA.row));
+            receive.invoke(null, replacement, snapshot(10, 4, 13, new Row(5, next), 0, Vec3.ZERO), ack);
+            assertEquals(5, RilgarLiftClient.frame(level, Lift.PLAZA.row).revision());
+            receive.invoke(null, replacement, snapshot(10, 4, 14, new Row(6, next), 20, carry), ack);
+            assertEquals(before.add(carry), replacement.position());
+            assertEquals(new Ack(10, 4, 20), acknowledgements.getLast());
         } finally {
             RilgarLiftClient.attach(level, List.of());
             NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));
