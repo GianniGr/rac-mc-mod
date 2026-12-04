@@ -39,12 +39,13 @@ final class Rac1LevelWater {
         };
     }
 
-    static Map<Integer, WaterCoverage> coverage(Rac1ArtLevel level) {
+    static Map<Integer, WaterCoverage> coverage(Rac1ArtLevel level, boolean hasRilgarSea) {
         return switch (level) {
             case NOVALIS -> NOVALIS.coverage();
             case ARIDIA -> Map.of(AridiaLiquidMedia.CLASS_ID, WaterCoverage.UNSUPPORTED_LIQUID_GRID);
             case KERWAN -> Map.of(994, WaterCoverage.UNSUPPORTED_LIQUID_GRID);
-            case RILGAR_RACE_COURSE -> Map.of(RilgarSeaMedia.CLASS_ID, WaterCoverage.UNSUPPORTED_LIQUID_GRID,
+            case RILGAR_RACE_COURSE -> Map.of(RilgarSeaMedia.CLASS_ID,
+                    hasRilgarSea ? WaterCoverage.AUTHORED_LIQUID_GRID : WaterCoverage.UNSUPPORTED_LIQUID_GRID,
                     831, WaterCoverage.MASKED_RIPPLE_COVERAGE_ONLY);
         };
     }

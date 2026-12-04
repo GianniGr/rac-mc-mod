@@ -52,19 +52,13 @@ public final class RilgarSeaMedia {
         private static boolean inside(float coordinate) { return coordinate >= -1 && coordinate <= 1; }
     }
 
-    /** Draw inputs only; enrollment still requires a verified material/depth policy. */
+    /** Verified source art inputs. The client owns the display material and render pass. */
     public record Presentation(Sea sea, Rac1LiquidGridImage image, List<CameraExclusion> exclusions) {
         public Presentation { exclusions = List.copyOf(exclusions); }
 
         public boolean cameraAllows(float sourceX, float sourceY, float sourceZ) {
             return Float.isFinite(sourceX) && Float.isFinite(sourceY) && Float.isFinite(sourceZ)
                     && exclusions.stream().noneMatch(box -> box.contains(sourceX, sourceY, sourceZ));
-        }
-
-        /** Candidate strips after the class camera gate and common range test, before the native frustum check. */
-        public List<Rac1LiquidGrid.Block> blocksInRange(float sourceX, float sourceY, float sourceZ, float height) {
-            if (!cameraAllows(sourceX, sourceY, sourceZ)) return List.of();
-            return sea.grid.blocksInRange(sourceX, sourceY, sourceZ, height);
         }
     }
 

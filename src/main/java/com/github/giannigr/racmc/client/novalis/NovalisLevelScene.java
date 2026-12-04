@@ -42,7 +42,8 @@ import org.joml.Vector3d;
 /** CPU-side packing. Each material can draw its visible ranges without resubmitting vertices. */
 record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerUnit, Rac1LevelVisibility visibility,
                          Rac1LevelFog fog, List<Part> parts, List<Page> pages, List<Texture> textures,
-                         List<Surface> waterSurfaces, double sourceFramesPerTick, AABB originalPadBounds,
+                         List<Surface> waterSurfaces, List<NovalisLevelLiquidGridRender.Input> liquidGrids,
+                         double sourceFramesPerTick, AABB originalPadBounds,
                          Map<Integer, NovalisPlatformRenderPose.Anchor> movingAnchors,
                          Map<Integer, Integer> staticCranks, Map<Integer, NovalisCrankRenderPose.Binding> crankParts,
                          NovalisCrankArt crankArt, NovalisCrankAudio crankAudio,
@@ -215,7 +216,8 @@ record NovalisLevelScene(Matrix4dc worldToSource, Vec3 origin, double blocksPerU
         }
         double framesPerTick = art.revision() == Rac1DiscRevision.PAL_V2_00 ? 2.5 : 3;
         return new NovalisLevelScene(new Matrix4d(sourceToWorld).invert(), origin, blocksPerUnit, art.visibility(), art.fog(),
-                List.copyOf(parts), List.copyOf(pages), List.copyOf(textures), List.copyOf(water), framesPerTick, originalPadBounds,
+                List.copyOf(parts), List.copyOf(pages), List.copyOf(textures), List.copyOf(water),
+                List.copyOf(hooks.liquidGrids(art)), framesPerTick, originalPadBounds,
                 Map.copyOf(movingAnchors), Map.copyOf(staticCranks), Map.copyOf(crankParts), crankArt, crankAudio,
                 Map.copyOf(dryMotion), Map.copyOf(swingGlints), caveWallPart, Map.copyOf(bridgeParts));
     }

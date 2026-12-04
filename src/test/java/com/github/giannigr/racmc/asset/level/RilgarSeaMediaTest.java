@@ -14,7 +14,6 @@ import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
-import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class RilgarSeaMediaTest {
@@ -71,19 +70,14 @@ class RilgarSeaMediaTest {
     }
 
     @Test
-    void rangePreparationUsesAuthoredCentersAndRuntimeHeightAfterCameraGate() throws Exception {
+    void rangePreparationUsesAuthoredCentersAndRuntimeHeight() throws Exception {
         var sea = RilgarSeaMedia.decode(overlay(), List.of(11));
-        var box = new RilgarSeaMedia.CameraExclusion(11, new Vec3(105, 45, 70),
-                new Vec3(1, 0, 0), new Vec3(0, 1, 0), new Vec3(0, 0, 1));
-        var presentation = new RilgarSeaMedia.Presentation(sea,
-                new Rac1LiquidGridImage(15, List.of(indexedFrame(0, 0, 0, 0))), List.of(box));
-        assertEquals(List.of(), presentation.blocksInRange(105, 45, 70, 60));
-        assertEquals(List.of(0, 7), presentation.blocksInRange(105, 45, 72, 60)
+        assertEquals(List.of(0, 7), sea.grid().blocksInRange(105, 45, 72, 60)
                 .stream().map(Rac1LiquidGrid.Block::id).toList());
-        assertEquals(List.of(0), presentation.blocksInRange(105, 45, 460, 61)
+        assertEquals(List.of(0), sea.grid().blocksInRange(105, 45, 460, 61)
                 .stream().map(Rac1LiquidGrid.Block::id).toList());
-        assertEquals(List.of(), presentation.blocksInRange(105, 45, 460, 60));
-        assertEquals(List.of(), presentation.blocksInRange(105, Float.NaN, 72, 60));
+        assertEquals(List.of(), sea.grid().blocksInRange(105, 45, 460, 60));
+        assertEquals(List.of(), sea.grid().blocksInRange(105, Float.NaN, 72, 60));
     }
 
     @Test
@@ -120,11 +114,11 @@ class RilgarSeaMediaTest {
         rows.putInt(0x18, 879);
         assertThrows(AssetFormatException.class, () -> RilgarSeaMedia.exclusions(gameplay, rows));
 
-        var coverage = Rac1LevelWater.coverage(Rac1ArtLevel.RILGAR_RACE_COURSE);
+        var coverage = Rac1LevelWater.coverage(Rac1ArtLevel.RILGAR_RACE_COURSE, false);
         assertEquals(WaterCoverage.UNSUPPORTED_LIQUID_GRID, coverage.get(879));
         assertEquals(WaterCoverage.MASKED_RIPPLE_COVERAGE_ONLY, coverage.get(831));
         assertEquals(WaterCoverage.UNSUPPORTED_LIQUID_GRID,
-                Rac1LevelWater.coverage(Rac1ArtLevel.ARIDIA).get(854));
+                Rac1LevelWater.coverage(Rac1ArtLevel.ARIDIA, false).get(854));
     }
 
     @Test
