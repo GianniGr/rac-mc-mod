@@ -1,11 +1,11 @@
 package com.github.giannigr.racmc.novalis.traversal;
 
 import com.github.giannigr.racmc.clank.Rac1ClankNativeCollision;
+import com.github.giannigr.racmc.collision.MovingTriangleViews;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
-import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.MoverType;
@@ -20,19 +20,18 @@ final class NovalisWallJumpActor {
 
     private NovalisWallJumpActor() {}
 
-    static boolean step(Player player, NovalisWallJump controller, List<NovalisWallContact.Surface> route,
+    static boolean step(Player player, NovalisWallJump controller, WallJumpRoutes.Route route,
                         boolean jump, boolean traversalOwned) {
         return step(player, controller, route, jump, traversalOwned, null);
     }
 
-    static boolean step(Player player, NovalisWallJump controller, List<NovalisWallContact.Surface> route,
+    static boolean step(Player player, NovalisWallJump controller, WallJumpRoutes.Route route,
                         boolean jump, boolean traversalOwned, @Nullable KerwanWallJumpTrace.Sample trace) {
         var level = player.level();
         var box = player.getBoundingBox();
         var mesh = LevelTriangleMeshes.get(level).orElse(null);
-        boolean compatible = mesh != null && !traversalOwned && loaded(player, box)
-                && !player.noPhysics && player.hurtTime == 0 && Rac1ClankNativeCollision.compatible(player);
-        var contact = compatible && !player.onGround() ? contact(player, mesh, box, route, trace) : null;
+        boolean compatible = mesh != null && !player.onGround() && !traversalOwned && compatible(player, box);
+        var contact = compatible ? contact(player, mesh, box, route, controller.chained(), trace) : null;
         boolean grounded = player.onGround() || compatible && (contact != null || controller.active())
                 && supported(player, mesh, box);
         boolean kicked = controller.input(contact, jump, grounded, compatible);
@@ -64,20 +63,31 @@ final class NovalisWallJumpActor {
         return moved;
     }
 
-    static boolean hasEligibleContact(Player player, WallJumpRoutes.Route route) {
+    static boolean hasEligibleContact(Player player, WallJumpRoutes.Route route, boolean chained) {
         var box = player.getBoundingBox();
-        return route.area().intersects(box) && !route.competing().test(player)
-                && !player.onGround() && !player.noPhysics && player.hurtTime == 0 && loaded(player, box)
-                && Rac1ClankNativeCollision.compatible(player)
-                && contact(player, route.mesh(), box, route.surfaces(), null) != null && !supported(player, route.mesh(), box);
+        var mesh = LevelTriangleMeshes.get(player.level()).orElse(null);
+        return mesh != null && !route.competing().test(player) && !player.onGround() && compatible(player, box)
+                && contact(player, mesh, box, route, chained, null) != null && !supported(player, mesh, box);
     }
 
-    private static @Nullable NovalisWallJump.Face contact(Player player, TriangleMesh mesh,
-                                                          AABB box, List<NovalisWallContact.Surface> route,
-                                                          @Nullable KerwanWallJumpTrace.Sample trace) {
+    private static boolean compatible(Player player, AABB box) {
+        return !player.noPhysics && player.hurtTime == 0 && loaded(player, box)
+                && Rac1ClankNativeCollision.compatible(player);
+    }
+
+    private static @Nullable NovalisWallJump.Face contact(Player player, TriangleMesh mesh, AABB box,
+            WallJumpRoutes.Route route, boolean chained, @Nullable KerwanWallJumpTrace.Sample trace) {
         var level = player.level();
-        return NovalisWallContact.find(mesh, box, route, probe -> loaded(player, probe) && level.noCollision(player, probe)
-                && NovalisMechanismCollision.pieces(level, probe).stream().noneMatch(piece -> piece.overlaps(probe)),
+        double scale = route.collision().blocksPerSourceUnit();
+        if (player.getDeltaMovement().y < -scale
+                || mesh.sweep(box, new Vec3(0, -.4 * scale, 0)).contact().isPresent()) return null;
+        double yaw = Math.toRadians(player.getYRot());
+        var facing = new Vec3(-Math.sin(yaw), 0, Math.cos(yaw));
+        return NovalisWallContact.find(route, mesh, box, facing, chained,
+                probe -> loaded(player, probe) && level.noCollision(player, probe)
+                        && NovalisMechanismCollision.pieces(level, probe).stream().noneMatch(piece -> piece.overlaps(probe))
+                        && MovingTriangleViews.candidates(level, probe).stream().noneMatch(surface ->
+                                surface.mesh() == null || surface.mesh().overlaps(probe)),
                 trace == null ? null : trace::probe);
     }
 

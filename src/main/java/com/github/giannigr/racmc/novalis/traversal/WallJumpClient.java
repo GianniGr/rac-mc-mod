@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.novalis.traversal;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.clank.Rac1ClankNativeCollision;
 import com.github.giannigr.racmc.client.gold.Rac1GoldBoltClient;
+import com.github.giannigr.racmc.collision.MovingTriangleViews;
 import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.crank.CrankNetwork;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
@@ -25,7 +26,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 public final class WallJumpClient {
     private static LocalPlayer local;
     private static WallJumpRoutes.Route route;
-    private static final NovalisWallJump mirror = new NovalisWallJump();
+    private static NovalisWallJump mirror = new NovalisWallJump();
     private static long epoch = -1;
     private static long serial = -1;
     private static long lastFrame = -1;
@@ -66,21 +67,20 @@ public final class WallJumpClient {
 
     public static boolean hasContactPriority(LocalPlayer player) {
         return player == local && route != null && epoch > 0 && !competing(player)
-                && NovalisWallJumpActor.hasEligibleContact(player, route);
+                && NovalisWallJumpActor.hasEligibleContact(player, route, mirror.chained());
     }
 
     /** A received wall frame can reconcile the local pose before the next travel arbitration. */
     public static boolean hasCurrentMirror(LocalPlayer player) {
         return player == local && route != null && serverArc && !competingTravel
                 && route == WallJumpRoutes.get(player.level())
-                && route.area().intersects(player.getBoundingBox())
                 && player.tickCount - receivedTick <= WallJumpTraversal.INPUT_TIMEOUT && !competing(player);
     }
 
     private static boolean travel(Player player, boolean blocked) {
         if (player != local || route == null) return false;
         competingTravel = blocked || competing(local);
-        if (competingTravel || !serverArc || !route.area().intersects(player.getBoundingBox())
+        if (competingTravel || !serverArc
                 || local.tickCount - receivedTick > WallJumpTraversal.INPUT_TIMEOUT) {
             clearMirror();
             return false;
@@ -92,7 +92,7 @@ public final class WallJumpClient {
         }
         mirroredTick = player.tickCount;
         // The shared controller may end an arc locally, but false cannot initiate a new takeoff.
-        moved = NovalisWallJumpActor.step(player, mirror, route.surfaces(), false, false);
+        moved = NovalisWallJumpActor.step(player, mirror, route, false, false);
         expectedFeet = player.position();
         return moved;
     }
@@ -149,13 +149,15 @@ public final class WallJumpClient {
         var destination = body.move(delta);
         var bounds = body.expandTowards(delta).inflate(.01);
         if (delta.lengthSqr() > 9 || !NovalisWallJumpActor.loaded(local, bounds.inflate(1))
-                || route.mesh().overlaps(destination) || !level.noCollision(local, destination)
+                || !level.noCollision(local, destination)
                 || level.containsAnyLiquid(destination.deflate(1e-4))) return false;
+        var motion = MovingTriangleViews.movement(level, bounds, body);
+        if (!motion.ready() || motion.mesh() == null || motion.mesh().overlaps(destination)) return false;
         var receivers = NovalisMechanismCollision.pieces(level, bounds);
         if (receivers.stream().anyMatch(piece -> piece.overlaps(destination))) return false;
         var shapes = new ArrayList<>(level.getEntityCollisions(local, bounds));
         level.getBlockCollisions(local, bounds).forEach(shapes::add);
-        var swept = TriangleMovement.resolve(route.mesh(), receivers, body, delta, shapes, false, 0).displacement();
+        var swept = TriangleMovement.resolve(motion.mesh(), receivers, body, delta, shapes, false, 0).displacement();
         if (!TriangleMovement.reaches(swept, delta)) return false;
         local.setPos(update.feet());
         local.setDeltaMovement(update.velocity());
@@ -176,6 +178,7 @@ public final class WallJumpClient {
         if (local == player && route == current) return;
         local = player;
         route = current;
+        if (route != null) mirror = new NovalisWallJump(route.collision().blocksPerSourceUnit());
         epoch = -1;
         serial = -1;
         lastFrame = -1;

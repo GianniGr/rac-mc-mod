@@ -19,7 +19,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import org.jetbrains.annotations.Nullable;
 
-/** Server ownership and the client prediction seam for route-scoped wall jumps. */
+/** Server ownership and client prediction for the shared Original wall jump. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class WallJumpTraversal {
     static final int INPUT_TIMEOUT = 4;
@@ -30,7 +30,7 @@ public final class WallJumpTraversal {
 
     static final class Session {
         final WallJumpRoutes.Route route;
-        final NovalisWallJump controller = new NovalisWallJump();
+        final NovalisWallJump controller;
         final long epoch;
         long serial = INITIAL_SERIAL;
         long received = Long.MIN_VALUE;
@@ -41,6 +41,7 @@ public final class WallJumpTraversal {
         Session(WallJumpRoutes.Route route, long epoch) {
             this.route = route;
             this.epoch = epoch;
+            controller = route == null ? new NovalisWallJump() : new NovalisWallJump(route.collision().blocksPerSourceUnit());
         }
 
         boolean offer(WallJumpNetwork.Input input, long tick) {
@@ -56,12 +57,12 @@ public final class WallJumpTraversal {
 
         boolean step(Player player, long tick, boolean blocked, @Nullable KerwanWallJumpTrace.Sample trace) {
             boolean fresh = freshInput(tick);
-            boolean inRoute = !blocked && fresh && route.area().intersects(player.getBoundingBox());
+            boolean inRoute = !blocked && fresh;
             boolean routeCompeting = inRoute && route.competing().test(player);
             if (trace != null) {
                 trace.admission("blocked=" + blocked + " routeEligible=" + inRoute + " routeCompeting=" + routeCompeting);
             }
-            boolean moved = NovalisWallJumpActor.step(player, controller, route.surfaces(), !fresh || jump,
+            boolean moved = NovalisWallJumpActor.step(player, controller, route, !fresh || jump,
                     !inRoute || routeCompeting, trace);
             if (moved) controlled = tick;
             return moved;
@@ -151,7 +152,7 @@ public final class WallJumpTraversal {
         var session = SESSIONS.get(player);
         return session != null && session.route == WallJumpRoutes.get(player.level())
                 && session.freshInput(player.level().getGameTime()) && !competing(player)
-                && NovalisWallJumpActor.hasEligibleContact(player, session.route);
+                && NovalisWallJumpActor.hasEligibleContact(player, session.route, session.controller.chained());
     }
 
     public static ServerboundMovePlayerPacket authoritativePacket(ServerPlayer player, ServerboundMovePlayerPacket input) {

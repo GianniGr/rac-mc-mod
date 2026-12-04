@@ -23,6 +23,7 @@ import com.github.giannigr.racmc.kerwan.KerwanWallJumpEnrollment;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisChairmanBridge;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
+import com.github.giannigr.racmc.novalis.traversal.WallJumpRoutes;
 import com.github.giannigr.racmc.rilgar.RilgarCollisionProfile;
 import com.github.giannigr.racmc.rilgar.lift.RilgarLiftDistrict;
 import com.github.giannigr.racmc.rilgar.taxi.RilgarTaxiMedia;
@@ -111,7 +112,8 @@ public final class NovalisCollisionMedia {
             }
             NovalisExteriorProfile.attach(level, profile, collision, waterworks);
             if (!cables.isEmpty()) KerwanCableTravel.attach(level, mesh(), cables);
-            KerwanWallJumpEnrollment.attach(level, profile, identity, mesh());
+            WallJumpRoutes.attach(level, collision, player -> !cables.isEmpty()
+                    && KerwanWallJumpEnrollment.cableOwnsTravel(player));
             if (level instanceof ServerLevel serverLevel
                     && KerwanWallJumpEnrollment.matches(level.dimension(), profile, identity)) {
                 Rac1LedgeTraversal.enroll(serverLevel, mesh(), identity, null, KerwanCableTravel::ownsTravel);

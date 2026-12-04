@@ -19,7 +19,7 @@ final class WallJumpNetwork {
     static Consumer<Frame> receiver = frame -> {};
 
     record Input(long epoch, long serial, boolean jump, boolean enabled) implements CustomPacketPayload {
-        static final Type<Input> TYPE = new Type<>(id("wall_jump_owner_input"));
+        static final Type<Input> TYPE = new Type<>(id("wall_jump_owner_input_v2"));
         static final StreamCodec<FriendlyByteBuf, Input> CODEC = StreamCodec.of((buf, value) -> {
             buf.writeVarLong(value.epoch);
             buf.writeVarLong(value.serial);
@@ -33,7 +33,7 @@ final class WallJumpNetwork {
     record Frame(int actorId, UUID actor, ResourceLocation dimension, long epoch, long tick, long acknowledged,
                  Vec3 feet, Vec3 velocity, boolean grounded, NovalisWallJump.State state)
             implements CustomPacketPayload {
-        static final Type<Frame> TYPE = new Type<>(id("wall_jump_owner_frame"));
+        static final Type<Frame> TYPE = new Type<>(id("wall_jump_owner_frame_v2"));
         static final StreamCodec<FriendlyByteBuf, Frame> CODEC = StreamCodec.of((buf, value) -> {
             buf.writeVarInt(value.actorId);
             buf.writeUUID(value.actor);
@@ -75,7 +75,7 @@ final class WallJumpNetwork {
 
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
-        var channel = event.registrar("wall-jump-owner-1").optional();
+        var channel = event.registrar("wall-jump-owner-2").optional();
         channel.playToServer(Input.TYPE, Input.CODEC, (input, context) -> {
             if (context.player() instanceof ServerPlayer player) WallJumpTraversal.accept(player, input);
         });

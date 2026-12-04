@@ -40,9 +40,13 @@ The client scene may hide the art-backed shapes in the bounded region given
 by `KerwanLevel.nativeArtBounds()`. The cutoff and departure marker stay
 visible. Generated blocks and existing edits persist through restart.
 
-## Original fitness course in the beta
+## Original fitness course
 
-The Original profile enrolls wall jumps only in the measured lower shaft.
+Starting in 0.4.2-beta, wall jumping is a shared player move wherever verified Original collision is loaded.
+The move probes the baked wall in front of an airborne player, admits suitable collision types and angles,
+and requires a fresh Jump. A chained kick requires a nearly opposite face. No shaft needs a hand-written
+coordinate envelope or triangle list. Player-built walls do not qualify.
+
 For a diagnostic attempt, add the JVM option `-Dracmc.kerwanWallTrace=true`
 on the server and, for mirror diagnostics, on the client. The default is off.
 Using ordinary movement and a fresh Jump press at the lower wall produces
@@ -51,7 +55,7 @@ mirror outcomes. The trace is limited to 80 samples per side per process.
 Wall jump has no held-item requirement; cable acquisition still requires a
 carried OmniWrench.
 
-The upper shaft and a continuous course link to cable 0 remain unverified.
+The lower and upper shafts still need live route checks, including the landings and the continuous course link to cable 0.
 The stationary yellow object has not been matched to an authored placement.
 The tower movers remain unenrolled: their startup contacts with baked terrain
 do not establish support, and a separate rider-clearance obstruction remains.
