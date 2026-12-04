@@ -42,9 +42,14 @@ public final class AuthoredWater {
         return LEVELS.get(level);
     }
 
+    /** Geometry before any actor-specific travel arbitration. */
     public static @Nullable Volume volume(Level level) {
         var binding = binding(level);
         return binding == null ? null : binding.volume();
+    }
+
+    public static @Nullable Volume volume(Entity entity) {
+        return forActor(entity.level(), entity);
     }
 
     public static @Nullable Contact contact(Level level, AABB body) {
@@ -53,7 +58,7 @@ public final class AuthoredWater {
     }
 
     public static @Nullable Contact contact(Entity entity, AABB body) {
-        var volume = forActor(entity.level(), entity);
+        var volume = volume(entity);
         return volume == null ? null : volume.contact(body);
     }
 
@@ -63,7 +68,7 @@ public final class AuthoredWater {
     }
 
     public static boolean containsFeetAndEyes(Entity entity) {
-        var volume = forActor(entity.level(), entity);
+        var volume = volume(entity);
         // Match the native body inset so feet resting flush on a submerged bed still count.
         return volume != null && volume.contains(entity.position().add(0, .001, 0))
                 && volume.contains(entity.getEyePosition());

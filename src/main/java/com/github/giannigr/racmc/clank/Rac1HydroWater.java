@@ -2,7 +2,6 @@ package com.github.giannigr.racmc.clank;
 
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.TriangleMovement;
-import com.github.giannigr.racmc.novalis.terrain.NovalisWaterVolume;
 import com.github.giannigr.racmc.water.AuthoredWater;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
@@ -12,6 +11,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /** MC adapter, not a claim that a fluid tag equals an original RaC swim group. */
 public final class Rac1HydroWater {
@@ -26,6 +26,14 @@ public final class Rac1HydroWater {
         return Mode.WADING;
     }
     public static Sample observe(Player player) {
+        return observe(player, AuthoredWater.volume(player));
+    }
+    static Sample observeForOwnership(Player player) {
+        // Slide suppression asks who already controls travel. Use the underlying water for that
+        // decision so Hydro can yield on lost contact without asking the slide to arbitrate again.
+        return observe(player, AuthoredWater.volume(player.level()));
+    }
+    private static Sample observe(Player player, @Nullable AuthoredWater.Volume volume) {
         var level=player.level();var box=player.getBoundingBox().deflate(1e-4);
         boolean water=false,lava=false,flow=false,bubbles=false;double top=box.minY;
         for(var pos:BlockPos.betweenClosed(BlockPos.containing(box.minX,box.minY,box.minZ),
@@ -43,12 +51,11 @@ public final class Rac1HydroWater {
         var eyeFluid=level.getFluidState(eyePos);
         boolean nativeEye=!eyeFluid.isEmpty()&&eye.y<eyePos.getY()+eyeFluid.getHeight(level,eyePos);
         boolean eyes=nativeEye&&eyeFluid.is(FluidTags.WATER);
-        var authored = AuthoredWater.volume(level) instanceof NovalisWaterVolume
-                ? AuthoredWater.contact(player, box) : null;
+        var authored = volume == null ? null : volume.contact(box);
         if (authored != null) {
             water = true;
             top = Math.max(top, box.minY + authored.depth());
-            if (!nativeEye) eyes = AuthoredWater.contains(level, player, eye);
+            if (!nativeEye) eyes = volume.contains(eye);
             flow |= authored.current().lengthSqr() > 0;
         }
         var down=new Vec3(0,-32,0);
