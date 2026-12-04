@@ -99,7 +99,9 @@ public final class Rac1LedgeActor {
 
     /** Observe the result of vanilla's accepted move. Never replay it or synthesize 60 Hz samples. */
     void observeNativeMove(long sourceStep, Vec3 actual, Rac1LedgeHang.Controls controls) {
-        if (heldBox != null || player.onGround() || actual.y >= 0) return;
+        if (heldBox != null || player.onGround() || actual.equals(Vec3.ZERO)
+                || !Rac1LedgeProbe.slowEnoughToCatch(actual.y, original.collision().blocksPerSourceUnit(),
+                        SOURCE_STEPS_PER_TICK)) return;
         advance(sourceStep, actual, 0, controls, true);
     }
 

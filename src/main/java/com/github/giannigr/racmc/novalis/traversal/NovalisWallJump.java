@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.novalis.traversal;
 
+import com.github.giannigr.racmc.collision.Rac1LedgeProbe;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -15,6 +16,7 @@ final class NovalisWallJump {
     record State(int previousFace, int takeoffFace, boolean released, int age, double verticalStep) {}
 
     private final double planarStep;
+    private final double scale;
     private final double windupStep;
     private final double gravityStep;
     private final double takeoffStep;
@@ -29,6 +31,7 @@ final class NovalisWallJump {
     }
 
     NovalisWallJump(double scale) {
+        this.scale = scale;
         planarStep = 4.9 * scale / SOURCE_RATE;
         windupStep = -48 * scale / (SOURCE_RATE * SOURCE_RATE);
         gravityStep = 29 * scale / (SOURCE_RATE * SOURCE_RATE);
@@ -86,7 +89,8 @@ final class NovalisWallJump {
     }
 
     boolean canCatchLedge(Vec3 accepted) {
-        return takeoff != null && age > WINDUP_STEPS && verticalStep <= 0 && accepted.y < 0;
+        return takeoff != null && age > WINDUP_STEPS && !accepted.equals(Vec3.ZERO)
+                && Rac1LedgeProbe.slowEnoughToCatch(verticalStep, scale, 1);
     }
 
     void handoffToLedge() {

@@ -64,7 +64,7 @@ class WallJumpControlTest {
     }
 
     @Test
-    void wallKickCanHandOffOnlyOnAnAcceptedDescentAfterTakeoff() {
+    void wallKickCanHandOffNearTheApexButNotDuringWindupOrFastAscent() {
         var jump = new NovalisWallJump();
         jump.input(LEFT, false, false, true);
         assertTrue(jump.input(LEFT, true, false, true));
@@ -72,10 +72,12 @@ class WallJumpControlTest {
             assertFalse(jump.canCatchLedge(jump.step()));
         }
         Vec3 movement = jump.step();
-        while (movement.y > 0) {
+        assertTrue(movement.y > 0 && !jump.canCatchLedge(movement));
+        while (!jump.canCatchLedge(movement)) {
             assertFalse(jump.canCatchLedge(movement));
             movement = jump.step();
         }
+        assertTrue(movement.y > 0, "an otherwise eligible ledge can catch on the slow approach to the apex");
         assertFalse(jump.canCatchLedge(Vec3.ZERO));
         assertTrue(jump.canCatchLedge(movement));
         jump.handoffToLedge();

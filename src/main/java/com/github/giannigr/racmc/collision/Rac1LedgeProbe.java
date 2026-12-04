@@ -115,7 +115,7 @@ public final class Rac1LedgeProbe {
         return findBaked(player, sample, false);
     }
 
-    /** One accepted descending native move. Probe the actual feet without source-clock extrapolation. */
+    /** One accepted native move. Probe the actual feet without source-clock extrapolation. */
     static Result findNative(ServerPlayer player, Sample sample) {
         return findBaked(player, sample, true);
     }
@@ -191,7 +191,7 @@ public final class Rac1LedgeProbe {
         var top = topAhead(lines, feet, facing, radius, scale, surfaceType);
         if (top.status() != Status.HIT) return top.status();
         var point = top.hit().point();
-        if (point.y - feet.y > 1.5 * scale || point.y - floor.point().y < 1.8 * scale
+        if (point.y - feet.y > 1.65 * scale || point.y - floor.point().y < 1.8 * scale
                 || Math.abs(point.y - geometry.top().hit().point().y) > RECHECK_STEP * scale) return Status.REJECTED;
         var above = point.add(0, .05 * scale, 0);
         var clearance = lines.clip(atHeight(feet, above.y), above, RayMode.PHYSICAL);
@@ -411,11 +411,16 @@ public final class Rac1LedgeProbe {
         return find(sample, scale, surfaceType, lines, null, true);
     }
 
+    /** Same vertical speed limit expressed per source step or per accepted Minecraft tick. */
+    public static boolean slowEnoughToCatch(double rise, double scale, int sourceSteps) {
+        return rise < 3.5 * scale * sourceSteps / SOURCE_RATE;
+    }
+
     private static Result find(Sample sample, double scale, IntUnaryOperator surfaceType,
                                 Lines lines, @Nullable Binding binding, boolean nativeMove) {
         if (!validMovement(sample) || sample.airborne() == null || sample.airborne() == Airborne.INELIGIBLE
-                || nativeMove && !(sample.resolvedStep().y < 0 && sample.airborne() == Airborne.FALLING)
-                || sample.airborne() == Airborne.JUMPING && sample.resolvedStep().y >= 3.5 * scale / SOURCE_RATE) {
+                || nativeMove && sample.resolvedStep().equals(Vec3.ZERO)
+                || !slowEnoughToCatch(sample.resolvedStep().y, scale, nativeMove ? 3 : 1)) {
             return failure(Phase.ADMISSION, Status.REJECTED);
         }
         if (!(sample.ground() instanceof Floor floor)) {
@@ -431,7 +436,7 @@ public final class Rac1LedgeProbe {
         var top = topAhead(lines, predicted, facing, sample.radius(), scale, surfaceType);
         if (top.status() != Status.HIT) return failure(Phase.TOP, top.status());
         var topHit = top.hit();
-        if (topHit.point().y - feet.y > 1.5 * scale || topHit.point().y - floor.point().y < 1.8 * scale) {
+        if (topHit.point().y - feet.y > 1.65 * scale || topHit.point().y - floor.point().y < 1.8 * scale) {
             return failure(Phase.GROUND, Status.REJECTED);
         }
         var above = topHit.point().add(0, .05 * scale, 0);
@@ -479,7 +484,7 @@ public final class Rac1LedgeProbe {
         Ray rejected = Ray.MISS;
         for (int look = 1; look <= 4; look++) {
             var column = predicted.add(facing.scale(radius + look * .075 * scale));
-            var ray = lines.clip(column.add(0, 1.65 * scale, 0), column.add(0, 1.15 * scale, 0), RayMode.CANDIDATE);
+            var ray = lines.clip(column.add(0, 1.75 * scale, 0), column.add(0, .95 * scale, 0), RayMode.CANDIDATE);
             if (ray.status() == Status.MISS) continue;
             if (ray.status() != Status.HIT) return ray;
             if (eligibleTop(ray.hit(), surfaceType)) return ray;

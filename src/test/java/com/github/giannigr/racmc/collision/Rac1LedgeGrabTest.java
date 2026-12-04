@@ -60,7 +60,7 @@ class Rac1LedgeGrabTest {
     }
 
     @Test
-    void nativeApproachUsesOneDescendingEndpointWithoutSourceLookahead() {
+    void nativeApproachUsesTheAcceptedEndpointOnEitherSideOfTheApexWithoutLookahead() {
         var ledge = lines(LEDGE);
         var actual = new Vec3(.20, -.10, 0);
         var close = new Rac1LedgeProbe.Sample(0, 0, FEET, actual, FORWARD, floorUnder(0, FEET),
@@ -73,7 +73,10 @@ class Rac1LedgeGrabTest {
         assertEquals(Status.MISS, Rac1LedgeProbe.findNative(farEndpoint, .75, id -> 0x5f, ledge).status());
         var rising = new Rac1LedgeProbe.Sample(0, 0, FEET, new Vec3(.02, .001, 0), FORWARD,
                 floorUnder(0, FEET), .3, 0, Airborne.JUMPING);
-        assertEquals(Status.REJECTED, Rac1LedgeProbe.findNative(rising, .75, id -> 0x5f, ledge).status());
+        assertEquals(Status.CONTACT, Rac1LedgeProbe.findNative(rising, .75, id -> 0x5f, ledge).status());
+        var fast = new Rac1LedgeProbe.Sample(0, 0, FEET, new Vec3(.02, .14, 0), FORWARD,
+                floorUnder(0, FEET), .3, 0, Airborne.JUMPING);
+        assertEquals(Status.REJECTED, Rac1LedgeProbe.findNative(fast, .75, id -> 0x5f, ledge).status());
 
         var contact = Rac1LedgeProbe.findNative(close, .75, id -> 0x5f, ledge).contact();
         assertEquals(0, new Rac1LedgeHang().observeNative(close, contact, true, NEUTRAL).key());
@@ -81,6 +84,24 @@ class Rac1LedgeGrabTest {
                 floorUnder(0, FEET), .3, 0, Airborne.FALLING);
         contact = Rac1LedgeProbe.findNative(walking, .75, id -> 0x5f, ledge).contact();
         assertEquals(1, new Rac1LedgeHang().observeNative(walking, contact, true, NEUTRAL).key());
+    }
+
+    @Test
+    void broaderVerticalWindowStillRechecksTheSameLipAndRejectsAnUnreachableTop() {
+        var ledge = lines(LEDGE);
+        for (double y : new double[]{.30, .75}) {
+            var feet = new Vec3(FEET.x, y, FEET.z);
+            var approach = new Rac1LedgeProbe.Sample(0, 0, feet, new Vec3(.02, .03, 0), FORWARD,
+                    floorUnder(0, feet), .3, 0, Airborne.JUMPING);
+            var result = Rac1LedgeProbe.findNative(approach, .75, id -> 0x5f, ledge);
+            assertEquals(Status.CONTACT, result.status());
+            assertEquals(Status.HIT,
+                    Rac1LedgeProbe.recheck(result.contact(), feet, .3, floorUnder(1, feet), id -> 0x5f, ledge));
+        }
+        var feet = FEET.add(0, -.35, 0);
+        var below = new Rac1LedgeProbe.Sample(0, 0, feet, new Vec3(.02, .03, 0), FORWARD,
+                floorUnder(0, feet), .3, 0, Airborne.JUMPING);
+        assertNull(Rac1LedgeProbe.findNative(below, .75, id -> 0x5f, ledge).contact());
     }
 
     @Test

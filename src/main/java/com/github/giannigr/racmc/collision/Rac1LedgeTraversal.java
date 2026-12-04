@@ -184,7 +184,10 @@ public final class Rac1LedgeTraversal {
         if (session == null || session.actor.holding() || !available(player, session.enrollment, wallJump)) return false;
         long tick = player.level().getGameTime();
         var controls = session.input.at(tick);
-        if (controls == null || session.sampled == tick || actual.y >= 0 || player.onGround()) return false;
+        if (controls == null || session.sampled == tick || actual.equals(Vec3.ZERO) || player.onGround()
+                || !Rac1LedgeProbe.slowEnoughToCatch(actual.y, session.enrollment.geometry.collision().blocksPerSourceUnit(), 3)) {
+            return false;
+        }
         session.sampled = tick;
         session.actor.observeNativeMove(tick * 3 + 2, actual, controls);
         return session.actor.holding();
