@@ -66,11 +66,11 @@ public final class NovalisMechanismRuntimeGameTests {
         test.assertTrue(level != null, "Private Novalis fixture missing");
         boolean read = "read".equals(System.getProperty("racmc.novalisTerrainTestStage"));
         boolean duringStones = Boolean.getBoolean("racmc.novalisWaterworksDuring");
-        int expectedVersion = System.getenv("RACMC_P146_ORIGINAL_ISO") == null
-                ? 0 : NovalisExteriorProfile.MARKERS_ONLY.version();
+        boolean original = System.getenv("RACMC_P146_ORIGINAL_ISO") != null;
+        int expectedVersion = original ? NovalisExteriorProfile.CAVE_WALL.version() : 0;
         test.assertTrue(NovalisCollisionWorld.identity(server).profile() == expectedVersion,
                 "The production startup path did not select the expected Novalis profile");
-        if (expectedVersion == 2) WaterworksStoneFixture.verifyUnloaded(test, level);
+        if (original) WaterworksStoneFixture.verifyUnloaded(test, level);
         var registration = CrankRegistry.get(level);
         test.assertTrue(registration != null, "Production crank group did not register");
         var mechanism = registration.mechanism();
@@ -91,7 +91,7 @@ public final class NovalisMechanismRuntimeGameTests {
             load(level, remoteBounds);
             test.assertTrue(before.equals(NovalisMechanismCollision.pieces(level, remoteBounds)),
                     "Receiver pose changed on re-tracking at accepted progress");
-            if (expectedVersion == 2) WaterworksStoneFixture.reopen(test, level, duringStones);
+            if (original) WaterworksStoneFixture.reopen(test, level, duringStones);
             test.succeed();
             return;
         }
@@ -158,7 +158,7 @@ public final class NovalisMechanismRuntimeGameTests {
             durable.accept(second.id(), .5);
             level.setBlockAndUpdate(added, Blocks.OBSIDIAN.defaultBlockState());
             CrankServer.unload(new LevelEvent.Unload(level));
-            if (expectedVersion == 2) {
+            if (original) {
                 WaterworksStoneFixture.verify(test, level, duringStones);
                 WaterworksSlideFixture.verify(test, level);
             }

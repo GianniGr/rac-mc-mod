@@ -1,7 +1,7 @@
 package com.github.giannigr.racmc.novalis.waterworks;
 
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
-import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
+import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatformEntity;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.platform.PlatformRoute;
@@ -27,7 +27,7 @@ public final class WaterworksStoneFixture {
         int z = SectionPos.blockToSectionCoord(first.z);
         test.assertTrue(level.getChunkSource().getChunkNow(x, z) == null, "Stone witness should start unloaded");
         WaterworksStones.get(level).advance(level, script, List.of());
-        test.assertTrue(NovalisMechanismCollision.pieces(level, new AABB(first, first).inflate(1)).isEmpty()
+        test.assertTrue(WaterworksStones.nativeTops(level, new AABB(first, first).inflate(1)).isEmpty()
                 && level.getChunkSource().getChunkNow(x, z) == null, "Stone pose query loaded its remote chunk");
     }
 
@@ -64,8 +64,7 @@ public final class WaterworksStoneFixture {
                             + ", blocksClear=" + level.noBlockCollision(view, area)
                             + ", entityTracked=" + (level.getEntity(view.getUUID()) == view));
                 }
-                test.assertTrue(NovalisMechanismCollision.pieces(level, view.cap().bounds().inflate(.001)).contains(view.cap()),
-                        "Stone movement diverged from its tracked collision pose");
+                acceptedTop(level, view);
             }
         }
         if (during) {
@@ -111,6 +110,12 @@ public final class WaterworksStoneFixture {
                 entity -> entity.placement() == stone.placement()).stream().findFirst().orElseThrow();
     }
 
+    private static TriangleMesh.Placed acceptedTop(ServerLevel level, WaterworksStoneEntity view) {
+        return WaterworksStones.nativeTops(level, new AABB(view.position(), view.position()).inflate(2, .1, 2))
+                .stream().filter(top -> top.origin().equals(view.position())).findFirst()
+                .orElseThrow(() -> new AssertionError("Missing tracked stone top for " + view.placement()));
+    }
+
     private static void enterTrigger(GameTestHelper test, ServerLevel level, ServerPlayer actor, Vec3 trigger) {
         var mesh = LevelTriangleMeshes.get(level).orElseThrow();
         for (int x = -6; x <= 6; x++) {
@@ -126,10 +131,14 @@ public final class WaterworksStoneFixture {
     }
 
     private static void board(GameTestHelper test, ServerLevel level, ServerPlayer actor, WaterworksStones.Script script) {
+        TriangleMesh.Placed launchTop = null;
+        var down = new Vec3(0, -1e-4, 0);
         for (var stone : script.stones()) {
             var view = view(level, stone);
+            launchTop = acceptedTop(level, view);
             WaterworksSlideFixture.land(level, actor, view.position());
-            test.assertTrue(actor.onGround() && Math.abs(actor.getY() - view.getY()) < 1e-5,
+            test.assertTrue(actor.onGround() && launchTop.sweep(actor.getBoundingBox(), down)
+                            .contact().filter(hit -> hit.normal().y > 0).isPresent(),
                     "Real move did not land on the fallen stone " + stone.placement());
         }
         var firstLift = PlatformRoute.byPlacement(715);
@@ -139,7 +148,9 @@ public final class WaterworksStoneFixture {
         var lift = level.getEntitiesOfClass(NovalisPlatformEntity.class, firstLift.deck(liftTop).inflate(1),
                 entity -> entity.route() != null && entity.route().placement() == 715).stream().findFirst().orElseThrow();
         actor.move(MoverType.SELF, new Vec3(WaterworksStones.CAP_HALF + .18, 0, 0));
-        test.assertTrue(actor.onGround(), "Stone launch edge had no cap footing");
+        test.assertTrue(launchTop != null && actor.onGround() && launchTop.sweep(actor.getBoundingBox(), down)
+                        .contact().filter(hit -> hit.normal().y > 0).isPresent(),
+                "Stone launch edge had no original top footing");
         // A straight running jump: use the real sprint impulse, with vanilla air drag and forward input.
         actor.setYRot(-90);
         actor.setSprinting(true);
