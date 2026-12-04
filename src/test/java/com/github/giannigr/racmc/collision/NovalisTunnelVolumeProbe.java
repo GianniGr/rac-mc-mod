@@ -38,8 +38,8 @@ class NovalisTunnelVolumeProbe {
         var highCover = plane(7, false, 1.5, 4);
         var mesh = new TriangleMesh(List.of(cover, bed, highCover));
         var result = new Rac1StaticCollision.Result(mesh, List.of(31, 31, 31),
-                List.of(new Rac1StaticCollision.WaterFace(surface, 0)), Optional.empty(), "",
-                new Rac1StaticCollision.Census(0, 0, 3, 0, 0, 0, Map.of(31, 3)));
+                List.of(new Rac1StaticCollision.WaterFace(surface, 0)), List.of(), Optional.empty(), "",
+                new Rac1StaticCollision.Census(0, 0, 3, 0, 0, 0, Map.of(31, 3)), mesh.size(), 1);
         var volume = new NovalisWaterVolume(result);
 
         assertTrue(volume.contains(new Vec3(2, 2.4, .2)), "roof above the tagged surface leaves covered water wet");

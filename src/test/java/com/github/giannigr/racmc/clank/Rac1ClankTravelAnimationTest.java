@@ -6,6 +6,7 @@ import java.lang.reflect.Field;
 import java.util.function.Predicate;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.WalkAnimationState;
@@ -22,6 +23,7 @@ class Rac1ClankTravelAnimationTest {
         field(Level.class, "isClientSide").setBoolean(level, true);
         var player = allocate(ProbePlayer.class);
         field(Entity.class, "level").set(player, level);
+        field(Entity.class, "entityData").set(player, player.initialSynchedData());
         field(Player.class, "abilities").set(player, new Abilities());
         field(LivingEntity.class, "walkAnimation").set(player, new WalkAnimationState());
         var position = field(Entity.class, "position");
@@ -115,6 +117,12 @@ class Rac1ClankTravelAnimationTest {
 
         private ProbePlayer() {
             super(null, null, null, null, null, false, false);
+        }
+
+        SynchedEntityData initialSynchedData() {
+            var builder = new SynchedEntityData.Builder(this);
+            defineSynchedData(builder);
+            return builder.build();
         }
 
         void nextTick() {
