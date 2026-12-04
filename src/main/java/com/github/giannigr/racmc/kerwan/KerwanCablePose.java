@@ -11,6 +11,10 @@ public interface KerwanCablePose {
     int racmc$cablePose();
     void racmc$cablePose(int phase);
 
+    /** Downhill visual grip heading, or NaN once the body leaves the rail. */
+    float racmc$cableHeading();
+    void racmc$cableHeading(float heading);
+
     static int of(Player player) {
         return player instanceof KerwanCablePose pose ? pose.racmc$cablePose() : IDLE;
     }

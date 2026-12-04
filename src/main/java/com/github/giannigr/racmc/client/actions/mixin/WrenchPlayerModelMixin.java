@@ -1,6 +1,5 @@
 package com.github.giannigr.racmc.client.actions.mixin;
 
-import com.github.giannigr.racmc.client.actions.KerwanCablePlayerPose;
 import com.github.giannigr.racmc.client.actions.WrenchPlayerPoseHook;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.world.entity.LivingEntity;
@@ -18,6 +17,5 @@ abstract class WrenchPlayerModelMixin {
             float ageInTicks, float headYaw, float headPitch, CallbackInfo callback) {
         WrenchPlayerPoseHook.afterSetup((PlayerModel<?>) (Object) this, entity);
         com.github.giannigr.racmc.client.walloper.WalloperClient.afterSetup((PlayerModel<?>) (Object) this, entity);
-        KerwanCablePlayerPose.apply((PlayerModel<?>) (Object) this, entity);
     }
 }

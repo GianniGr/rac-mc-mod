@@ -19,7 +19,10 @@ public final class KerwanCableLayout {
     static final double EXIT_GRAVITY = 24 * SCALE / (SOURCE_HZ * SOURCE_HZ);
     static final double EPSILON = 2e-6;
     static final AABB PLAYER = new AABB(-.3, 0, -.3, .3, 1.8, .3);
-    private static final Vec3 HAND_HEIGHT = new Vec3(0, 1.34 * SCALE, 0);
+    static final double ENTRY_PROGRESS = 3;
+    public static final double HAND_RISE = 1.34 * SCALE;
+    public static final double HAND_FORWARD = .3 * SCALE;
+    private static final Vec3 HAND_HEIGHT = new Vec3(0, HAND_RISE, 0);
 
     /** Original IDs 0/1/2, in first-island, tower and finish-return order. */
     public record Route(int id, Vec3 start, Vec3 end, Vec3 direction, Vec3 handOffset, Vec3 sphere,
@@ -97,7 +100,21 @@ public final class KerwanCableLayout {
     }
 
     static Vec3 handOffset(Vec3 forward) {
-        return HAND_HEIGHT.add(forward.scale(.3 * SCALE));
+        return HAND_HEIGHT.add(forward.scale(HAND_FORWARD));
+    }
+
+    static double contactBelowEntry(Route route, Vec3 feet, boolean attack) {
+        // A straight jump under the wire can reach it without pointing the camera down the line.
+        // Limit this second probe to the existing forward hand offset from the entry's footprint.
+        var direction = route.direction();
+        var horizontal = new Vec3(direction.x, 0, direction.z);
+        var fromStart = feet.subtract(route.start());
+        double station = fromStart.dot(horizontal) / horizontal.lengthSqr();
+        if (!(station >= 0 && station <= ENTRY_PROGRESS)
+                || fromStart.subtract(horizontal.scale(station)).horizontalDistanceSqr() > HAND_FORWARD * HAND_FORWARD) {
+            return -1;
+        }
+        return contact(route, feet.add(HAND_HEIGHT), attack);
     }
 
     private static boolean clear(TriangleMesh mesh, Vec3 from, Vec3 movement) {

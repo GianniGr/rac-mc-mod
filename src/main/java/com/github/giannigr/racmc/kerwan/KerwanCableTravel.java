@@ -113,25 +113,42 @@ public final class KerwanCableTravel {
     private static boolean grab(ServerPlayer player, Course course, Rider rider, Vec3 motion, long now) {
         boolean attack = rider.attackTick == now || rider.attackTick == now - 1;
         rider.attackTick = Long.MIN_VALUE;
-        Vec3 hand = player.position().add(handOffset(Vec3.directionFromRotation(0, player.getYRot())));
+        Vec3 feet = player.position();
+        Vec3 hand = feet.add(handOffset(Vec3.directionFromRotation(0, player.getYRot())));
         for (var route : course.routes()) {
-            var delta = player.position().subtract(route.entry());
+            var delta = feet.subtract(route.entry());
             if (delta.horizontalDistanceSqr() > 2.25 || delta.y < -.15 || delta.y > 1.65) continue;
             double progress = contact(route, hand, attack);
-            if (progress < 0 || progress > 3) continue;
-            Vec3 align = route.railFeet(progress).subtract(player.position());
-            if (align.lengthSqr() > 1.75 * 1.75 || !KerwanCableSpace.landingReady(player, route.landing())
-                    || !move(player, course.mesh(), align, align)) return false;
+            Vec3 align = grabAlignment(player, course.mesh(), route, progress);
+            if (align == null) {
+                double centered = contactBelowEntry(route, feet, attack);
+                if (centered == progress) continue;
+                progress = centered;
+                align = grabAlignment(player, course.mesh(), route, progress);
+                if (align == null) continue;
+            }
+            if (!KerwanCableSpace.landingReady(player, route.landing())) return false;
+            player.move(MoverType.SELF, align);
+            if (!TriangleMovement.reaches(player.position().subtract(feet), align)) return false;
             rider.route = route;
             rider.progress = progress;
             rider.speed = Math.clamp(motion.dot(route.direction()) * .5 / SUBSTEPS, 0, CRUISE);
             rider.exitStep = rider.poseTicks = 0;
             player.setDeltaMovement(Vec3.ZERO);
             player.resetFallDistance();
+            var downhill = route.direction();
+            ((KerwanCablePose) player).racmc$cableHeading((float) Math.toDegrees(Math.atan2(-downhill.x, downhill.z)));
             pose(player, KerwanCablePose.GRAB);
             return true;
         }
         return false;
+    }
+
+    private static Vec3 grabAlignment(ServerPlayer player, TriangleMesh mesh, Route route, double progress) {
+        if (progress < 0 || progress > ENTRY_PROGRESS) return null;
+        Vec3 align = route.railFeet(progress).subtract(player.position());
+        return align.lengthSqr() <= 1.75 * 1.75
+                && KerwanCableSpace.accepts(player, mesh, player.getBoundingBox(), align, align) ? align : null;
     }
 
     /** Null continues the ride. Any other result surrenders control with that native velocity. */
@@ -147,6 +164,7 @@ public final class KerwanCableTravel {
                 rider.speed = Math.min(CRUISE, rider.speed + ACCELERATION);
             } else {
                 if (!KerwanCableSpace.landingReady(player, route.landing())) return Vec3.ZERO;
+                if (rider.exitStep == 0) ((KerwanCablePose) player).racmc$cableHeading(Float.NaN);
                 var exit = route.exit().get(rider.exitStep++);
                 if (!move(player, mesh, exit.request(), exit.accepted())) return Vec3.ZERO;
                 if (rider.exitStep == route.exit().size()) return exit.accepted().scale(SUBSTEPS);
@@ -178,7 +196,9 @@ public final class KerwanCableTravel {
     }
 
     private static void pose(ServerPlayer player, int phase) {
-        ((KerwanCablePose) player).racmc$cablePose(phase);
+        var pose = (KerwanCablePose) player;
+        if (phase == KerwanCablePose.IDLE) pose.racmc$cableHeading(Float.NaN);
+        pose.racmc$cablePose(phase);
     }
 
     private static void stop(ServerPlayer player, Rider rider, Vec3 velocity) {
