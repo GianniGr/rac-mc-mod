@@ -1543,7 +1543,8 @@ public final class ClankWorldGameTests {
         nativePlayer.travel(Vec3.ZERO);denied.travel(Vec3.ZERO);
         h.assertTrue(nativePlayer.getDeltaMovement().distanceToSqr(denied.getDeltaMovement())<1e-12,
                 "Denied/waiting Clank replaced ordinary native jump");
-        h.assertTrue(!Rac1ClankTravel.replace(nativePlayer)&&!Rac1ClankTravel.replace(denied),
+        h.assertTrue(Rac1ClankTravel.replace(nativePlayer) == Rac1ClankTravel.Result.VANILLA
+                        && Rac1ClankTravel.replace(denied) == Rac1ClankTravel.Result.VANILLA,
                 "Inactive player travel was claimed");
         var actor=player(h,base.add(16,0,0));equip(h,actor,"heli");
         for(int tick=1;tick<=10;tick++) {
