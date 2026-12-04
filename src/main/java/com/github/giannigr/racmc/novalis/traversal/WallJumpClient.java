@@ -69,6 +69,14 @@ public final class WallJumpClient {
                 && NovalisWallJumpActor.hasEligibleContact(player, route);
     }
 
+    /** A received wall frame can reconcile the local pose before the next travel arbitration. */
+    public static boolean hasCurrentMirror(LocalPlayer player) {
+        return player == local && route != null && serverArc && !competingTravel
+                && route == WallJumpRoutes.get(player.level())
+                && route.area().intersects(player.getBoundingBox())
+                && player.tickCount - receivedTick <= WallJumpTraversal.INPUT_TIMEOUT && !competing(player);
+    }
+
     private static boolean travel(Player player, boolean blocked) {
         if (player != local || route == null) return false;
         competingTravel = blocked || competing(local);
