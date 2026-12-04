@@ -38,6 +38,7 @@ public final class Rac1LedgeMirror {
     private static long rejectedEpoch;
     private static long serial = -1;
     private static long received;
+    private static boolean shimmyChannel;
 
     static {
         Rac1LedgeTraversal.installMirror(Rac1LedgeMirror::travel);
@@ -54,21 +55,34 @@ public final class Rac1LedgeMirror {
         if (game.screen != null || !game.isWindowActive()) return;
         // Use the physical controls before any movement owner filters the vanilla input.
         var keys = game.options;
-        PacketDistributor.sendToServer(new Rac1LedgeNetwork.Input(playback.current().epoch(), ++serial,
-                keys.keyJump.isDown(), keys.keyShift.isDown(), keys.keyDown.isDown()));
-        if (!compatible()) playback.arbitrate(true);
-        if (playback.holding() && age() <= Rac1LedgeNetwork.TIMEOUT) {
+        var frame = playback.current();
+        var controls = new Rac1LedgeNetwork.Input(frame.epoch(), ++serial,
+                keys.keyJump.isDown(), keys.keyShift.isDown(), keys.keyDown.isDown());
+        boolean held = playback.holding() && age() <= Rac1LedgeNetwork.TIMEOUT && compatible();
+        if (shimmyChannel && held
+                && connection.hasChannel(Rac1LedgeNetwork.ShimmyInput.TYPE)) {
+            PacketDistributor.sendToServer(new Rac1LedgeNetwork.ShimmyInput(controls, playback.appliedHoldTick(),
+                    keys.keyUp.isDown(), keys.keyLeft.isDown(), keys.keyRight.isDown()));
+        } else {
+            PacketDistributor.sendToServer(controls);
+        }
+        if (held) {
             event.getInput().shiftKeyDown = false; // Crouch is the drop command; retain the standing collision box.
         }
     }
 
-    private static void accept(Frame frame) {
+    private static void accept(Frame frame, boolean shimmy) {
         sync();
         if (!frame.valid() || !matchesLocal(frame) || frame.epoch() <= rejectedEpoch) return;
         var current = playback.current();
+        boolean opensEpoch = current == null || frame.epoch() != current.epoch();
+        if (!opensEpoch && shimmy != shimmyChannel) return;
         if (!compatible()) playback.arbitrate(true);
         if (!playback.receive(frame, serial)) return;
-        if (current == null || frame.epoch() != current.epoch()) serial = -1;
+        if (opensEpoch) {
+            serial = -1;
+            shimmyChannel = shimmy;
+        }
         received = local.level().getGameTime();
     }
 
@@ -161,6 +175,7 @@ public final class Rac1LedgeMirror {
         if (current != null) rejectedEpoch = current.epoch();
         if (!sameConnection) rejectedEpoch = 0;
         playback = new Rac1LedgePlayback();
+        shimmyChannel = false;
         serial = -1;
         local = game.player;
         connection = game.getConnection();

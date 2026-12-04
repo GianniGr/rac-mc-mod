@@ -5,9 +5,7 @@ import com.github.giannigr.racmc.clank.Rac1ClankNativeCollision;
 import com.github.giannigr.racmc.clank.Rac1ClankTravel;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionMedia;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionWorld;
-import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
-import java.util.ArrayList;
 import java.util.Optional;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -36,7 +34,9 @@ public final class Rac1LedgeActor {
     private final ServerPlayer player;
     private final ServerLevel level;
     private final NovalisCollisionMedia.Prepared original;
+    private final @Nullable AABB site;
     private final Rac1LedgeHang hang = new Rac1LedgeHang();
+    private final Rac1LedgeShimmy shimmy = new Rac1LedgeShimmy();
     private final Rac1LedgeHandoff handoff;
     private @Nullable Climbing climbing;
     private @Nullable AABB heldBox;
@@ -44,18 +44,23 @@ public final class Rac1LedgeActor {
     private long lastStep = -1;
     private int stepsThisTick;
 
-    private Rac1LedgeActor(ServerPlayer player, ServerLevel level, NovalisCollisionMedia.Prepared original) {
+    private Rac1LedgeActor(ServerPlayer player, ServerLevel level, NovalisCollisionMedia.Prepared original, @Nullable AABB site) {
         this.player = player;
         this.level = level;
         this.original = original;
+        this.site = site;
         handoff = new Rac1LedgeHandoff(new Rac1LedgeHandoff.Scope(level, player.connection, original));
     }
 
     /** Allocate one driver per actor and admission; this does not register events or arbitrate packets. */
     public static Optional<Rac1LedgeActor> attach(ServerPlayer player) {
+        return attach(player, null);
+    }
+
+    static Optional<Rac1LedgeActor> attach(ServerPlayer player, @Nullable AABB site) {
         var level = player.serverLevel();
         return level.getServer().isSameThread()
-                ? NovalisCollisionWorld.activeOriginal(level).map(original -> new Rac1LedgeActor(player, level, original))
+                ? NovalisCollisionWorld.activeOriginal(level).map(original -> new Rac1LedgeActor(player, level, original, site))
                 : Optional.empty();
     }
 
@@ -160,6 +165,7 @@ public final class Rac1LedgeActor {
         var result = nativeMove ? Rac1LedgeProbe.findNative(player, sample) : Rac1LedgeProbe.findBaked(player, sample);
         var contact = result.contact();
         boolean live = contact != null
+                && withinSite(contact)
                 && Rac1LedgeProbe.recheck(player, original, contact, sample.pose(), sample.feet(), sample.ground())
                         == Rac1LedgeProbe.Status.HIT;
         var command = nativeMove ? hang.observeNative(sample, contact, live, controls)
@@ -178,20 +184,55 @@ public final class Rac1LedgeActor {
         var command = hang.continueAt(pose, controls);
         if (command.action() == Rac1LedgeHang.Action.DROP) return stop(Action.DROP);
         if (command.action() == Rac1LedgeHang.Action.CLIMB) {
+            shimmy.end();
             if (!TriangleMovement.reaches(pose.feet(), anchor.geometry().hangFeet())) return stop(Action.DROP);
             var landing = Rac1LedgeProbe.landing(player, original, anchor);
             if (landing == null) return stop(Action.DROP);
             climbing = new Climbing(anchor, new Rac1LedgeClimb(anchor.blocksPerUnit(), landing));
             return new Step(Action.CLIMB, Vec3.ZERO, null);
         }
+        if (command.action() == Rac1LedgeHang.Action.HOLD && command.sequence() == 0x21
+                && TriangleMovement.reaches(pose.feet(), anchor.geometry().hangFeet())) {
+            var lateral = shimmy(pose, anchor, controls);
+            if (lateral != null) return lateral;
+        } else {
+            shimmy.end();
+        }
         return ownedMove(command.displacement(), Action.HANG);
+    }
+
+    private @Nullable Step shimmy(Rac1LedgeProbe.Pose pose, Rac1LedgeProbe.Contact anchor, Rac1LedgeHang.Controls controls) {
+        Vec3 side = shimmy.direction(controls, player.getYRot(), anchor.geometry().outward());
+        if (side.equals(Vec3.ZERO)) return null;
+        var current = Rac1LedgeProbe.reprobeLateral(player, original, anchor, pose, Vec3.ZERO);
+        var beside = current == null ? null : Rac1LedgeProbe.reprobeLateral(player, original, current, pose,
+                side.scale(Rac1LedgeShimmy.LOOK_AHEAD * anchor.blocksPerUnit()));
+        if (beside == null || !withinSite(beside)) {
+            shimmy.end();
+            return null;
+        }
+        var delta = shimmy.displacement(current.geometry().hangFeet(), beside.geometry().hangFeet(), anchor.blocksPerUnit());
+        if (delta.lengthSqr() == 0) return null;
+        var receiving = Rac1LedgeProbe.reprobeLateral(player, original, current, pose, delta);
+        if (receiving == null || !withinSite(receiving)) {
+            shimmy.end();
+            return null;
+        }
+        var moved = ownedMove(delta, Action.HANG);
+        if (moved.action() == Action.HANG) hang.continueOn(receiving);
+        return moved;
     }
 
     private boolean anchorStillLive(Rac1LedgeProbe.Contact anchor, Rac1LedgeProbe.Pose pose) {
         var feet = climbing == null ? pose.feet() : anchor.geometry().hangFeet();
         var ground = Rac1LedgeProbe.ground(player, original, feet, pose.sourceStep());
-        return Rac1LedgeProbe.recheck(player, original, anchor, pose, feet, ground) == Rac1LedgeProbe.Status.HIT
+        return withinSite(anchor) && Rac1LedgeProbe.recheck(player, original, anchor, pose, feet, ground) == Rac1LedgeProbe.Status.HIT
                 && (climbing == null || climbing.motion().landing().equals(Rac1LedgeProbe.landing(player, original, anchor)));
+    }
+
+    private boolean withinSite(Rac1LedgeProbe.Contact anchor) {
+        return site == null || site.contains(anchor.geometry().top().hit().point())
+                && site.contains(anchor.geometry().wall().hit().point()) && site.contains(anchor.geometry().firstFree());
     }
 
     private Step climb(Vec3 feet, Climbing phase) {
@@ -211,20 +252,8 @@ public final class Rac1LedgeActor {
 
     private Step ownedMove(Vec3 request, Action action) {
         var start = player.getBoundingBox();
-        if (!loadedMove(request) || Rac1LedgeProbe.space(player, original.mesh(), start) != Rac1LedgeProbe.Status.HIT
-                || Rac1LedgeProbe.space(player, original.mesh(), start.move(request)) != Rac1LedgeProbe.Status.HIT) {
+        if (!Rac1LedgeProbe.clearTravel(player, original.mesh(), start, request)) {
             return stop(Action.DROP);
-        }
-        if (!request.equals(Vec3.ZERO)) {
-            var route = start.expandTowards(request);
-            if (!level.getWorldBorder().isWithinBounds(route) || level.containsAnyLiquid(route.deflate(1e-6))) {
-                return stop(Action.DROP);
-            }
-            var shapes = new ArrayList<>(level.getEntityCollisions(player, route));
-            level.getBlockCollisions(player, route).forEach(shapes::add);
-            var pieces = NovalisMechanismCollision.pieces(level, route);
-            var resolved = TriangleMovement.resolve(original.mesh(), pieces, start, request, shapes, false, 0);
-            if (!TriangleMovement.reaches(resolved.displacement(), request)) return stop(Action.DROP);
         }
         var actual = request.equals(Vec3.ZERO) ? Vec3.ZERO : move(request);
         boolean lostAuthority = !admitted() || competing() || !compatible();
@@ -286,6 +315,7 @@ public final class Rac1LedgeActor {
         if (heldBox == null) hang.clearControls();
         else hang.cancel();
         climbing = null;
+        shimmy.end();
         heldBox = null;
         return new Step(action, Vec3.ZERO, null);
     }

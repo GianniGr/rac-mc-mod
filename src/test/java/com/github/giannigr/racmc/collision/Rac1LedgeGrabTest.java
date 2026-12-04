@@ -307,6 +307,42 @@ class Rac1LedgeGrabTest {
                 new Rac1LedgeHang.Controls(true, false, true)).action());
     }
 
+    @Test
+    void lateralReprobeFindsTheSameLipInEitherDirectionAndRejectsAnEditedBracket() {
+        var anchor = contact(APPROACH);
+        for (double z : List.of(-.015, .015)) {
+            var delta = new Vec3(0, 0, z);
+            var feet = anchor.geometry().hangFeet().add(delta);
+            var next = Rac1LedgeProbe.reprobeLateral(anchor, delta, .3, floorUnder(1, feet), LEDGE, id -> 0x5f, lines(LEDGE));
+            assertNotNull(next);
+            assertEquals(feet, next.geometry().hangFeet());
+            assertEquals(anchor.geometry().firstFree().add(delta), next.geometry().firstFree());
+            assertNull(Rac1LedgeProbe.reprobeLateral(anchor, delta, .3, floorUnder(1, feet), LEDGE, id -> 0x83, lines(LEDGE)));
+            assertNull(Rac1LedgeProbe.reprobeLateral(anchor, delta, .3, floorUnder(1, feet), LEDGE, id -> 0x5f,
+                    (from, to, mode) -> from.x < 0 && mode == RayMode.PHYSICAL && from.y > to.y
+                            ? Ray.UNAVAILABLE : lines(LEDGE).clip(from, to, mode)));
+        }
+        var beyondOneProbe = new Vec3(0, 0, .25);
+        assertNull(Rac1LedgeProbe.reprobeLateral(anchor, beyondOneProbe, .3,
+                floorUnder(1, anchor.geometry().hangFeet().add(beyondOneProbe)), LEDGE, id -> 0x5f, lines(LEDGE)));
+    }
+
+    @Test
+    void shimmySurfaceContinuityCrossesAnActualSeamButCannotBridgeAParallelIsland() {
+        var a = new Vec3(0, 0, 0);
+        var b = new Vec3(0, 0, 1);
+        var c = new Vec3(1, 0, 0);
+        var d = new Vec3(1, 0, 1);
+        var mesh = new TriangleMesh(List.of(new Triangle(a, b, c), new Triangle(c, b, d),
+                new Triangle(c.add(.01, 0, 0), d.add(.01, 0, 0), c.add(1.01, 0, 0))));
+        var before = new TriangleMesh.RayHit(0, .5, new Vec3(.48, 0, .5), UP);
+        var after = new TriangleMesh.RayHit(1, .5, new Vec3(.52, 0, .5), UP);
+        var island = new TriangleMesh.RayHit(2, .5, new Vec3(1.01, 0, .5), UP);
+        assertTrue(mesh.followsSurface(before, after));
+        assertTrue(mesh.followsSurface(after, before));
+        assertFalse(mesh.followsSurface(after, island));
+    }
+
     private static Rac1LedgeProbe.Sample atStep(int step) {
         return sample(step, floor(step, 0), 0, Airborne.FALLING);
     }

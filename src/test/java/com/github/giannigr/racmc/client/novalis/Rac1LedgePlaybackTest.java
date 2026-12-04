@@ -20,9 +20,11 @@ class Rac1LedgePlaybackTest {
     @Test
     void wallYieldCannotReplayAnAppliedHoldAndANewerSameEpochFrameCanResume() {
         var playback = holding();
+        assertEquals(11, playback.appliedHoldTick());
         playback.arbitrate(true); // Wall travel replaces the ledge.
         assertNull(playback.endpoint(AFTER_OTHER_TRAVEL));
         assertFalse(playback.holding());
+        assertEquals(-1, playback.appliedHoldTick());
         playback.arbitrate(false);
         assertFalse(playback.receive(frame(7, 11, Phase.HOLD, LEDGE), 4));
         assertNull(playback.endpoint(AFTER_OTHER_TRAVEL));
@@ -57,6 +59,7 @@ class Rac1LedgePlaybackTest {
         assertTrue(playback.receive(terminal, 4));
         assertSame(terminal, playback.endpoint(LEDGE));
         playback.applied(terminal);
+        assertEquals(-1, playback.appliedHoldTick(), "Released endpoints cannot authorize lateral input");
         assertNull(playback.endpoint(terminal.feet()));
         assertNull(playback.endpoint(AFTER_OTHER_TRAVEL));
         assertTrue(playback.receive(new Frame(1, ACTOR, KERWAN, GEOMETRY,

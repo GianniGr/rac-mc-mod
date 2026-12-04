@@ -2,8 +2,10 @@ package com.github.giannigr.racmc.collision;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -33,6 +35,21 @@ public final class Rac1LedgeNetwork {
         }, buf -> new Input(buf.readVarLong(), buf.readVarLong(), buf.readBoolean(), buf.readBoolean(), buf.readBoolean()));
 
         @Override public Type<Input> type() { return TYPE; }
+    }
+
+    /** Separate optional payload so existing ledge input and the Kerwan channel stay compatible. */
+    public record ShimmyInput(Input base, long holdTick, boolean forward, boolean left, boolean right) implements CustomPacketPayload {
+        public static final Type<ShimmyInput> TYPE = new Type<>(id("ledge_shimmy_input"));
+        static final StreamCodec<FriendlyByteBuf, ShimmyInput> CODEC = StreamCodec.of((buf, value) -> {
+            Input.CODEC.encode(buf, value.base());
+            buf.writeVarLong(value.holdTick());
+            buf.writeBoolean(value.forward());
+            buf.writeBoolean(value.left());
+            buf.writeBoolean(value.right());
+        }, buf -> new ShimmyInput(Input.CODEC.decode(buf), buf.readVarLong(),
+                buf.readBoolean(), buf.readBoolean(), buf.readBoolean()));
+
+        @Override public Type<ShimmyInput> type() { return TYPE; }
     }
 
     public record Frame(int actorId, UUID actor, ResourceLocation dimension, NovalisCollisionIdentity geometry,
@@ -72,10 +89,24 @@ public final class Rac1LedgeNetwork {
         @Override public Type<Frame> type() { return TYPE; }
     }
 
+    /** The server advertises lateral input for this admitted session without altering the ordinary frame. */
+    public record ShimmyFrame(Frame base) implements CustomPacketPayload {
+        public static final Type<ShimmyFrame> TYPE = new Type<>(id("ledge_shimmy_frame"));
+        static final StreamCodec<FriendlyByteBuf, ShimmyFrame> CODEC = Frame.CODEC.map(ShimmyFrame::new, ShimmyFrame::base);
+
+        @Override public Type<ShimmyFrame> type() { return TYPE; }
+    }
+
     static final class Controls {
         private final long epoch;
+        private final Set<Long> heldFrames = new HashSet<>();
+        private long afterHangSerial = Long.MAX_VALUE;
         private long received = -1;
+        private long holdTick = -1;
         private Input latest;
+        private boolean forward;
+        private boolean left;
+        private boolean right;
 
         Controls(long epoch) {
             this.epoch = epoch;
@@ -86,23 +117,58 @@ public final class Rac1LedgeNetwork {
         }
 
         void offer(Input input, long tick) {
+            offer(input, -1, false, false, false, tick);
+        }
+
+        void offer(ShimmyInput input, long tick) {
+            long frame = input.holdTick();
+            if (heldFrames.contains(frame) && frame <= tick && tick - frame <= TIMEOUT) {
+                offer(input.base(), frame, input.forward(), input.left(), input.right(), tick);
+            } else {
+                offer(input.base(), tick);
+            }
+        }
+
+        void recordHeldFrame(long tick) {
+            if (heldFrames.isEmpty()) afterHangSerial = acknowledged();
+            heldFrames.removeIf(held -> tick - held > TIMEOUT);
+            heldFrames.add(tick);
+        }
+
+        void cutShimmy() {
+            afterHangSerial = Long.MAX_VALUE;
+            heldFrames.clear();
+        }
+
+        private void offer(Input input, long heldFrame, boolean forwardDown, boolean leftDown, boolean rightDown, long tick) {
             long distance = input.serial() - acknowledged();
             if (input.epoch() != epoch || input.serial() < 0 || distance <= 0 || distance > 32 || tick < received) return;
             latest = input;
             received = tick;
+            holdTick = heldFrame;
+            forward = forwardDown;
+            left = leftDown;
+            right = rightDown;
         }
 
         Rac1LedgeHang.Controls at(long tick) {
+            return at(tick, false);
+        }
+
+        Rac1LedgeHang.Controls at(long tick, boolean allowShimmy) {
+            boolean postHang = allowShimmy && acknowledged() > afterHangSerial && heldFrames.contains(holdTick)
+                    && tick >= holdTick && tick - holdTick <= TIMEOUT;
             return latest != null && tick >= received && tick - received <= TIMEOUT
-                    ? new Rac1LedgeHang.Controls(latest.jump(), latest.crouch(), latest.back()) : null;
+                    ? new Rac1LedgeHang.Controls(latest.jump(), latest.crouch(), latest.back(),
+                            postHang && forward, postHang && left, postHang && right) : null;
         }
     }
 
-    private static Consumer<Frame> receiver = frame -> {};
+    private static BiConsumer<Frame, Boolean> receiver = (frame, shimmy) -> {};
 
     private Rac1LedgeNetwork() {}
 
-    public static void receiveOnClient(Consumer<Frame> listener) {
+    public static void receiveOnClient(BiConsumer<Frame, Boolean> listener) {
         receiver = listener;
     }
 
@@ -112,7 +178,12 @@ public final class Rac1LedgeNetwork {
         channel.playToServer(Input.TYPE, Input.CODEC, (input, context) -> {
             if (context.player() instanceof ServerPlayer player) Rac1LedgeTraversal.accept(player, input);
         });
-        channel.playToClient(Frame.TYPE, Frame.CODEC, (frame, context) -> receiver.accept(frame));
+        channel.playToClient(Frame.TYPE, Frame.CODEC, (frame, context) -> receiver.accept(frame, false));
+        var shimmy = event.registrar("ledge-shimmy-1").optional();
+        shimmy.playToServer(ShimmyInput.TYPE, ShimmyInput.CODEC, (input, context) -> {
+            if (context.player() instanceof ServerPlayer player) Rac1LedgeTraversal.accept(player, input);
+        });
+        shimmy.playToClient(ShimmyFrame.TYPE, ShimmyFrame.CODEC, (frame, context) -> receiver.accept(frame.base(), true));
     }
 
     private static ResourceLocation id(String key) {

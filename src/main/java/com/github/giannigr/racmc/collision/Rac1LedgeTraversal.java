@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.clank.Rac1ClankConnectionAccess;
 import com.github.giannigr.racmc.clank.Rac1ClankNativeCollision;
 import com.github.giannigr.racmc.clank.Rac1ClankTravel;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionMedia.Prepared;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionWorld;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.platform.PlatformMovement;
@@ -34,7 +35,21 @@ public final class Rac1LedgeTraversal {
     private static final Map<ServerPlayer, Session> SESSIONS = new IdentityHashMap<>();
     private static BiPredicate<Player, Boolean> mirror = (player, replaced) -> false;
 
-    private record Enrollment(Prepared geometry, Predicate<ServerPlayer> competing) {}
+    /** Bounds supplied only for a verified authored site. A shimmy site never falls back to level-wide scope. */
+    public record Site(AABB bounds, boolean shimmy) {
+        public Site {
+            if (!Double.isFinite(bounds.getSize()) || bounds.getXsize() <= 0
+                    || bounds.getYsize() <= 0 || bounds.getZsize() <= 0) {
+                throw new IllegalArgumentException("Invalid ledge site bounds");
+            }
+        }
+    }
+
+    private record Enrollment(Prepared geometry, Predicate<ServerPlayer> competing, @Nullable Site site) {
+        boolean shimmy() {
+            return site != null && site.shimmy();
+        }
+    }
 
     private static final class Session {
         final Enrollment enrollment;
@@ -61,24 +76,29 @@ public final class Rac1LedgeTraversal {
             var applied = endpoint;
             var phase = applied == null ? Rac1LedgeNetwork.Phase.IDLE
                     : applied.released() ? Rac1LedgeNetwork.Phase.RELEASE : Rac1LedgeNetwork.Phase.HOLD;
-            connection.send(new Rac1LedgeNetwork.Frame(player.getId(), player.getUUID(), player.level().dimension().location(),
+            if (phase != Rac1LedgeNetwork.Phase.HOLD) input.cutShimmy();
+            else if (enrollment.shimmy()) input.recordHeldFrame(tick);
+            var frame = new Rac1LedgeNetwork.Frame(player.getId(), player.getUUID(), player.level().dimension().location(),
                     enrollment.geometry.identity(), actor.epoch(), tick, input.acknowledged(), phase,
-                    player.position(), player.onGround()));
+                    player.position(), player.onGround());
+            connection.send(enrollment.shimmy() ? new Rac1LedgeNetwork.ShimmyFrame(frame) : frame);
             published = tick;
             mirrored = phase == Rac1LedgeNetwork.Phase.HOLD;
         }
+
     }
 
     private Rac1LedgeTraversal() {}
 
-    /** Call on the level thread after the exact admitted mesh has been registered. No default providers. */
-    public static boolean enroll(ServerLevel level, TriangleMesh expectedMesh, Predicate<ServerPlayer> competing) {
+    /** Call after exact admission. A null site retains the existing shared baked-grab policy for that level. */
+    public static boolean enroll(ServerLevel level, TriangleMesh expectedMesh, NovalisCollisionIdentity expectedIdentity,
+                                 @Nullable Site site, Predicate<ServerPlayer> competing) {
         if (!level.getServer().isSameThread()) return false;
         var admission = NovalisCollisionWorld.activeOriginal(level).orElse(null);
         if (admission == null || !admission.identity().original() || admission.mesh() != expectedMesh
-                || admission.collision().bakedSolidCount() == 0) return false;
+                || admission.collision().bakedSolidCount() == 0 || !admission.identity().equals(expectedIdentity)) return false;
         if (LEVELS.containsKey(level)) return false;
-        LEVELS.put(level, new Enrollment(admission, java.util.Objects.requireNonNull(competing)));
+        LEVELS.put(level, new Enrollment(admission, java.util.Objects.requireNonNull(competing), site));
         return true;
     }
 
@@ -105,7 +125,7 @@ public final class Rac1LedgeTraversal {
         if (session.driven == tick) return ownsPacket(server);
         session.driven = tick;
         session.endpoint = null;
-        var controls = session.input.at(tick);
+        var controls = session.input.at(tick, session.enrollment.shimmy());
         if (controls == null) {
             release(server, session, tick);
             if (session.published < 0 || tick - session.published >= 20) session.publish(server, tick);
@@ -174,6 +194,17 @@ public final class Rac1LedgeTraversal {
         if (session != null) session.input.offer(input, player.level().getGameTime());
     }
 
+    static void accept(ServerPlayer player, Rac1LedgeNetwork.ShimmyInput input) {
+        var session = session(player, false);
+        if (session == null || !session.enrollment.shimmy()) return;
+        long tick = player.level().getGameTime();
+        if (session.actor.holding()) {
+            session.input.offer(input, tick);
+        } else {
+            session.input.offer(input.base(), tick);
+        }
+    }
+
     private static @Nullable Session session(ServerPlayer player, boolean create) {
         var level = player.serverLevel();
         if (!level.getServer().isSameThread()) return null;
@@ -182,7 +213,9 @@ public final class Rac1LedgeTraversal {
         if (enrollment == null || player.connection == null
                 || NovalisCollisionWorld.activeOriginal(level).orElse(null) != enrollment.geometry
                 || !player.connection.hasChannel(Rac1LedgeNetwork.Input.TYPE)
-                || !player.connection.hasChannel(Rac1LedgeNetwork.Frame.TYPE)) {
+                || !player.connection.hasChannel(Rac1LedgeNetwork.Frame.TYPE)
+                || enrollment.shimmy() && (!player.connection.hasChannel(Rac1LedgeNetwork.ShimmyInput.TYPE)
+                        || !player.connection.hasChannel(Rac1LedgeNetwork.ShimmyFrame.TYPE))) {
             invalidate(player);
             return null;
         }
@@ -190,7 +223,8 @@ public final class Rac1LedgeTraversal {
                 && current.connection == player.connection) return current;
         invalidate(player);
         if (!create || !available(player, enrollment)) return null;
-        var next = new Session(enrollment, player, Rac1LedgeActor.attach(player).orElseThrow());
+        var site = enrollment.site;
+        var next = new Session(enrollment, player, Rac1LedgeActor.attach(player, site == null ? null : site.bounds()).orElseThrow());
         SESSIONS.put(player, next);
         return next;
     }
@@ -201,6 +235,7 @@ public final class Rac1LedgeTraversal {
                 && player.connection instanceof Rac1ClankConnectionAccess access && !access.racmc$clankAwaitingTeleport()
                 && Rac1ClankTravel.replace(player) == Rac1ClankTravel.Result.VANILLA
                 && !WallJumpTraversal.hasContactPriority(player)
+                && (enrollment.site == null || enrollment.site.bounds().intersects(player.getBoundingBox()))
                 && !WaterworksSlide.suppressBasinContact(player) && !enrollment.competing.test(player)
                 && !NovalisPlatforms.hasCurrentDeckFooting(player)
                 && !(player.connection instanceof PlatformMovement platform && platform.hasPendingPlatformCarry())
@@ -211,6 +246,7 @@ public final class Rac1LedgeTraversal {
     private static void release(ServerPlayer player, Session session, long tick) {
         session.actor.cancel();
         session.endpoint = null;
+        session.input.cutShimmy();
         if (session.mirrored && session.connection == player.connection && session.published < tick) {
             session.publish(player, tick);
         }

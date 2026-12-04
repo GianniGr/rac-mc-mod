@@ -81,6 +81,34 @@ public final class TriangleMesh {
         return faces[triangleId].axes.getFirst().direction;
     }
 
+    /** A sampled segment stays on one face or crosses a complete shared edge of two coplanar faces. */
+    boolean followsSurface(RayHit from, RayHit to) {
+        if (from.triangleId() == to.triangleId()) return true;
+        if (from.normal().dot(to.normal()) < 1 - EPSILON) return false;
+        var first = faces[from.triangleId()];
+        var second = faces[to.triangleId()];
+        var shared = new ArrayList<Vec3>(2);
+        for (var a : List.of(first.origin, first.origin.add(first.ab), first.origin.add(first.ac))) {
+            for (var b : List.of(second.origin, second.origin.add(second.ab), second.origin.add(second.ac))) {
+                if (a.distanceToSqr(b) <= EPSILON * EPSILON) {
+                    shared.add(a);
+                    break;
+                }
+            }
+        }
+        if (shared.size() != 2) return false;
+        var direction = to.point().subtract(from.point());
+        var edge = shared.get(1).subtract(shared.get(0));
+        var relative = shared.get(0).subtract(from.point());
+        var normal = from.normal();
+        double determinant = direction.cross(edge).dot(normal);
+        if (Math.abs(determinant) <= AXIS_EPSILON) return false;
+        double alongSample = relative.cross(edge).dot(normal) / determinant;
+        double alongEdge = relative.cross(direction).dot(normal) / determinant;
+        return alongSample >= -EPSILON && alongSample <= 1 + EPSILON
+                && alongEdge >= -EPSILON && alongEdge <= 1 + EPSILON;
+    }
+
     public Nearby nearby(AABB bounds) {
         requireFinite(bounds);
         Query query = new Query();

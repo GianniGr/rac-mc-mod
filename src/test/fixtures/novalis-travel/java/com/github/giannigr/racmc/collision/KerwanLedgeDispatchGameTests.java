@@ -61,12 +61,13 @@ public final class KerwanLedgeDispatchGameTests {
         actor.connection = transport;
         actor.setPos(origin.add(-.38, .56, 0)); // Isolate only the last ordinary descending interval.
         actor.setYRot(-90);
-        test.assertFalse(Rac1LedgeTraversal.enroll(level, shelf.mesh(), KerwanCableTravel::ownsTravel),
+        var identity = new NovalisCollisionIdentity(2, shelf.geometrySha256());
+        test.assertFalse(Rac1LedgeTraversal.enroll(level, shelf.mesh(), identity, null, KerwanCableTravel::ownsTravel),
                 "Native Kerwan unexpectedly enrolled");
         Runnable removeAdmission = admitSynthetic(level, shelf);
         try {
             LevelTriangleMeshes.register(level, shelf.mesh());
-            test.assertTrue(Rac1LedgeTraversal.enroll(level, shelf.mesh(), KerwanCableTravel::ownsTravel),
+            test.assertTrue(Rac1LedgeTraversal.enroll(level, shelf.mesh(), identity, null, KerwanCableTravel::ownsTravel),
                     "The isolated admitted mesh did not enroll");
             level.getChunkSource().addEntity(actor);
         } catch (RuntimeException | AssertionError failure) {

@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.Frame;
 import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.Input;
 import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.Phase;
+import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.ShimmyFrame;
+import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.ShimmyInput;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
 import io.netty.buffer.Unpooled;
 import java.util.UUID;
@@ -46,6 +48,49 @@ class Rac1LedgeNetworkTest {
         assertFalse(frame(3, 16, 3, Phase.HOLD, true, Vec3.ZERO).valid());
         assertFalse(frame(3, 16, -1, Phase.HOLD, false, Vec3.ZERO).valid());
         assertFalse(frame(3, 16, 3, Phase.RELEASE, true, new Vec3(0, Double.NaN, 0)).valid());
+    }
+
+    @Test
+    void lateralInputSharesTheEpochAndSerialAndCannotCrossTheHoldCut() {
+        var controls = new Rac1LedgeNetwork.Controls(12);
+        controls.offer(new ShimmyInput(new Input(12, 0, true, false, false), 20, false, true, false), 20);
+        controls.recordHeldFrame(20);
+        assertTrue(controls.at(20, true).jumpDown());
+        assertFalse(controls.at(20, true).leftDown());
+        controls.offer(new ShimmyInput(new Input(12, 1, false, false, false), 20, true, false, true), 21);
+        assertTrue(controls.at(21, true).forwardDown());
+        assertTrue(controls.at(21, true).rightDown());
+        assertFalse(controls.at(21).rightDown());
+        controls.offer(new ShimmyInput(new Input(11, 2, false, false, false), 20, false, true, false), 21);
+        assertFalse(controls.at(21, true).leftDown());
+        controls.recordHeldFrame(22);
+        controls.offer(new ShimmyInput(new Input(12, 2, false, false, false), 21, false, true, false), 22);
+        assertFalse(controls.at(22, true).leftDown(), "No accepted HOLD frame was sent for tick 21");
+        controls.offer(new ShimmyInput(new Input(12, 3, false, false, false), 22, false, true, false), 24);
+        assertTrue(controls.at(26, true).leftDown());
+        assertFalse(controls.at(27, true).leftDown());
+        controls.cutShimmy();
+        controls.recordHeldFrame(27);
+        controls.offer(new ShimmyInput(new Input(12, 4, false, true, false), 22, false, false, true), 27);
+        assertTrue(controls.at(27, true).crouchDown());
+        assertFalse(controls.at(27, true).rightDown(), "A prior grip's frame cannot steer a new grip");
+        assertNull(controls.at(32, true));
+    }
+
+    @Test
+    void shimmyCodecsKeepTheHeldFrameReferenceAndWrapTheSameAcceptedEndpoint() {
+        var input = new ShimmyInput(new Input(3, 5, false, false, false), 16, false, true, false);
+        var frame = new ShimmyFrame(frame(3, 17, 5, Phase.HOLD, false, new Vec3(5, 65, -12)));
+        var bytes = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            ShimmyInput.CODEC.encode(bytes, input);
+            ShimmyFrame.CODEC.encode(bytes, frame);
+            assertEquals(input, ShimmyInput.CODEC.decode(bytes));
+            assertEquals(frame, ShimmyFrame.CODEC.decode(bytes));
+            assertFalse(bytes.isReadable());
+        } finally {
+            bytes.release();
+        }
     }
 
     @Test

@@ -49,6 +49,10 @@ final class Rac1LedgePlayback {
                 && applied != null && applied.phase() == Phase.HOLD;
     }
 
+    long appliedHoldTick() {
+        return holding() ? applied.tick() : -1;
+    }
+
     @Nullable Frame endpoint(Vec3 feet) {
         if (!usable || current == null || current.phase() == Phase.IDLE) return null;
         if (current.phase() == Phase.RELEASE && (applied == null || applied.phase() != Phase.HOLD)) {

@@ -72,7 +72,7 @@ public final class NovalisCollisionMedia {
             KerwanWallJumpEnrollment.attach(level, profile, identity, mesh());
             if (level instanceof ServerLevel serverLevel
                     && KerwanWallJumpEnrollment.matches(level.dimension(), profile, identity)) {
-                Rac1LedgeTraversal.enroll(serverLevel, mesh(), KerwanCableTravel::ownsTravel);
+                Rac1LedgeTraversal.enroll(serverLevel, mesh(), identity, null, KerwanCableTravel::ownsTravel);
             }
             var targets = AuthoredVersaTargets.forProfile(profile);
             if (targets != null) SwingshotTargets.attach(level, mesh(), targets);

@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.novalis.collision.NovalisCollisionMedia;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionWorld;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import java.util.ArrayList;
 import java.util.function.IntUnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -145,12 +146,20 @@ public final class Rac1LedgeProbe {
 
     /** Read actual centre-line ground beneath the sampled feet. An edit or receiver cannot supply original footing. */
     static Ground ground(ServerPlayer player, NovalisCollisionMedia.Prepared original, Vec3 feet, long sourceStep) {
+        return ground(player, original, feet, sourceStep, false);
+    }
+
+    private static Ground ground(ServerPlayer player, NovalisCollisionMedia.Prepared original, Vec3 feet,
+                                 long sourceStep, boolean dry) {
         var collision = original.collision();
         var from = feet.add(0, HIT_TIE, 0);
         var to = feet.add(0, -4 * collision.blocksPerSourceUnit(), 0);
         var floor = clipLoaded(player, collision.mesh(), collision.bakedSolidCount(), from, to, RayMode.CANDIDATE);
         if (floor.status() == Status.UNAVAILABLE) return MissingFloor.UNAVAILABLE;
-        if (floor.status() != Status.HIT || floor.hit().normal().y <= 0) return MissingFloor.LOADED_MISS;
+        if (floor.status() != Status.HIT || floor.hit().normal().y <= 0
+                || dry && !drySurface(collision.solidSurfaceTypes().get(floor.hit().triangleId()))) {
+            return MissingFloor.LOADED_MISS;
+        }
         return new Floor(sourceStep, player.level().getGameTime(), floor.hit().point(), floor.hit().normal());
     }
 
@@ -205,6 +214,80 @@ public final class Rac1LedgeProbe {
         return free.status() == Status.MISS ? Status.HIT : obstruction(free);
     }
 
+    /**
+     * Read-only B-style check along an already verified grip. The lookahead is broken into edge
+     * samples to require connected top, wall and lip; the body must also clear the whole sweep.
+     */
+    static @Nullable Contact reprobeLateral(ServerPlayer player, NovalisCollisionMedia.Prepared original, Contact anchor,
+                                           Pose current, Vec3 offset) {
+        if (!anchor.isCurrent(current) || !TriangleMovement.reaches(current.feet(), anchor.geometry().hangFeet())
+                || !lateralSegment(anchor, offset, Rac1LedgeShimmy.LOOK_AHEAD)) return null;
+        var collision = original.collision();
+        var mesh = collision.mesh();
+        if (!clearTravel(player, mesh, player.getBoundingBox(), offset)) return null;
+        int samples = Math.max(1, (int) Math.ceil(offset.length() / (EDGE_STEP * anchor.blocksPerUnit())));
+        Vec3 step = offset.scale(1.0 / samples);
+        Contact renewed = anchor;
+        for (int i = 0; i < samples; i++) {
+            var feet = renewed.geometry().hangFeet().add(step);
+            var ground = ground(player, original, feet, current.sourceStep(), true);
+            if (!(ground instanceof Floor floor) || floor.sourceStep() != current.sourceStep()
+                    || floor.gameTime() != current.gameTime()) return null;
+            renewed = reprobeLateral(renewed, step, current.radius(), floor, mesh, collision.solidSurfaceTypes()::get,
+                    (from, to, mode) -> clipLoaded(player, mesh, collision.bakedSolidCount(), from, to, mode));
+            if (renewed == null) return null;
+        }
+        return renewed;
+    }
+
+    static @Nullable Contact reprobeLateral(Contact anchor, Vec3 offset, double radius, Floor floor,
+                                           TriangleMesh mesh, IntUnaryOperator surfaceType, Lines lines) {
+        if (!lateralSegment(anchor, offset, EDGE_STEP)) return null;
+        var geometry = anchor.geometry();
+        double scale = anchor.blocksPerUnit();
+        var feet = geometry.hangFeet().add(offset);
+        if (!underfoot(floor, feet)) return null;
+        var expectedTop = geometry.top().hit().point().add(offset);
+        var top = lines.clip(expectedTop.add(0, RECHECK_STEP * scale, 0), expectedTop.add(0, -RECHECK_STEP * scale, 0),
+                RayMode.CANDIDATE);
+        if (top.status() != Status.HIT || !TriangleMovement.reaches(top.hit().point(), expectedTop)
+                || !eligibleTop(top.hit(), surfaceType, true) || !mesh.followsSurface(geometry.top().hit(), top.hit())
+                || !drySurface(surfaceType.applyAsInt(top.hit().triangleId()))
+                || expectedTop.y - floor.point().y < 1.8 * scale) return null;
+        var above = expectedTop.add(0, .05 * scale, 0);
+        if (lines.clip(atHeight(feet, above.y), above, RayMode.PHYSICAL).status() != Status.MISS) return null;
+
+        var wall = wallBelow(lines, feet, expectedTop, radius, scale);
+        if (wall.status() != Status.HIT || !mesh.followsSurface(geometry.wall().hit(), wall.hit())
+                || !drySurface(surfaceType.applyAsInt(wall.hit().triangleId()))
+                || horizontal(wall.hit().normal()).dot(geometry.outward()) < MIN_HANG_FACING
+                || !TriangleMovement.reaches(wall.hit().point(), geometry.wall().hit().point().add(offset))) return null;
+        var supported = geometry.lastSupported().add(offset);
+        var free = geometry.firstFree().add(offset);
+        var oldLip = edgeColumn(lines, geometry.lastSupported(), scale);
+        var lip = edgeColumn(lines, supported, scale);
+        if (oldLip.status() != Status.HIT || lip.status() != Status.HIT || lip.hit().point().y < expectedTop.y - HIT_TIE
+                || !drySurface(surfaceType.applyAsInt(lip.hit().triangleId()))
+                || !mesh.followsSurface(oldLip.hit(), lip.hit())
+                || !TriangleMovement.reaches(lip.hit().point(), oldLip.hit().point().add(offset))
+                || edgeColumn(lines, free, scale).status() != Status.MISS) return null;
+        return new Contact(anchor.sample, scale, new Geometry(
+                new Surface(top.hit(), surfaceType.applyAsInt(top.hit().triangleId())),
+                new Surface(wall.hit(), surfaceType.applyAsInt(wall.hit().triangleId())),
+                geometry.outward(), supported, free, feet), anchor.binding);
+    }
+
+    private static boolean lateralSegment(Contact anchor, Vec3 offset, double limit) {
+        double length = offset.length();
+        return length <= limit * anchor.blocksPerUnit() + HIT_TIE
+                && Math.abs(offset.y) <= HIT_TIE && Math.abs(offset.dot(anchor.geometry().outward())) <= HIT_TIE;
+    }
+
+    private static boolean drySurface(int type) {
+        int surface = type & 31;
+        return surface != 0 && surface != 3; // Water and original quicksand, including 0x83.
+    }
+
     /** A local centre-foot landing on the same baked top, independently of the climb sweep. */
     static @Nullable Vec3 landing(ServerPlayer player, NovalisCollisionMedia.Prepared original, Contact anchor) {
         var collision = original.collision();
@@ -228,6 +311,22 @@ public final class Rac1LedgeProbe {
             return Status.OBSTRUCTED;
         }
         return Status.HIT;
+    }
+
+    static boolean clearTravel(ServerPlayer player, TriangleMesh mesh, AABB start, Vec3 request) {
+        var level = player.serverLevel();
+        var route = start.expandTowards(request);
+        if (!loaded(level, route.inflate(1, 1 + player.maxUpStep(), 1))
+                || space(player, mesh, start) != Status.HIT || space(player, mesh, start.move(request)) != Status.HIT) {
+            return false;
+        }
+        if (request.equals(Vec3.ZERO)) return true;
+        if (!level.getWorldBorder().isWithinBounds(route) || level.containsAnyLiquid(route.deflate(HIT_TIE))) return false;
+        var shapes = new ArrayList<>(level.getEntityCollisions(player, route));
+        level.getBlockCollisions(player, route).forEach(shapes::add);
+        var pieces = NovalisMechanismCollision.pieces(level, route);
+        return TriangleMovement.reaches(TriangleMovement.resolve(mesh, pieces, start, request, shapes, false, 0)
+                .displacement(), request);
     }
 
     private static boolean observedNow(ServerPlayer player, Pose pose) {

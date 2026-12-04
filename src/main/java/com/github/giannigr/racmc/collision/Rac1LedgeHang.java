@@ -12,7 +12,12 @@ public final class Rac1LedgeHang {
 
     public enum Action { NONE, HOLD, DROP, CLIMB }
 
-    public record Controls(boolean jumpDown, boolean crouchDown, boolean backIntent) {}
+    public record Controls(boolean jumpDown, boolean crouchDown, boolean backIntent,
+                           boolean forwardDown, boolean leftDown, boolean rightDown) {
+        public Controls(boolean jumpDown, boolean crouchDown, boolean backIntent) {
+            this(jumpDown, crouchDown, backIntent, false, false, false);
+        }
+    }
 
     /** Clip 0x20 enters the hang, 0x21 idles, and 0x22 is the subsequent climb phase. */
     public record Step(Action action, Vec3 displacement, int sequence, int key,
@@ -30,6 +35,10 @@ public final class Rac1LedgeHang {
 
     @Nullable Rac1LedgeProbe.Contact anchor() {
         return anchor;
+    }
+
+    void continueOn(Rac1LedgeProbe.Contact contact) {
+        anchor = contact;
     }
 
     void cancel() {
