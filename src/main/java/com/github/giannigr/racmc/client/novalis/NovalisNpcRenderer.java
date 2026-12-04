@@ -157,10 +157,7 @@ public final class NovalisNpcRenderer extends EntityRenderer<NovalisNpc> {
     }
 
     @Override protected boolean shouldShowName(NovalisNpc npc) {
-        if (npc.site() == NovalisNpcSite.GADGETRON) {
-            return npc.hasCustomName() && super.shouldShowName(npc);
-        }
-        return Minecraft.getInstance().crosshairPickEntity == npc;
+        return npc.hasCustomName() && super.shouldShowName(npc);
     }
 
     @Override public ResourceLocation getTextureLocation(NovalisNpc npc) { return FALLBACK; }
