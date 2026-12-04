@@ -1,6 +1,5 @@
 package com.github.giannigr.racmc.client.novalis;
 
-import com.github.giannigr.racmc.client.rilgar.RilgarButtonClient;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.rilgar.RilgarLiftClient;
@@ -110,7 +109,6 @@ public final class NovalisCollisionClient {
                 wall != null && wall.opened() && wall.identity().equals(prepared.identity()),
                 bridge != null && bridge.identity().equals(prepared.identity()) ? bridge.loweredTicks() : 0);
         RilgarLiftClient.attach(level, prepared == null ? java.util.List.of() : prepared.rilgarLifts());
-        RilgarButtonClient.attach(level, prepared == null ? java.util.Optional.empty() : prepared.rilgarButtons());
     }
 
     public static boolean matchesAttached(ClientLevel level, Connection connection, NovalisCollisionIdentity identity) {

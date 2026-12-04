@@ -26,14 +26,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.AABB;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-/** Owns only the two plate groups on the exact held district admission. */
-@EventBusSubscriber(modid = RacMcConstants.MOD_ID)
+/** Dormant district consumer; subscribe only when the late-join handshake covers every tracking peer. */
 public final class RilgarButtonDistrict implements RilgarFloorButtons.Host {
     private static final ResourceLocation PROFILE =
             ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "rilgar_district_ntsc_floor_buttons_v1");
@@ -64,7 +61,6 @@ public final class RilgarButtonDistrict implements RilgarFloorButtons.Host {
         MovingTriangleViews.attach(level, provider);
     }
 
-    @SubscribeEvent
     private static void tick(LevelTickEvent.Post event) {
         if (!(event.getLevel() instanceof ServerLevel level) || !RilgarRaceCourse.LEVEL.equals(level.dimension())
                 || !level.getServer().isSameThread()) return;
@@ -83,7 +79,6 @@ public final class RilgarButtonDistrict implements RilgarFloorButtons.Host {
         district.buttons.tick();
     }
 
-    @SubscribeEvent
     private static void unload(LevelEvent.Unload event) {
         if (event.getLevel() instanceof ServerLevel level) remove(level);
     }

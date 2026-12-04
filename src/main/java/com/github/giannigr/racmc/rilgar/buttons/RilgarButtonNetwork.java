@@ -11,12 +11,9 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
-/** Only verified phase indices travel; replicas reconstruct local geometry. */
-@EventBusSubscriber(modid = RacMcConstants.MOD_ID)
+/** Dormant payload consumer; codecs carry only verified phase indices. */
 public final class RilgarButtonNetwork {
     private static volatile BiConsumer<Player, Snapshot> receiver;
 
@@ -70,7 +67,6 @@ public final class RilgarButtonNetwork {
         receiver = sink;
     }
 
-    @SubscribeEvent
     private static void register(RegisterPayloadHandlersEvent event) {
         var channel = event.registrar("rilgar-buttons-1").optional();
         channel.playToClient(Snapshot.TYPE, Snapshot.CODEC, (packet, context) -> {

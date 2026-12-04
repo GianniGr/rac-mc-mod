@@ -181,25 +181,13 @@ public final class NovalisCollisionMedia {
                         RilgarCollisionProfile.prepareLifts(profile, collision, lease),
                          includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall, bridge,
                          prepareSewerTargets(profile, collision, lease),
-                         prepareRilgarButtons(profile, collision, lease),
+                         Optional.empty(), // Door preparation stays dormant pending complete late-join admission.
                          prepareStandingTaxi(profile, collision, lease),
                          prepareFloat(profile, collision, lease)));
             }
             lease.checkValid();
         }
         return Map.copyOf(prepared);
-    }
-
-    private static Optional<RilgarButtonGeometry.Prepared> prepareRilgarButtons(OriginalCollisionProfile profile,
-            Rac1StaticCollision.Result collision, Rac1MediaLease lease) {
-        if (profile != RilgarCollisionProfile.DISTRICT) return Optional.empty();
-        try {
-            return RilgarButtonGeometry.prepare(lease, collision);
-        } catch (Exception failure) {
-            // Button compatibility is independent of the already verified Original terrain.
-            LogUtils.getLogger().warn("Original Rilgar floor-button geometry unavailable", failure);
-            return Optional.empty();
-        }
     }
 
     private static @Nullable RilgarTaxiMedia prepareStandingTaxi(OriginalCollisionProfile profile,

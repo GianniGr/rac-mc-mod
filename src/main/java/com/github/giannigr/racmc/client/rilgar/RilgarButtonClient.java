@@ -1,6 +1,5 @@
 package com.github.giannigr.racmc.client.rilgar;
 
-import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.level.RilgarButtonGeometry;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.novalis.Rac1LevelDisplay;
@@ -24,9 +23,6 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
@@ -35,17 +31,14 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4dc;
 
-/** Rebuilds the shared collision and draw frame from one phase and a verified local lease. */
-@EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
+/** Dormant client consumer for rebuilding collision and draw frames from a verified local lease. */
 public final class RilgarButtonClient {
     private static final AtomicLong WATCH = new AtomicLong();
     private static Binding current;
 
     private RilgarButtonClient() {}
 
-    @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
     public static final class Setup {
-        @SubscribeEvent
         private static void setup(FMLClientSetupEvent event) {
             RilgarButtonNetwork.receiveWith(RilgarButtonClient::receive);
         }
@@ -92,7 +85,6 @@ public final class RilgarButtonClient {
         });
     }
 
-    @SubscribeEvent
     private static void tick(ClientTickEvent.Post event) {
         var replica = current;
         var client = Minecraft.getInstance();
@@ -125,12 +117,10 @@ public final class RilgarButtonClient {
         }
     }
 
-    @SubscribeEvent
     private static void unload(LevelEvent.Unload event) {
         if (current != null && event.getLevel() == current.level) clear();
     }
 
-    @SubscribeEvent
     private static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         clear();
     }
