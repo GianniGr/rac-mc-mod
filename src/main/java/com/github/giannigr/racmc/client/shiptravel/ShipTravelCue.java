@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.shiptravel;
 
 import com.github.giannigr.racmc.client.sound.Rac1PcmStream;
+import com.github.giannigr.racmc.client.storyscene.StorySceneAudio;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.resources.sounds.AbstractSoundInstance;
 import net.minecraft.client.resources.sounds.Sound;
@@ -17,7 +18,8 @@ import net.minecraft.util.valueproviders.ConstantFloat;
 /** The chosen transition-bank cue, owned by one local preview. */
 final class ShipTravelCue extends AbstractSoundInstance implements TickableSoundInstance, AutoCloseable {
     private final Rac1PcmStream stream;
-    private boolean stopped;
+    private final CompletableFuture<AudioStream> reserved = new CompletableFuture<>();
+    private volatile boolean stopped;
 
     ShipTravelCue(int variant, byte[] pcm, float sampleRate, float gain) {
         super(ResourceLocation.fromNamespaceAndPath("racmc", "ship_travel/cue_" + variant),
@@ -39,7 +41,11 @@ final class ShipTravelCue extends AbstractSoundInstance implements TickableSound
 
     @Override public CompletableFuture<AudioStream> getStream(SoundBufferLibrary buffers, Sound selected,
                                                                boolean loop) {
-        return CompletableFuture.completedFuture(stream);
+        return reserved;
+    }
+
+    void play(SoundManager manager, StorySceneAudio mix) {
+        if (!mix.play(manager, this, reserved, stream)) close();
     }
 
     @Override public void tick() {}
@@ -48,6 +54,7 @@ final class ShipTravelCue extends AbstractSoundInstance implements TickableSound
 
     @Override public void close() {
         stopped = true;
+        reserved.cancel(false);
         stream.close();
     }
 }

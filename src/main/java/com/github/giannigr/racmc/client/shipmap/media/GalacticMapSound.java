@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.shipmap.media;
 
 import com.github.giannigr.racmc.client.sound.Rac1PcmStream;
+import com.github.giannigr.racmc.client.storyscene.StorySceneAudio;
 import com.github.giannigr.racmc.sound.Rac1AudioCatalog;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.resources.sounds.AbstractSoundInstance;
@@ -18,6 +19,7 @@ import net.minecraft.util.valueproviders.ConstantFloat;
 /** Private relative one-shot, streamed directly through the existing NeoForge PCM path. */
 public final class GalacticMapSound extends AbstractSoundInstance implements TickableSoundInstance, AutoCloseable {
     private final Rac1PcmStream stream;
+    private CompletableFuture<AudioStream> reserved;
     private volatile boolean stopped;
 
     public GalacticMapSound(Rac1AudioCatalog.Clip clip) {
@@ -42,12 +44,18 @@ public final class GalacticMapSound extends AbstractSoundInstance implements Tic
 
     @Override
     public CompletableFuture<AudioStream> getStream(SoundBufferLibrary buffers, Sound selected, boolean loop) {
-        return CompletableFuture.completedFuture(stream);
+        return reserved == null ? CompletableFuture.completedFuture(stream) : reserved;
+    }
+
+    public void playCinematic(SoundManager manager, StorySceneAudio mix) {
+        reserved = new CompletableFuture<>();
+        if (!mix.play(manager, this, reserved, stream)) close();
     }
 
     @Override
     public void close() {
         stopped = true;
+        if (reserved != null) reserved.cancel(false);
         stream.close();
     }
 }

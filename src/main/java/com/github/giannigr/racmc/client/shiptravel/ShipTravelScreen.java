@@ -8,6 +8,7 @@ import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelDisplay;
 import com.github.giannigr.racmc.client.novalis.Rac1LevelDisplay;
 import com.github.giannigr.racmc.client.shipmap.media.GalacticMapSound;
+import com.github.giannigr.racmc.client.storyscene.StorySceneAudio;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
 import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork.Failure;
@@ -75,6 +76,7 @@ public final class ShipTravelScreen extends Screen {
     private ShipTravelMedia media;
     private ShipTravelScene scene;
     private ShipTravelClock clock;
+    private StorySceneAudio mix;
     private GalacticMapSound blastOff;
     private ClientLevel target;
     private long revealStarted;
@@ -219,7 +221,7 @@ public final class ShipTravelScreen extends Screen {
 
     private boolean ownsPresentation() {
         if (closed || client.screen != this || !connected() || !focusAllowsPlayback(client.isWindowActive(), trip)
-                || !selection.current(RacMcClient.media())) {
+                || !selection.current(RacMcClient.media()) || mix != null && !mix.current()) {
             return false;
         }
         if (trip == null) return client.level == level;
@@ -250,6 +252,7 @@ public final class ShipTravelScreen extends Screen {
             return;
         }
         try {
+            if (mix == null && failure == null) mix = StorySceneAudio.acquire(client.getSoundManager());
             if (trip != null && trip.finalBlack()) {
                 renderHandoff(gui);
                 return;
@@ -257,7 +260,7 @@ public final class ShipTravelScreen extends Screen {
             if (trip != null && scene == null) {
                 installScene(media);
                 if (scene == null) return;
-                client.getSoundManager().play(blastOff);
+                blastOff.playCinematic(client.getSoundManager(), mix);
             } else if (loading != null) {
                 publishReady();
             }
@@ -379,7 +382,7 @@ public final class ShipTravelScreen extends Screen {
         if (rawTick != cue.rawTick() || !ownsPresentation()) return;
         var sound = new ShipTravelCue(cue.id(), pcm16le(cue.pcm()), cue.sampleRate(), 1);
         voices.add(sound);
-        client.getSoundManager().play(sound);
+        sound.play(client.getSoundManager(), mix);
         if (trip == null) {
             LOGGER.info("Ship travel preview variant {} raw tick {}: cue {} at {} Hz",
                     variant, rawTick, cue.id(), cue.sampleRate());
@@ -404,7 +407,11 @@ public final class ShipTravelScreen extends Screen {
             return;
         }
         failure = reason;
-        release();
+        try {
+            release();
+        } finally {
+            closeMix();
+        }
     }
 
     @Override public void onClose() {
@@ -419,8 +426,16 @@ public final class ShipTravelScreen extends Screen {
     @Override public void removed() {
         if (closed) return;
         closed = true;
+        if (listeningForShutdown) {
+            NeoForge.EVENT_BUS.unregister(shutdownListener);
+            listeningForShutdown = false;
+        }
         if (trip != null && client.level == level && target == null) send(trip.abort());
-        release();
+        try {
+            release();
+        } finally {
+            closeMix();
+        }
     }
 
     private void send(Presentation reply) {
@@ -444,11 +459,14 @@ public final class ShipTravelScreen extends Screen {
         if (client.isSameThread()) removed();
     }
 
-    private void release() {
-        if (listeningForShutdown) {
-            NeoForge.EVENT_BUS.unregister(shutdownListener);
-            listeningForShutdown = false;
+    private void closeMix() {
+        if (mix != null) {
+            mix.close();
+            mix = null;
         }
+    }
+
+    private void release() {
         if (loading != null) {
             loading.close();
             loading = null;

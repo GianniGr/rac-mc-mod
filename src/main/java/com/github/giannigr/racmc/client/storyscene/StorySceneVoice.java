@@ -48,15 +48,7 @@ final class StorySceneVoice extends AbstractSoundInstance implements TickableSou
 
     void play(SoundManager manager) {
         reserved = new CompletableFuture<>();
-        manager.play(this);
-        var handle = StorySceneAudio.engine(manager).racmc$musicChannels().get(this);
-        if (handle == null) {
-            close();
-            return;
-        }
-        // Mark the exact channel before the asynchronous stream can attach. A late start stays silent.
-        handle.execute(channel -> ((StorySceneChannel) channel).racmc$bindStoryNarration(this, false));
-        reserved.complete(stream);
+        if (!StorySceneAudio.start(manager, this, reserved, stream)) close();
     }
 
     /** One native source is retained across focus loss, including its already-buffered samples. */
@@ -76,7 +68,7 @@ final class StorySceneVoice extends AbstractSoundInstance implements TickableSou
             return;
         }
         setPaused(channel, paused);
-        ((StorySceneChannel) channel).racmc$bindStoryNarration(this, true);
+        ((StorySceneChannel) channel).racmc$bindCinematicCue(this, true);
     }
 
     static void setPaused(Channel channel, boolean paused) {

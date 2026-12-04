@@ -209,7 +209,7 @@ final class RaceRulesTest {
         Vec3 from = sourceToWorld(108.55, 266.75, 76);
         Vec3 to = sourceToWorld(98.3, 273.05, 74.21);
         rider.sweep(from.add(0, -2, 0), to.add(0, -2, 0), 2, 3); // Below the offset deck.
-        rider.sweep(from.add(0, 5, 0), to.add(0, 5, 0), 3, 4);   // Above the offset deck.
+        rider.sweep(from.add(0, 9, 0), to.add(0, 9, 0), 3, 4);   // Above the enlarged offset deck.
         var left = new Vec3(narrow.forward().z, 0, -narrow.forward().x);
         sweepGate(rider, narrow, narrow.center().subtract(left.scale(6)).add(0, 5.7, 0), 4);
         assertEquals(1, rider.nextGate(), "must not mirror an offset opening on the other side");
@@ -275,7 +275,7 @@ final class RaceRulesTest {
         Vec3 from = sourceToWorld(108.55, 266.75, 76);
         Vec3 to = sourceToWorld(98.3, 273.05, 74.21);
         rider.progress().sweep(from, to, 2, 3);
-        opponent.progress().sweep(from.add(0, 5, 0), to.add(0, 5, 0), 2, 3);
+        opponent.progress().sweep(from.add(0, 9, 0), to.add(0, 9, 0), 2, 3);
         var west = route.gates().get(2);
         opponent.progress().sweep(to, west.center(), 3, 4);
         assertEquals(1, attempt.place(rider.progress(), field), "the upper road credited Narrow West");
@@ -314,8 +314,8 @@ final class RaceRulesTest {
         double departure = gate.signedDistance(to);
         assertTrue(approach < 0 && departure > 0, "test line must cross gate " + index + " forward");
         Vec3 crossing = from.lerp(to, approach / (approach - departure));
-        var lowerOnly = new RaceGate(gate.center(), gate.forward(), gate.road(), null);
-        assertFalse(lowerOnly.withinBounds(crossing), "test must exercise alternate geometry at gate " + index);
+        var upperOnly = new RaceGate(gate.center(), gate.forward(), gate.alternate(), null);
+        assertTrue(upperOnly.withinBounds(crossing), "test must cross the shortcut opening at gate " + index);
 
         var alternateRider = riderApproaching(route, index);
         alternateRider.sweep(from, to, index + 1, index + 2);

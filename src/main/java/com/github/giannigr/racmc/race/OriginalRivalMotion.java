@@ -57,7 +57,7 @@ final class OriginalRivalMotion {
     float yaw() { return (float) yaw; }
     boolean airborne() { return airborne; }
 
-    /** Returns the accepted seam, when the step followed two distinct rising support faces. */
+    /** Returns the accepted seam when the step follows two distinct support faces. */
     @Nullable Vec3 step(double speed) {
         chooseTarget();
         var target = path.points().get(waypoint).position();
@@ -77,8 +77,7 @@ final class OriginalRivalMotion {
         Vec3 forward = forward();
         Vec3 next = feet.add(forward.scale(speed));
         if (!airborne && landing < 0) {
-            followGround(next);
-            return null;
+            return followGround(next);
         }
         verticalSpeed -= GRAVITY;
         Vec3 end = next.add(0, verticalSpeed, 0);
@@ -117,9 +116,8 @@ final class OriginalRivalMotion {
         if (start.triangleId() == end.triangleId()) {
             return clipStep(end.point()) == null ? new SupportedStep(end.point(), null) : null;
         }
-        var seam = mesh.floorSeam(start, end).orElse(null);
-        if (seam == null || seam.y < feet.y || seam.y > end.point().y
-                || clipStep(seam) != null || clipStep(seam, end.point()) != null) return null;
+        var seam = clearFloorSeam(start, end);
+        if (seam == null || seam.y < feet.y || seam.y > end.point().y) return null;
         return new SupportedStep(end.point(), seam);
     }
 
@@ -137,24 +135,38 @@ final class OriginalRivalMotion {
         return true;
     }
 
-    private void followGround(Vec3 next) {
+    private @Nullable Vec3 followGround(Vec3 next) {
         // Stay in a narrow band around the current deck. When there is no support, step off
         // horizontally before applying gravity so the down-sweep cannot catch on the old edge.
         double top = feet.y + PROBE;
         double bottom = feet.y - .2 * BLOCKS_PER_SOURCE_UNIT;
-        Vec3 support = floor(mesh, next, top, bottom);
-        Vec3 end = support != null ? support : next;
+        var support = floorHit(mesh, next, top, bottom);
+        Vec3 end = support != null ? support.point() : next;
         var hit = clipStep(end);
         if (hit == null) {
             feet = end;
             airborne = support == null;
         } else if (hit.normal().y >= FLOOR_NORMAL_Y) {
+            var start = floorHit(mesh, feet, feet.y + SKIN, feet.y - SKIN);
+            if (start != null && support != null && Math.abs(start.point().y - feet.y) < SKIN) {
+                var seam = clearFloorSeam(start, support);
+                if (seam != null) {
+                    feet = end;
+                    return seam;
+                }
+            }
             feet = hit.point();
         } else {
             var beforeWall = feet.lerp(end, Math.max(0, hit.fraction() - SKIN));
             var approach = floor(mesh, beforeWall, top, bottom);
             if (approach != null && clipStep(approach) == null) feet = approach;
         }
+        return null;
+    }
+
+    private @Nullable Vec3 clearFloorSeam(TriangleMesh.RayHit start, TriangleMesh.RayHit end) {
+        var seam = mesh.floorSeam(start, end).orElse(null);
+        return seam != null && clipStep(seam) == null && clipStep(seam, end.point()) == null ? seam : null;
     }
 
     private @Nullable TriangleMesh.RayHit clipStep(Vec3 end) {

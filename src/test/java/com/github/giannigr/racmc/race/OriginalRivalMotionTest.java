@@ -44,6 +44,25 @@ class OriginalRivalMotionTest {
     }
 
     @Test
+    void groundedRacerKeepsFullPlanarStepOverTheCrest() {
+        var triangles = new ArrayList<Triangle>();
+        surface(triangles, -15, 0, 0, 0);
+        surface(triangles, 0, 4, 0, 2.4);
+        surface(triangles, 4, 60, 2.4, 2.4);
+        var rival = rival(new TriangleMesh(triangles), gapJump(), () -> 0);
+        boolean sweptCrest = false;
+        for (int step = 0; step < 65; step++) {
+            double previousX = rival.feet().x;
+            var seam = rival.step(SPEED);
+            if (seam != null && Math.abs(seam.x - 4) < 1e-8) sweptCrest = true;
+            assertEquals(SPEED, rival.feet().x - previousX, 1e-8);
+            assertFalse(rival.airborne());
+        }
+        assertTrue(sweptCrest);
+        assertEquals(2.4, rival.feet().y, 1e-8);
+    }
+
+    @Test
     void continuousMotionDoesNotCrossAWallEvenWithGroundOnItsFarSide() {
         var triangles = new ArrayList<Triangle>();
         surface(triangles, -15, 60, 0, 0);
