@@ -7,6 +7,7 @@ import com.github.giannigr.racmc.asset.level.NovalisWaterworksMedia;
 import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.asset.level.RilgarLiftMedia;
 import com.github.giannigr.racmc.asset.level.RilgarRacerMedia;
+import com.github.giannigr.racmc.asset.level.RilgarSewerMedia;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
@@ -44,12 +45,17 @@ public final class NovalisCollisionMedia {
                            List<KerwanCableLayout.Route> cables,
                            List<RilgarLiftMedia.Definition> rilgarLifts,
                            @Nullable RilgarRacerMedia.Routes rilgarRacers,
-                           @Nullable NovalisCaveWall.Geometry caveWall) {
+                           @Nullable NovalisCaveWall.Geometry caveWall,
+                           @Nullable AuthoredVersaTargets rilgarSewerTargets) {
         public Prepared {
             cables = List.copyOf(cables);
             rilgarLifts = List.copyOf(rilgarLifts);
             if ((profile == NovalisExteriorProfile.CAVE_WALL) != (caveWall != null)) {
                 throw new IllegalArgumentException("Invalid cave wall data for original collision profile");
+            }
+            if (rilgarSewerTargets != null && (profile != RilgarCollisionProfile.DISTRICT
+                    || rilgarSewerTargets != RilgarSewerMedia.PLACEMENTS)) {
+                throw new IllegalArgumentException("Invalid sewer targets for original collision profile");
             }
         }
 
@@ -61,7 +67,7 @@ public final class NovalisCollisionMedia {
         public Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
                         Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
                         List<KerwanCableLayout.Route> cables) {
-            this(profile, identity, collision, waterworks, cables, List.of(), null, null);
+            this(profile, identity, collision, waterworks, cables, List.of(), null, null, null);
         }
 
         public TriangleMesh mesh() {
@@ -86,7 +92,8 @@ public final class NovalisCollisionMedia {
                     && KerwanWallJumpEnrollment.matches(level.dimension(), profile, identity)) {
                 Rac1LedgeTraversal.enroll(serverLevel, mesh(), identity, null, KerwanCableTravel::ownsTravel);
             }
-            var targets = AuthoredVersaTargets.forProfile(profile);
+            var targets = profile == RilgarCollisionProfile.DISTRICT
+                    ? rilgarSewerTargets : AuthoredVersaTargets.forProfile(profile);
             if (targets != null) SwingshotTargets.attach(level, mesh(), targets);
         }
     }
@@ -146,7 +153,8 @@ public final class NovalisCollisionMedia {
                         NovalisExteriorProfile.prepare(profile, identity, lease),
                         KerwanCableMedia.prepare(profile, collision, lease),
                         RilgarCollisionProfile.prepareLifts(profile, collision, lease),
-                        includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall));
+                        includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall,
+                        prepareSewerTargets(profile, collision, lease)));
             }
             lease.checkValid();
         }
@@ -161,6 +169,17 @@ public final class NovalisCollisionMedia {
         } catch (AssetFormatException | DiscFormatException | WadFormatException failure) {
             // Race-only incompatibility leaves the world in Original mode, with race admission disabled.
             LogUtils.getLogger().warn("Original Rilgar race routes could not be verified");
+            return null;
+        }
+    }
+
+    private static @Nullable AuthoredVersaTargets prepareSewerTargets(OriginalCollisionProfile profile,
+            Rac1StaticCollision.Result collision, Rac1MediaLease lease) throws IOException {
+        if (profile != RilgarCollisionProfile.DISTRICT) return null;
+        try {
+            return RilgarSewerMedia.prepareTargets(lease, collision);
+        } catch (AssetFormatException | DiscFormatException | WadFormatException failure) {
+            LogUtils.getLogger().warn("Original Rilgar sewer targets could not be verified", failure);
             return null;
         }
     }

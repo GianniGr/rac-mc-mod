@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.swingshot;
 import com.github.giannigr.racmc.aridia.AridiaVersaTargets;
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
+import com.github.giannigr.racmc.asset.level.RilgarSewerMedia;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.kerwan.KerwanVersaTargets;
 import java.util.List;
@@ -44,6 +45,7 @@ public record AuthoredVersaTargets(Rac1ArtLevel artLevel, OriginalCollisionProfi
     }
 
     public static AuthoredVersaTargets forArt(Rac1ArtLevel level) {
+        if (level == Rac1ArtLevel.RILGAR_RACE_COURSE) return RilgarSewerMedia.PLACEMENTS;
         return levels().stream().filter(input -> input.artLevel == level).findFirst().orElse(null);
     }
 

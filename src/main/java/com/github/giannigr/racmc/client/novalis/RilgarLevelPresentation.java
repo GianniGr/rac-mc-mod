@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
+import com.github.giannigr.racmc.asset.level.RilgarSewerMedia;
 import com.github.giannigr.racmc.client.rilgar.RilgarLiftClient;
 import com.github.giannigr.racmc.client.rilgar.RilgarTrackAppearance;
 import com.github.giannigr.racmc.rilgar.RilgarCourseTransform;
@@ -22,7 +23,7 @@ final class RilgarLevelPresentation {
                     return switch (instance.key().kind()) {
                         case TIE, SHRUB -> true;
                         case MOBY -> isAcceptedRigidPart(instance) || instance.key().id() == 1139
-                                || instance.key().id() == 1140;
+                                || instance.key().id() == 1140 || RilgarSewerMedia.PLACEMENTS.forInstance(instance) != null;
                     };
                 }
 
