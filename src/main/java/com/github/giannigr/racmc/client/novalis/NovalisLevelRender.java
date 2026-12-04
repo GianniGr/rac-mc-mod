@@ -211,7 +211,7 @@ final class NovalisLevelRender implements AutoCloseable {
             }
             Part tracked;
             var bridgePart = bridgeParts.get(part.ordinal());
-            if (bridgePart != null) {
+            if (bridgePart != null && bridge != null) {
                 var draw = bridgePart.draw(part, bridge, origin);
                 rigidDraws[part.ordinal()] = draw;
                 tracked = draw == null ? null : draw.part();
