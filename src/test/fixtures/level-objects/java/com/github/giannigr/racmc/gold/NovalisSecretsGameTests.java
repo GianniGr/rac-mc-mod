@@ -280,7 +280,7 @@ public final class NovalisSecretsGameTests {
         }
 
         void tick() {
-            NovalisGoldBolts.tick(new PlayerTickEvent.Post(player));
+            Rac1AuthoredGoldBolts.tick(new PlayerTickEvent.Post(player));
             channel.flushOutbound();
             channel.runPendingTasks();
             while (channel.readOutbound() != null) {

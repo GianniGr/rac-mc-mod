@@ -93,6 +93,8 @@ class Rac1GoldBoltProgressTest {
         var legacy = new CompoundTag();
         legacy.put("Owners", owners);
         var progress = Rac1GoldBoltProgress.load(legacy, REGISTRIES);
+        assertFalse(progress.owns(first, originalSite));
+        assertEquals(1, progress.count(first));
         for (var player : new UUID[] {first, second}) {
             try (var receipt = progress.reserve(originalSite)) {
                 assertTrue(receipt.commitPersonal(player));

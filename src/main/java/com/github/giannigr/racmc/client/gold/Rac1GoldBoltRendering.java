@@ -5,10 +5,9 @@ import com.github.giannigr.racmc.RacMcMod;
 import com.github.giannigr.racmc.asset.Rac1GoldBoltArt;
 import com.github.giannigr.racmc.client.render.Rac1ClientTextures;
 import com.github.giannigr.racmc.client.render.Rac1MeshRenderer;
-import com.github.giannigr.racmc.gold.NovalisGoldBolts;
+import com.github.giannigr.racmc.gold.Rac1AuthoredGoldBoltSites;
+import com.github.giannigr.racmc.gold.Rac1AuthoredGoldBolts;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltBlockEntity;
-import com.github.giannigr.racmc.novalis.NovalisGoldBoltSites;
-import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import java.util.UUID;
@@ -45,7 +44,7 @@ public final class Rac1GoldBoltRendering implements BlockEntityRenderer<Rac1Gold
     private static int originalMask;
 
     static {
-        NovalisGoldBolts.setClientSink((player, mask) -> {
+        Rac1AuthoredGoldBolts.setClientSink((player, mask) -> {
             originalRecipient = player;
             originalLevel = player.level();
             originalMask = mask;
@@ -131,26 +130,27 @@ public final class Rac1GoldBoltRendering implements BlockEntityRenderer<Rac1Gold
             clearOriginalSites();
             return;
         }
-        if (!mc.level.dimension().equals(NovalisLevel.LEVEL) || originalMask == 0) return;
+        if (originalMask == 0) return;
+        var sites = Rac1AuthoredGoldBoltSites.forDimension(mc.level.dimension().location());
         var art = Rac1GoldBoltClient.art();
         if (art == null || !textures(art)) return;
         var pose = event.getPoseStack();
         var camera = event.getCamera().getPosition();
         long tick = mc.level.getGameTime();
         double seconds = Rac1GoldBoltScene.idleSeconds(tick, partial);
-        for (int i = 0; i < NovalisGoldBoltSites.SITES.size(); i++) {
+        for (int i = 0; i < sites.size(); i++) {
             if ((originalMask & 1 << i) == 0) continue;
-            var site = NovalisGoldBoltSites.SITES.get(i);
-            if (!Rac1GoldBoltClient.loaded(BlockPos.containing(site.pickupPoint()))
+            var site = sites.get(i);
+            if (!Rac1GoldBoltClient.loaded(site.sceneCell())
                     || !event.getFrustum().isVisible(site.clearance().inflate(.5))) continue;
-            var position = site.pickupPoint().subtract(camera);
+            var position = site.idlePoint(seconds).subtract(camera);
             pose.pushPose();
             try {
-                pose.translate(position.x, position.y + .08 * Math.sin(seconds * Math.PI / 2), position.z);
+                pose.translate(position.x, position.y, position.z);
                 pose.mulPose(Axis.XP.rotationDegrees((float) ((120 * seconds) % 360)));
                 pose.mulPose(Axis.ZN.rotationDegrees((float) ((40 * seconds) % 360)));
                 pose.mulPose(Axis.YP.rotationDegrees((float) ((20 * seconds) % 360)));
-                float scale = (float) NovalisLevel.BLOCKS_PER_SOURCE_UNIT;
+                float scale = site.renderScale();
                 pose.scale(scale, scale, scale);
                 draw(art, art.idle(), pose, mc.renderBuffers().bufferSource(), textures, Rac1MeshRenderer.FULL_LIGHT);
             } finally {
@@ -188,7 +188,8 @@ public final class Rac1GoldBoltRendering implements BlockEntityRenderer<Rac1Gold
         var scene = moment.scene();
         // Let the old incarnation finish drawing if the stage packet beats native removal.
         // Seeing a new incarnation in the cell cannot hold back the accepted scene.
-        if (!moment.boltInFlight() || sourcePresent && (sourceId == null || sourceId.equals(scene.placementId()))) {
+        if (!moment.boltInFlight() || !scene.authored() && sourcePresent
+                && (sourceId == null || sourceId.equals(scene.placementId()))) {
             return null;
         }
         return scene.bolt(moment.sample(), scale);

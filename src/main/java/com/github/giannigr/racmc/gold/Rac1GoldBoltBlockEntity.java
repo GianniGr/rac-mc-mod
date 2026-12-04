@@ -107,17 +107,8 @@ public final class Rac1GoldBoltBlockEntity extends BlockEntity {
                     try {
                         if (result.removed() && reservation.commit(player.getUUID())) {
                             // Settle the durable winner before any further callback or packet send.
-                            long count = progress.count(player.getUUID());
-                            if (Rac1GoldBoltStage.present(player, server)) {
-                                var stage = bolt.stage(blocks, player, anchor, here);
-                                if (Rac1GoldBoltStage.present(player, server)) {
-                                    Rac1GoldBoltNetwork.pickup(player, count, dimension, stage);
-                                    if (stage != null) {
-                                        Rac1GoldBoltStage.cancelHeldActions(player, stage);
-                                        Rac1GoldBoltStage.publish(player, stage);
-                                    }
-                                }
-                            }
+                             Rac1GoldBoltStage.presentPickup(player, server, progress.count(player.getUUID()),
+                                     pos, here.id(), () -> bolt.eligible(blocks, player, anchor));
                         }
                     } finally {
                         bolt.finishRemoval(server, chunk, result, false);
@@ -149,17 +140,6 @@ public final class Rac1GoldBoltBlockEntity extends BlockEntity {
         } catch (RuntimeException failure) {
             RacMcMod.LOGGER.error("Gold Bolt protection failed at {}", worldPosition, failure);
             return false;
-        }
-    }
-
-    @Nullable
-    private Rac1GoldBoltNetwork.StagedPickup stage(LoadedBlocks blocks, ServerPlayer player, Vec3 anchor,
-                                                  Rac1GoldBoltPlacement placement) {
-        try {
-            return eligible(blocks, player, anchor) ? Rac1GoldBoltStage.begin(player, placement) : null;
-        } catch (RuntimeException failure) {
-            RacMcMod.LOGGER.error("Gold Bolt stage admission failed at {}", worldPosition, failure);
-            return null;
         }
     }
 

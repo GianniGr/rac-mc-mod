@@ -2,25 +2,36 @@ package com.github.giannigr.racmc.client.gold;
 
 import com.github.giannigr.racmc.asset.Rac1GoldBoltArt;
 import com.github.giannigr.racmc.asset.Rac1GoldBoltHeroRig;
+import com.github.giannigr.racmc.gold.Rac1AuthoredGoldBoltSites;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3f;
 
 /** The fixed local frame of an accepted detached scene. It does not own the source block. */
-record Rac1GoldBoltScene(BlockPos site, UUID placementId, Vec3 feet, Vec3 pickup, float yaw,
+record Rac1GoldBoltScene(BlockPos site, UUID placementId, boolean authored, Vec3 feet, Vec3 pickup, float yaw,
                          Rac1GoldBoltArt art, Rac1GoldBoltHeroRig rig, Rac1GoldBoltHeroRig.Frame first) {
-    static Rac1GoldBoltScene at(BlockPos site, UUID placementId, Vec3 feet, float playerYaw,
+    static Rac1GoldBoltScene at(ResourceLocation dimension, BlockPos site, UUID placementId, Vec3 feet, float playerYaw,
                                long levelTick, Rac1GoldBoltArt art, Rac1GoldBoltHeroRig rig) {
-        float yaw = facing(site, feet, playerYaw);
+        var authoredSite = Rac1AuthoredGoldBoltSites.matchingSite(dimension, site, placementId);
         // Match the visible idle location at the pickup tick in either packet order.
-        Vec3 pickup = Vec3.atLowerCornerOf(site).add(.5, idleHeight(site, placementId, levelTick, 0), .5);
-        return new Rac1GoldBoltScene(site, placementId, feet, pickup, yaw, art, rig, rig.sample(0));
+        Vec3 pickup = sourcePoint(site, placementId, levelTick, authoredSite);
+        float yaw = facing(pickup, feet, playerYaw);
+        return new Rac1GoldBoltScene(site, placementId, authoredSite != null, feet, pickup, yaw, art, rig, rig.sample(0));
     }
 
-    static float facing(BlockPos site, Vec3 feet, float playerYaw) {
-        Vec3 heading = Vec3.atCenterOf(site).subtract(feet);
+    static Vec3 sourcePoint(BlockPos site, UUID placementId, long levelTick,
+                            @Nullable Rac1AuthoredGoldBoltSites.Site authoredSite) {
+        return authoredSite == null
+                ? Vec3.atLowerCornerOf(site).add(.5, idleHeight(site, placementId, levelTick, 0), .5)
+                : authoredSite.idlePoint(idleSeconds(levelTick, 0));
+    }
+
+    static float facing(Vec3 pickup, Vec3 feet, float playerYaw) {
+        Vec3 heading = pickup.subtract(feet);
         return heading.horizontalDistanceSqr() > 0.0001
                 ? (float) Math.atan2(-heading.z, heading.x) : (-playerYaw - 90) * Mth.DEG_TO_RAD;
     }

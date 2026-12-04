@@ -289,7 +289,7 @@ public final class Rac1GoldBoltClient {
         if (loaded(accepted.pos()) && art != null && art.hero != null
                 && age < art.bolt.endSeconds() * 20 - 3
                 && Rac1GoldBoltRendering.textures(art.bolt)) {
-            visual = Rac1GoldBoltScene.at(accepted.pos(), accepted.incarnation(), accepted.feet(),
+            visual = Rac1GoldBoltScene.at(accepted.dimension(), accepted.pos(), accepted.incarnation(), accepted.feet(),
                     accepted.yaw(), accepted.startTick(), art.bolt, art.hero);
         }
         var mc = Minecraft.getInstance();

@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon;
 
+import com.github.giannigr.racmc.collision.Rac1ExplosiveHits;
 import com.github.giannigr.racmc.collision.TriangleRays;
 import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
@@ -36,6 +37,8 @@ public final class Rac1ActorBurst {
                 target -> target != actor && target != direct && mayHit(level, owner, target)
                         && visible(level, actor, origin, target, radius));
         var source = level.damageSources().explosion(actor, owner);
+        var wall = Rac1ExplosiveHits.captureBlast(level, source, origin, origin, radius,
+                point -> clearOfCrates(level, origin, point));
         for (var target : targets) {
             if (!current.getAsBoolean()) return;
             if (mayHit(level, owner, target) && !target.isInvulnerableTo(source)
@@ -43,6 +46,7 @@ public final class Rac1ActorBurst {
                 target.hurt(source, damage);
             }
         }
+        if (wall != null) wall.commit(current);
     }
 
     private static boolean mayHit(ServerLevel level, ServerPlayer owner, LivingEntity target) {
@@ -63,11 +67,14 @@ public final class Rac1ActorBurst {
                 Math.clamp(origin.z, box.minZ, box.maxZ));
         if (origin.distanceToSqr(nearest) > radius * radius) return false;
         var hit = TriangleRays.clip(level, new ClipContext(origin, nearest, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, actor));
-        if (hit.getType() != HitResult.Type.MISS) return false;
-        for (var crate : level.getEntitiesOfClass(FallingBlockEntity.class, new AABB(origin, nearest).inflate(.01),
+        return hit.getType() == HitResult.Type.MISS && clearOfCrates(level, origin, nearest);
+    }
+
+    private static boolean clearOfCrates(ServerLevel level, Vec3 origin, Vec3 target) {
+        for (var crate : level.getEntitiesOfClass(FallingBlockEntity.class, new AABB(origin, target).inflate(.01),
                 falling -> !falling.isRemoved() && RangedCrateHits.eligible(falling.getBlockState()))) {
             var bounds = crate.getBoundingBox();
-            if (bounds.contains(origin) || bounds.contains(nearest) || bounds.clip(origin, nearest).isPresent()) {
+            if (bounds.contains(origin) || bounds.contains(target) || bounds.clip(origin, target).isPresent()) {
                 return false;
             }
         }

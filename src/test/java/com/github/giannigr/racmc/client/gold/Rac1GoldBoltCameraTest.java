@@ -55,8 +55,8 @@ class Rac1GoldBoltCameraTest {
             for (int z = -1; z <= 1; z++) {
                 if (x == 0 && z == 0) continue;
                 var pickup = new BlockPos(x, 65, z);
-                var scene = new Rac1GoldBoltScene(pickup, null, feet, Vec3.atCenterOf(pickup),
-                        Rac1GoldBoltScene.facing(pickup, feet, 27), null, null, null);
+                var scene = new Rac1GoldBoltScene(pickup, null, false, feet, Vec3.atCenterOf(pickup),
+                        Rac1GoldBoltScene.facing(Vec3.atCenterOf(pickup), feet, 27), null, null, null);
                 var forward = new Vec3(x, 0, z).normalize();
                 float yaw = Rac1GoldBoltCamera.frontYaw(scene.bodyYaw(), angle -> 4);
                 var camera = new Camera();
@@ -65,8 +65,8 @@ class Rac1GoldBoltCameraTest {
             }
         }
         var coincident = new BlockPos(0, 65, 0);
-        assertEquals(27, new Rac1GoldBoltScene(coincident, null, feet, Vec3.atCenterOf(coincident),
-                Rac1GoldBoltScene.facing(coincident, feet, 27), null, null, null).bodyYaw(), 1e-4);
+        assertEquals(27, new Rac1GoldBoltScene(coincident, null, false, feet, Vec3.atCenterOf(coincident),
+                Rac1GoldBoltScene.facing(Vec3.atCenterOf(coincident), feet, 27), null, null, null).bodyYaw(), 1e-4);
     }
 
     @Test

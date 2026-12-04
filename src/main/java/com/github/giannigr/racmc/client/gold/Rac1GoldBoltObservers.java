@@ -86,7 +86,7 @@ final class Rac1GoldBoltObservers<A> {
             boolean boltInFlight = seconds < art.endSeconds();
             if (!boltInFlight && seconds >= hero.endSeconds()) return null;
             if (scene == null || scene.art() != art || scene.rig() != hero) {
-                scene = Rac1GoldBoltScene.at(stage.site(), key().incarnation(), stage.feet(), stage.yaw(),
+                scene = Rac1GoldBoltScene.at(key().dimension(), stage.site(), key().incarnation(), stage.feet(), stage.yaw(),
                         key().startTick(), art, hero);
                 sample = null;
             }

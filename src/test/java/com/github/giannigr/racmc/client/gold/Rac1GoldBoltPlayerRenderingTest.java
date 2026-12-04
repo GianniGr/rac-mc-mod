@@ -2,16 +2,23 @@ package com.github.giannigr.racmc.client.gold;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.gold.Rac1AuthoredGoldBoltSites;
+import com.github.giannigr.racmc.novalis.NovalisGoldBoltSites;
+import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.worldgen.Rac1AuthoredObjects;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import java.lang.invoke.MethodType;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.builders.CubeDeformation;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -100,11 +107,41 @@ class Rac1GoldBoltPlayerRenderingTest {
     }
 
     @Test
+    void authoredSceneStartsAtTheSameContinuousAnchorAsTheVisibleCaveBolt() {
+        var site = NovalisGoldBoltSites.SITES.getFirst();
+        var dim = NovalisLevel.LEVEL.location();
+        var cell = site.sceneCell();
+        assertSame(site, Rac1AuthoredGoldBoltSites.matchingSite(dim, cell, site.receipt()));
+        assertNull(Rac1AuthoredGoldBoltSites.matchingSite(Level.OVERWORLD.location(), cell, site.receipt()));
+        assertNull(Rac1AuthoredGoldBoltSites.matchingSite(dim, cell.above(), site.receipt()));
+        var other = UUID.randomUUID();
+        assertNull(Rac1AuthoredGoldBoltSites.matchingSite(dim, cell, other));
+        var exact = Rac1GoldBoltScene.sourcePoint(cell, site.receipt(), 20, site);
+        assertEquals(site.pickupPoint().add(0, .08, 0), exact);
+        var nativePoint = Rac1GoldBoltScene.sourcePoint(cell, other, 20, null);
+        assertEquals(Vec3.atCenterOf(cell).x, nativePoint.x);
+        assertNotEquals(nativePoint, exact);
+    }
+
+    @Test
+    void syntheticImportedPlacementUsesTheSameIdentityAndSceneAnchor() {
+        var dimension = ResourceLocation.parse("racmc:test_original");
+        var point = new Vec3(-18.27, 73.24, 15.92);
+        var row = new Rac1AuthoredObjects.Key(42, 138);
+        var site = Rac1AuthoredGoldBoltSites.Site.moby(dimension, row, point, 1.25f);
+        assertEquals(row.receiptId(dimension), site.receipt());
+        assertTrue(site.matches(dimension, site.sceneCell(), site.receipt()));
+        assertFalse(site.matches(NovalisLevel.LEVEL.location(), site.sceneCell(), site.receipt()));
+        assertFalse(site.matches(dimension, site.sceneCell().west(), site.receipt()));
+        assertEquals(point.add(0, .08, 0), Rac1GoldBoltScene.sourcePoint(site.sceneCell(), site.receipt(), 20, site));
+    }
+
+    @Test
     void nativeRenderAndBoltGuideUseTheSameSignedAxes() {
         var pixel = new Vector3f(-5.4f, 3.2f, -7);
         var stageSocket = Rac1GoldBoltPose.toStage(pixel);
         for (float yaw : new float[] {0, (float) Math.PI / 2, (float) Math.PI, -(float) Math.PI / 2}) {
-            var scene = new Rac1GoldBoltScene(BlockPos.ZERO, null, Vec3.ZERO, Vec3.ZERO, yaw,
+            var scene = new Rac1GoldBoltScene(BlockPos.ZERO, null, false, Vec3.ZERO, Vec3.ZERO, yaw,
                     null, null, null);
             var poses = new PoseStack();
             float scale = Rac1GoldBoltPose.PLAYER_RENDER_SCALE;

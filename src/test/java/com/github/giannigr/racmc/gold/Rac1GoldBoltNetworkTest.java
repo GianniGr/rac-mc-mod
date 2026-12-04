@@ -7,6 +7,7 @@ import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.PickupFeedback;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.SpendableSnapshot;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.StageEnded;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.StagedPickup;
+import com.github.giannigr.racmc.novalis.NovalisGoldBoltSites;
 import io.netty.buffer.Unpooled;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -77,6 +78,24 @@ class Rac1GoldBoltNetworkTest {
         var stage = new StagedPickup(1, OVERWORLD, BlockPos.ZERO, id, 0, 133, Vec3.ZERO, 0);
         assertThrows(IllegalArgumentException.class, () -> new PickupFeedback(1, NETHER, stage));
         assertThrows(IllegalArgumentException.class, () -> new StageEnded(0, OVERWORLD));
+    }
+
+    @Test
+    void cavePickupOwnerAndLateObserverResolveTheSameAuthoredPlacement() {
+        var site = NovalisGoldBoltSites.SITES.getFirst();
+        var feet = site.pickupPoint().add(0, -.32, 1);
+        var pickup = new StagedPickup(81, site.dimension(), site.sceneCell(), site.receipt(), 398,
+                Rac1GoldBoltNetwork.STAGE_TICKS, feet, 135);
+        var owner = roundtrip(PickupFeedback.CODEC, new PickupFeedback(1, site.dimension(), pickup)).stage();
+        var key = new Rac1GoldBoltObserverNetwork.Key(site.dimension(), 35, UUID.randomUUID(), site.receipt(), 398);
+        var observer = roundtrip(Rac1GoldBoltObserverNetwork.Start.CODEC,
+                new Rac1GoldBoltObserverNetwork.Start(key, site.sceneCell(), feet, 135, 403));
+
+        assertSame(site, Rac1AuthoredGoldBoltSites.matchingSite(owner.dimension(), owner.pos(), owner.incarnation()));
+        assertSame(site, Rac1AuthoredGoldBoltSites.matchingSite(
+                observer.key().dimension(), observer.site(), observer.key().incarnation()));
+        assertEquals(owner.startTick(), observer.key().startTick());
+        assertEquals(owner.feet(), observer.feet());
     }
 
     @Test

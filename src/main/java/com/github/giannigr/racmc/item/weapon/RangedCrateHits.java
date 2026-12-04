@@ -6,6 +6,7 @@ import com.github.giannigr.racmc.block.Rac1CrateBlockEntity;
 import com.github.giannigr.racmc.block.Rac1ExplosiveFuse;
 import com.github.giannigr.racmc.block.Rac1FallingExplosive;
 import com.github.giannigr.racmc.block.RacMcBlocks;
+import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.bomb.Rac1Bomb;
 import com.github.giannigr.racmc.item.weapon.devastator.Rac1DevastatorMissile;
 import com.github.giannigr.racmc.loot.Rac1CrateRewards;
@@ -63,17 +64,24 @@ public final class RangedCrateHits {
     }
 
     private static boolean mayContact(ServerPlayer player, ServerLevel level, BlockPos pos) {
-        return player.isAlive() && !player.isRemoved() && player.level() == level
-                && !player.isSpectator() && level.hasChunkAt(pos)
+        return present(player, level) && level.hasChunkAt(pos)
                 && !level.isOutsideBuildHeight(pos) && level.getWorldBorder().isWithinBounds(pos)
                 && level.mayInteract(player, pos)
                 && !player.blockActionRestricted(level, pos, player.gameMode.getGameModeForPlayer());
     }
 
-    private static boolean activeOwner(ServerPlayer player, ServerLevel level, BlockPos pos) {
+    private static boolean present(ServerPlayer player, ServerLevel level) {
+        return player.isAlive() && !player.isRemoved() && player.level() == level && !player.isSpectator();
+    }
+
+    public static boolean activeOwner(ServerPlayer player, ServerLevel level) {
         return level.getServer().isSameThread() && !player.hasDisconnected()
                 && level.getServer().getPlayerList().getPlayer(player.getUUID()) == player
-                && mayContact(player, level, pos);
+                && present(player, level);
+    }
+
+    public static boolean activeOwner(ServerPlayer player, ServerLevel level, BlockPos pos) {
+        return activeOwner(player, level) && mayContact(player, level, pos);
     }
 
     private static synchronized boolean firstContact(ServerPlayer player, ServerLevel level, UUID rewardId) {
@@ -160,6 +168,8 @@ public final class RangedCrateHits {
                 || !original.getLocation().equals(next.getLocation())) return false;
         if (original instanceof BlockHitResult block && next instanceof BlockHitResult other)
             return block.getBlockPos().equals(other.getBlockPos()) && block.getDirection() == other.getDirection();
+        if (original instanceof TriangleRays.MeshHit mesh && next instanceof TriangleRays.MeshHit other)
+            return mesh.triangle().equals(other.triangle());
         return original instanceof EntityHitResult direct && next instanceof EntityHitResult other
                 && direct.getEntity() == other.getEntity();
     }

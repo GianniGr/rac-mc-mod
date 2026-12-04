@@ -12,6 +12,7 @@ import com.github.giannigr.racmc.asset.level.RilgarLiftMedia;
 import com.github.giannigr.racmc.asset.level.RilgarRacerMedia;
 import com.github.giannigr.racmc.asset.level.RilgarSewerMedia;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.Rac1ExplosiveHits;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.collision.TriangleMesh;
@@ -52,7 +53,7 @@ public final class NovalisCollisionMedia {
                            List<KerwanCableLayout.Route> cables,
                            List<RilgarLiftMedia.Definition> rilgarLifts,
                            @Nullable RilgarRacerMedia.Routes rilgarRacers,
-                           @Nullable NovalisCaveWall.Geometry caveWall,
+                           @Nullable Rac1ExplosiveHits.Geometry caveWall,
                            @Nullable NovalisChairmanBridgeMedia.Geometry chairmanBridge,
                            @Nullable AuthoredVersaTargets rilgarSewerTargets,
                            Optional<RilgarButtonGeometry.Prepared> rilgarButtons,
@@ -175,7 +176,7 @@ public final class NovalisCollisionMedia {
                 }
                 var identity = new NovalisCollisionIdentity(profile.version(), digest);
                 var caveWall = prepareCaveWall(profile,
-                        () -> NovalisCaveWall.Geometry.prepare(collision.mesh(), NovalisCaveWallMedia.read(lease)));
+                        () -> Rac1ExplosiveHits.Geometry.prepare(collision.mesh(), NovalisCaveWallMedia.read(lease)));
                 var bridge = NovalisExteriorProfile.hasChairmanBridge(identity) ? NovalisChairmanBridgeMedia.read(lease) : null;
                 prepared.put(profile.level(), new Prepared(profile, identity, collision,
                         NovalisExteriorProfile.prepare(profile, identity, lease),
@@ -238,8 +239,8 @@ public final class NovalisCollisionMedia {
         }
     }
 
-    static NovalisCaveWall.Geometry prepareCaveWall(OriginalCollisionProfile profile,
-            Callable<NovalisCaveWall.Geometry> load) throws Exception {
+    static Rac1ExplosiveHits.Geometry prepareCaveWall(OriginalCollisionProfile profile,
+            Callable<Rac1ExplosiveHits.Geometry> load) throws Exception {
         // Earlier saved identities never depended on this media section.
         if (!NovalisExteriorProfile.hasCaveWall(profile)) return null;
         var wall = load.call();
