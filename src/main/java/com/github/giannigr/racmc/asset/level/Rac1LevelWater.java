@@ -44,7 +44,8 @@ final class Rac1LevelWater {
             case NOVALIS -> NOVALIS.coverage();
             case ARIDIA -> Map.of(854, WaterCoverage.UNSUPPORTED_LIQUID_GRID);
             case KERWAN -> Map.of(994, WaterCoverage.UNSUPPORTED_LIQUID_GRID);
-            case RILGAR_RACE_COURSE -> Map.of();
+            case RILGAR_RACE_COURSE -> Map.of(RilgarSeaMedia.CLASS_ID, WaterCoverage.UNSUPPORTED_LIQUID_GRID,
+                    831, WaterCoverage.MASKED_RIPPLE_COVERAGE_ONLY);
         };
     }
 
@@ -189,7 +190,8 @@ final class Rac1LevelWater {
         return result;
     }
 
-    private static List<Section> overlay(ByteBuffer bytes) throws AssetFormatException {
+    static List<Section> overlay(ByteBuffer bytes) throws AssetFormatException {
+        require(fits(bytes, 0, 16), "missing level overlay header");
         int entry = bytes.getInt(12);
         var sections = new ArrayList<Section>(8);
         int at = 0;
@@ -204,7 +206,7 @@ final class Rac1LevelWater {
         return sections;
     }
 
-    private static ByteBuffer section(List<Section> sections, int address, int length) throws AssetFormatException {
+    static ByteBuffer section(List<Section> sections, int address, int length) throws AssetFormatException {
         for (var section : sections) {
             long delta = (long) address - section.address();
             if (fits(section.data(), delta, length)) return slice(section.data(), (int) delta, length);
@@ -212,7 +214,7 @@ final class Rac1LevelWater {
         throw new AssetFormatException("Water descriptor reference outside overlay");
     }
 
-    private record Section(int address, ByteBuffer data) {}
+    record Section(int address, ByteBuffer data) {}
 
     private record StripTable(int classId, int ntsc, int pal, int count, WaterMotion motion) {}
 
