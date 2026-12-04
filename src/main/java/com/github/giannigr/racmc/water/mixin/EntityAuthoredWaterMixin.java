@@ -1,10 +1,13 @@
 package com.github.giannigr.racmc.water.mixin;
 
 import com.github.giannigr.racmc.water.AuthoredWater;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.vehicle.Boat;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.NeoForgeMod;
+import net.neoforged.neoforge.common.extensions.IEntityExtension;
 import net.neoforged.neoforge.fluids.FluidType;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -14,9 +17,23 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(Entity.class)
-abstract class EntityAuthoredWaterMixin {
+abstract class EntityAuthoredWaterMixin implements IEntityExtension {
     @Shadow private FluidType forgeFluidTypeOnEyes;
     @Shadow protected abstract void setFluidTypeHeight(FluidType type, double height);
+
+    // Both LocalPlayer's sprint checks and Entity.updateSwimming use the inherited NeoForge predicate.
+    @Override
+    public boolean canStartSwimming() {
+        if (IEntityExtension.super.canStartSwimming()) return true;
+        if (!((Object) this instanceof Player player) || !player.isInWater() || !player.isEyeInFluid(FluidTags.WATER)
+                || player.isPassenger() || player.isSpectator() || player.getAbilities().flying || player.isFallFlying()
+                || !player.canSwimInFluidType(NeoForgeMod.WATER_TYPE.value())
+                || !AuthoredWater.containsFeetAndEyes(player)) return false;
+
+        var level = player.level();
+        var feet = player.blockPosition();
+        return level.getFluidState(feet).isEmpty() && !level.getBlockState(feet).isSuffocating(level, feet);
+    }
 
     @Inject(method = "updateFluidHeightAndDoFluidPushing()V", at = @At("TAIL"))
     private void racmc$fillFromAuthoredWater(CallbackInfo callback) {

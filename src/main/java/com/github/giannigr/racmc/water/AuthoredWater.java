@@ -62,6 +62,13 @@ public final class AuthoredWater {
         return volume != null && volume.contains(point);
     }
 
+    public static boolean containsFeetAndEyes(Entity entity) {
+        var volume = forActor(entity.level(), entity);
+        // Match the native body inset so feet resting flush on a submerged bed still count.
+        return volume != null && volume.contains(entity.position().add(0, .001, 0))
+                && volume.contains(entity.getEyePosition());
+    }
+
     private static @Nullable Volume forActor(Level level, @Nullable Entity actor) {
         var binding = binding(level);
         return binding == null || actor != null && binding.suppress().test(actor) ? null : binding.volume();
