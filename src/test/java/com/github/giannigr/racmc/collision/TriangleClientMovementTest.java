@@ -4,12 +4,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.giannigr.racmc.aridia.AridiaLevel;
+import com.github.giannigr.racmc.aridia.AridiaLiftRoutes;
+import com.github.giannigr.racmc.client.novalis.NovalisPlatformClient;
 import com.github.giannigr.racmc.clank.Rac1ClankCapability.Action;
 import com.github.giannigr.racmc.clank.Rac1ClankClock.Profile;
 import com.github.giannigr.racmc.clank.Rac1ClankEquipment;
 import com.github.giannigr.racmc.clank.Rac1ClankInput;
 import com.github.giannigr.racmc.clank.Rac1ClankMotion;
 import com.github.giannigr.racmc.clank.Rac1ClankNativeCollision;
+import com.github.giannigr.racmc.novalis.platform.NovalisPlatformEntity;
+import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames;
+import com.github.giannigr.racmc.novalis.platform.PlatformCarryNetwork;
+import com.github.giannigr.racmc.novalis.platform.PlatformRoute;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksStoneEntity;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksStoneSupport;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksStones;
@@ -25,6 +32,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.Input;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.game.VecDeltaCodec;
 import net.minecraft.util.profiling.InactiveProfiler;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.entity.Entity;
@@ -53,6 +61,147 @@ import net.neoforged.neoforge.event.level.LevelEvent;
 import org.junit.jupiter.api.Test;
 
 class TriangleClientMovementTest {
+    @Test
+    void aridiaFactoryDeckKeepsTheExactCarryPoseThroughTrackingAndDismount() throws Exception {
+        var level = allocate(ProbeLevel.class);
+        field(Level.class, "isClientSide").setBoolean(level, true);
+        field(Level.class, "dimension").set(level, AridiaLevel.KEY);
+        level.collisionChunksReady = true;
+        var player = player(level);
+        var route = AridiaLiftRoutes.byPlacement(565);
+        var upper = route.stops().getLast();
+        var penultimate = route.stops().getFirst().lerp(upper, 47.0 / 48);
+        var previous = penultimate.add(0, -5.5 / route.travelTicks(), 0);
+
+        var deck = platform(level, route, previous);
+        level.trackedDeck = deck;
+        player.setPos(penultimate);
+        deck.alignLocalRider(penultimate, penultimate.subtract(previous));
+
+        var tracker = new VecDeltaCodec();
+        tracker.setBase(previous);
+        Vec3 rounded = tracker.decode(tracker.encodeX(penultimate), tracker.encodeY(penultimate),
+                tracker.encodeZ(penultimate));
+        assertTrue(penultimate.y - rounded.y > 1E-5, "The native tracked cap is below the accepted cap");
+        deck.lerpTo(rounded.x, rounded.y, rounded.z, 0, 0, 3);
+        deck.tick();
+        deck.tick();
+        Vec3 a = upper.add(1, 0, -2), b = upper.add(1, 0, 2);
+        Vec3 c = upper.add(3, 0, 2), d = upper.add(3, 0, -2);
+        Vec3 e = upper.add(-1, 2.05, -2), f = upper.add(-1, 2.05, 2);
+        Vec3 g = upper.add(1, 2.05, 2), h = upper.add(1, 2.05, -2);
+        var shaft = new TriangleMesh(List.of(new TriangleMesh.Triangle(a, b, c), new TriangleMesh.Triangle(a, c, d),
+                new TriangleMesh.Triangle(e, f, g), new TriangleMesh.Triangle(e, g, h)));
+        LevelTriangleMeshes.register(level, shaft);
+        try {
+            player.move(MoverType.SELF, new Vec3(.2, -.08, 0));
+            Vec3 predicted = player.position();
+            assertTrue(player.onGround());
+
+            deck.alignLocalRider(penultimate, Vec3.ZERO);
+            player.setPos(penultimate);
+            var startBody = player.getBoundingBox();
+            // Replay the old rounded packet against the exact cap with baked geometry in the swept region.
+            Vec3 roundedWalk = new Vec3(penultimate.x + .2, rounded.y, penultimate.z);
+            player.move(MoverType.PLAYER, roundedWalk.subtract(penultimate));
+            assertTrue(TriangleMovement.rejectsEndpoint(player, startBody, roundedWalk));
+
+            player.setPos(penultimate);
+            player.move(MoverType.PLAYER, predicted.subtract(penultimate));
+            assertFalse(TriangleMovement.rejectsEndpoint(player, startBody, predicted),
+                    "The local walk packet crossed the exact native cap: " + predicted);
+            assertEquals(penultimate.y, predicted.y);
+
+            deck.alignLocalRider(upper, upper.subtract(penultimate));
+            player.setPos(upper.add(.8, 0, 0));
+            player.move(MoverType.SELF, new Vec3(.6, -.08, 0));
+            assertEquals(upper.x + 1.4, player.getX(), 1E-9);
+            assertEquals(upper.y, player.getY(), 1E-9);
+            assertFalse(route.deck(upper).intersects(player.getBoundingBox().move(0, -.01, 0)));
+            assertTrue(TriangleMovement.supported(shaft, player.getBoundingBox()));
+        } finally {
+            NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));
+        }
+    }
+
+    @Test
+    void legacyCarryRetiresInOrderWithMissingOrReplacedDeckAndConveyor() throws Exception {
+        var level = allocate(ProbeLevel.class);
+        field(Level.class, "isClientSide").setBoolean(level, true);
+        field(Level.class, "dimension").set(level, AridiaLevel.KEY);
+        var player = player(level);
+        var route = AridiaLiftRoutes.byPlacement(565);
+        Vec3 upper = route.stops().getLast();
+        Vec3 previous = upper.add(0, -.125, 0);
+        Vec3 step = upper.subtract(previous);
+        var originalDeck = platform(level, route, previous);
+        var replacement = platform(level, route, previous);
+        var legacy = new PlatformCarryFrames();
+        var applyCarry = NovalisPlatformClient.class.getDeclaredMethod("applyAcceptedCarry",
+                Player.class, PlatformCarryNetwork.Carry.class);
+        applyCarry.setAccessible(true);
+        var publishPose = NovalisPlatformEntity.class.getDeclaredMethod("publishAcceptedPose",
+                Vec3.class, Vec3.class, List.class);
+        publishPose.setAccessible(true);
+        LevelTriangleMeshes.register(level, new TriangleMesh(List.of()));
+        try {
+            player.setPos(previous);
+            long missing = legacy.add(step);
+            assertEquals(upper, player.position().add(legacy.offset()), "Pre-ACK input rebases to the accepted pose");
+            var applied = (PlatformCarryNetwork.Ack) applyCarry.invoke(null, player,
+                    new PlatformCarryNetwork.Carry(originalDeck.getId(), missing, upper, step));
+            legacy.acknowledge(applied.sequence());
+            assertEquals(upper, player.position());
+            assertEquals(Vec3.ZERO, legacy.offset());
+
+            // An absolute vanilla correction supplies its own baseline; an old receipt cannot consume the next one.
+            long corrected = legacy.add(step);
+            legacy.retireForVanillaTeleport(scope -> false);
+            player.setPos(previous);
+            level.trackedDeck = replacement;
+            long replaced = legacy.add(step);
+            legacy.acknowledge(corrected);
+            assertEquals(step, legacy.offset());
+            applied = (PlatformCarryNetwork.Ack) applyCarry.invoke(null, player,
+                    new PlatformCarryNetwork.Carry(originalDeck.getId(), replaced, upper, step));
+            legacy.acknowledge(applied.sequence());
+            assertEquals(previous, replacement.position(), "An old entity ID cannot align the replacement");
+            assertEquals(upper, player.position());
+            assertEquals(Vec3.ZERO, legacy.offset());
+
+            // The replacement's regular tracked state restores the exact deck without moving the player twice.
+            publishPose.invoke(originalDeck, upper, step, List.of());
+            replacement.getEntityData().assignValues(originalDeck.getEntityData().getNonDefaultValues());
+            assertEquals(upper, replacement.position());
+            assertEquals(upper.y, replacement.getBoundingBox().maxY);
+            assertEquals(upper, player.position());
+
+            long live = legacy.add(step.reverse());
+            applied = (PlatformCarryNetwork.Ack) applyCarry.invoke(null, player,
+                    new PlatformCarryNetwork.Carry(replacement.getId(), live, previous, step.reverse()));
+            legacy.acknowledge(applied.sequence());
+            assertEquals(previous, player.position());
+            assertEquals(previous, replacement.position());
+
+            Vec3 beltStep = new Vec3(.125, 0, 0);
+            long conveyor = legacy.add(beltStep);
+            applied = (PlatformCarryNetwork.Ack) applyCarry.invoke(null, player,
+                    new PlatformCarryNetwork.Carry(PlatformCarryNetwork.GROUND_FLOW, conveyor, Vec3.ZERO, beltStep));
+            legacy.acknowledge(applied.sequence());
+            assertEquals(previous.add(beltStep), player.position());
+            assertEquals(previous, replacement.position());
+            assertEquals(Vec3.ZERO, legacy.offset());
+        } finally {
+            NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));
+        }
+    }
+
+    private static NovalisPlatformEntity platform(ProbeLevel level, PlatformRoute route, Vec3 top) throws Exception {
+        var create = NovalisPlatformEntity.class.getDeclaredMethod("create", Level.class, PlatformRoute.class, Vec3.class);
+        create.setAccessible(true);
+        return (NovalisPlatformEntity) create.invoke(null, level, route, top);
+    }
+
     @Test
     void transformedLocalPlayerPredictsRampAndThinWallWithoutClientStartup() throws Exception {
         var level = allocate(ProbeLevel.class);
@@ -293,6 +442,7 @@ class TriangleClientMovementTest {
         private static final WorldBorder BORDER = new WorldBorder();
         private boolean collisionChunksReady;
         private WaterworksStoneEntity trackedStone;
+        private NovalisPlatformEntity trackedDeck;
         private VoxelShape block;
 
         private ProbeLevel() {
@@ -307,7 +457,13 @@ class TriangleClientMovementTest {
         @Override public ProfilerFiller getProfiler() { return InactiveProfiler.INSTANCE; }
         @Override public BlockState getBlockState(BlockPos pos) { return Blocks.AIR.defaultBlockState(); }
         @Override public FluidState getFluidState(BlockPos pos) { return Fluids.EMPTY.defaultFluidState(); }
-        @Override public List<VoxelShape> getEntityCollisions(Entity entity, AABB bounds) { return List.of(); }
+        @Override public List<VoxelShape> getEntityCollisions(Entity entity, AABB bounds) {
+            return trackedDeck != null && trackedDeck.getBoundingBox().intersects(bounds.inflate(1E-7))
+                    ? List.of(Shapes.create(trackedDeck.getBoundingBox())) : List.of();
+        }
+        @Override public Entity getEntity(int id) {
+            return trackedDeck != null && trackedDeck.getId() == id ? trackedDeck : null;
+        }
         @Override public Iterable<VoxelShape> getBlockCollisions(Entity entity, AABB bounds) {
             return block != null && block.bounds().intersects(bounds) ? List.of(block) : List.of();
         }
