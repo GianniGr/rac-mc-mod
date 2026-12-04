@@ -17,13 +17,23 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
                               Map<TextureKey, List<Rac1Texture>> textures, Rac1LevelVisibility visibility,
                               Rac1LevelFog fog, List<Water> waters,
                               Optional<RilgarSeaMedia.Presentation> rilgarSea,
-                              Optional<AridiaLiquidMedia.Controller> aridiaLiquid) {
+                              Optional<AridiaLiquidMedia.Controller> aridiaLiquid,
+                              Optional<AridiaLiquidMedia.Geometry> aridiaMudGeometry) {
     public Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision revision, Bounds bounds,
                         List<Fragment> terrain, Map<ClassKey, Mesh> scenery, List<Instance> instances,
                         Map<TextureKey, List<Rac1Texture>> textures, Rac1LevelVisibility visibility,
                         Rac1LevelFog fog, List<Water> waters) {
         this(level, generation, revision, bounds, terrain, scenery, instances, textures, visibility, fog,
-                waters, Optional.empty(), Optional.empty());
+                waters, Optional.empty(), Optional.empty(), Optional.empty());
+    }
+
+    public Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision revision, Bounds bounds,
+                        List<Fragment> terrain, Map<ClassKey, Mesh> scenery, List<Instance> instances,
+                        Map<TextureKey, List<Rac1Texture>> textures, Rac1LevelVisibility visibility,
+                        Rac1LevelFog fog, List<Water> waters, Optional<RilgarSeaMedia.Presentation> rilgarSea,
+                        Optional<AridiaLiquidMedia.Controller> aridiaLiquid) {
+        this(level, generation, revision, bounds, terrain, scenery, instances, textures, visibility, fog,
+                waters, rilgarSea, aridiaLiquid, Optional.empty());
     }
 
     public Rac1LevelArt {
@@ -34,6 +44,9 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
         waters = List.copyOf(waters);
         if (level != Rac1ArtLevel.RILGAR_RACE_COURSE || revision != Rac1DiscRevision.NTSC_U_V1_00) {
             rilgarSea = Optional.empty();
+        }
+        if (level != Rac1ArtLevel.ARIDIA || revision != Rac1DiscRevision.NTSC_U_V1_00 || aridiaLiquid.isEmpty()) {
+            aridiaMudGeometry = Optional.empty();
         }
     }
 

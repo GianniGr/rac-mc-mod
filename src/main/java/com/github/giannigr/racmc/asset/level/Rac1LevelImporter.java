@@ -73,21 +73,22 @@ public final class Rac1LevelImporter {
         for (var instance : scenery.instances()) bounds = bounds.union(instance.bounds());
         for (var strip : water) bounds = bounds.union(strip.bounds());
         var rilgarSea = readRilgarSea(level, source, lease, placements, textures);
-        var aridiaLiquid = readAridiaLiquid(level, source, lease);
+        var aridiaLiquid = readAridiaLiquid(level, source, lease, placements);
         var art = new Rac1LevelArt(level, lease.generation(), lease.revision(), bounds, terrain,
                 scenery.meshes(), scenery.instances(), textures.textures(), visibility,
-                Rac1LevelFog.read(source.gameplay()), water, rilgarSea, aridiaLiquid);
+                Rac1LevelFog.read(source.gameplay()), water, rilgarSea,
+                aridiaLiquid.map(AridiaLiquidMedia.Intake::controller), aridiaLiquid.flatMap(AridiaLiquidMedia.Intake::geometry));
         lease.checkValid();
         return art;
     }
 
-    private static Optional<AridiaLiquidMedia.Controller> readAridiaLiquid(Rac1ArtLevel level,
-            Rac1LevelMedia source, Rac1MediaLease lease) throws IOException {
+    private static Optional<AridiaLiquidMedia.Intake> readAridiaLiquid(Rac1ArtLevel level,
+            Rac1LevelMedia source, Rac1MediaLease lease, ByteBuffer placements) throws IOException {
         if (level != Rac1ArtLevel.ARIDIA || lease.revision() != Rac1DiscRevision.NTSC_U_V1_00) {
             return Optional.empty();
         }
         try {
-            return Optional.of(AridiaLiquidMedia.read(source, lease));
+            return Optional.of(AridiaLiquidMedia.read(source, lease, placements));
         } catch (AssetFormatException | IOException unavailable) {
             lease.checkValid();
             LogUtils.getLogger().debug("Original Aridia liquid controller metadata is unavailable", unavailable);

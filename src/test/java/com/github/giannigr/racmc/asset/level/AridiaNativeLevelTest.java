@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.asset.level;
 
+import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.view;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -15,6 +16,7 @@ import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -25,6 +27,44 @@ class AridiaNativeLevelTest {
     @Test
     void aridiaLiquidRejectsAnUnpinnedOverlayOfTheCorrectSize() {
         assertThrows(AssetFormatException.class, () -> AridiaLiquidMedia.decode(ByteBuffer.allocate(1_706_252)));
+    }
+
+    @Test
+    void aridiaMudScalesTheSourceLanesWithoutChangingTheirOrder() throws Exception {
+        var source = view(new byte[Rac1LiquidGrid.ST_BYTES]);
+        source.putFloat(0, 6).putFloat(4, -12).putFloat(8, 24);
+        var scaled = AridiaLiquidMedia.scaledSt(source);
+        assertEquals(1, scaled.getFloat(0));
+        assertEquals(-2, scaled.getFloat(4));
+        assertEquals(4, scaled.getFloat(8));
+        assertEquals(6, source.getFloat(0));
+        source.putFloat(4, Float.NaN);
+        assertThrows(AssetFormatException.class, () -> AridiaLiquidMedia.scaledSt(source));
+    }
+
+    @Test
+    void aridiaMudIncludesTheAuthoredCameraVolumes() throws Exception {
+        int stride = Rac1LevelMobys.STRIDE;
+        var placements = view(new byte[714 * stride]);
+        int row = 713 * stride;
+        placements.putInt(row, stride).putInt(row + 0x18, 854).putInt(row + 0x58, 655);
+        int pvar = 0x100, data = pvar + 656 * 8, cuboids = data + 16;
+        var gameplay = view(new byte[cuboids + 16 + 50 * 128]);
+        gameplay.putInt(0x54, pvar).putInt(0x58, data).putInt(0x60, cuboids).putInt(cuboids, 50);
+        gameplay.putInt(pvar + 655 * 8 + 4, 12);
+        gameplay.putInt(data, 46).putInt(data + 4, 48).putInt(data + 8, 49);
+        for (int id : List.of(46, 48, 49)) {
+            int cube = cuboids + 16 + id * 128;
+            gameplay.putFloat(cube, 1).putFloat(cube + 0x14, 1).putFloat(cube + 0x28, 1);
+            gameplay.putFloat(cube + 0x30, id);
+            gameplay.putFloat(cube + 0x40, 1).putFloat(cube + 0x54, 1).putFloat(cube + 0x68, 1);
+        }
+        var volumes = AridiaLiquidMedia.cameraVolumes(gameplay, placements);
+        var group = new AridiaLiquidMedia.Group(new Rac1LiquidGrid(24, 160_000, List.of()), volumes.getFirst());
+        assertTrue(group.cameraAllows(47, 0, 0)); // Inclusive face on the original cuboid.
+        assertFalse(group.cameraAllows(48, 0, 0));
+        gameplay.putInt(data, -1);
+        assertThrows(AssetFormatException.class, () -> AridiaLiquidMedia.cameraVolumes(gameplay, placements));
     }
 
     @Test
@@ -40,8 +80,14 @@ class AridiaNativeLevelTest {
                 if (lease.revision() == Rac1DiscRevision.NTSC_U_V1_00) {
                     assertEquals(new AridiaLiquidMedia.Controller(0x2ea198, 0x2a4058, 0x24f748, 0x24fa80),
                             art.aridiaLiquid().orElseThrow());
+                    var groups = art.aridiaMudGeometry().orElseThrow().groups();
+                    assertEquals(List.of(57, 31, 20, 17, 2, 1, 8),
+                            groups.stream().map(group -> group.grid().blocks().size()).toList());
+                    assertEquals(List.of(46, 48, 48, 48, 48, 48, 49),
+                            groups.stream().map(group -> group.cameraVolume().cuboid()).toList());
                 } else {
                     assertTrue(art.aridiaLiquid().isEmpty());
+                    assertTrue(art.aridiaMudGeometry().isEmpty());
                 }
                 var collision = Rac1StaticCollision.load(lease, AridiaLevel.SOURCE_LEVEL_ID, AridiaLevel.COLLISION);
                 System.out.printf("%s art=%s/%s/%s collision=%s bounds=%s elapsed=%.3fs%n",
