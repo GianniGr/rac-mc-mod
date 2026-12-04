@@ -21,16 +21,7 @@ public final class RilgarSeaMedia {
     // ReRAC ae1e343 (ISC), docs/plan/world_animation.md §3.3 and rc-formats/src/sea.rs.
     private static final int NTSC_STATE = 0x211b20;
     private static final int NTSC_ST_BLOCK = 0x1cb380;
-    private static final int BLOCK_CELLS = 7;
-    private static final int BLOCK_POINTS = BLOCK_CELLS + 1;
-    private static final int STRIP_VERTICES = 124;
-    private static final int COLOR_BLOCK_BYTES = 0x200;
-
-    public record Vertex(float x, float y, float s, float t, int gsRgba) {}
-
-    public record Block(int id, List<Vertex> strip) {
-        public Block { strip = List.copyOf(strip); }
-    }
+    private static final int NTSC_UPDATE = 0x316110;
 
     /** Native FX frame references, before CLUT blending and upload. */
     public record Animation(int ticksPerFrame, List<TextureKey> frames) {
@@ -39,12 +30,14 @@ public final class RilgarSeaMedia {
 
     public record Fog(float near, float far, float nearIntensity, float farIntensity, int rgb) {}
 
-    public record Sea(float initialHeight, float cullDistanceSquared, List<Block> blocks,
-                      Animation animation, Fog fog, List<Integer> cameraExclusionCuboids) {
+    public record Sea(Rac1LiquidGrid grid, Animation animation, Fog fog, List<Integer> cameraExclusionCuboids) {
         public Sea {
-            blocks = List.copyOf(blocks);
             cameraExclusionCuboids = List.copyOf(cameraExclusionCuboids);
         }
+
+        public float initialHeight() { return grid.initialHeight(); }
+        public float cullDistanceSquared() { return grid.cullDistanceSquared(); }
+        public List<Rac1LiquidGrid.Block> blocks() { return grid.blocks(); }
     }
 
     /** Source-level camera exclusion, using the authored world-to-cuboid inverse. */
@@ -66,6 +59,12 @@ public final class RilgarSeaMedia {
         public boolean cameraAllows(float sourceX, float sourceY, float sourceZ) {
             return Float.isFinite(sourceX) && Float.isFinite(sourceY) && Float.isFinite(sourceZ)
                     && exclusions.stream().noneMatch(box -> box.contains(sourceX, sourceY, sourceZ));
+        }
+
+        /** Candidate strips after the class camera gate and common range test, before the native frustum check. */
+        public List<Rac1LiquidGrid.Block> blocksInRange(float sourceX, float sourceY, float sourceZ, float height) {
+            if (!cameraAllows(sourceX, sourceY, sourceZ)) return List.of();
+            return sea.grid.blocksInRange(sourceX, sourceY, sourceZ, height);
         }
     }
 
@@ -139,6 +138,7 @@ public final class RilgarSeaMedia {
 
     static Sea decode(ByteBuffer bytes, List<Integer> exclusions) throws AssetFormatException {
         var overlay = Rac1LevelWater.overlay(bytes);
+        verifyController(overlay);
         var state = Rac1LevelWater.section(overlay, NTSC_STATE, 0x40);
         float x = finite(state, 0), y = finite(state, 4), z = finite(state, 8);
         float distanceSquared = finite(state, 0xc);
@@ -147,9 +147,6 @@ public final class RilgarSeaMedia {
         int first = u16(state, 0x3c), count = u8(state, 0x3e), period = u8(state, 0x33);
         require(width == 42 && height == 35 && dx == 30 && dy == 30 && distanceSquared > 0
                 && first == 43 && count == 16 && period == 15, "Unverified NTSC Rilgar sea state");
-        float farX = x + width * dx, farY = y + height * dy;
-        require(farX > x && farY > y && Float.isFinite(farX) && Float.isFinite(farY),
-                "Invalid Rilgar sea extent");
         var fog = new Fog(finite(state, 0x20), finite(state, 0x24), finite(state, 0x28), finite(state, 0x2c),
                 u8(state, 0x30) << 16 | u8(state, 0x31) << 8 | u8(state, 0x32));
         require(fog.near >= 0 && fog.far > fog.near && fog.nearIntensity >= 0 && fog.nearIntensity <= 255
@@ -157,36 +154,46 @@ public final class RilgarSeaMedia {
         var frames = new ArrayList<TextureKey>(count);
         for (int id = first; id < first + count; id++) frames.add(new TextureKey(TextureTable.FX, id));
 
-        int columns = width / BLOCK_CELLS;
-        int blockCount = columns * (height / BLOCK_CELLS);
+        int blockCount = (width / Rac1LiquidGrid.BLOCK_CELLS) * (height / Rac1LiquidGrid.BLOCK_CELLS);
         var flags = Rac1LevelWater.section(overlay, state.getInt(0x38), blockCount);
-        var colors = Rac1LevelWater.section(overlay, state.getInt(0x34), blockCount * COLOR_BLOCK_BYTES);
-        var indices = Rac1LevelWater.section(overlay, NTSC_ST_BLOCK - 0x100, STRIP_VERTICES * Short.BYTES);
-        var st = Rac1LevelWater.section(overlay, NTSC_ST_BLOCK + 0x10, STRIP_VERTICES * 2 * Float.BYTES);
-        var local = new ArrayList<Vertex>(STRIP_VERTICES);
-        for (int i = 0; i < STRIP_VERTICES; i++) {
-            int offset = indices.getShort(i * Short.BYTES);
-            require(offset >= 0 && offset % 8 == 0 && offset / 8 < BLOCK_POINTS * BLOCK_POINTS,
-                    "Invalid Rilgar sea strip point");
-            int point = offset / 8;
-            local.add(new Vertex((point % BLOCK_POINTS) * dx, (point / BLOCK_POINTS) * dy,
-                    finite(st, i * 8), finite(st, i * 8 + 4), 0));
-        }
-        var blocks = new ArrayList<Block>(blockCount);
-        for (int id = 0; id < blockCount; id++) {
-            if (flags.get(id) == 0) continue;
-            float left = x + (id % columns) * BLOCK_CELLS * dx;
-            float top = y + (id / columns) * BLOCK_CELLS * dy;
-            var strip = new ArrayList<Vertex>(STRIP_VERTICES);
-            for (int i = 0; i < STRIP_VERTICES; i++) {
-                var vertex = local.get(i);
-                strip.add(new Vertex(left + vertex.x, top + vertex.y, vertex.s, vertex.t,
-                        colors.getInt(id * COLOR_BLOCK_BYTES + 0x10 + i * Integer.BYTES)));
+        var colors = Rac1LevelWater.section(overlay, state.getInt(0x34), blockCount * Rac1LiquidGrid.COLOR_BLOCK_BYTES);
+        var indices = Rac1LevelWater.section(overlay, NTSC_ST_BLOCK - 0x100, Rac1LiquidGrid.ORDER_BYTES);
+        var st = Rac1LevelWater.section(overlay, NTSC_ST_BLOCK + 0x10, Rac1LiquidGrid.ST_BYTES);
+        // The NTSC class passes 1.0 to its ST initializer.
+        var grid = Rac1LiquidGrid.decode(x, y, z, dx, dy, width, height, distanceSquared, flags, colors, indices, st);
+        require(!grid.blocks().isEmpty(), "Missing enabled Rilgar sea blocks");
+        return new Sea(grid, new Animation(period, frames), fog, exclusions);
+    }
+
+    /** Class identity and EE calls retained in r8690/r8706. These do not identify a consumed GS packet. */
+    private static void verifyController(List<Rac1LevelWater.Section> overlay) throws AssetFormatException {
+        require(overlay.size() == 7, "Unexpected Rilgar sea overlay sections");
+        var table = overlay.get(3).data();
+        int at = 0, matches = 0;
+        while (fits(table, at, 12) && table.getInt(at) != -1) {
+            if (table.getInt(at) == CLASS_ID) {
+                require(table.getInt(at + 4) == NTSC_UPDATE, "Unverified NTSC Rilgar sea handler");
+                matches++;
             }
-            blocks.add(new Block(id, strip));
+            at += 12;
         }
-        require(!blocks.isEmpty(), "Missing enabled Rilgar sea blocks");
-        return new Sea(z, distanceSquared, blocks, new Animation(period, frames), fog, exclusions);
+        require(fits(table, at, 12) && matches == 1, "Missing or duplicate NTSC Rilgar sea controller");
+        var text = overlay.get(6);
+        requireCall(text, 0x316148, 0x2ce110);
+        requireCall(text, 0x3160e4, 0x2ce830);
+        requireCall(text, 0x2ce83c, 0x2ce130);
+        requireCall(text, 0x2ce85c, 0x2775c8);
+        requireCall(text, 0x2ce864, 0x277900);
+        requireCall(text, 0x2ce86c, 0x2ce720);
+    }
+
+    private static void requireCall(Rac1LevelWater.Section text, int site, int target) throws AssetFormatException {
+        int offset = site - text.address();
+        require(fits(text.data(), offset, 8) && fits(text.data(), target - text.address(), 4),
+                "Missing NTSC Rilgar sea code range");
+        int instruction = text.data().getInt(offset);
+        require(instruction >>> 26 == 3 && (instruction & 0x03ffffff) << 2 == target,
+                "Unverified NTSC Rilgar sea call");
     }
 
     static List<Integer> exclusions(ByteBuffer gameplay, ByteBuffer placements) throws AssetFormatException {

@@ -3,7 +3,7 @@ package com.github.giannigr.racmc.asset.level;
 import java.util.Arrays;
 import java.util.List;
 
-/** Source RGB24 for the L05 liquid grid; this stage does not assign GPU blend or depth state. */
+/** Source RGB24 for an original liquid grid; this stage does not assign GPU blend or depth state. */
 public final class Rac1LiquidGridImage {
     public static final int SIDE = 64;
     public static final int RGB_BYTES = SIDE * SIDE * 3;
