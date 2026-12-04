@@ -15,30 +15,22 @@ class Rac1LedgeShimmyTest {
     private static final Controls BOTH = new Controls(false, false, false, false, true, true);
 
     @Test
-    void cameraYawConvertsTheStickButTheGripDeterminesTheSide() {
+    void gripDeterminesTheSideAndChangingDirectionRestartsTheStep() {
         var shimmy = new Rac1LedgeShimmy();
-        assertEquals(-1, shimmy.direction(LEFT, -90, OUT).z);
-        assertEquals(Vec3.ZERO, shimmy.direction(LEFT, 90, OUT), "Reverse must pass back through stationary hang");
-        assertEquals(1, shimmy.direction(LEFT, 90, OUT).z);
-        assertEquals(Vec3.ZERO, shimmy.direction(BOTH, 90, OUT));
-        assertEquals(1, shimmy.direction(RIGHT, -90, OUT).z);
-    }
-
-    @Test
-    void entryIsStrictAtFortyFiveDegreesAndContinuationIncludesTheBoundary() {
-        var shimmy = new Rac1LedgeShimmy();
-        assertEquals(Vec3.ZERO, shimmy.direction(FORWARD_LEFT, -90, OUT));
-        assertEquals(-1, shimmy.direction(LEFT, -90, OUT).z);
-        assertEquals(-1, shimmy.direction(FORWARD_LEFT, -90, OUT).z);
-        assertEquals(Vec3.ZERO, shimmy.direction(BOTH, -90, OUT));
-        assertEquals(Vec3.ZERO, shimmy.direction(FORWARD_LEFT, -90, OUT));
+        assertEquals(-1, shimmy.direction(LEFT, OUT).z);
+        assertEquals(-1, shimmy.direction(FORWARD_LEFT, OUT).z);
+        for (int step = 0; step < 3; step++) shimmy.displacement(Vec3.ZERO, new Vec3(0, 0, -.3), 1);
+        assertEquals(1, shimmy.direction(RIGHT, OUT).z);
+        assertEquals(0, shimmy.displacement(Vec3.ZERO, new Vec3(0, 0, .3), 1).lengthSqr());
+        assertEquals(Vec3.ZERO, shimmy.direction(BOTH, OUT));
+        assertEquals(-1, shimmy.direction(LEFT, new Vec3(0, 0, 1)).x);
     }
 
     @Test
     void midpointMotionUsesTheSignedHalfRateWithoutConsumingTheLookaheadAsDisplacement() {
         var shimmy = new Rac1LedgeShimmy();
         var beside = new Vec3(0, 6, .30);
-        shimmy.direction(RIGHT, -90, OUT);
+        shimmy.direction(RIGHT, OUT);
         double peak = 0;
         boolean reversed = false;
         int stopped = 0;

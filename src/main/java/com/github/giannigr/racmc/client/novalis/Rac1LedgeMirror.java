@@ -5,26 +5,27 @@ import com.github.giannigr.racmc.clank.Rac1ClankNativeCollision;
 import com.github.giannigr.racmc.client.gold.Rac1GoldBoltClient;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.Rac1LedgeNetwork;
+import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.Channel;
 import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.Frame;
+import com.github.giannigr.racmc.collision.Rac1LedgeProbe;
 import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.crank.CrankNetwork;
 import com.github.giannigr.racmc.kerwan.KerwanCablePose;
-import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import com.github.giannigr.racmc.novalis.traversal.WallJumpClient;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
 import com.github.giannigr.racmc.swingshot.SwingshotNetwork;
-import java.util.ArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.BlockPos;
+import net.minecraft.network.Connection;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
@@ -38,11 +39,17 @@ public final class Rac1LedgeMirror {
     private static long rejectedEpoch;
     private static long serial = -1;
     private static long received;
-    private static boolean shimmyChannel;
+    private static Channel channel = Channel.BASE;
 
-    static {
-        Rac1LedgeTraversal.installMirror(Rac1LedgeMirror::travel);
-        Rac1LedgeNetwork.receiveOnClient(Rac1LedgeMirror::accept);
+    @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
+    public static final class Setup {
+        @SubscribeEvent
+        private static void setup(FMLClientSetupEvent event) {
+            event.enqueueWork(() -> {
+                Rac1LedgeTraversal.installMirror(Rac1LedgeMirror::travel);
+                Rac1LedgeNetwork.receiveOnClient(Rac1LedgeMirror::accept);
+            });
+        }
     }
 
     private Rac1LedgeMirror() {}
@@ -59,29 +66,25 @@ public final class Rac1LedgeMirror {
         var controls = new Rac1LedgeNetwork.Input(frame.epoch(), ++serial,
                 keys.keyJump.isDown(), keys.keyShift.isDown(), keys.keyDown.isDown());
         boolean held = playback.holding() && age() <= Rac1LedgeNetwork.TIMEOUT && compatible();
-        if (shimmyChannel && held
-                && connection.hasChannel(Rac1LedgeNetwork.ShimmyInput.TYPE)) {
-            PacketDistributor.sendToServer(new Rac1LedgeNetwork.ShimmyInput(controls, playback.appliedHoldTick(),
-                    keys.keyUp.isDown(), keys.keyLeft.isDown(), keys.keyRight.isDown()));
-        } else {
-            PacketDistributor.sendToServer(controls);
-        }
+        PacketDistributor.sendToServer(channel.encode(controls, held ? playback.appliedHoldTick() : -1,
+                keys.keyUp.isDown(), keys.keyLeft.isDown(), keys.keyRight.isDown()));
         if (held) {
             event.getInput().shiftKeyDown = false; // Crouch is the drop command; retain the standing collision box.
         }
     }
 
-    private static void accept(Frame frame, boolean shimmy) {
+    private static void accept(Connection source, Frame frame, Channel offered) {
         sync();
-        if (!frame.valid() || !matchesLocal(frame) || frame.epoch() <= rejectedEpoch) return;
+        if (connection == null || connection.getConnection() != source || !supports(offered)
+                || !frame.valid() || !matchesLocal(frame) || frame.epoch() <= rejectedEpoch) return;
         var current = playback.current();
         boolean opensEpoch = current == null || frame.epoch() != current.epoch();
-        if (!opensEpoch && shimmy != shimmyChannel) return;
+        if (!opensEpoch && offered != channel) return;
         if (!compatible()) playback.arbitrate(true);
         if (!playback.receive(frame, serial)) return;
         if (opensEpoch) {
             serial = -1;
-            shimmyChannel = shimmy;
+            channel = offered;
         }
         received = local.level().getGameTime();
     }
@@ -110,23 +113,10 @@ public final class Rac1LedgeMirror {
     private static boolean apply(Frame endpoint) {
         var delta = endpoint.feet().subtract(local.position());
         if (delta.lengthSqr() > 2.25) return false;
-        var level = local.clientLevel;
-        var mesh = LevelTriangleMeshes.get(level).orElseThrow();
         var body = local.getBoundingBox();
-        var target = body.move(delta);
-        var sweep = body.expandTowards(delta);
-        var chunks = sweep.inflate(1);
-        if (!level.hasChunksAt(BlockPos.containing(chunks.minX, chunks.minY, chunks.minZ),
-                BlockPos.containing(chunks.maxX, chunks.maxY, chunks.maxZ))
-                || !level.getWorldBorder().isWithinBounds(sweep) || level.containsAnyLiquid(sweep.deflate(1e-6))
-                || mesh.overlaps(target) || !level.noCollision(local, target)
-                || endpoint.onGround() && !TriangleMovement.supported(mesh, target)) return false;
-        var shapes = new ArrayList<>(level.getEntityCollisions(local, sweep));
-        level.getBlockCollisions(local, sweep).forEach(shapes::add);
-        var pieces = NovalisMechanismCollision.pieces(level, sweep);
-        if (pieces.stream().anyMatch(piece -> piece.overlaps(target))
-                || !TriangleMovement.reaches(TriangleMovement.resolve(mesh, pieces, body, delta, shapes, false, 0)
-                        .displacement(), delta)) return false;
+        var baked = LevelTriangleMeshes.baked(local.clientLevel);
+        if (baked == null || endpoint.onGround() && !TriangleMovement.supported(baked, body.move(delta))
+                || !Rac1LedgeProbe.clearTravel(local, body, delta)) return false;
         local.setPos(endpoint.feet());
         local.setOnGround(endpoint.onGround());
         local.setDeltaMovement(Vec3.ZERO);
@@ -149,7 +139,11 @@ public final class Rac1LedgeMirror {
     private static boolean ready() {
         var current = playback.current();
         return current != null && current.epoch() > rejectedEpoch && matchesLocal(current)
-                && connection.hasChannel(Rac1LedgeNetwork.Input.TYPE) && connection.hasChannel(Rac1LedgeNetwork.Frame.TYPE);
+                && supports(channel);
+    }
+
+    private static boolean supports(Channel offered) {
+        return Channel.negotiate(offered == Channel.SHIMMY, connection::hasChannel) == offered;
     }
 
     private static boolean matchesLocal(Frame frame) {
@@ -175,7 +169,7 @@ public final class Rac1LedgeMirror {
         if (current != null) rejectedEpoch = current.epoch();
         if (!sameConnection) rejectedEpoch = 0;
         playback = new Rac1LedgePlayback();
-        shimmyChannel = false;
+        channel = Channel.BASE;
         serial = -1;
         local = game.player;
         connection = game.getConnection();

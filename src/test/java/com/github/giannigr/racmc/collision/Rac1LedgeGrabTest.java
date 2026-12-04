@@ -41,6 +41,7 @@ class Rac1LedgeGrabTest {
         assertEquals(Status.MISS, find(APPROACH, lines(mesh(false, true))).status());
         assertEquals(Status.REJECTED, Rac1LedgeProbe.find(APPROACH, .75, id -> 0x69, ledge).status());
         assertEquals(Status.REJECTED, Rac1LedgeProbe.find(APPROACH, .75, id -> 0x6c, ledge).status());
+        assertEquals(Status.REJECTED, Rac1LedgeProbe.find(APPROACH, .75, id -> 0x83, ledge).status());
         assertEquals(new Rac1LedgeProbe.Result(Phase.EDGE, Status.REJECTED, null),
                 find(APPROACH, (from, to, mode) -> from.y - to.y == .75
                         ? new Ray(Status.HIT, new TriangleMesh.RayHit(0, .5, from.lerp(to, .5), UP))

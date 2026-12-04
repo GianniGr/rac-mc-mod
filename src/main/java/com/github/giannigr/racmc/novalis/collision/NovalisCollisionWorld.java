@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.asset.level.RilgarButtonGeometry;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.OriginalCollisionGenerator;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
+import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
@@ -232,7 +233,10 @@ public final class NovalisCollisionWorld {
     public static void loaded(LevelEvent.Load event) {
         if (event.getLevel() instanceof ServerLevel level) {
             var prepared = ACTIVE.getOrDefault(level.getServer(), Map.of()).get(level.dimension());
-            if (prepared != null) prepared.attach(level);
+            if (prepared != null) {
+                prepared.attach(level);
+                Rac1LedgeTraversal.enroll(level, prepared.mesh(), prepared.identity(), null, player -> false);
+            }
         }
     }
 

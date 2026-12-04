@@ -46,8 +46,8 @@ public final class Rac1LedgeTraversal {
     }
 
     private record Enrollment(Prepared geometry, Predicate<ServerPlayer> competing, @Nullable Site site) {
-        boolean shimmy() {
-            return site != null && site.shimmy();
+        boolean allowsShimmy() {
+            return site == null || site.shimmy();
         }
     }
 
@@ -55,6 +55,7 @@ public final class Rac1LedgeTraversal {
         final Enrollment enrollment;
         final ServerLevel level;
         final ServerGamePacketListenerImpl connection;
+        final Rac1LedgeNetwork.Channel channel;
         final Rac1LedgeActor actor;
         final Rac1LedgeNetwork.Controls input;
         long sampled = -1;
@@ -64,10 +65,11 @@ public final class Rac1LedgeTraversal {
         @Nullable Rac1LedgeActor.AcceptedEndpoint endpoint;
         @Nullable AABB body;
 
-        Session(Enrollment enrollment, ServerPlayer player, Rac1LedgeActor actor) {
+        Session(Enrollment enrollment, ServerPlayer player, Rac1LedgeActor actor, Rac1LedgeNetwork.Channel channel) {
             this.enrollment = enrollment;
             level = player.serverLevel();
             connection = player.connection;
+            this.channel = channel;
             this.actor = actor;
             input = new Rac1LedgeNetwork.Controls(actor.epoch());
         }
@@ -77,11 +79,11 @@ public final class Rac1LedgeTraversal {
             var phase = applied == null ? Rac1LedgeNetwork.Phase.IDLE
                     : applied.released() ? Rac1LedgeNetwork.Phase.RELEASE : Rac1LedgeNetwork.Phase.HOLD;
             if (phase != Rac1LedgeNetwork.Phase.HOLD) input.cutShimmy();
-            else if (enrollment.shimmy()) input.recordHeldFrame(tick);
+            else if (channel == Rac1LedgeNetwork.Channel.SHIMMY) input.recordHeldFrame(tick);
             var frame = new Rac1LedgeNetwork.Frame(player.getId(), player.getUUID(), player.level().dimension().location(),
                     enrollment.geometry.identity(), actor.epoch(), tick, input.acknowledged(), phase,
                     player.position(), player.onGround());
-            connection.send(enrollment.shimmy() ? new Rac1LedgeNetwork.ShimmyFrame(frame) : frame);
+            connection.send(channel.encode(frame));
             published = tick;
             mirrored = phase == Rac1LedgeNetwork.Phase.HOLD;
         }
@@ -90,7 +92,7 @@ public final class Rac1LedgeTraversal {
 
     private Rac1LedgeTraversal() {}
 
-    /** Call after exact admission. A null site retains the existing shared baked-grab policy for that level. */
+    /** Call after exact admission. A null site enables the shared baked grab, climb and shimmy probes. */
     public static boolean enroll(ServerLevel level, TriangleMesh expectedMesh, NovalisCollisionIdentity expectedIdentity,
                                  @Nullable Site site, Predicate<ServerPlayer> competing) {
         if (!level.getServer().isSameThread()) return false;
@@ -125,7 +127,7 @@ public final class Rac1LedgeTraversal {
         if (session.driven == tick) return ownsPacket(server);
         session.driven = tick;
         session.endpoint = null;
-        var controls = session.input.at(tick, session.enrollment.shimmy());
+        var controls = session.input.at(tick, session.channel == Rac1LedgeNetwork.Channel.SHIMMY);
         if (controls == null) {
             release(server, session, tick);
             if (session.published < 0 || tick - session.published >= 20) session.publish(server, tick);
@@ -195,7 +197,8 @@ public final class Rac1LedgeTraversal {
         if (!level.getServer().isSameThread()) return false;
         var session = SESSIONS.get(player);
         return session != null && session.level == level && session.enrollment == LEVELS.get(level)
-                && session.connection == player.connection && session.actor.holding();
+                && session.connection == player.connection && session.actor.holding()
+                && NovalisCollisionWorld.activeOriginal(level).orElse(null) == session.enrollment.geometry;
     }
 
     static void accept(ServerPlayer player, Rac1LedgeNetwork.Input input) {
@@ -205,7 +208,7 @@ public final class Rac1LedgeTraversal {
 
     static void accept(ServerPlayer player, Rac1LedgeNetwork.ShimmyInput input) {
         var session = session(player, false);
-        if (session == null || !session.enrollment.shimmy()) return;
+        if (session == null || session.channel != Rac1LedgeNetwork.Channel.SHIMMY) return;
         long tick = player.level().getGameTime();
         if (session.actor.holding()) {
             session.input.offer(input, tick);
@@ -219,21 +222,25 @@ public final class Rac1LedgeTraversal {
         if (!level.getServer().isSameThread()) return null;
         var enrollment = LEVELS.get(level);
         var current = SESSIONS.get(player);
-        if (enrollment == null || player.connection == null
-                || NovalisCollisionWorld.activeOriginal(level).orElse(null) != enrollment.geometry
-                || !player.connection.hasChannel(Rac1LedgeNetwork.Input.TYPE)
-                || !player.connection.hasChannel(Rac1LedgeNetwork.Frame.TYPE)
-                || enrollment.shimmy() && (!player.connection.hasChannel(Rac1LedgeNetwork.ShimmyInput.TYPE)
-                        || !player.connection.hasChannel(Rac1LedgeNetwork.ShimmyFrame.TYPE))) {
+        var connection = player.connection;
+        if (enrollment == null || connection == null
+                || NovalisCollisionWorld.activeOriginal(level).orElse(null) != enrollment.geometry) {
+            invalidate(player);
+            return null;
+        }
+        var channel = Rac1LedgeNetwork.Channel.negotiate(enrollment.allowsShimmy(), connection::hasChannel);
+        if (channel == null || channel != Rac1LedgeNetwork.Channel.SHIMMY && enrollment.site != null
+                && enrollment.site.shimmy()) {
             invalidate(player);
             return null;
         }
         if (current != null && current.level == level && current.enrollment == enrollment
-                && current.connection == player.connection) return current;
+                && current.connection == connection && current.channel == channel) return current;
         invalidate(player);
         if (!create || !available(player, enrollment)) return null;
         var site = enrollment.site;
-        var next = new Session(enrollment, player, Rac1LedgeActor.attach(player, site == null ? null : site.bounds()).orElseThrow());
+        var actor = Rac1LedgeActor.attach(player, site == null ? null : site.bounds()).orElseThrow();
+        var next = new Session(enrollment, player, actor, channel);
         SESSIONS.put(player, next);
         return next;
     }

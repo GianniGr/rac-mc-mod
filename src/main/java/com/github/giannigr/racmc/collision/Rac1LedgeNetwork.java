@@ -5,7 +5,8 @@ import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.BiConsumer;
+import java.util.function.Predicate;
+import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -15,6 +16,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import org.jetbrains.annotations.Nullable;
 
 /** Optional input and accepted local pose. Clients cannot propose an anchor, position or motion. */
 @SuppressWarnings("removal")
@@ -22,6 +24,23 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 public final class Rac1LedgeNetwork {
     public static final int TIMEOUT = 4;
     public enum Phase { IDLE, HOLD, RELEASE }
+
+    public enum Channel {
+        BASE, SHIMMY;
+
+        public static @Nullable Channel negotiate(boolean allowShimmy, Predicate<CustomPacketPayload.Type<?>> supported) {
+            if (!supported.test(Input.TYPE) || !supported.test(Frame.TYPE)) return null;
+            return allowShimmy && supported.test(ShimmyInput.TYPE) && supported.test(ShimmyFrame.TYPE) ? SHIMMY : BASE;
+        }
+
+        CustomPacketPayload encode(Frame frame) {
+            return this == SHIMMY ? new ShimmyFrame(frame) : frame;
+        }
+
+        public CustomPacketPayload encode(Input base, long holdTick, boolean forward, boolean left, boolean right) {
+            return this == SHIMMY && holdTick >= 0 ? new ShimmyInput(base, holdTick, forward, left, right) : base;
+        }
+    }
 
     public record Input(long epoch, long serial, boolean jump, boolean crouch, boolean back)
             implements CustomPacketPayload {
@@ -164,11 +183,16 @@ public final class Rac1LedgeNetwork {
         }
     }
 
-    private static BiConsumer<Frame, Boolean> receiver = (frame, shimmy) -> {};
+    @FunctionalInterface
+    public interface ClientReceiver {
+        void receive(Connection source, Frame frame, Channel channel);
+    }
+
+    private static ClientReceiver receiver = (source, frame, channel) -> {};
 
     private Rac1LedgeNetwork() {}
 
-    public static void receiveOnClient(BiConsumer<Frame, Boolean> listener) {
+    public static void receiveOnClient(ClientReceiver listener) {
         receiver = listener;
     }
 
@@ -178,12 +202,14 @@ public final class Rac1LedgeNetwork {
         channel.playToServer(Input.TYPE, Input.CODEC, (input, context) -> {
             if (context.player() instanceof ServerPlayer player) Rac1LedgeTraversal.accept(player, input);
         });
-        channel.playToClient(Frame.TYPE, Frame.CODEC, (frame, context) -> receiver.accept(frame, false));
+        channel.playToClient(Frame.TYPE, Frame.CODEC,
+                (frame, context) -> receiver.receive(context.connection(), frame, Channel.BASE));
         var shimmy = event.registrar("ledge-shimmy-1").optional();
         shimmy.playToServer(ShimmyInput.TYPE, ShimmyInput.CODEC, (input, context) -> {
             if (context.player() instanceof ServerPlayer player) Rac1LedgeTraversal.accept(player, input);
         });
-        shimmy.playToClient(ShimmyFrame.TYPE, ShimmyFrame.CODEC, (frame, context) -> receiver.accept(frame.base(), true));
+        shimmy.playToClient(ShimmyFrame.TYPE, ShimmyFrame.CODEC,
+                (frame, context) -> receiver.receive(context.connection(), frame.base(), Channel.SHIMMY));
     }
 
     private static ResourceLocation id(String key) {
