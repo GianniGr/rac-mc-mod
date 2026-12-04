@@ -7,6 +7,7 @@ import com.github.giannigr.racmc.asset.level.NovalisChairmanBridgeMedia;
 import com.github.giannigr.racmc.asset.level.NovalisWaterworksMedia;
 import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.asset.level.RilgarButtonGeometry;
+import com.github.giannigr.racmc.asset.level.RilgarFloatMedia;
 import com.github.giannigr.racmc.asset.level.RilgarLiftMedia;
 import com.github.giannigr.racmc.asset.level.RilgarRacerMedia;
 import com.github.giannigr.racmc.asset.level.RilgarSewerMedia;
@@ -54,7 +55,8 @@ public final class NovalisCollisionMedia {
                            @Nullable NovalisChairmanBridgeMedia.Geometry chairmanBridge,
                            @Nullable AuthoredVersaTargets rilgarSewerTargets,
                            Optional<RilgarButtonGeometry.Prepared> rilgarButtons,
-                           @Nullable RilgarTaxiMedia rilgarStandingTaxi) {
+                           @Nullable RilgarTaxiMedia rilgarStandingTaxi,
+                           @Nullable RilgarFloatMedia.Definition rilgarFloat) {
         public Prepared {
             cables = List.copyOf(cables);
             rilgarLifts = List.copyOf(rilgarLifts);
@@ -70,6 +72,10 @@ public final class NovalisCollisionMedia {
                     || rilgarSewerTargets != RilgarSewerMedia.PLACEMENTS)) {
                 throw new IllegalArgumentException("Invalid sewer targets for original collision profile");
             }
+            if (rilgarFloat != null && (profile != RilgarCollisionProfile.DISTRICT
+                    || rilgarFloat.baked() != collision.mesh())) {
+                throw new IllegalArgumentException("Invalid row-1041 float for original collision profile");
+            }
         }
 
         public Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
@@ -81,7 +87,7 @@ public final class NovalisCollisionMedia {
                         Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
                         List<KerwanCableLayout.Route> cables) {
             this(profile, identity, collision, waterworks, cables, List.of(),
-                    null, null, null, null, Optional.empty(), null);
+                    null, null, null, null, Optional.empty(), null, null);
         }
 
         public TriangleMesh mesh() {
@@ -176,7 +182,8 @@ public final class NovalisCollisionMedia {
                          includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall, bridge,
                          prepareSewerTargets(profile, collision, lease),
                          prepareRilgarButtons(profile, collision, lease),
-                         prepareStandingTaxi(profile, collision, lease)));
+                         prepareStandingTaxi(profile, collision, lease),
+                         prepareFloat(profile, collision, lease)));
             }
             lease.checkValid();
         }
@@ -203,6 +210,17 @@ public final class NovalisCollisionMedia {
         } catch (AssetFormatException | DiscFormatException | WadFormatException | IOException failure) {
             LogUtils.getLogger().warn("Standing Rilgar taxi hull or rails could not be verified; seated service remains available",
                     failure);
+            return null;
+        }
+    }
+
+    private static @Nullable RilgarFloatMedia.Definition prepareFloat(OriginalCollisionProfile profile,
+            Rac1StaticCollision.Result collision, Rac1MediaLease lease) {
+        if (profile != RilgarCollisionProfile.DISTRICT) return null;
+        try {
+            return RilgarFloatMedia.prepare(lease, collision);
+        } catch (AssetFormatException | DiscFormatException | WadFormatException | IOException failure) {
+            LogUtils.getLogger().warn("Original Rilgar row-1041 float geometry could not be verified", failure);
             return null;
         }
     }
