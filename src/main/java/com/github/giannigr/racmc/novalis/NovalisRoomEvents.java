@@ -1,10 +1,12 @@
 package com.github.giannigr.racmc.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.ship.travel.ShipTravelNetwork;
 import java.util.Locale;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -43,6 +45,28 @@ public final class NovalisRoomEvents {
                 .then(Commands.literal("enter_gold_room").requires(source -> source.hasPermission(2))
                         .executes(context -> reportEntry(context.getSource(),
                         NovalisRoomVisit.tryEnter(context.getSource().getPlayerOrException())))));
+        registerPlanetEntry(event, ShipTravelNetwork.ARIDIA, "Aridia");
+        registerPlanetEntry(event, ShipTravelNetwork.KERWAN, "Kerwan");
+    }
+
+    private static void registerPlanetEntry(RegisterCommandsEvent event, ResourceLocation route, String name) {
+        event.getDispatcher().register(Commands.literal("racmc_" + route.getPath())
+                .then(Commands.literal("enter").requires(source -> source.hasPermission(2)).executes(context -> {
+                    var source = context.getSource();
+                    var result = NovalisRoomVisit.requestPlanetEntry(source.getPlayerOrException(), route, outcome -> {
+                        if (outcome == NovalisRoomVisit.Result.OK) {
+                            source.sendSuccess(() -> Component.translatable("command.racmc.enter.arrived", name), false);
+                        } else {
+                            source.sendFailure(Component.literal(outcome.message(name)));
+                        }
+                    });
+                    if (result != NovalisRoomVisit.Result.OK) {
+                        source.sendFailure(Component.literal(result.message(name)));
+                        return 0;
+                    }
+                    source.sendSuccess(() -> Component.translatable("command.racmc.enter.waiting", name), false);
+                    return 1;
+                })));
     }
 
     private static int reportReturn(CommandSourceStack source, NovalisRoomVisit.Result result) {
