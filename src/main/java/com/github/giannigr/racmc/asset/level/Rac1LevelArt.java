@@ -18,7 +18,7 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
                               Rac1LevelFog fog, List<Water> waters,
                               Optional<RilgarSeaMedia.Presentation> rilgarSea,
                               Optional<AridiaLiquidMedia.Controller> aridiaLiquid,
-                              Optional<AridiaLiquidMedia.Geometry> aridiaMudGeometry) {
+                              Optional<AridiaLiquidMedia.Mud> aridiaMud) {
     public Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision revision, Bounds bounds,
                         List<Fragment> terrain, Map<ClassKey, Mesh> scenery, List<Instance> instances,
                         Map<TextureKey, List<Rac1Texture>> textures, Rac1LevelVisibility visibility,
@@ -46,8 +46,12 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
             rilgarSea = Optional.empty();
         }
         if (level != Rac1ArtLevel.ARIDIA || revision != Rac1DiscRevision.NTSC_U_V1_00 || aridiaLiquid.isEmpty()) {
-            aridiaMudGeometry = Optional.empty();
+            aridiaMud = Optional.empty();
         }
+    }
+
+    public Optional<AridiaLiquidMedia.Geometry> aridiaMudGeometry() {
+        return aridiaMud.map(AridiaLiquidMedia.Mud::geometry);
     }
 
     public enum TextureTable { TERRAIN, TIE, SHRUB, MOBY, CHROME, FX }
@@ -140,7 +144,7 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
 
     /** Coverage by original controller class; availability of live graphics also requires verified media. */
     public Map<Integer, WaterCoverage> waterCoverage() {
-        return Rac1LevelWater.coverage(level, rilgarSea.isPresent());
+        return Rac1LevelWater.coverage(level, rilgarSea.isPresent() || aridiaMud.flatMap(AridiaLiquidMedia.Mud::image).isPresent());
     }
 
     public record WaterVertex(float x, float y, float z0, float z1, float u, float v) {}

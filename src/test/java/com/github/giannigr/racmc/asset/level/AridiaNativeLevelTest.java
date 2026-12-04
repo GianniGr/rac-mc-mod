@@ -10,12 +10,14 @@ import com.github.giannigr.racmc.aridia.AridiaVersaTargets;
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMovement;
+import com.github.giannigr.racmc.disc.Rac1CoreIndex;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.world.phys.AABB;
@@ -68,6 +70,45 @@ class AridiaNativeLevelTest {
     }
 
     @Test
+    void aridiaMudAnimationChecksTheExactBankAndWrapsAtSixtyFourFrames() throws Exception {
+        int base = 0x100, pixelsA = 0x400, pixelsB = 0x1400;
+        var index = view(new byte[0x100 + 106 * 16]);
+        var core = new byte[0x2500];
+        index.putInt(0x58, 106).putInt(0x5c, 0x100).putInt(0x68, base).putInt(0x8c, core.length);
+        for (int id = 40; id < 104; id++) {
+            int row = 0x100 + id * 16;
+            index.putInt(row + 4, (id & 1) == 0 ? pixelsA : pixelsB).putInt(row + 8, 64).putInt(row + 12, 64);
+        }
+        core[base + 4] = (byte) 200;
+        core[base + 7] = (byte) 128;
+        core[base + 9] = 100;
+        core[base + 10] = 50;
+        core[base + 11] = (byte) 128;
+        Arrays.fill(core, base + pixelsA, base + pixelsA + 4096, (byte) 1);
+        Arrays.fill(core, base + pixelsB, base + pixelsB + 4096, (byte) 2);
+        var coreIndex = Rac1CoreIndex.parse(index.array());
+        String fixtureCensus = "14f5499177fee58cf69cffb692b00883e22e98b53bebf94d0ac95750270c63de";
+        var image = Rac1LevelTextures.verifiedSharedPaletteAnimation(index, coreIndex, core, 40, 64, 30, fixtureCensus);
+        var rgb = new byte[Rac1LiquidGridImage.RGB_BYTES];
+        image.writeRgb24(0, rgb);
+        assertArrayEquals(new byte[]{(byte) 200, 0, 0}, Arrays.copyOf(rgb, 3));
+        image.writeRgb24(15, rgb);
+        assertArrayEquals(new byte[]{100, 50, 25}, Arrays.copyOf(rgb, 3));
+        image.writeRgb24(63 * 30, rgb);
+        assertArrayEquals(new byte[]{0, 100, 50}, Arrays.copyOf(rgb, 3));
+        image.writeRgb24(64 * 30, rgb);
+        assertArrayEquals(new byte[]{(byte) 200, 0, 0}, Arrays.copyOf(rgb, 3));
+
+        core[base + pixelsA] = 3;
+        assertThrows(AssetFormatException.class, () ->
+                Rac1LevelTextures.verifiedSharedPaletteAnimation(index, coreIndex, core, 40, 64, 30, fixtureCensus));
+        core[base + pixelsA] = 1;
+        index.putInt(0x100 + 41 * 16, pixelsA);
+        assertThrows(AssetFormatException.class, () ->
+                Rac1LevelTextures.verifiedSharedPaletteAnimation(index, coreIndex, core, 40, 64, 30, fixtureCensus));
+    }
+
+    @Test
     void productionReadersFitTheLandingAndSeparateTheQuicksand(@TempDir Path temp) throws Exception {
         String path = System.getProperty("racmc.isoImage");
         assumeTrue(path != null, "Requires a locally verified RaC1 disc");
@@ -81,6 +122,8 @@ class AridiaNativeLevelTest {
                     assertEquals(new AridiaLiquidMedia.Controller(0x2ea198, 0x2a4058, 0x24f748, 0x24fa80),
                             art.aridiaLiquid().orElseThrow());
                     var groups = art.aridiaMudGeometry().orElseThrow().groups();
+                    assertTrue(art.aridiaMud().orElseThrow().image().isPresent());
+                    assertEquals(Rac1LevelArt.WaterCoverage.AUTHORED_LIQUID_GRID, art.waterCoverage().get(854));
                     assertEquals(List.of(57, 31, 20, 17, 2, 1, 8),
                             groups.stream().map(group -> group.grid().blocks().size()).toList());
                     assertEquals(List.of(46, 48, 48, 48, 48, 48, 49),
@@ -88,6 +131,7 @@ class AridiaNativeLevelTest {
                 } else {
                     assertTrue(art.aridiaLiquid().isEmpty());
                     assertTrue(art.aridiaMudGeometry().isEmpty());
+                    assertTrue(art.aridiaMud().isEmpty());
                 }
                 var collision = Rac1StaticCollision.load(lease, AridiaLevel.SOURCE_LEVEL_ID, AridiaLevel.COLLISION);
                 System.out.printf("%s art=%s/%s/%s collision=%s bounds=%s elapsed=%.3fs%n",

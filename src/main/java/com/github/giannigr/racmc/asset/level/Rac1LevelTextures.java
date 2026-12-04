@@ -6,8 +6,14 @@ import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.*;
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.asset.Rac1TextureReader;
+import com.github.giannigr.racmc.disc.Rac1CoreIndex;
 import com.github.giannigr.racmc.disc.Rac1LevelAssets;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -123,10 +129,58 @@ public final class Rac1LevelTextures {
         return new Rac1LiquidGridImage.Frame(media.coreBytes(), image.pixels, image.palette);
     }
 
+    /** Authenticated indexed animation whose original blend uses one palette across its frames. */
+    static Rac1LiquidGridImage verifiedSharedPaletteAnimation(ByteBuffer index, Rac1CoreIndex coreIndex, byte[] core,
+            int first, int count, int ticksPerFrame, String expectedCensus) throws AssetFormatException {
+        require(fits(index, 0, 0x6c) && first >= 0 && count > 0 && count <= 64 && ticksPerFrame > 0
+                && first <= index.getInt(0x58) - (long) count, "Invalid liquid grid FX range");
+        int base = index.getInt(0x68);
+        var frames = new ArrayList<Rac1LiquidGridImage.Frame>(count);
+        var census = new StringBuilder();
+        var sha = newSha256();
+        var hex = HexFormat.of();
+        String palette = null;
+        int side = Rac1LiquidGridImage.SIDE;
+        for (int id = first; id < first + count; id++) {
+            var frame = fxImage(index, coreIndex, core, id);
+            require(frame.width == side && frame.height == side, "Unexpected liquid grid FX frame size");
+            int pixelsOffset = frame.pixels - base, paletteOffset = frame.palette - base;
+            require(((pixelsOffset | paletteOffset) & 15) == 0
+                    && (pixelsOffset >>> 4) <= 0xffff && (paletteOffset >>> 4) <= 0xffff,
+                    "Liquid grid FX offsets cannot be represented in the original frame table");
+            sha.update(core, frame.pixels, side * side);
+            String pixelHash = hex.formatHex(sha.digest());
+            sha.update(core, frame.palette, 1024);
+            String paletteHash = hex.formatHex(sha.digest());
+            require(palette == null || palette.equals(paletteHash), "Liquid grid palette is not shared");
+            palette = paletteHash;
+            // Same canonical row used by the closed L02 reader: ID, bank-relative offsets,
+            // then digests of the stored indexed pixels and palette.
+            census.append(id).append(':').append(pixelsOffset).append(':').append(paletteOffset)
+                    .append(':').append(pixelHash).append(':').append(paletteHash).append('\n');
+            frames.add(new Rac1LiquidGridImage.Frame(core, frame.pixels, frame.palette));
+        }
+        require(expectedCensus.equals(hex.formatHex(sha.digest(census.toString().getBytes(StandardCharsets.US_ASCII)))),
+                "Unverified liquid grid FX census");
+        return new Rac1LiquidGridImage(ticksPerFrame, frames);
+    }
+
+    private static MessageDigest newSha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
+        }
+    }
+
     private record FxImage(int width, int height, int pixels, int palette) {}
 
     private FxImage fxImage(int id) throws AssetFormatException {
-        var index = media.index();
+        return fxImage(media.index(), media.coreIndex(), media.coreBytes(), id);
+    }
+
+    private static FxImage fxImage(ByteBuffer index, Rac1CoreIndex coreIndex, byte[] core, int id)
+            throws AssetFormatException {
         int table = index.getInt(0x5c);
         require(id >= 0 && id < index.getInt(0x58) && table > 0 && fits(index, table + (long) id * 16, 16),
                 "missing FX texture descriptor");
@@ -135,10 +189,10 @@ public final class Rac1LevelTextures {
         int base = index.getInt(0x68);
         int palette = index.getInt(at), pixels = index.getInt(at + 4);
         require(width > 0 && width <= 256 && height > 0 && height <= 256
-                && base > 0 && base < media.coreBytes().length && palette >= 0 && pixels >= 0,
+                && base > 0 && base < core.length && palette >= 0 && pixels >= 0,
                 "invalid FX texture descriptor");
-        int size = media.coreIndex().blockSize(base);
-        require(size > 0 && (long) base + size <= media.coreBytes().length
+        int size = coreIndex.blockSize(base);
+        require(size > 0 && (long) base + size <= core.length
                 && palette <= size - 1024 && pixels <= size - width * height, "FX texture outside bank");
         return new FxImage(width, height, base + pixels, base + palette);
     }

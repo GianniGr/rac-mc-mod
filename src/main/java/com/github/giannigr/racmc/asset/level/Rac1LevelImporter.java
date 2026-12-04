@@ -77,7 +77,7 @@ public final class Rac1LevelImporter {
         var art = new Rac1LevelArt(level, lease.generation(), lease.revision(), bounds, terrain,
                 scenery.meshes(), scenery.instances(), textures.textures(), visibility,
                 Rac1LevelFog.read(source.gameplay()), water, rilgarSea,
-                aridiaLiquid.map(AridiaLiquidMedia.Intake::controller), aridiaLiquid.flatMap(AridiaLiquidMedia.Intake::geometry));
+                aridiaLiquid.map(AridiaLiquidMedia.Intake::controller), aridiaLiquid.flatMap(AridiaLiquidMedia.Intake::mud));
         lease.checkValid();
         return art;
     }

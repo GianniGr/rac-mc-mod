@@ -3,9 +3,11 @@ package com.github.giannigr.racmc.client.novalis;
 import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.aridia.AridiaLiftRoutes;
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.SceneryKind;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import java.util.List;
 import java.util.Map;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -19,6 +21,17 @@ final class AridiaLevelPresentation {
             Rac1LevelPresentation.matrix(1, AridiaLevel::sourceToWorld, AridiaLevel::sourceToWorldDirection),
             1, BoundingBox.fromCorners(AridiaLevel.DEPARTURE_MARKER, AridiaLevel.DEPARTURE_MARKER),
             new Rac1LevelPresentation.Hooks() {
+                 @Override public List<NovalisLevelLiquidGridRender.Input> liquidGrids(Rac1LevelArt art) {
+                     return art.aridiaMud().flatMap(mud -> mud.image().map(image -> {
+                         var groups = mud.geometry().groups().stream().map(group ->
+                                 new NovalisLevelLiquidGridRender.Group(group.grid(), frame -> {
+                                     var eye = frame.sourceEye();
+                                     return group.cameraAllows((float) eye.x, (float) eye.y, (float) eye.z);
+                                 }, frame -> group.grid().initialHeight())).toList();
+                         return new NovalisLevelLiquidGridRender.Input(image, mud.fog(), groups);
+                     })).stream().toList();
+                 }
+
                  @Override public boolean available(ClientLevel level) {
                      return LevelTriangleMeshes.get(level).isPresent();
                  }

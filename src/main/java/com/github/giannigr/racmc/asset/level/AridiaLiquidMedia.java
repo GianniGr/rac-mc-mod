@@ -28,6 +28,10 @@ public final class AridiaLiquidMedia {
     private static final float ST_SCALE = Float.intBitsToFloat(0x3e2aaaab);
     private static final String ORDER_SHA256 =
             "9bcf6a8f160b7149694620e537e34a165f8e14ca20bc643e6a216a3e9bb5d750";
+    // Closed NTSC L02 r8722: setup uses FX 40–103 at 30 source ticks, and every frame shares a palette.
+    private static final int FIRST_FRAME = 40, FRAME_COUNT = 64, TICKS_PER_FRAME = 30;
+    private static final String FX_CENSUS = "b67e60059fa67fb152f9281946db48d7f934e56cb398c189be6f2fe1844da815";
+    private static final Rac1LevelFog MUD_FOG = new Rac1LevelFog(0x0f0f19, 0, 260_080 / 1024f, 255, 0);
     private static final List<Record> RECORDS = List.of(
             new Record(0x1f3c00, 0, 84, 70, 57), new Record(0x1f3cd0, 1, 42, 42, 31),
             new Record(0x1f3d30, 1, 42, 35, 20), new Record(0x1f3d90, 1, 21, 42, 17),
@@ -49,7 +53,12 @@ public final class AridiaLiquidMedia {
         public Geometry { groups = List.copyOf(groups); }
     }
 
-    record Intake(Controller controller, Optional<Geometry> geometry) {}
+    /** The grid can be retained as metadata if its exact source animation fails validation. */
+    public record Mud(Geometry geometry, Optional<Rac1LiquidGridImage> image) {
+        public Rac1LevelFog fog() { return MUD_FOG; }
+    }
+
+    record Intake(Controller controller, Optional<Mud> mud) {}
     private record Record(int address, int gate, int width, int height, int enabledBlocks) {}
 
     private AridiaLiquidMedia() {}
@@ -60,15 +69,26 @@ public final class AridiaLiquidMedia {
                 && lease.revision() == Rac1DiscRevision.NTSC_U_V1_00, "Unverified Aridia liquid edition or level");
         var sections = verifiedSections(source.overlay(lease));
         var controller = controller(sections);
-        Optional<Geometry> geometry;
+        Optional<Mud> mud;
         try {
-            geometry = Optional.of(geometry(sections, source.gameplay(), placements));
+            var geometry = geometry(sections, source.gameplay(), placements);
+            mud = Optional.of(new Mud(geometry, image(source)));
         } catch (AssetFormatException incompatible) {
             LogUtils.getLogger().debug("Original Aridia mud grid data is unavailable", incompatible);
-            geometry = Optional.empty();
+            mud = Optional.empty();
         }
         lease.checkValid();
-        return new Intake(controller, geometry);
+        return new Intake(controller, mud);
+    }
+
+    private static Optional<Rac1LiquidGridImage> image(Rac1LevelMedia source) {
+        try {
+            return Optional.of(Rac1LevelTextures.verifiedSharedPaletteAnimation(source.index(), source.coreIndex(),
+                    source.coreBytes(), FIRST_FRAME, FRAME_COUNT, TICKS_PER_FRAME, FX_CENSUS));
+        } catch (AssetFormatException incompatible) {
+            LogUtils.getLogger().debug("Original Aridia mud animation is unavailable", incompatible);
+            return Optional.empty();
+        }
     }
 
     static Controller decode(ByteBuffer overlay) throws AssetFormatException {
