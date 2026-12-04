@@ -17,6 +17,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import org.jetbrains.annotations.Nullable;
 
 /** Server ownership and the client prediction seam for route-scoped wall jumps. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
@@ -53,10 +54,15 @@ public final class WallJumpTraversal {
             return true;
         }
 
-        boolean step(Player player, long tick, boolean blocked) {
+        boolean step(Player player, long tick, boolean blocked, @Nullable KerwanWallJumpTrace.Sample trace) {
             boolean fresh = freshInput(tick);
+            boolean inRoute = !blocked && fresh && route.area().intersects(player.getBoundingBox());
+            boolean routeCompeting = inRoute && route.competing().test(player);
+            if (trace != null) {
+                trace.admission("blocked=" + blocked + " routeEligible=" + inRoute + " routeCompeting=" + routeCompeting);
+            }
             boolean moved = NovalisWallJumpActor.step(player, controller, route.surfaces(), !fresh || jump,
-                    blocked || !fresh || !route.area().intersects(player.getBoundingBox()) || route.competing().test(player));
+                    !inRoute || routeCompeting, trace);
             if (moved) controlled = tick;
             return moved;
         }
@@ -92,8 +98,13 @@ public final class WallJumpTraversal {
     public static void before(PlayerTickEvent.Pre event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         var route = WallJumpRoutes.get(player.level());
+        var trace = KerwanWallJumpTrace.server(player);
         if (route == null || player.connection == null || !player.connection.hasChannel(WallJumpNetwork.Frame.TYPE)
                 || !player.connection.hasChannel(WallJumpNetwork.Input.TYPE)) {
+            if (trace != null) {
+                trace.admission(route == null ? "missing route/mesh" : "missing connection/wall channels");
+                trace.finish(null, false);
+            }
             invalidate(player);
             return;
         }
@@ -105,7 +116,9 @@ public final class WallJumpTraversal {
         }
         long tick = player.level().getGameTime();
         boolean wasActive = session.controller.active();
-        boolean moved = session.step(player, tick, !player.level().tickRateManager().runsNormally() || competing(player));
+        if (trace != null) trace.input(session, tick);
+        boolean moved = session.step(player, tick, !player.level().tickRateManager().runsNormally() || competing(player), trace);
+        if (trace != null) trace.finish(session.controller.state(), moved);
         if (moved && SESSIONS.get(player) == session) {
             player.connection.resetPosition();
             player.serverLevel().getChunkSource().move(player);

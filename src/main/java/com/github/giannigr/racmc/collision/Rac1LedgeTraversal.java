@@ -189,6 +189,15 @@ public final class Rac1LedgeTraversal {
                 && (!accepted.onGround() || TriangleMovement.supported(session.enrollment.geometry.mesh(), session.body));
     }
 
+    /** Observe the current grip without creating, retiring, or advancing a traversal session. */
+    public static boolean hasGrip(ServerPlayer player) {
+        var level = player.serverLevel();
+        if (!level.getServer().isSameThread()) return false;
+        var session = SESSIONS.get(player);
+        return session != null && session.level == level && session.enrollment == LEVELS.get(level)
+                && session.connection == player.connection && session.actor.holding();
+    }
+
     static void accept(ServerPlayer player, Rac1LedgeNetwork.Input input) {
         var session = session(player, false);
         if (session != null) session.input.offer(input, player.level().getGameTime());

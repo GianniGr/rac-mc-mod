@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMesh.Triangle;
 import io.netty.buffer.Unpooled;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.network.FriendlyByteBuf;
@@ -85,5 +86,27 @@ class WallJumpControlTest {
                 box -> true));
         assertNull(NovalisWallContact.find(mesh, body.move(-.002, 0, 0), enrolled, box -> true),
                 "An embedded box cannot establish airborne body contact");
+    }
+
+    @Test
+    void traceReportsTheSameContactAndNativeRefusalWithoutRepeatingProbes() {
+        Vec3 a = new Vec3(0, 0, -2), b = new Vec3(0, 3, -2);
+        Vec3 c = new Vec3(0, 3, 2), d = new Vec3(0, 0, 2);
+        var mesh = new TriangleMesh(List.of(new Triangle(a, b, c), new Triangle(a, c, d)));
+        var body = new AABB(.001, .5, -.3, .601, 2.3, .3);
+        var enrolled = List.of(new NovalisWallContact.Surface(LEFT, Set.of(0, 1)));
+        var gates = new ArrayList<AABB>();
+        var probes = new ArrayList<String>();
+        assertEquals(NovalisWallContact.find(mesh, body, enrolled, box -> true),
+                NovalisWallContact.find(mesh, body, enrolled, box -> gates.add(box),
+                        (family, result) -> probes.add(family + ":" + result)));
+        assertEquals(1, gates.size());
+        assertEquals(1, probes.size());
+        assertTrue(probes.getFirst().startsWith("0:triangle="));
+
+        probes.clear();
+        assertNull(NovalisWallContact.find(mesh, body, enrolled, box -> false,
+                (family, result) -> probes.add(family + ":" + result)));
+        assertEquals(List.of("0:unloaded or native/receiver blocked"), probes);
     }
 }

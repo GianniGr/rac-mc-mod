@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Set;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -27,6 +28,10 @@ public final class KerwanWallJumpEnrollment {
                                   NovalisCollisionIdentity identity) {
         return profile == KerwanLevel.ORIGINAL_COLLISION && dimension.equals(KerwanLevel.LEVEL)
                 && MEASURED.equals(identity);
+    }
+
+    public static boolean inLowerShaft(Player player, AABB box) {
+        return player.level().dimension().equals(KerwanLevel.LEVEL) && AREA.intersects(box);
     }
 
     public static void attach(Level level, OriginalCollisionProfile profile, NovalisCollisionIdentity identity,

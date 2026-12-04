@@ -40,6 +40,24 @@ The client scene may hide the art-backed shapes in the bounded region given
 by `KerwanLevel.nativeArtBounds()`. The cutoff and departure marker stay
 visible. Generated blocks and existing edits persist through restart.
 
+## Original fitness course in the beta
+
+The Original profile enrolls wall jumps only in the measured lower shaft.
+For a diagnostic attempt, add the JVM option `-Dracmc.kerwanWallTrace=true`
+on the server and, for mirror diagnostics, on the client. The default is off.
+Using ordinary movement and a fresh Jump press at the lower wall produces
+`KERWAN_WALL_TRACE` lines with input age, contact, accepted movement, and
+mirror outcomes. The trace is limited to 80 samples per side per process.
+Wall jump has no held-item requirement; cable acquisition still requires a
+carried OmniWrench.
+
+The upper shaft and a continuous course link to cable 0 remain unverified.
+The stationary yellow object has not been matched to an authored placement.
+The tower movers remain unenrolled: their startup contacts with baked terrain
+do not establish support, and a separate rider-clearance obstruction remains.
+The course needs an ordinary cable-0 landing witness and a clear, supported
+transfer before tower rider carry can be enabled.
+
 ## Saved return and verification
 
 Kerwan uses the existing version 3 visit record with `kerwan_landing` and the

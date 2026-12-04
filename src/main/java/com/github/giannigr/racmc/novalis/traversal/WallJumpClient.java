@@ -109,26 +109,37 @@ public final class WallJumpClient {
 
     private static void frame(WallJumpNetwork.Frame update) {
         sync();
-        if (local == null || route == null || !update.dimension().equals(local.level().dimension().location())
-                || update.actorId() != local.getId() || !update.actor().equals(local.getUUID())
-                || !update.valid(route) || update.epoch() < epoch) return;
+        if (local == null || update.actorId() != local.getId() || !update.actor().equals(local.getUUID())) return;
+        if (route == null || !update.dimension().equals(local.level().dimension().location())
+                || !update.valid(route) || update.epoch() < epoch) {
+            KerwanWallJumpTrace.client(local, update, "route, dimension, frame or epoch rejected");
+            return;
+        }
         if (update.epoch() > epoch) {
             epoch = update.epoch();
             serial = -1;
             lastFrame = -1;
             clearMirror();
         }
-        if (update.tick() <= lastFrame || update.acknowledged() > serial) return;
+        if (update.tick() <= lastFrame || update.acknowledged() > serial) {
+            KerwanWallJumpTrace.client(local, update, "tick or ack rejected");
+            return;
+        }
         lastFrame = update.tick();
         receivedTick = local.tickCount;
         boolean controlled = serverArc || update.active();
-        if (!controlled || competingTravel || competing(local) || !reconcile(update)) {
+        String denied = !controlled ? "idle handshake"
+                : competingTravel || competing(local) ? "client inhibited or another owner"
+                : !reconcile(update) ? "local endpoint sweep refused" : null;
+        if (denied != null) {
+            KerwanWallJumpTrace.client(local, update, denied);
             clearMirror();
             return;
         }
         mirror.restore(update.state(), route);
         expectedFeet = local.position();
         serverArc = update.active();
+        KerwanWallJumpTrace.client(local, update, "mirrored");
     }
 
     private static boolean reconcile(WallJumpNetwork.Frame update) {

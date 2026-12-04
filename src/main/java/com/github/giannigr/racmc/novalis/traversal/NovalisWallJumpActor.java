@@ -22,15 +22,21 @@ final class NovalisWallJumpActor {
 
     static boolean step(Player player, NovalisWallJump controller, List<NovalisWallContact.Surface> route,
                         boolean jump, boolean traversalOwned) {
+        return step(player, controller, route, jump, traversalOwned, null);
+    }
+
+    static boolean step(Player player, NovalisWallJump controller, List<NovalisWallContact.Surface> route,
+                        boolean jump, boolean traversalOwned, @Nullable KerwanWallJumpTrace.Sample trace) {
         var level = player.level();
         var box = player.getBoundingBox();
         var mesh = LevelTriangleMeshes.get(level).orElse(null);
         boolean compatible = mesh != null && !traversalOwned && loaded(player, box)
                 && !player.noPhysics && player.hurtTime == 0 && Rac1ClankNativeCollision.compatible(player);
-        var contact = compatible && !player.onGround() ? contact(player, mesh, box, route) : null;
+        var contact = compatible && !player.onGround() ? contact(player, mesh, box, route, trace) : null;
         boolean grounded = player.onGround() || compatible && (contact != null || controller.active())
                 && supported(player, mesh, box);
-        controller.input(contact, jump, grounded, compatible);
+        boolean kicked = controller.input(contact, jump, grounded, compatible);
+        if (trace != null) trace.contact(compatible, grounded, contact, kicked);
         if (!controller.active()) return false;
         var velocity = Vec3.ZERO;
         boolean moved = false;
@@ -63,14 +69,16 @@ final class NovalisWallJumpActor {
         return route.area().intersects(box) && !route.competing().test(player)
                 && !player.onGround() && !player.noPhysics && player.hurtTime == 0 && loaded(player, box)
                 && Rac1ClankNativeCollision.compatible(player)
-                && contact(player, route.mesh(), box, route.surfaces()) != null && !supported(player, route.mesh(), box);
+                && contact(player, route.mesh(), box, route.surfaces(), null) != null && !supported(player, route.mesh(), box);
     }
 
     private static @Nullable NovalisWallJump.Face contact(Player player, TriangleMesh mesh,
-                                                          AABB box, List<NovalisWallContact.Surface> route) {
+                                                          AABB box, List<NovalisWallContact.Surface> route,
+                                                          @Nullable KerwanWallJumpTrace.Sample trace) {
         var level = player.level();
         return NovalisWallContact.find(mesh, box, route, probe -> loaded(player, probe) && level.noCollision(player, probe)
-                && NovalisMechanismCollision.pieces(level, probe).stream().noneMatch(piece -> piece.overlaps(probe)));
+                && NovalisMechanismCollision.pieces(level, probe).stream().noneMatch(piece -> piece.overlaps(probe)),
+                trace == null ? null : trace::probe);
     }
 
     private static boolean supported(Player player, TriangleMesh mesh, AABB box) {
