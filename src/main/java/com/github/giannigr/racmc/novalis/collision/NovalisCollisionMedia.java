@@ -24,6 +24,7 @@ import com.github.giannigr.racmc.novalis.mechanism.NovalisChairmanBridge;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.rilgar.RilgarCollisionProfile;
 import com.github.giannigr.racmc.rilgar.lift.RilgarLiftDistrict;
+import com.github.giannigr.racmc.rilgar.taxi.RilgarTaxiMedia;
 import com.github.giannigr.racmc.swingshot.AuthoredVersaTargets;
 import com.github.giannigr.racmc.swingshot.SwingshotTargets;
 import com.github.giannigr.racmc.wad.WadFormatException;
@@ -52,7 +53,8 @@ public final class NovalisCollisionMedia {
                            @Nullable NovalisCaveWall.Geometry caveWall,
                            @Nullable NovalisChairmanBridgeMedia.Geometry chairmanBridge,
                            @Nullable AuthoredVersaTargets rilgarSewerTargets,
-                           Optional<RilgarButtonGeometry.Prepared> rilgarButtons) {
+                           Optional<RilgarButtonGeometry.Prepared> rilgarButtons,
+                           @Nullable RilgarTaxiMedia rilgarStandingTaxi) {
         public Prepared {
             cables = List.copyOf(cables);
             rilgarLifts = List.copyOf(rilgarLifts);
@@ -78,7 +80,8 @@ public final class NovalisCollisionMedia {
         public Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
                         Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
                         List<KerwanCableLayout.Route> cables) {
-            this(profile, identity, collision, waterworks, cables, List.of(), null, null, null, null, Optional.empty());
+            this(profile, identity, collision, waterworks, cables, List.of(),
+                    null, null, null, null, Optional.empty(), null);
         }
 
         public TriangleMesh mesh() {
@@ -172,7 +175,8 @@ public final class NovalisCollisionMedia {
                         RilgarCollisionProfile.prepareLifts(profile, collision, lease),
                          includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall, bridge,
                          prepareSewerTargets(profile, collision, lease),
-                         prepareRilgarButtons(profile, collision, lease)));
+                         prepareRilgarButtons(profile, collision, lease),
+                         prepareStandingTaxi(profile, collision, lease)));
             }
             lease.checkValid();
         }
@@ -188,6 +192,18 @@ public final class NovalisCollisionMedia {
             // Button compatibility is independent of the already verified Original terrain.
             LogUtils.getLogger().warn("Original Rilgar floor-button geometry unavailable", failure);
             return Optional.empty();
+        }
+    }
+
+    private static @Nullable RilgarTaxiMedia prepareStandingTaxi(OriginalCollisionProfile profile,
+            Rac1StaticCollision.Result collision, Rac1MediaLease lease) {
+        if (profile != RilgarCollisionProfile.DISTRICT) return null;
+        try {
+            return RilgarTaxiMedia.prepare(lease, collision);
+        } catch (AssetFormatException | DiscFormatException | WadFormatException | IOException failure) {
+            LogUtils.getLogger().warn("Standing Rilgar taxi hull or rails could not be verified; seated service remains available",
+                    failure);
+            return null;
         }
     }
 

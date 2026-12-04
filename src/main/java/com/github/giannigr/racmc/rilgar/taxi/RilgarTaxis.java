@@ -37,7 +37,6 @@ import org.jetbrains.annotations.Nullable;
 /** One reservation for the two-way link. A second waiting car is present only while the link is idle. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class RilgarTaxis {
-    private static final String RECOVERY = RacMcConstants.MOD_ID + ":rilgar_taxi_origin";
     private static final TicketType<UUID> TICKET =
             TicketType.create("racmc_rilgar_taxi", Comparator.<UUID>naturalOrder());
     private static final int ENTITY_TICKING = 2;
@@ -82,7 +81,15 @@ public final class RilgarTaxis {
     public static void login(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player && origin(player) != null) {
             if (RilgarRaceCourse.LEVEL.equals(player.level().dimension()) && player.isAlive()) {
-                get(player.serverLevel()).recover(player, origin(player));
+                var service = get(player.serverLevel());
+                if (RilgarTaxiRecovery.standing(player.getPersistentData())) {
+                    if (!service.restore(player, origin(player), null)) {
+                        player.connection.disconnect(Component.literal(
+                                "Your Rilgar taxi return requires a loaded, clear dock. Retry once one is available."));
+                    }
+                } else {
+                    service.recover(player, origin(player));
+                }
             } else {
                 clearOrigin(player);
             }
@@ -91,6 +98,7 @@ public final class RilgarTaxis {
 
     @SubscribeEvent public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            RilgarTaxiPromptNetwork.clear(player);
             var service = LEVELS.get(player.serverLevel());
             if (service != null) service.depart(player, true);
         }
@@ -99,6 +107,8 @@ public final class RilgarTaxis {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void death(LivingDeathEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            RilgarTaxiPromptNetwork.clear(player);
+            if (RilgarTaxiRecovery.standing(player.getPersistentData())) clearOrigin(player);
             var service = LEVELS.get(player.serverLevel());
             if (service != null) service.depart(player, false);
         }
@@ -106,6 +116,8 @@ public final class RilgarTaxis {
 
     @SubscribeEvent public static void changedLevel(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            RilgarTaxiPromptNetwork.clear(player);
+            if (RilgarTaxiRecovery.standing(player.getPersistentData())) clearOrigin(player);
             var service = LEVELS.get(player.server.getLevel(event.getFrom()));
             if (service != null) service.depart(player, false);
         }
@@ -418,18 +430,14 @@ public final class RilgarTaxis {
     }
 
     private static void remember(ServerPlayer rider, Stop source) {
-        rider.getPersistentData().putInt(RECOVERY, source == Stop.LANDING ? 2 : 4);
+        RilgarTaxiRecovery.remember(rider.getPersistentData(), source == Stop.LANDING ? 2 : 4, false);
     }
 
     private static Stop origin(ServerPlayer rider) {
-        return switch (rider.getPersistentData().getInt(RECOVERY)) {
-            case 2 -> Stop.LANDING;
-            case 4 -> Stop.PLAZA;
-            default -> null;
-        };
+        return RilgarTaxiRecovery.origin(rider.getPersistentData());
     }
 
-    private static void clearOrigin(ServerPlayer rider) { rider.getPersistentData().remove(RECOVERY); }
+    private static void clearOrigin(ServerPlayer rider) { RilgarTaxiRecovery.clear(rider.getPersistentData()); }
 
     private static Set<ChunkPos> terminalChunks() {
         var chunks = new HashSet<ChunkPos>();
