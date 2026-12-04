@@ -27,6 +27,7 @@ public final class PlatformCarryFrames {
     private final ArrayDeque<Step> pending = new ArrayDeque<>();
     private final ArrayDeque<Receipt> vanillaRetired = new ArrayDeque<>();
     private int retirementTeleport;
+    private boolean retirementAbsolutePosition;
     private long sequence;
     private Vec3 offset = Vec3.ZERO;
 
@@ -129,8 +130,13 @@ public final class PlatformCarryFrames {
         clearPending();
     }
 
-    public void bindVanillaRetirement(int teleportId) {
+    public void bindVanillaRetirement(int teleportId, boolean absolutePosition) {
         retirementTeleport = teleportId;
+        retirementAbsolutePosition = absolutePosition;
+    }
+
+    public boolean retirementHasAbsolutePosition() {
+        return retirementAbsolutePosition;
     }
 
     public boolean hasVanillaRetirement(Scope scope) {

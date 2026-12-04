@@ -2,7 +2,9 @@ package com.github.giannigr.racmc.rilgar.lift;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames;
@@ -15,6 +17,7 @@ import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
@@ -27,11 +30,15 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.RelativeMovement;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullSource;
 import sun.misc.Unsafe;
 
 /** Exercises the injected connection bridge without constructing a world or opening a connection. */
@@ -118,9 +125,11 @@ final class RilgarLiftScopeTest {
         }
     }
 
-    @Test
+    @ParameterizedTest
+    @NullSource
+    @EnumSource(value = RelativeMovement.class, names = {"X", "Y", "Z", "Y_ROT"})
     @SuppressWarnings("unchecked")
-    void delayedRejectionAfterUnrelatedTeleportUsesOnlyTheOwnedRetiredReceipt() throws Exception {
+    void delayedRejectionRequiresAnAcknowledgedAbsolutePosition(RelativeMovement relative) throws Exception {
         var unsafe = (Unsafe) field(Unsafe.class, "theUnsafe").get(null);
         var level = (ServerLevel) unsafe.allocateInstance(ServerLevel.class);
         var dimension = RilgarCollisionProfile.DISTRICT.level();
@@ -133,6 +142,7 @@ final class RilgarLiftScopeTest {
         field(ServerLevel.class, "chunkSource").set(level, chunks);
         var player = (ProbePlayer) unsafe.allocateInstance(ProbePlayer.class);
         field(Entity.class, "level").set(player, level);
+        field(Entity.class, "position").set(player, Vec3.ZERO);
         field(Entity.class, "chunkPosition").set(player, new ChunkPos(0, 0));
         var connection = (ProbeConnection) unsafe.allocateInstance(ProbeConnection.class);
         field(ServerGamePacketListenerImpl.class, "player").set(connection, player);
@@ -154,7 +164,7 @@ final class RilgarLiftScopeTest {
             long later = movement.recordPlatformStep(scope, STEP);
             var nack = new RilgarLiftNetwork.Request(scope.generation(), scope.watch(), rejected);
 
-            connection.teleport(0, 0, 0, 0, 0);
+            connection.teleport(0, 0, 0, 0, 0, relative == null ? Set.of() : Set.of(relative));
             int teleport = movement.platformTeleportId();
             RilgarLiftDistrict.request(player, nack);
             assertFalse(watch.correcting());
@@ -172,12 +182,22 @@ final class RilgarLiftScopeTest {
 
             RilgarLiftDistrict.request(player, nack);
             assertTrue(watch.correcting());
-            assertEquals(teleport, movement.platformTeleportId());
             var row = new RilgarLiftNetwork.Row(2, RilgarLiftMotion.State.initial(0, 0));
             var snapshot = new RilgarLiftNetwork.Snapshot(11, 12, 4, List.of(row, row, row), 0, Vec3.ZERO);
-            var baseline = watch.baseline(movement, () -> {
-                throw new AssertionError("The exact acknowledged vanilla teleport already supplies the baseline");
-            }, snapshot);
+            Runnable unexpectedRebase = () -> { throw new AssertionError("Unexpected extra rebase"); };
+            if (relative == null || relative == RelativeMovement.Y_ROT) {
+                assertEquals(teleport, movement.platformTeleportId());
+            } else {
+                int correction = movement.platformTeleportId();
+                assertNotEquals(teleport, correction);
+                var absolute = (ClientboundPlayerPositionPacket) connection.sent;
+                assertEquals(correction, absolute.getId());
+                assertEquals(Set.of(), absolute.getRelativeArguments());
+                connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(teleport));
+                assertNull(watch.baseline(movement, unexpectedRebase, snapshot));
+                connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(correction));
+            }
+            var baseline = watch.baseline(movement, unexpectedRebase, snapshot);
             assertNotNull(baseline);
             assertEquals(snapshot, baseline.snapshot());
             assertEquals(rejected, baseline.rejectedCarry());

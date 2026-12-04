@@ -65,14 +65,13 @@ abstract class PlatformMovePlayerMixin implements PlatformMovement {
     @Override
     public boolean correctPlatformStep(Scope scope, long sequence) {
         if (awaitingPositionFromClient != null || !racmc$isCurrentCarryScope(scope)) return false;
+        boolean retiredHead = racmc$platformFrames.isVanillaRetiredHead(scope, sequence, awaitingTeleport);
+        if (!retiredHead && !racmc$platformFrames.canCorrect(scope, sequence)) return false;
         long retiredThrough = racmc$platformFrames.lastSequence();
-        boolean correcting;
-        if (racmc$platformFrames.canCorrect(scope, sequence)) {
-            correcting = RilgarLiftDistrict.correctPlatformCarry(player, scope, sequence, retiredThrough);
-        } else {
-            correcting = racmc$platformFrames.isVanillaRetiredHead(scope, sequence, awaitingTeleport)
-                    && RilgarLiftDistrict.resumePlatformCarry(player, scope, sequence, retiredThrough, awaitingTeleport);
-        }
+        // A relative XYZ packet can preserve the client/server offset of the missing carry.
+        boolean correcting = retiredHead && racmc$platformFrames.retirementHasAbsolutePosition()
+                ? RilgarLiftDistrict.resumePlatformCarry(player, scope, sequence, retiredThrough, awaitingTeleport)
+                : RilgarLiftDistrict.correctPlatformCarry(player, scope, sequence, retiredThrough);
         if (correcting) racmc$platformFrames.clear(); // The baseline now owns retirement; do not replay it.
         return correcting;
     }
@@ -111,7 +110,9 @@ abstract class PlatformMovePlayerMixin implements PlatformMovement {
     @Inject(method = "teleport(DDDFFLjava/util/Set;)V", at = @At("RETURN"))
     private void racmc$bindPlatformRetirement(double x, double y, double z, float yaw, float pitch,
                                               Set<RelativeMovement> flags, CallbackInfo callback) {
-        racmc$platformFrames.bindVanillaRetirement(awaitingTeleport);
+        boolean absolutePosition = !flags.contains(RelativeMovement.X)
+                && !flags.contains(RelativeMovement.Y) && !flags.contains(RelativeMovement.Z);
+        racmc$platformFrames.bindVanillaRetirement(awaitingTeleport, absolutePosition);
     }
 
     @Unique

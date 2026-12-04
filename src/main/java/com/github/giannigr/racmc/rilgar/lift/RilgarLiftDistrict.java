@@ -148,7 +148,7 @@ public final class RilgarLiftDistrict implements RilgarLiftLevel.Host {
                 : player.connection.hasChannel(RilgarLiftNetwork.Cancellation.TYPE);
     }
 
-    /** Called by the connection bridge only after it verifies the current scoped FIFO head. */
+    /** Called by the bridge only for the current scoped head or an exact retired head needing a fresh absolute rebase. */
     public static boolean correctPlatformCarry(ServerPlayer player, Scope owner, long sequence, long retiredThrough) {
         if (!permitsScopedCarry(player, owner)) return false;
         var district = LEVELS.get(player.serverLevel());
@@ -165,7 +165,7 @@ public final class RilgarLiftDistrict implements RilgarLiftLevel.Host {
         return true;
     }
 
-    /** Called only for an exact, retired lift receipt after vanilla accepted this teleport. */
+    /** Called only for an exact retired lift receipt after vanilla accepted an absolute XYZ teleport. */
     public static boolean resumePlatformCarry(ServerPlayer player, Scope owner, long sequence, long retiredThrough,
                                                int teleportId) {
         if (!hasCurrentCarryScope(player, owner)) return false;
