@@ -53,6 +53,10 @@ final class NovalisCrankRenderPose {
 
     boolean moves(NovalisLevelScene.Part part) { return dynamic.containsKey(part.ordinal()); }
 
+    boolean hasAcceptedRigidPart(int placement) {
+        return dynamic.values().stream().anyMatch(binding -> binding.crank() == -1 && binding.placement() == placement);
+    }
+
     boolean hiddenStatic(NovalisLevelScene.Part part, ClientLevel level) {
         var id = staticCranks.get(part.ordinal());
         return id != null && CrankClient.installed(level, id);

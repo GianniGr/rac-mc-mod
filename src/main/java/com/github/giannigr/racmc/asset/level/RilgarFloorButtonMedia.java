@@ -10,13 +10,21 @@ import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.wad.WadFormatException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Verified L05 source and receiver placements; reading the links does not enroll any mechanism. */
 public final class RilgarFloorButtonMedia {
     private static final Rac1ArtLevel LEVEL = Rac1ArtLevel.RILGAR_RACE_COURSE;
+    private static final List<Rows> ENROLLED = List.of(
+            new Rows(new Row(1071, 25, 830), new Row(1333, 249, 895), new Row(1334, 250, 895)),
+            new Rows(new Row(1072, 26, 830), new Row(1335, 252, 895), new Row(1336, 253, 895)));
 
     public record Pair(Rac1MobyPlacement button, Rac1MobyPlacement mirroredLeaf, Rac1MobyPlacement plainLeaf) {}
+    private record Row(int index, int uid, int type) {
+        boolean matches(int index, int type) { return this.index == index && this.type == type; }
+    }
+    private record Rows(Row button, Row mirrored, Row plain) {}
 
     private RilgarFloorButtonMedia() {}
 
@@ -29,20 +37,25 @@ public final class RilgarFloorButtonMedia {
     }
 
     static List<Pair> decode(ByteBuffer gameplay, ByteBuffer rows) throws AssetFormatException {
-        return List.of(
-                pair(gameplay, rows, 1071, 25, 1333, 249, 1334, 250),
-                pair(gameplay, rows, 1072, 26, 1335, 252, 1336, 253));
+        var pairs = new ArrayList<Pair>(ENROLLED.size());
+        for (var pair : ENROLLED) pairs.add(pair(gameplay, rows, pair));
+        return List.copyOf(pairs);
     }
 
-    private static Pair pair(ByteBuffer gameplay, ByteBuffer rows, int buttonRow, int buttonUid,
-                             int mirroredRow, int mirroredUid, int plainRow, int plainUid)
-            throws AssetFormatException {
-        var button = placement(rows, buttonRow, buttonUid, 830);
+    /** Bounded presentation selection; actual drawing still requires a matching accepted frame. */
+    public static boolean isBoundPart(int row, int type) {
+        return ENROLLED.stream().anyMatch(pair -> pair.button.matches(row, type)
+                || pair.mirrored.matches(row, type) || pair.plain.matches(row, type));
+    }
+
+    private static Pair pair(ByteBuffer gameplay, ByteBuffer rows, Rows pair) throws AssetFormatException {
+        var button = placement(rows, pair.button);
+        int buttonRow = pair.button.index;
         var parameters = pvar(gameplay, rows, buttonRow, 16);
         require(parameters.getInt(0) == -1 && parameters.getFloat(4) == 0 && parameters.getInt(8) == 0,
                 "Unexpected Rilgar floor-button path or mission condition at " + buttonRow);
-        var mirrored = leaf(gameplay, rows, mirroredRow, mirroredUid, buttonRow, 1);
-        var plain = leaf(gameplay, rows, plainRow, plainUid, buttonRow, 0);
+        var mirrored = leaf(gameplay, rows, pair.mirrored, buttonRow, 1);
+        var plain = leaf(gameplay, rows, pair.plain, buttonRow, 0);
         var a = mirrored.sourcePose();
         var b = plain.sourcePose();
         require(Math.abs(a.x() - b.x()) <= 1e-4 && Math.abs(a.y() - b.y()) <= 1e-4
@@ -50,20 +63,19 @@ public final class RilgarFloorButtonMedia {
         return new Pair(button, mirrored, plain);
     }
 
-    private static Rac1MobyPlacement leaf(ByteBuffer gameplay, ByteBuffer rows, int row, int uid, int button, int side)
+    private static Rac1MobyPlacement leaf(ByteBuffer gameplay, ByteBuffer rows, Row row, int button, int side)
             throws AssetFormatException {
-        var placement = placement(rows, row, uid, 895);
-        var parameters = pvar(gameplay, rows, row, 80);
+        var placement = placement(rows, row);
+        var parameters = pvar(gameplay, rows, row.index, 80);
         require(parameters.getInt(0) == side && parameters.getInt(8) == button,
-                "Unexpected Rilgar flap side or floor-button link at " + row);
+                "Unexpected Rilgar flap side or floor-button link at " + row.index);
         return placement;
     }
 
-    private static Rac1MobyPlacement placement(ByteBuffer rows, int row, int uid, int type)
-            throws AssetFormatException {
-        var placement = Rac1MobyPlacement.decode(LEVEL, rows, row);
-        require(placement.classId() == type && rows.getInt(row * Rac1LevelMobys.STRIDE + 0x0c) == uid,
-                "Unexpected Rilgar mechanism placement at " + row);
+    private static Rac1MobyPlacement placement(ByteBuffer rows, Row row) throws AssetFormatException {
+        var placement = Rac1MobyPlacement.decode(LEVEL, rows, row.index);
+        require(placement.classId() == row.type && rows.getInt(row.index * Rac1LevelMobys.STRIDE + 0x0c) == row.uid,
+                "Unexpected Rilgar mechanism placement at " + row.index);
         return placement;
     }
 

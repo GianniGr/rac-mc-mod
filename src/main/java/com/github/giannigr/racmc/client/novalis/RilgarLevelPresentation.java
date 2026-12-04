@@ -2,7 +2,10 @@ package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.SceneryKind;
+import com.github.giannigr.racmc.asset.level.RilgarFloorButtonMedia;
 import com.github.giannigr.racmc.asset.level.RilgarSewerMedia;
+import com.github.giannigr.racmc.client.rilgar.RilgarButtonClient;
 import com.github.giannigr.racmc.client.rilgar.RilgarLiftClient;
 import com.github.giannigr.racmc.client.rilgar.RilgarTrackAppearance;
 import com.github.giannigr.racmc.rilgar.RilgarCourseTransform;
@@ -28,6 +31,8 @@ final class RilgarLevelPresentation {
                 }
 
                 @Override public boolean isAcceptedRigidPart(Instance instance) {
+                    if (instance.key().kind() == SceneryKind.MOBY
+                            && RilgarFloorButtonMedia.isBoundPart(instance.id(), instance.key().id())) return true;
                     if (instance.key().id() != 877) return false;
                     return switch (instance.id()) {
                         case 1323, 1324, 1327 -> true;
@@ -36,6 +41,10 @@ final class RilgarLevelPresentation {
                 }
 
                 @Override public Matrix4dc acceptedRigidPose(ClientLevel level, int placement, Matrix4dc rest) {
+                    if (RilgarFloorButtonMedia.isBoundPart(placement, 830)
+                            || RilgarFloorButtonMedia.isBoundPart(placement, 895)) {
+                        return RilgarButtonClient.artPose(level, placement);
+                    }
                     return RilgarLiftClient.artPose(level, placement, rest);
                 }
 

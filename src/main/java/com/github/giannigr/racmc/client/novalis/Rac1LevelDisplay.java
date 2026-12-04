@@ -79,6 +79,11 @@ public final class Rac1LevelDisplay {
         return crankResourcesCurrent(level) ? render.crankArt() : null;
     }
 
+    public static boolean readyRigidPart(ClientLevel level, long generation, int placement) {
+        return render != null && render.ready() && status(level, generation) == Status.READY
+                && render.hasAcceptedRigidPart(placement);
+    }
+
     public static NovalisCrankAudio crankAudio(ClientLevel level) {
         return crankResourcesCurrent(level) ? render.crankAudio() : null;
     }

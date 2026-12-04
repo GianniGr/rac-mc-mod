@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.asset.level.KerwanCableMedia;
 import com.github.giannigr.racmc.asset.level.NovalisCaveWallMedia;
 import com.github.giannigr.racmc.asset.level.NovalisWaterworksMedia;
 import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
+import com.github.giannigr.racmc.asset.level.RilgarButtonGeometry;
 import com.github.giannigr.racmc.asset.level.RilgarLiftMedia;
 import com.github.giannigr.racmc.asset.level.RilgarRacerMedia;
 import com.github.giannigr.racmc.asset.level.RilgarSewerMedia;
@@ -30,6 +31,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.Util;
@@ -46,7 +48,8 @@ public final class NovalisCollisionMedia {
                            List<RilgarLiftMedia.Definition> rilgarLifts,
                            @Nullable RilgarRacerMedia.Routes rilgarRacers,
                            @Nullable NovalisCaveWall.Geometry caveWall,
-                           @Nullable AuthoredVersaTargets rilgarSewerTargets) {
+                           @Nullable AuthoredVersaTargets rilgarSewerTargets,
+                           Optional<RilgarButtonGeometry.Prepared> rilgarButtons) {
         public Prepared {
             cables = List.copyOf(cables);
             rilgarLifts = List.copyOf(rilgarLifts);
@@ -67,7 +70,7 @@ public final class NovalisCollisionMedia {
         public Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
                         Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
                         List<KerwanCableLayout.Route> cables) {
-            this(profile, identity, collision, waterworks, cables, List.of(), null, null, null);
+            this(profile, identity, collision, waterworks, cables, List.of(), null, null, null, Optional.empty());
         }
 
         public TriangleMesh mesh() {
@@ -154,11 +157,24 @@ public final class NovalisCollisionMedia {
                         KerwanCableMedia.prepare(profile, collision, lease),
                         RilgarCollisionProfile.prepareLifts(profile, collision, lease),
                         includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall,
-                        prepareSewerTargets(profile, collision, lease)));
+                         prepareSewerTargets(profile, collision, lease),
+                         prepareRilgarButtons(profile, collision, lease)));
             }
             lease.checkValid();
         }
         return Map.copyOf(prepared);
+    }
+
+    private static Optional<RilgarButtonGeometry.Prepared> prepareRilgarButtons(OriginalCollisionProfile profile,
+            Rac1StaticCollision.Result collision, Rac1MediaLease lease) {
+        if (profile != RilgarCollisionProfile.DISTRICT) return Optional.empty();
+        try {
+            return RilgarButtonGeometry.prepare(lease, collision);
+        } catch (Exception failure) {
+            // Button compatibility is independent of the already verified Original terrain.
+            LogUtils.getLogger().warn("Original Rilgar floor-button geometry unavailable", failure);
+            return Optional.empty();
+        }
     }
 
     private static @Nullable RilgarRacerMedia.Routes prepareRacers(OriginalCollisionProfile profile,

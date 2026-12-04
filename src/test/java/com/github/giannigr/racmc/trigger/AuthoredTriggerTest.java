@@ -47,6 +47,28 @@ class AuthoredTriggerTest {
         assertFalse(reopened.isDirty());
     }
 
+    @Test
+    void savedPhaseReopensOnlyWithTheSameOrderedReceiverGroup() {
+        var latches = TriggerLatches.load(new CompoundTag(), REGISTRIES);
+        var pair = List.of(LEFT, RIGHT);
+        assertEquals(AuthoredTrigger.UNTRIGGERED, latches.phase(SOURCE, pair));
+        latches.acceptPhase(SOURCE, pair, 15);
+        var reopened = TriggerLatches.load(latches.save(new CompoundTag(), REGISTRIES), REGISTRIES);
+        assertEquals(15, reopened.phase(SOURCE, pair));
+        assertEquals(AuthoredTrigger.INCOMPATIBLE_PHASE, reopened.phase(SOURCE, List.of(RIGHT, LEFT)));
+        assertEquals(AuthoredTrigger.INCOMPATIBLE_PHASE, reopened.phase(SOURCE, List.of(LEFT)));
+        assertEquals(AuthoredTrigger.UNTRIGGERED, reopened.phase(site("native", "plate"), pair));
+    }
+
+    @Test
+    void aLegacyBooleanCannotReplayAPlateOrInventItsPhysicalPhase() {
+        var latches = TriggerLatches.load(new CompoundTag(), REGISTRIES);
+        latches.accept(SOURCE);
+        var reopened = TriggerLatches.load(latches.save(new CompoundTag(), REGISTRIES), REGISTRIES);
+        assertTrue(reopened.hasRecord(SOURCE));
+        assertEquals(AuthoredTrigger.INCOMPATIBLE_PHASE, reopened.phase(SOURCE, List.of(LEFT, RIGHT)));
+    }
+
     private static AuthoredTrigger.Site site(String profile, String id) {
         return new AuthoredTrigger.Site(Level.OVERWORLD, ResourceLocation.fromNamespaceAndPath("racmc", profile),
                 ResourceLocation.fromNamespaceAndPath("racmc", id));

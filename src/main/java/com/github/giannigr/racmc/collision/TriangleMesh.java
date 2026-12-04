@@ -84,8 +84,8 @@ public final class TriangleMesh {
         return faces.length;
     }
 
-    /** Copies only the candidate triangles needed to compose an ordinary movement query. */
-    List<Triangle> triangles(AABB area) {
+    /** Copies only nearby candidate triangles without composing other moving views. */
+    public List<Triangle> triangles(AABB area) {
         return nearby(area).triangleIds().stream().map(this::triangle).toList();
     }
 

@@ -12,6 +12,7 @@ import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 import com.github.giannigr.racmc.asset.Rac1Skeleton;
 import com.github.giannigr.racmc.asset.Rac1SkinnedMesh;
 import com.github.giannigr.racmc.disc.Rac1ClassEntry;
+import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.swingshot.AuthoredVersaTargets;
 import com.github.giannigr.racmc.swingshot.SwingshotTarget;
@@ -41,7 +42,10 @@ final class Rac1LevelMobys {
             int at = id * STRIDE;
             int clazz = Rac1MobyPlacement.classId(placements, id);
             var target = versaTargets == null ? null : versaTargets.entryAt(id);
-            if (target == null && !profile.staticMobys().contains(clazz)) continue;
+            boolean optionalButton = !profile.staticMobys().contains(clazz)
+                    && profile.level() == Rac1ArtLevel.RILGAR_RACE_COURSE
+                    && lease.revision() == Rac1DiscRevision.NTSC_U_V1_00 && RilgarFloorButtonMedia.isBoundPart(id, clazz);
+            if (target == null && !profile.staticMobys().contains(clazz) && !optionalButton) continue;
             checkpoint(lease);
             try {
                 var key = new ClassKey(SceneryKind.MOBY, clazz);
@@ -69,6 +73,10 @@ final class Rac1LevelMobys {
                 if (target != null) {
                     LogUtils.getLogger().debug("Original {} Versa-Target art at row {} unavailable",
                             profile.level(), id, malformed);
+                    continue;
+                }
+                if (optionalButton) {
+                    LogUtils.getLogger().debug("Original Rilgar floor-button art at row {} unavailable", id, malformed);
                     continue;
                 }
                 throw new AssetFormatException("Moby " + id + " (class " + clazz + "): "

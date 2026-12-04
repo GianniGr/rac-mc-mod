@@ -118,6 +118,8 @@ final class NovalisLevelRender implements AutoCloseable {
 
     NovalisCrankArt crankArt() { return crankArt; }
 
+    boolean hasAcceptedRigidPart(int placement) { return cranks.hasAcceptedRigidPart(placement); }
+
     NovalisCrankAudio crankAudio() { return crankAudio; }
 
     void upload() {

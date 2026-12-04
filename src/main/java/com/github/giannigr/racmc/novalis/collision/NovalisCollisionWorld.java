@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.novalis.collision;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.asset.level.RilgarButtonGeometry;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.OriginalCollisionGenerator;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
@@ -77,6 +78,11 @@ public final class NovalisCollisionWorld {
         var prepared = ACTIVE.getOrDefault(level.getServer(), Map.of()).get(level.dimension());
         return prepared != null && LevelTriangleMeshes.baked(level) == prepared.mesh()
                 ? Optional.of(prepared) : Optional.empty();
+    }
+
+    public static Optional<RilgarButtonGeometry.Prepared> rilgarButtonGeometry(ServerLevel level) {
+        if (!level.getServer().isSameThread()) return Optional.empty();
+        return activeOriginal(level).flatMap(NovalisCollisionMedia.Prepared::rilgarButtons);
     }
 
     /** Race inputs are valid only on the exact level with its prepared Original mesh attached. */
