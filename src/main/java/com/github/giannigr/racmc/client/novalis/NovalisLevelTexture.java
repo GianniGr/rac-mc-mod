@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.client.novalis;
 
 import com.github.giannigr.racmc.asset.Rac1Texture;
+import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Alpha;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Material;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.platform.NativeImage;
@@ -16,6 +17,7 @@ import org.lwjgl.opengl.GL13;
 /** Owned by one render visit. Neither the texture manager nor a staging image retains its pixels. */
 final class NovalisLevelTexture extends AbstractTexture {
     private final boolean mipmapped;
+    private int minFilter;
     private boolean clampS;
     private boolean clampT;
 
@@ -41,8 +43,8 @@ final class NovalisLevelTexture extends AbstractTexture {
                 }
             }
             GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
-            GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER,
-                    mipmapped ? GL11.GL_LINEAR_MIPMAP_NEAREST : GL11.GL_LINEAR);
+            minFilter = minFilter(mipmapped, Alpha.OPAQUE);
+            GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, minFilter);
             setWrap(GL11.GL_TEXTURE_WRAP_S, false);
             setWrap(GL11.GL_TEXTURE_WRAP_T, false);
         } catch (RuntimeException | Error failure) {
@@ -76,6 +78,13 @@ final class NovalisLevelTexture extends AbstractTexture {
     void bind(Material material) {
         RenderSystem.activeTexture(GL13.GL_TEXTURE0);
         bind();
+        int filter = minFilter(mipmapped, material.alpha());
+        if (minFilter != filter) {
+            minFilter = filter;
+            GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
+            GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER,
+                    filter == GL11.GL_NEAREST ? GL11.GL_NEAREST : GL11.GL_LINEAR);
+        }
         if (clampS != material.clampS()) {
             clampS = material.clampS();
             setWrap(GL11.GL_TEXTURE_WRAP_S, clampS);
@@ -84,6 +93,12 @@ final class NovalisLevelTexture extends AbstractTexture {
             clampT = material.clampT();
             setWrap(GL11.GL_TEXTURE_WRAP_T, clampT);
         }
+    }
+
+    static int minFilter(boolean mipmapped, Alpha alpha) {
+        // entityCutoutNoCull binds the placed texture with blur and mipmapping disabled.
+        if (alpha == Alpha.ENTITY_CUTOUT) return GL11.GL_NEAREST;
+        return mipmapped ? GL11.GL_LINEAR_MIPMAP_NEAREST : GL11.GL_LINEAR;
     }
 
     float mipBias(Material material) {

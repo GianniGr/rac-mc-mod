@@ -24,6 +24,7 @@ import org.joml.Matrix4d;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.opengl.GL11;
 
 class NovalisLevelSceneTest {
     private static final Material OPAQUE = new Material(null, false, false, 0, Alpha.OPAQUE, false);
@@ -261,6 +262,14 @@ class NovalisLevelSceneTest {
         assertEquals(0, NovalisLevelTexture.desktopMipBias(-128));
         assertEquals(-.5625f, NovalisLevelTexture.desktopMipBias(-137));
         assertEquals(1, NovalisLevelTexture.desktopMipBias(16));
+    }
+
+    @Test
+    void entityCutoutUsesBaseCoverageEvenWhenTheLevelTextureHasMips() {
+        assertEquals(GL11.GL_NEAREST, NovalisLevelTexture.minFilter(true, Alpha.ENTITY_CUTOUT));
+        assertEquals(GL11.GL_NEAREST, NovalisLevelTexture.minFilter(false, Alpha.ENTITY_CUTOUT));
+        assertEquals(GL11.GL_LINEAR_MIPMAP_NEAREST, NovalisLevelTexture.minFilter(true, Alpha.CUTOUT));
+        assertEquals(GL11.GL_LINEAR_MIPMAP_NEAREST, NovalisLevelTexture.minFilter(true, Alpha.BLEND));
     }
 
     @Test

@@ -44,10 +44,10 @@ public final class Rac1LevelTextures {
         return materials.computeIfAbsent(material, value -> value);
     }
 
-    Material entityCutout(TextureKey key, boolean clampS, boolean clampT, int mipBias)
-            throws AssetFormatException {
+    Material entityCutout(TextureKey key) throws AssetFormatException {
         lookup(key);
-        var material = new Material(key, clampS, clampT, mipBias, Alpha.ENTITY_CUTOUT, false);
+        // The placed target's entity texture repeats and samples only the original base image.
+        var material = new Material(key, false, false, 0, Alpha.ENTITY_CUTOUT, false);
         return materials.computeIfAbsent(material, value -> value);
     }
 

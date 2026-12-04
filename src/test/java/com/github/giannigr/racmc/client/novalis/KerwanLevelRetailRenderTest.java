@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.github.giannigr.racmc.asset.SwingshotMedia;
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
@@ -127,6 +128,8 @@ class KerwanLevelRetailRenderTest {
             assertEquals(.6, pullMotion.duration(), .0001);
             assertEquals(Set.of(swing.ordinal()), scene.swingTargets().keySet(), "Only Swing follows player bearing");
             assertTrue(scene.swingGlints().containsKey(swing.ordinal()));
+            verifyTargetCoverage(scene, pull, SwingshotMedia.PULL_TARGET_TRIANGLES, 36);
+            verifyTargetCoverage(scene, swing, SwingshotMedia.SWING_TARGET_TRIANGLES, 0);
             assertEquals(TERRAIN_FRAGMENTS + CITY_TIES + CITY_SHRUBS + STATIC_LIGHTPOSTS + targets.size(),
                     scene.parts().size(), "All supported scene draw bounds");
             assertEquals(10_638, scene.visibility().maskCount());
@@ -145,6 +148,25 @@ class KerwanLevelRetailRenderTest {
             media.invalidateLeases();
             assertThrows(IOException.class, () -> Rac1LevelDisplay.prepare(profile, media, selected, generation),
                     "A prepared frame cannot reuse the previous media generation");
+        }
+    }
+
+    private static void verifyTargetCoverage(NovalisLevelScene scene, NovalisLevelScene.Part part,
+                                             int triangles, int lastFrame) {
+        int[] indicesPerFrame = new int[lastFrame + 1];
+        for (var page : scene.pages()) {
+            for (var span : page.spans()) {
+                if (span.part() != part) continue;
+                var material = page.material();
+                assertEquals(Rac1LevelArt.Alpha.ENTITY_CUTOUT, material.alpha());
+                assertFalse(material.clampS());
+                assertFalse(material.clampT());
+                assertEquals(0, material.mipBias());
+                indicesPerFrame[span.dryFrame()] += span.count();
+            }
+        }
+        for (int indices : indicesPerFrame) {
+            assertEquals(triangles * 3, indices, "Each submitted pose contains the entire authored class mesh");
         }
     }
 

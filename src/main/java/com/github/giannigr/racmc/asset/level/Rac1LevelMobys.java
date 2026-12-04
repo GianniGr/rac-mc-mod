@@ -203,7 +203,7 @@ final class Rac1LevelMobys {
                 int t = (int) (state.clamp() >>> 32);
                 require((s == 0 || s == 1) && (t == 0 || t == 1), "unsupported moby sampler");
                 var material = entityCutout && texture != null
-                        ? scenery.textures().entityCutout(texture, s == 1, t == 1, (short) state.tex1())
+                        ? scenery.textures().entityCutout(texture)
                         : scenery.textures().material(texture, s == 1, t == 1, (short) state.tex1(), false);
                 materials.put(selector, material);
             }
