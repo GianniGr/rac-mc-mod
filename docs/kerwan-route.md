@@ -56,11 +56,78 @@ Wall jump has no held-item requirement; cable acquisition still requires a
 carried OmniWrench.
 
 The lower and upper shafts still need live route checks, including the landings and the continuous course link to cable 0.
-The stationary yellow object has not been matched to an authored placement.
-The tower movers remain unenrolled: their startup contacts with baked terrain
-do not establish support, and a separate rider-clearance obstruction remains.
-The course needs an ordinary cable-0 landing witness and a clear, supported
-transfer before tower rider carry can be enabled.
+
+### Yellow tower moving blocks
+
+The class-928 movers remain held: neither row is registered as a moving
+platform, so no moving deck, tracked art, or rider carry is active for them.
+The pictured yellow object identifies the area; its exact art placement is
+unverified. The two verified collider placements are:
+
+| Row | UID | Authored spline | Stop-to-stop travel |
+|---|---|---|---|
+| 957 | 80 | 39 | 2.044 blocks along world Z |
+| 958 | 82 | 41 | 2.043 blocks along world Z |
+
+Both editions match the placement records and class collider. The P173
+standing probe found source face `18` as center support for each row.
+Faces `22` and `10` are also from the authored collider; the evidence does
+not identify either as decorative art or establish a substitute deck shape.
+
+- **Mover clearance:** the closed NTSC-U r8704 receipt found four transverse
+  interior crossings with fixed baked face `48516` (raw type `0x4a`): face
+  `22` at each first stop and face `10` at each near-last pose. The latter is
+  less than `0.000071` blocks from the exact last stop. That remaining
+  translation lies in the mover face's horizontal plane, and the crossing
+  witness is more than `0.030` blocks inside both triangles. The witness
+  therefore remains inside at the exact last stop too. A detour or different
+  timing between the same stops cannot clear those poses.
+- **Rider clearance:** the separate P173 forward sweep failed in all nine
+  sampled lateral standing strips (row 957 on face `53848`, row 958 on
+  `53838`). Both modeled center bodies also overlapped `48516` at phase 120.
+  At the last stop they overlap `54897` (and `54898` for row 957).
+  No sampled static step-off reached support. A timed transfer to a different
+  receiver was outside that probe; the ordinary cable-0 landing and a clear
+  takeoff, receiving support, and settle remain unverified.
+
+#### Translated stop fit
+
+- Moving either stop up to `1/64` block on each axis, including combined
+  shifts, leaves the r8704 crossings. A witness on the fixed plane and the
+  translated mover plane stays inside both triangles.
+- Translating both stops `0.25` block along `+Z` preserves each stroke and
+  separates the four measured hull/terrain pairs. It still leaves the fitted
+  standing rider at the far stop inside baked face `54897` on each row.
+  The same face cuts the same translated body at the last stop and phase 120,
+  so it cuts the body between those poses as well. A second face shared by
+  phases 120 and 92 (`53848` or `53838`, respectively) extends that continuous
+  blocked interval to `+1.443` blocks for 957 and `+1.4429` for 958 (rounded).
+- The nearest retained clear center sample along that rail is about
+  `+1.456` blocks from each far stop. That is a standing-body sample only.
+  Bringing just the far stop there would remove about 71% of the stroke;
+  moving both stops there would put the other stop beyond the sampled track.
+
+The retained records contain contact IDs, margins, and stance samples, but
+do not include the local triangle coverage or the actual boarding and
+receiving geometry needed to validate a lateral or raised fit. They also
+do not establish that the two rows transfer directly to each other.
+Connected clearance on loaded terrain and a usable climb remain unverified.
+
+#### Requirements for shared platform enrollment
+
+- **Admission:** bind the exact level/profile, placement IDs, collider and
+  art anchor, and the validated stop and route data on both sides. The
+  current square `PlatformRoute` deck needs evidence for the entire solid
+  footprint; a center hit on face `18` is insufficient.
+- **Movement:** reuse the shared loaded-area and clearance gates. Validate
+  deck and full-body sweeps in both directions against intact baked
+  terrain, native shapes, the other mover, and occupants. A continuous
+  probe must cover the real boarding, takeoff, receiving support, and
+  settle. Publish only accepted poses and retain the prior pose on a veto.
+- **Carry and presentation:** use the same accepted pose for support,
+  queries, and tracked art. Reuse scoped watch and carry accounting so
+  the upright rider moves only by the accepted displacement and stale
+  frames cannot carry after the watch or level retires.
 
 ## Saved return and verification
 
