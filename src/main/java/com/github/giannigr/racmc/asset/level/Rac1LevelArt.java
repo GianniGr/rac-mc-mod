@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.asset.Rac1Texture;
 import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * In-memory retail level presentation. All positions, bounds and distances use original Z-up
@@ -14,7 +15,16 @@ import java.util.Map;
 public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision revision, Bounds bounds,
                               List<Fragment> terrain, Map<ClassKey, Mesh> scenery, List<Instance> instances,
                               Map<TextureKey, List<Rac1Texture>> textures, Rac1LevelVisibility visibility,
-                              Rac1LevelFog fog, List<Water> waters) {
+                              Rac1LevelFog fog, List<Water> waters,
+                              Optional<RilgarSeaMedia.Presentation> rilgarSea) {
+    public Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision revision, Bounds bounds,
+                        List<Fragment> terrain, Map<ClassKey, Mesh> scenery, List<Instance> instances,
+                        Map<TextureKey, List<Rac1Texture>> textures, Rac1LevelVisibility visibility,
+                        Rac1LevelFog fog, List<Water> waters) {
+        this(level, generation, revision, bounds, terrain, scenery, instances, textures, visibility, fog,
+                waters, Optional.empty());
+    }
+
     public Rac1LevelArt {
         terrain = List.copyOf(terrain);
         scenery = Map.copyOf(scenery);

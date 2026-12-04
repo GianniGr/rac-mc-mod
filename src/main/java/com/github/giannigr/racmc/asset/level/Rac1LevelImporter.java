@@ -5,12 +5,14 @@ import static com.github.giannigr.racmc.asset.level.Rac1LevelDecode.coreBlock;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.disc.DiscFormatException;
+import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.sound.NovalisCrankAudio;
 import com.github.giannigr.racmc.wad.WadFormatException;
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Optional;
 
 /** Verified-media entry point. Call once per active client media generation on an asset worker. */
 public final class Rac1LevelImporter {
@@ -70,11 +72,26 @@ public final class Rac1LevelImporter {
         for (var fragment : terrain) bounds = bounds.union(fragment.mesh().bounds());
         for (var instance : scenery.instances()) bounds = bounds.union(instance.bounds());
         for (var strip : water) bounds = bounds.union(strip.bounds());
+        var rilgarSea = readRilgarSea(level, source, lease, placements, textures);
         var art = new Rac1LevelArt(level, lease.generation(), lease.revision(), bounds, terrain,
                 scenery.meshes(), scenery.instances(), textures.textures(), visibility,
-                Rac1LevelFog.read(source.gameplay()), water);
+                Rac1LevelFog.read(source.gameplay()), water, rilgarSea);
         lease.checkValid();
         return art;
+    }
+
+    private static Optional<RilgarSeaMedia.Presentation> readRilgarSea(Rac1ArtLevel level, Rac1LevelMedia source,
+            Rac1MediaLease lease, ByteBuffer placements, Rac1LevelTextures textures) throws IOException {
+        if (level != Rac1ArtLevel.RILGAR_RACE_COURSE || lease.revision() != Rac1DiscRevision.NTSC_U_V1_00) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(RilgarSeaMedia.readPresentation(source, lease, placements, textures));
+        } catch (AssetFormatException | IOException unavailable) {
+            lease.checkValid();
+            LogUtils.getLogger().debug("Original Rilgar sea inputs are unavailable", unavailable);
+            return Optional.empty();
+        }
     }
 
     static ByteBuffer mapping(Rac1LevelMedia source) throws AssetFormatException {

@@ -85,8 +85,14 @@ public final class RilgarSeaMedia {
             throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
         requireEdition(lease.revision());
         var source = Rac1LevelMedia.read(lease, Rac1ArtLevel.RILGAR_RACE_COURSE);
-        var sea = read(source, lease);
-        var textures = new Rac1LevelTextures(source);
+        return readPresentation(source, lease, Rac1MobyPlacement.table(source), new Rac1LevelTextures(source));
+    }
+
+    static Presentation readPresentation(Rac1LevelMedia source, Rac1MediaLease lease, ByteBuffer placements,
+                                         Rac1LevelTextures textures) throws AssetFormatException, IOException {
+        requireEdition(lease.revision());
+        require(source.profile().level() == Rac1ArtLevel.RILGAR_RACE_COURSE, "Wrong level for Rilgar sea");
+        var sea = decode(source.overlay(lease), exclusions(source.gameplay(), placements));
         var frames = new ArrayList<Rac1LiquidGridImage.Frame>(sea.animation.frames.size());
         for (var key : sea.animation.frames) {
             lease.checkValid();
