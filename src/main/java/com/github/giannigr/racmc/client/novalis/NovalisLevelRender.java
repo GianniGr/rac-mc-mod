@@ -12,6 +12,7 @@ import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Page;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Part;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Span;
 import com.github.giannigr.racmc.client.novalis.NovalisLevelScene.Texture;
+import com.github.giannigr.racmc.hoverboard.Rac1Hoverboard;
 import com.github.giannigr.racmc.sound.NovalisCrankAudio;
 import com.github.giannigr.racmc.swingshot.SwingshotTargets;
 import com.github.giannigr.racmc.water.AuthoredWater;
@@ -57,6 +58,7 @@ final class NovalisLevelRender implements AutoCloseable {
     private final Rac1LevelFog fog;
     private final AABB originalPadBounds;
     private final NovalisLevelWaterRender water;
+    private final NovalisLevelLiquidGridRender liquidGrid;
     private final double sourceFramesPerTick;
     private final List<Part> parts;
     private final int caveWallPart;
@@ -91,6 +93,8 @@ final class NovalisLevelRender implements AutoCloseable {
         originalPadBounds = scene.originalPadBounds();
         caveWallPart = scene.caveWallPart();
         water = new NovalisLevelWaterRender(scene.waterSurfaces());
+        liquidGrid = scene.liquidGrids().isEmpty() ? null
+                : new NovalisLevelLiquidGridRender(scene.liquidGrids(), worldToSource, origin, blocksPerUnit);
         sourceFramesPerTick = scene.sourceFramesPerTick();
         parts = scene.parts();
         visible = new boolean[parts.size()];
@@ -250,6 +254,7 @@ final class NovalisLevelRender implements AutoCloseable {
 
         int activeTexture = GlStateManager._getActiveTexture();
         RenderSystem.disableCull();
+        boolean levelDrawn;
         try {
             if (alphaPass) {
                 RenderSystem.enableBlend();
@@ -275,7 +280,7 @@ final class NovalisLevelRender implements AutoCloseable {
                         (material, opacity) -> apply(shader, material, opacity, 0));
                 return false;
             }
-            return drawOpaque(shader, departureTiles, sceneOffset);
+            levelDrawn = drawOpaque(shader, departureTiles, sceneOffset);
         } finally {
             shader.clear();
             NovalisLevelGpuPage.unbind();
@@ -287,6 +292,13 @@ final class NovalisLevelRender implements AutoCloseable {
                 RenderSystem.defaultBlendFunc();
             }
         }
+        if (liquidGrid != null) {
+            boolean hoverboard = player != null && player.level() == client.level && player.isAlive()
+                    && !player.isSpectator() && player.getVehicle() instanceof Rac1Hoverboard ride && !ride.isRemoved();
+            liquidGrid.draw(event, shader, view, client.level.getGameTime(), partial, sourceFramesPerTick, hoverboard);
+        }
+        // A visible grid alone does not publish terrain coverage or unhide original scenery.
+        return levelDrawn;
     }
 
     void drawSwingGlints(RenderLevelStageEvent event, Minecraft client) {
@@ -416,22 +428,26 @@ final class NovalisLevelRender implements AutoCloseable {
         try {
             hooks.release(this);
         } finally {
-            MemoryUtil.memFree(staging);
-            MemoryUtil.memFree(offsets);
-            MemoryUtil.memFree(count);
-            staging = null;
-            offsets = null;
-            count = null;
-            textures.values().forEach(NovalisLevelTexture::close);
-            pages.forEach(page -> page.buffer().close());
-            textures.clear();
-            pages.clear();
-            movingOpaque.clear();
-            blended.clear();
-            visibleBlended.clear();
-            pendingPages.clear();
-            pendingTextures.clear();
-            water.close();
+            try {
+                if (liquidGrid != null) liquidGrid.close();
+            } finally {
+                MemoryUtil.memFree(staging);
+                MemoryUtil.memFree(offsets);
+                MemoryUtil.memFree(count);
+                staging = null;
+                offsets = null;
+                count = null;
+                textures.values().forEach(NovalisLevelTexture::close);
+                pages.forEach(page -> page.buffer().close());
+                textures.clear();
+                pages.clear();
+                movingOpaque.clear();
+                blended.clear();
+                visibleBlended.clear();
+                pendingPages.clear();
+                pendingTextures.clear();
+                water.close();
+            }
         }
     }
 

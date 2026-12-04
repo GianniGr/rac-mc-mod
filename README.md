@@ -4,7 +4,7 @@ A community-made Minecraft Java Edition mod project inspired by **Ratchet & Clan
 
 ## Project status
 
-See the [0.4.0-beta playtest and known limitations](docs/0.4.0-beta.md) for the current planet build.
+See the [0.4.1 liquid rendering changes](docs/original-liquid-art.md) and the [0.4.0-beta planet playtest notes](docs/0.4.0-beta.md).
 The [earlier beta checklist](docs/beta-scope.md) covers the original arsenal candidate. The first milestone (M1) covers
 the asset import pipeline and the first rendering of original assets. The local disc importer reads and
 verifies a validated disc image, and the game keeps the disc image mandatory and asks for it in
