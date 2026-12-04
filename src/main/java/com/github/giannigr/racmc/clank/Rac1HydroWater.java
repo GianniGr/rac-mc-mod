@@ -54,8 +54,12 @@ public final class Rac1HydroWater {
         var authored = volume == null ? null : volume.contact(box);
         if (authored != null) {
             water = true;
-            top = Math.max(top, box.minY + authored.depth());
-            if (!nativeEye) eyes = volume.contains(eye);
+            // Edge or below-bed contact still wets the body for native physics, but cannot
+            // establish an authored swim column at the player's feet.
+            if (volume.containsFeet(player)) {
+                top = Math.max(top, box.minY + authored.depth());
+                if (!nativeEye) eyes = volume.contains(eye);
+            }
             flow |= authored.current().lengthSqr() > 0;
         }
         var down=new Vec3(0,-32,0);

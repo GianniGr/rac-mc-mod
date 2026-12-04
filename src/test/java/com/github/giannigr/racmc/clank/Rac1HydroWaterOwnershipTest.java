@@ -7,7 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
+import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.TriangleMesh;
+import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorWater;
 import com.github.giannigr.racmc.novalis.terrain.NovalisWaterVolume;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksRoute;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
@@ -19,6 +22,7 @@ import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -33,6 +37,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.storage.DimensionDataStorage;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -53,6 +59,13 @@ class Rac1HydroWaterOwnershipTest {
     void setUp() throws ReflectiveOperationException {
         level = allocate(ProbeLevel.class);
         level.border = new WorldBorder();
+        level.data = new DimensionDataStorage(null, null, null) {
+            @Override
+            public <T extends SavedData> T computeIfAbsent(SavedData.Factory<T> factory, String name) {
+                return factory.constructor().get();
+            }
+        };
+        level.tick = TICK;
         field(Level.class, "dimension").set(level, Level.OVERWORLD);
         player = allocate(ProbePlayer.class);
         player.connection = allocate(ProbeConnection.class);
@@ -60,6 +73,7 @@ class Rac1HydroWaterOwnershipTest {
         field(Entity.class, "uuid").set(player, UUID.randomUUID());
         field(Entity.class, "eyeHeight").setFloat(player, 1.62f);
         field(Player.class, "abilities").set(player, new Abilities());
+        player.setDeltaMovement(Vec3.ZERO);
         position(FEET);
     }
 
@@ -72,14 +86,7 @@ class Rac1HydroWaterOwnershipTest {
 
     @Test
     void slideYieldsToActiveHydroWithoutRecursingAndKeepsItsOwnContactSuppression() throws Exception {
-        var mesh = new TriangleMesh(List.of(plane(0)));
-        var collision = new Rac1StaticCollision.Result(mesh, List.of(4),
-                List.of(new Rac1StaticCollision.WaterFace(plane(3), 0)), List.of(), Optional.empty(), "",
-                new Rac1StaticCollision.Census(0, 0, 1, 0, 0, 0, Map.of(4, 1)), 1, 1);
-        WaterworksSlide.attach(level, collision, new WaterworksRoute(List.of(List.of(FEET, FEET.add(2, 0, 0)))));
-        // Use the same actor predicate as Novalis with a synthetic level and no platform storage.
-        AuthoredWater.attach(level, new NovalisWaterVolume(collision),
-                actor -> actor instanceof Player p && WaterworksSlide.suppressBasinContact(p));
+        attachExterior(4, List.of(new Rac1StaticCollision.WaterFace(plane(3), 0)), List.of());
         field(Entity.class, "onGround").setBoolean(player, true);
         var body = player.getBoundingBox().deflate(.001);
 
@@ -110,6 +117,42 @@ class Rac1HydroWaterOwnershipTest {
     }
 
     @Test
+    void exteriorRiverAdmitsSwimmingButRejectsUnbackedMarkersAndQuicksand() throws Exception {
+        var decoration = plane(3, 8);
+        var quicksand = new Rac1StaticCollision.ContactFace(plane(3, 16), 0x83);
+        attachExterior(0, List.of(new Rac1StaticCollision.WaterFace(plane(3), 0),
+                new Rac1StaticCollision.WaterFace(decoration, 0)), List.of(quicksand));
+
+        assertTrue(Rac1HydroWater.observe(player).propulsion(), "A swimmer flush with the bed qualifies");
+        Rac1HydroRuntime.stepTick(player);
+        assertFalse(Rac1HydroRuntime.snapshot(player).access(), "Immersion alone does not grant Hydro access");
+        Rac1ClankServer.session(player).testEquipment(Rac1ClankEquipment.Module.HELI);
+        Rac1HydroRuntime.stepTick(player);
+        assertTrue(Rac1HydroRuntime.snapshot(player).wet());
+        assertEquals(Rac1HydroWater.Mode.SUBMERGED, Rac1HydroRuntime.snapshot(player).water());
+
+        position(FEET.add(0, 2, 0));
+        level.tick++;
+        Rac1HydroRuntime.stepTick(player);
+        assertTrue(Rac1HydroRuntime.snapshot(player).wet());
+        assertEquals(Rac1HydroWater.Mode.SURFACE, Rac1HydroRuntime.snapshot(player).water());
+        assertFalse(Rac1HydroRuntime.snapshot(player).controlled(), "Surface swimming is native travel");
+
+        position(FEET.add(0, -.25, 0));
+        assertNotNull(AuthoredWater.contact(player, player.getBoundingBox()));
+        assertTrue(AuthoredWater.contains(level, player, player.getEyePosition()));
+        assertFalse(Rac1HydroWater.observe(player).propulsion(), "An eye above the bed cannot qualify feet below it");
+        level.tick++;
+        Rac1HydroRuntime.stepTick(player);
+        assertFalse(Rac1HydroRuntime.snapshot(player).wet());
+
+        position(FEET.add(8, 0, 0));
+        assertEquals(Rac1HydroWater.Mode.DRY, Rac1HydroWater.observe(player).mode());
+        position(FEET.add(16, 0, 0));
+        assertEquals(Rac1HydroWater.Mode.DRY, Rac1HydroWater.observe(player).mode(), "Quicksand is contact-only");
+    }
+
+    @Test
     void anyAdmittedWaterVolumeCanPowerHydroWithinTheExistingLimits() throws Exception {
         var volume = new Basin(new AABB(0, 0, 0, 4, 3, 4));
         AuthoredWater.attach(level, volume, actor -> volume.suppressed);
@@ -133,13 +176,29 @@ class Rac1HydroWaterOwnershipTest {
         assertEquals(Rac1HydroWater.Mode.DRY, Rac1HydroWater.observe(player).mode());
     }
 
+    private void attachExterior(int bedSurface, List<Rac1StaticCollision.WaterFace> markers,
+                                List<Rac1StaticCollision.ContactFace> contacts) throws Exception {
+        field(Level.class, "dimension").set(level, NovalisLevel.LEVEL);
+        var mesh = new TriangleMesh(List.of(plane(0)));
+        var collision = new Rac1StaticCollision.Result(mesh, List.of(bedSurface),
+                markers, contacts, Optional.empty(), "",
+                new Rac1StaticCollision.Census(0, 0, markers.size(), 0, 0, 0, Map.of(bedSurface, 1)), 1, 1);
+        LevelTriangleMeshes.register(level, mesh);
+        WaterworksSlide.attach(level, collision, new WaterworksRoute(List.of(List.of(FEET, FEET.add(2, 0, 0)))));
+        NovalisExteriorWater.attach(level, new NovalisWaterVolume(collision));
+    }
+
     private void position(Vec3 feet) throws ReflectiveOperationException {
         field(Entity.class, "position").set(player, feet);
         player.setBoundingBox(new AABB(feet.x - .3, feet.y, feet.z - .3, feet.x + .3, feet.y + 1.8, feet.z + .3));
     }
 
     private static TriangleMesh.Triangle plane(double y) {
-        return new TriangleMesh.Triangle(new Vec3(0, y, 0), new Vec3(0, y, 4), new Vec3(4, y, 0));
+        return plane(y, 0);
+    }
+
+    private static TriangleMesh.Triangle plane(double y, double x) {
+        return new TriangleMesh.Triangle(new Vec3(x, y, 0), new Vec3(x, y, 4), new Vec3(x + 4, y, 0));
     }
 
     private static Field field(Class<?> owner, String name) throws ReflectiveOperationException {
@@ -170,12 +229,16 @@ class Rac1HydroWaterOwnershipTest {
 
     private static final class ProbeLevel extends ServerLevel {
         WorldBorder border;
+        DimensionDataStorage data;
+        long tick;
 
         private ProbeLevel() {
             super(null, null, null, null, null, null, null, false, 0, List.of(), false, null);
         }
 
-        @Override public long getGameTime() { return TICK; }
+        @Override public long getGameTime() { return tick; }
+        @Override public ServerChunkCache getChunkSource() { return null; }
+        @Override public DimensionDataStorage getDataStorage() { return data; }
         @Override public BlockState getBlockState(BlockPos pos) { return Blocks.AIR.defaultBlockState(); }
         @Override public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
         @Override public WorldBorder getWorldBorder() { return border; }
@@ -196,6 +259,7 @@ class Rac1HydroWaterOwnershipTest {
         @Override public boolean isFallFlying() { return false; }
         @Override public boolean isAutoSpinAttack() { return false; }
         @Override public boolean isSwimming() { return false; }
+        @Override public boolean isSprinting() { return false; }
         @Override public Pose getPose() { return Pose.STANDING; }
         @Override public boolean onClimbable() { return false; }
         @Override public boolean hasEffect(Holder<MobEffect> effect) { return false; }
