@@ -5,6 +5,8 @@ import com.github.giannigr.racmc.rilgar.RilgarLiquid;
 import com.github.giannigr.racmc.rilgar.RilgarTerrain;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiFunction;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -95,28 +97,46 @@ final class HoverboardSpace {
     }
 
     static Path move(ServerLevel level, ServerPlayer rider, AABB bounds, Vec3 delta, boolean walking) {
+        return move(bounds, delta, walking, area -> loaded(level, area),
+                (body, displacement) -> clip(level, rider, body, displacement));
+    }
+
+    static Path move(AABB bounds, Vec3 delta, boolean walking, Predicate<AABB> loaded,
+                     BiFunction<AABB, Vec3, Vec3> clip) {
         AABB sweep = bounds.expandTowards(delta).expandTowards(0, -CONTACT, 0);
         if (walking) sweep = sweep.expandTowards(0, RAMP_STEP, 0);
-        if (!loaded(level, sweep)) return new Path(List.of(), Vec3.ZERO, true);
+        if (!loaded.test(sweep)) return new Path(List.of(), Vec3.ZERO, true);
 
-        Vec3 flat = clip(level, rider, bounds, delta);
+        Vec3 flat = clip.apply(bounds, delta);
         boolean clipped = flat.horizontalDistanceSqr() + EPSILON < delta.horizontalDistanceSqr();
-        if (clipped && walking) {
+        if (clipped) {
             // Keep the low route for short steps under an overhang. Only try the full rise
             // when the short step cannot carry the whole movement.
-            var ramp = stepUp(level, rider, bounds, delta, RAMP_STEP, flat.horizontalDistanceSqr());
+            var ramp = walking ? stepUp(bounds, delta, RAMP_STEP, flat.horizontalDistanceSqr(), 0, loaded, clip) : null;
             if (ramp != null && !ramp.blocked()) return ramp;
-            if (loaded(level, sweep.expandTowards(0, BLOCK_STEP - RAMP_STEP, 0))) {
-                var previous = ramp == null ? flat : ramp.end();
-                var step = stepUp(level, rider, bounds, delta, BLOCK_STEP, previous.horizontalDistanceSqr());
-                if (step != null) return step;
+
+            // The flat sweep resolves Y first. A shallow descent stopped by the approach
+            // floor can step from that contact before this same movement hits the curb.
+            boolean landed = !walking && delta.y < 0 && delta.y >= -CONTACT
+                    && flat.y <= 0 && flat.y > delta.y + EPSILON;
+            if (walking || landed) {
+                double approachY = landed ? flat.y : 0;
+                var footing = bounds.move(0, approachY, 0);
+                var stepSweep = footing.expandTowards(delta.x, 0, delta.z)
+                        .expandTowards(0, BLOCK_STEP, 0).expandTowards(0, -CONTACT, 0);
+                if (loaded.test(stepSweep)) {
+                    var previous = ramp == null ? flat : ramp.end();
+                    var step = stepUp(footing, delta, BLOCK_STEP, previous.horizontalDistanceSqr(), approachY, loaded, clip);
+                    // Retain the existing small-ramp and jump-landing behavior.
+                    if (step != null && (!landed || step.end().y > RAMP_STEP + EPSILON)) return step;
+                }
             }
             if (ramp != null) return ramp;
         }
         List<Vec3> offsets = new ArrayList<>(4);
         appendAxes(offsets, flat, delta);
         if (walking && flat.y <= 0) {
-            double down = clip(level, rider, bounds.move(flat), new Vec3(0, -CONTACT, 0)).y;
+            double down = clip.apply(bounds.move(flat), new Vec3(0, -CONTACT, 0)).y;
             if (down > -CONTACT + EPSILON) {
                 appendAxis(offsets, 0, down, 0);
                 flat = flat.add(0, down, 0);
@@ -125,22 +145,26 @@ final class HoverboardSpace {
         return new Path(offsets, flat, clipped);
     }
 
-    private static @Nullable Path stepUp(ServerLevel level, ServerPlayer rider, AABB bounds, Vec3 delta,
-                                         double maxRise, double previousDistanceSqr) {
-        double rise = clip(level, rider, bounds, new Vec3(0, maxRise, 0)).y;
-        Vec3 across = clip(level, rider, bounds.move(0, rise, 0), new Vec3(delta.x, 0, delta.z));
+    private static @Nullable Path stepUp(AABB bounds, Vec3 delta, double maxRise, double previousDistanceSqr,
+                                         double approachY, Predicate<AABB> loaded, BiFunction<AABB, Vec3, Vec3> clip) {
+        double rise = clip.apply(bounds, new Vec3(0, maxRise, 0)).y;
+        Vec3 across = clip.apply(bounds.move(0, rise, 0), new Vec3(delta.x, 0, delta.z));
         double distanceSqr = across.horizontalDistanceSqr();
         if (distanceSqr <= previousDistanceSqr + EPSILON) return null;
 
         AABB above = bounds.move(across).move(0, rise, 0);
-        double down = clip(level, rider, above, new Vec3(0, -rise - CONTACT, 0)).y;
+        double down = clip.apply(above, new Vec3(0, -rise - CONTACT, 0)).y;
         double elevation = rise + down;
-        if (elevation <= EPSILON || !supported(level, rider, above.move(0, down, 0), 0.001)) return null;
+        var landing = above.move(0, down, 0);
+        var supportProbe = new Vec3(0, -0.001, 0);
+        if (elevation <= EPSILON || !loaded.test(landing.expandTowards(supportProbe))
+                || clip.apply(landing, supportProbe).y <= supportProbe.y + EPSILON) return null;
 
-        List<Vec3> offsets = new ArrayList<>(4);
+        List<Vec3> offsets = new ArrayList<>(5);
+        appendAxis(offsets, 0, approachY, 0);
         appendAxes(offsets, across.add(0, rise, 0), delta);
         appendAxis(offsets, 0, down, 0);
-        return new Path(offsets, across.add(0, elevation, 0),
+        return new Path(offsets, across.add(0, approachY + elevation, 0),
                 distanceSqr + EPSILON < delta.horizontalDistanceSqr());
     }
 
