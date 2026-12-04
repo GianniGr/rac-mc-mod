@@ -74,6 +74,31 @@ class OriginalRivalMotionTest {
     }
 
     @Test
+    void smallCurbPublishesTheRaisedPathToItsSupportedTop() {
+        var triangles = new ArrayList<Triangle>();
+        surface(triangles, -15, 3, 0, 0);
+        surface(triangles, 3, 60, .12, .12);
+        var low = new Vec3(3, 0, -10);
+        var high = new Vec3(3, .12, 10);
+        triangles.add(new Triangle(low, new Vec3(3, .12, -10), high));
+        triangles.add(new Triangle(low, high, new Vec3(3, 0, 10)));
+        var rival = rival(new TriangleMesh(triangles), gapJump(), () -> 0);
+        boolean sweptRise = false;
+        for (int step = 0; step < 70; step++) {
+            var before = rival.feet();
+            var seam = rival.step(.24);
+            if (seam != null && seam.x == before.x) {
+                assertEquals(.12, seam.y, 1e-8);
+                assertTrue(rival.feet().x > 3);
+                sweptRise = true;
+            }
+        }
+        assertTrue(sweptRise);
+        assertEquals(.12, rival.feet().y, 1e-8);
+        assertFalse(rival.airborne());
+    }
+
+    @Test
     void firstJumpStepFollowsTheConnectedRisingRampThenDeparts() {
         var triangles = risingTakeoffRamp();
         surface(triangles, 16.5, 60, .8388, .8388);

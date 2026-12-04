@@ -19,6 +19,8 @@ final class OriginalRivalMotion {
     private static final double GRAVITY = 21 * BLOCKS_PER_SOURCE_UNIT / (60 * 60);
     private static final double JUMP_ACCELERATION = 110 * BLOCKS_PER_SOURCE_UNIT / (60 * 60);
     private static final double PROBE = .5 * BLOCKS_PER_SOURCE_UNIT;
+    private static final double CURB_RISE = .35;
+    private static final double LANDING_REACH = .08;
     private static final double SKIN = 1e-4;
     private static final double FLOOR_NORMAL_Y = .5;
     private static final double MAX_TURN = 400.0 / 60;
@@ -89,6 +91,17 @@ final class OriginalRivalMotion {
                 return supported.seam();
             }
         }
+        if (hit != null && Math.abs(hit.normal().y) < FLOOR_NORMAL_Y
+                && verticalSpeed <= 0 && verticalSpeed >= -LANDING_REACH) {
+            var support = floorHit(mesh, next, feet.y + CURB_RISE, feet.y);
+            var stepped = stepOntoCurb(support, LANDING_REACH);
+            if (stepped != null) {
+                airborne = false;
+                verticalSpeed = 0;
+                landing = -1;
+                return stepped;
+            }
+        }
         airborne = true;
         if (hit == null) {
             feet = end;
@@ -157,11 +170,25 @@ final class OriginalRivalMotion {
             }
             feet = hit.point();
         } else {
+            var stepped = stepOntoCurb(support, SKIN);
+            if (stepped != null) return stepped;
             var beforeWall = feet.lerp(end, Math.max(0, hit.fraction() - SKIN));
             var approach = floor(mesh, beforeWall, top, bottom);
             if (approach != null && clipStep(approach) == null) feet = approach;
         }
         return null;
+    }
+
+    private @Nullable Vec3 stepOntoCurb(@Nullable TriangleMesh.RayHit support, double floorReach) {
+        if (support == null || floorHit(mesh, feet, feet.y + SKIN, feet.y - floorReach) == null) return null;
+        var top = support.point();
+        double rise = top.y - feet.y;
+        if (rise <= SKIN || rise > CURB_RISE) return null;
+        // Sweep up and across the actual curb top. A wall above that top still blocks.
+        var raised = new Vec3(feet.x, top.y, feet.z);
+        if (clipStep(raised) != null || clipStep(raised, top) != null) return null;
+        feet = top;
+        return raised;
     }
 
     private @Nullable Vec3 clearFloorSeam(TriangleMesh.RayHit start, TriangleMesh.RayHit end) {
@@ -239,13 +266,15 @@ final class OriginalRivalMotion {
             }
         }
         if (landing <= waypoint || ++jumpSteps >= 17 || speed <= 0) return;
-        double distance = 0;
+        // Once off the ramp, the racer can be behind or below its current target.
+        // Guide the remaining flight from the accepted pose, keeping the authored landing.
+        double distance = airborne ? points.get(waypoint).position().subtract(feet).horizontalDistance() : 0;
         for (int i = waypoint; i < landing; i++) {
             distance += points.get(i + 1).position().subtract(points.get(i).position()).horizontalDistance();
         }
         double duration = distance / speed;
         if (duration <= 0) return;
-        double height = points.get(landing).position().y - points.get(waypoint).position().y;
+        double height = points.get(landing).position().y - (airborne ? feet.y : points.get(waypoint).position().y);
         double desired = height / duration + GRAVITY * duration / 2;
         verticalSpeed = Math.max(0, verticalSpeed);
         verticalSpeed += Mth.clamp(desired - verticalSpeed, -JUMP_ACCELERATION, JUMP_ACCELERATION);
