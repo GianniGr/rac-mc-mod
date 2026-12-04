@@ -4,14 +4,22 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.giannigr.racmc.clank.Rac1ClankCapability.Action;
+import com.github.giannigr.racmc.clank.Rac1ClankClock.Profile;
+import com.github.giannigr.racmc.clank.Rac1ClankEquipment;
+import com.github.giannigr.racmc.clank.Rac1ClankInput;
 import com.github.giannigr.racmc.clank.Rac1ClankMotion;
 import com.github.giannigr.racmc.clank.Rac1ClankNativeCollision;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksStoneEntity;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksStoneSupport;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksStones;
 import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.Input;
@@ -38,6 +46,7 @@ import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.LevelEvent;
@@ -129,10 +138,7 @@ class TriangleClientMovementTest {
         var level = allocate(ProbeLevel.class);
         field(Level.class, "isClientSide").setBoolean(level, true);
         level.collisionChunksReady = true;
-        var player = player(level);
-        field(Entity.class, "forgeFluidTypeHeight").set(player, new Object2DoubleOpenHashMap<>());
-        field(Entity.class, "firstTick").setBoolean(player, true);
-        field(LivingEntity.class, "activeEffects").set(player, Map.of());
+        var player = clankProbe(level);
         player.setPos(2, 4.1, 2);
 
         var deck = new TriangleMesh(List.of(new TriangleMesh.Triangle(
@@ -171,6 +177,87 @@ class TriangleClientMovementTest {
         }
     }
 
+    @Test
+    void ordinaryJumpOnTrackedWaterworksStoneDoesNotStartGlide() throws Exception {
+        var level = allocate(ProbeLevel.class);
+        field(Level.class, "isClientSide").setBoolean(level, true);
+        level.collisionChunksReady = true;
+        var player = clankProbe(level);
+        player.setPos(1.5, 4.1, 2);
+
+        var home = new Vec3(2, 7, 2);
+        var acceptedPose = home.add(0, -3, 0);
+        int row = WaterworksStones.ROWS.getFirst();
+        var create = WaterworksStoneEntity.class.getDeclaredMethod("create", Level.class, int.class, Vec3.class);
+        create.setAccessible(true);
+        level.trackedStone = (WaterworksStoneEntity) create.invoke(null, level, row, acceptedPose);
+        var top = new WaterworksStoneSupport(List.of(new TriangleMesh.Triangle(
+                new Vec3(-2, .005, -2), new Vec3(0, .005, 2), new Vec3(0, .005, -2))));
+        WaterworksStones.attach(level, new WaterworksStones.Script(home,
+                List.of(new WaterworksStones.Stone(row, home, 0))), Map.of(row, top));
+        var baked = new TriangleMesh(List.of(new TriangleMesh.Triangle(
+                new Vec3(0, 0, 0), new Vec3(0, 0, 8), new Vec3(8, 0, 0))));
+        LevelTriangleMeshes.register(level, baked);
+        try {
+            player.move(MoverType.SELF, new Vec3(0, -.2, 0));
+            assertTrue(player.onGround());
+            assertEquals(4.005, player.getY(), 1e-6);
+            assertFalse(TriangleMovement.supported(baked, player.getBoundingBox()));
+            var feet = player.position();
+
+            var heli = new Rac1ClankEquipment(true, true, false, true, Rac1ClankEquipment.Module.HELI);
+            var motion = new Rac1ClankMotion(Profile.ORIGINAL_60);
+            var jump = Rac1ClankInput.digital(true, true, false, false, false, false, false, 0);
+            var onStone = Rac1ClankNativeCollision.observe(player, Rac1ClankMotion.Vector.ZERO);
+            assertTrue(onStone.compatible());
+            assertTrue(onStone.grounded());
+            assertEquals(0, onStone.groundDistance());
+            motion.input(jump);
+            assertFalse(motion.step(heli, onStone).controlled(), "Fresh Jump must stay with vanilla");
+            motion.input(jump);
+            assertFalse(motion.step(heli, onStone).controlled(), "Held Jump on the top must not start glide");
+
+            level.block = Shapes.create(new AABB(1, player.getBoundingBox().maxY + .05, 1, 2, 8, 3));
+            var up = new Vec3(0, .42, 0);
+            player.move(MoverType.SELF, up);
+            assertEquals(feet.y + .05, player.getY(), 1e-6, "Vanilla ceiling still clips takeoff");
+            level.block = null;
+            player.setPos(feet);
+            player.move(MoverType.SELF, up);
+            assertEquals(feet.y + up.y, player.getY(), 1e-6);
+            assertFalse(player.onGround());
+
+            player.setPos(2.6, feet.y, feet.z); // Inside the legacy cap, beyond the exact triangle.
+            var offStone = Rac1ClankNativeCollision.observe(player, Rac1ClankMotion.Vector.ZERO);
+            assertFalse(offStone.grounded());
+            assertEquals(feet.y, offStone.groundDistance(), 1e-6);
+            assertEquals(Action.GLIDE, motion.step(heli, offStone).action(), "The held key still works in open air");
+
+            player.setPos(feet);
+            level.collisionChunksReady = false;
+            assertFalse(Rac1ClankNativeCollision.observe(player, Rac1ClankMotion.Vector.ZERO).grounded());
+            level.collisionChunksReady = true;
+            level.trackedStone = null;
+            assertFalse(Rac1ClankNativeCollision.observe(player, Rac1ClankMotion.Vector.ZERO).grounded());
+
+            player.setPos(feet.x, 0, feet.z);
+            assertTrue(Rac1ClankNativeCollision.observe(player, Rac1ClankMotion.Vector.ZERO).grounded());
+            player.setPos(feet);
+            level.block = Shapes.create(new AABB(1, 4, 1, 2, feet.y, 3));
+            assertTrue(Rac1ClankNativeCollision.observe(player, Rac1ClankMotion.Vector.ZERO).grounded());
+        } finally {
+            NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));
+        }
+    }
+
+    private static ProbePlayer clankProbe(ProbeLevel level) throws Exception {
+        var player = player(level);
+        field(Entity.class, "forgeFluidTypeHeight").set(player, new Object2DoubleOpenHashMap<>());
+        field(Entity.class, "firstTick").setBoolean(player, true);
+        field(LivingEntity.class, "activeEffects").set(player, Map.of());
+        return player;
+    }
+
     private static ProbePlayer player(ProbeLevel level) throws Exception {
         var player = allocate(ProbePlayer.class);
         field(Entity.class, "level").set(player, level);
@@ -205,12 +292,15 @@ class TriangleClientMovementTest {
     private static final class ProbeLevel extends ClientLevel {
         private static final WorldBorder BORDER = new WorldBorder();
         private boolean collisionChunksReady;
+        private WaterworksStoneEntity trackedStone;
+        private VoxelShape block;
 
         private ProbeLevel() {
             super(null, null, null, null, 0, 0, null, null, false, 0);
         }
 
         @Override public WorldBorder getWorldBorder() { return BORDER; }
+        @Override public boolean hasChunk(int x, int z) { return collisionChunksReady; }
         @Override public BlockGetter getChunkForCollisions(int x, int z) { return collisionChunksReady ? this : null; }
         @Override public int getHeight() { return 384; }
         @Override public int getMinBuildHeight() { return -64; }
@@ -218,7 +308,14 @@ class TriangleClientMovementTest {
         @Override public BlockState getBlockState(BlockPos pos) { return Blocks.AIR.defaultBlockState(); }
         @Override public FluidState getFluidState(BlockPos pos) { return Fluids.EMPTY.defaultFluidState(); }
         @Override public List<VoxelShape> getEntityCollisions(Entity entity, AABB bounds) { return List.of(); }
-        @Override public Iterable<VoxelShape> getBlockCollisions(Entity entity, AABB bounds) { return List.of(); }
+        @Override public Iterable<VoxelShape> getBlockCollisions(Entity entity, AABB bounds) {
+            return block != null && block.bounds().intersects(bounds) ? List.of(block) : List.of();
+        }
+        @Override public <T extends Entity> List<T> getEntitiesOfClass(Class<T> type, AABB bounds, Predicate<? super T> filter) {
+            if (!type.isInstance(trackedStone) || !trackedStone.getBoundingBox().intersects(bounds)) return List.of();
+            T entity = type.cast(trackedStone);
+            return filter.test(entity) ? List.of(entity) : List.of();
+        }
         @Override public Optional<BlockPos> findSupportingBlock(Entity entity, AABB bounds) { return Optional.empty(); }
         @Override public Stream<BlockState> getBlockStatesIfLoaded(AABB bounds) { return Stream.empty(); }
     }
