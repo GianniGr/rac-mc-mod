@@ -1,7 +1,6 @@
 package com.github.giannigr.racmc.gameplay.hoverboard;
 
 import com.github.giannigr.racmc.content.item.RacMcItems;
-import com.github.giannigr.racmc.gameplay.race.RaceProbePreview;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -370,7 +369,6 @@ public final class Rac1Hoverboard extends Entity {
 
     private void tickRide(ServerLevel level, ServerPlayer rider, long now, HoverboardInput.Keys keys) {
         boolean automatic = eventOwner != null;
-        double probeRise = automatic ? RaceProbePreview.RISE : 0;
         motion.beginTick(keys, automatic);
         boolean jumped = false;
         boolean landed = false;
@@ -380,7 +378,7 @@ public final class Rac1Hoverboard extends Entity {
             jumped |= takeoff;
             Vec3 delta = motion.displacement();
             AABB body = HoverboardSpace.bounds(this, rider, position());
-            var path = HoverboardSpace.move(level, rider, body, delta, grounded && !takeoff, probeRise);
+            var path = HoverboardSpace.move(level, rider, body, delta, grounded && !takeoff, automatic);
             applyPath(pieces, path.offsets(), step);
             boolean support = !takeoff && (delta.y <= 0 || path.end().y <= 0)
                     && HoverboardSpace.supported(level, rider, body.move(path.end()), 0.001);

@@ -150,6 +150,114 @@ final class HoverboardSpaceTest {
     }
 
     @Test
+    void shallowLandingCarriesFullPaceOverASupportedBakedLip() {
+        var fixture = bakedLip(.15, true);
+        var body = boardAndRider(new Vec3(.5, 64.025, .5));
+        var delta = new Vec3(0, -.05, .2);
+        var regular = fixture.move(body, delta, false);
+        assertLandingBlocked(regular, delta);
+        assertEquals(1 - body.maxZ, regular.end().z, EPSILON,
+                "the first horizontal stop is the face after Y clips to the approach floor");
+
+        var path = fixture.raceMove(body, delta, false);
+        assertStep(fixture, body, path, delta, .125);
+        assertEquals(4, path.offsets().size());
+        assertEquals(-.025, path.offsets().getFirst().y, EPSILON);
+        assertEquals(.25, path.offsets().get(1).y, EPSILON);
+        assertEquals(new Vec3(0, 0, .2), path.offsets().get(2));
+        assertEquals(-.10, path.offsets().getLast().y, EPSILON);
+        assertTrue(TriangleMovement.supported(fixture.mesh, body.move(path.end()), .001));
+
+        var motion = cruising(0);
+        var speed = motion.displacement().horizontalDistance();
+        motion.contacts(true, delta.y, path.end().y, path.blocked());
+        assertEquals(speed, motion.displacement().horizontalDistance(), EPSILON);
+
+        var angled = delta.add(.06, 0, 0);
+        var angledPath = fixture.raceMove(body, angled, false);
+        assertStep(fixture, body, angledPath, angled, .125);
+        assertEquals(new Vec3(0, 0, .2), angledPath.offsets().get(2));
+        assertEquals(new Vec3(.06, 0, 0), angledPath.offsets().get(3));
+    }
+
+    @Test
+    void raceContactStillBlocksForNoTopTallFacesAndNativeEdits() {
+        var body = boardAndRider(new Vec3(.5, 64.025, .5));
+        var delta = new Vec3(0, -.05, .2);
+        var wall = bakedLip(.15, true);
+        wall.set(0, 64, 1, Blocks.STONE.defaultBlockState());
+        wall.set(0, 65, 1, Blocks.STONE.defaultBlockState());
+        var ceiling = bakedLip(.15, true);
+        // The standing head reaches this edited block only along the raised route.
+        ceiling.set(0, 66, 1, Blocks.STONE.defaultBlockState());
+        for (var fixture : List.of(bakedLip(.15, false), bakedLip(1.15, true), wall, ceiling)) {
+            var path = fixture.raceMove(body, delta, false);
+            assertEquals(fixture.move(body, delta, false), path);
+            assertLandingBlocked(path, delta);
+            var motion = cruising(0);
+            var speed = motion.displacement().horizontalDistance();
+            motion.contacts(true, delta.y, path.end().y, path.blocked());
+            assertEquals(.72 * speed, motion.displacement().horizontalDistance(), EPSILON);
+        }
+
+        wall.set(0, 64, 1, Blocks.AIR.defaultBlockState());
+        wall.set(0, 65, 1, Blocks.AIR.defaultBlockState());
+        assertStep(wall, body, wall.raceMove(body, delta, false), delta, .125);
+        wall.set(0, 64, 1, Blocks.WHITE_CARPET.defaultBlockState());
+        assertLandingBlocked(wall.raceMove(body, delta, false), delta);
+    }
+
+    @Test
+    void raceLipRejectsUnloadedClearanceEmbeddedStartsAndMovesWithoutApproachSupport() {
+        var body = boardAndRider(new Vec3(.5, 64.025, .5));
+        var delta = new Vec3(0, -.05, .2);
+        var fixture = bakedLip(.15, true);
+        fixture.maxLoadedY = body.maxY + .15;
+        assertLandingBlocked(fixture.raceMove(body, delta, false), delta);
+        fixture.maxLoadedY = Double.POSITIVE_INFINITY;
+        fixture.loaded = false;
+        assertEquals(new HoverboardSpace.Path(List.of(), Vec3.ZERO, true), fixture.raceMove(body, delta, false));
+        fixture.loaded = true;
+
+        var embedded = body.move(0, 0, .15);
+        assertEquals(new HoverboardSpace.Path(List.of(), Vec3.ZERO, true), fixture.raceMove(embedded, delta, false));
+
+        fixture.set(0, 63, 0, Blocks.AIR.defaultBlockState());
+        var unsupported = fixture.raceMove(body, delta, false);
+        assertEquals(fixture.move(body, delta, false), unsupported);
+        assertTrue(unsupported.blocked());
+        assertEquals(delta.y, unsupported.end().y, EPSILON);
+
+        fixture.mesh = null;
+        assertEquals(fixture.move(body, delta, false), fixture.raceMove(body, delta, false));
+    }
+
+    private static void assertLandingBlocked(HoverboardSpace.Path path, Vec3 delta) {
+        assertTrue(path.blocked());
+        assertTrue(path.end().z < delta.z);
+        assertEquals(-.025, path.end().y, EPSILON);
+    }
+
+    private static Fixture bakedLip(double height, boolean receivingTop) {
+        var fixture = new Fixture();
+        fixture.set(0, 63, 0, Blocks.STONE.defaultBlockState());
+        var a = new Vec3(-2, 64, 1);
+        var b = new Vec3(2, 64, 1);
+        var c = new Vec3(2, 64 + height, 1);
+        var d = new Vec3(-2, 64 + height, 1);
+        var triangles = new ArrayList<>(List.of(new TriangleMesh.Triangle(a, c, b),
+                new TriangleMesh.Triangle(a, d, c)));
+        if (receivingTop) {
+            var e = c.add(0, 0, 1);
+            var f = d.add(0, 0, 1);
+            triangles.add(new TriangleMesh.Triangle(d, e, c));
+            triangles.add(new TriangleMesh.Triangle(d, f, e));
+        }
+        fixture.mesh = new TriangleMesh(triangles);
+        return fixture;
+    }
+
+    @Test
     void raisedRaceSoleClearsALowBakedEdgeButKeepsNativeWallsAndTheOriginalFloor() {
         var a = new Vec3(-2, 64, 1);
         var b = new Vec3(2, 64, 1);
@@ -213,13 +321,22 @@ final class HoverboardSpaceTest {
         private final WorldBorder border = new WorldBorder();
         private TriangleMesh mesh;
         private boolean loaded = true;
+        private double maxLoadedY = Double.POSITIVE_INFINITY;
 
         void set(int x, int y, int z, BlockState state) {
             blocks.put(new BlockPos(x, y, z), state);
         }
 
         HoverboardSpace.Path move(AABB body, Vec3 delta, boolean grounded) {
-            return HoverboardSpace.move(body, delta, grounded, area -> loaded, this::clip);
+            return move(body, delta, grounded, null);
+        }
+
+        HoverboardSpace.Path raceMove(AABB body, Vec3 delta, boolean grounded) {
+            return move(body, delta, grounded, mesh == null ? null : new HoverboardSpace.RaceTerrain(mesh, this, null));
+        }
+
+        private HoverboardSpace.Path move(AABB body, Vec3 delta, boolean grounded, HoverboardSpace.RaceTerrain terrain) {
+            return HoverboardSpace.move(body, delta, grounded, area -> loaded && area.maxY <= maxLoadedY, this::clip, terrain);
         }
 
         private Vec3 clip(AABB box, Vec3 delta) {
