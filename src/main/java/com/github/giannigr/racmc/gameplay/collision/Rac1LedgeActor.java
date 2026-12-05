@@ -48,6 +48,8 @@ public final class Rac1LedgeActor {
     private long lastTick = Long.MIN_VALUE;
     private long lastStep = -1;
     private int stepsThisTick;
+    private int gripSequence;
+    private int gripKey;
 
     private Rac1LedgeActor(ServerPlayer player, ServerLevel level, NovalisCollisionMedia.Prepared original,
                           @Nullable AABB site, BooleanSupplier allowMoving, Predicate<Rac1MovingLedge.Stamp> admitsMover) {
@@ -177,6 +179,7 @@ public final class Rac1LedgeActor {
         lastTick = tick;
         lastStep = sourceStep;
 
+        gripSequence = 0;
         var result = resolveStep(delta, gravityStep, controls, continuous, nativeMove);
         if (level.getGameTime() == tick) handoff.observe(handoffPose(tick), sourceStep, result);
         else handoff.suppress(tick);
@@ -191,6 +194,23 @@ public final class Rac1LedgeActor {
         boolean allowed = admitted() && !competing() && compatible()
                 && Rac1LedgeProbe.loaded(level, player.getBoundingBox().inflate(1));
         return handoff.finish(handoffPose(level.getGameTime()), allowed);
+    }
+
+    /** Read the grip only for the endpoint this driver has just finished and is publishing. */
+    @Nullable Rac1LedgeNetwork.Grip grip(AcceptedEndpoint endpoint, Rac1LedgeNetwork.Frame frame,
+                                        Rac1LedgeNetwork.Channel channel, @Nullable Rac1MovingLedge.Snapshot mover) {
+        var anchor = hang.anchor();
+        if (gripSequence == 0 || anchor == null || !holding() || climbing != null || endpoint.released()
+                || endpoint.sourceStep() != lastStep || endpoint.gameTime() != lastTick || endpoint.epoch() != frame.epoch()
+                || frame.tick() != lastTick || !endpoint.feet().equals(frame.feet())
+                || (mover == null ? anchor.mover() != null : anchor.mover() == null || !mover.samePose(anchor.mover()))) {
+            return null;
+        }
+        var geometry = anchor.geometry();
+        var lip = geometry.lastSupported().lerp(geometry.firstFree(), .5).subtract(pivot(anchor));
+        var grip = new Rac1LedgeNetwork.Grip(frame, channel, mover == null ? null : mover.stamp(), lastStep,
+                gripSequence, gripKey, lip, geometry.outward());
+        return grip.valid() ? grip : null;
     }
 
     private Rac1LedgeHandoff.Pose handoffPose(long tick) {
@@ -261,6 +281,8 @@ public final class Rac1LedgeActor {
             climbing = new Climbing(anchor, new Rac1LedgeClimb(anchor.blocksPerUnit(), landing.subtract(pivot(anchor))));
             return new Step(Action.CLIMB, Vec3.ZERO, null);
         }
+        gripSequence = command.sequence();
+        gripKey = gripSequence == 0x20 ? command.key() : 0;
         if (command.action() == Rac1LedgeHang.Action.HOLD && command.sequence() == 0x21
                 && TriangleMovement.reaches(pose.feet(), anchor.geometry().hangFeet())) {
             var lateral = shimmy(pose, anchor, controls);
@@ -281,6 +303,7 @@ public final class Rac1LedgeActor {
             shimmy.end();
             return null;
         }
+        int key = shimmy.key();
         var delta = shimmy.displacement(current.geometry().hangFeet(), beside.geometry().hangFeet(), anchor.blocksPerUnit());
         if (delta.lengthSqr() == 0) return null;
         var receiving = Rac1LedgeProbe.reprobeLateral(player, original, current, pose, delta);
@@ -289,7 +312,14 @@ public final class Rac1LedgeActor {
             return null;
         }
         var moved = ownedMove(delta, Action.HANG);
-        if (moved.action() == Action.HANG) hang.continueOn(receiving);
+        if (moved.action() == Action.HANG) {
+            hang.continueOn(receiving);
+            if (moved.accepted().lengthSqr() > 0) {
+                // This was the lateral leg, after provider follow, with both probes and the sweep accepted.
+                gripSequence = shimmy.sequence();
+                gripKey = key;
+            }
+        }
         return moved;
     }
 

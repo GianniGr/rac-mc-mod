@@ -3,6 +3,8 @@ package com.github.giannigr.racmc.presentation.collision;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Frame;
+import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Grip;
+import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Channel;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.MovingFrame;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Phase;
 import com.github.giannigr.racmc.gameplay.collision.Rac1MovingLedge;
@@ -19,6 +21,79 @@ class Rac1LedgePlaybackTest {
     private static final UUID ACTOR = new UUID(0, 1);
     private static final ResourceLocation KERWAN = ResourceLocation.parse("racmc:kerwan");
     private static final NovalisCollisionIdentity GEOMETRY = new NovalisCollisionIdentity(2, "a".repeat(64));
+
+    @Test
+    void gripNeedsAnExactAppliedAndFreshHoldEvenWhenAnOldPeerCanHoldWithoutIt() {
+        var playback = holding();
+        assertNull(playback.visibleGrip(LEDGE, 0, true));
+        assertEquals(11, playback.appliedHoldTick());
+        var next = frame(7, 12, Phase.HOLD, LEDGE);
+        var catchPose = grip(next, Channel.BASE, null, 0x20, 7);
+        playback.receiveGrip(catchPose, Channel.BASE); // Before the base frame.
+        assertTrue(playback.receive(next, 4, false));
+        playback.applied(next);
+        assertNull(playback.visibleGrip(LEDGE, 0, true));
+        playback.receiveGrip(grip(frame(7, 11, Phase.HOLD, LEDGE), Channel.BASE, null, 0x21, 0), Channel.BASE);
+        var wrongActor = new Frame(2, ACTOR, KERWAN, GEOMETRY, 7, 12, 4, Phase.HOLD, LEDGE, false);
+        playback.receiveGrip(grip(wrongActor, Channel.BASE, null, 0x20, 7), Channel.BASE);
+        playback.receiveGrip(grip(next, Channel.SHIMMY, null, 0x21, 0), Channel.BASE);
+        assertNull(playback.visibleGrip(LEDGE, 0, true));
+        playback.receiveGrip(catchPose, Channel.BASE);
+        assertSame(catchPose, playback.visibleGrip(LEDGE, 4, true));
+        assertNull(playback.visibleGrip(LEDGE, 5, true));
+        assertNull(playback.visibleGrip(LEDGE, -1, true));
+        assertNull(playback.visibleGrip(LEDGE, 0, false));
+        assertNull(playback.visibleGrip(AFTER_OTHER_TRAVEL, 0, true));
+
+        var climb = frame(7, 13, Phase.HOLD, LEDGE); // Climb still owns travel, without a grip sample.
+        assertTrue(playback.receive(climb, 4, false));
+        playback.applied(climb);
+        playback.receiveGrip(catchPose, Channel.BASE);
+        assertNull(playback.visibleGrip(LEDGE, 0, true));
+        assertEquals(13, playback.appliedHoldTick());
+    }
+
+    @Test
+    void movingGripUsesOnlyTheAppliedStampAndProviderCarryDoesNotSelectAStride() {
+        var playback = new Rac1LedgePlayback();
+        var key = new Rac1MovingLedge.Key(ResourceLocation.parse("racmc:kerwan_tower"), 1, ACTOR);
+        var pivot = new Vec3(.20, .04, 0);
+        var stamp = new Rac1MovingLedge.Stamp(key, 5, pivot);
+        var current = frame(7, 11, Phase.HOLD, LEDGE.add(pivot));
+        var moving = new MovingFrame(current, stamp, Vec3.ZERO, LEDGE,
+                List.of(current.feet(), current.feet(), current.feet(), current.feet()));
+        assertTrue(moving.valid());
+        assertTrue(playback.receive(frame(7, 10, Phase.IDLE, LEDGE), -1, false));
+        assertTrue(playback.receive(current, moving, 4, false));
+        var carry = grip(current, Channel.SHIMMY, stamp, 0x21, 0);
+        playback.receiveGrip(grip(current, Channel.SHIMMY, null, 0x24, 8), Channel.SHIMMY);
+        var replaced = new Rac1MovingLedge.Stamp(new Rac1MovingLedge.Key(key.provider(), key.placement(),
+                new UUID(0, 3)), stamp.revision(), stamp.pivot());
+        playback.receiveGrip(grip(current, Channel.SHIMMY, replaced, 0x25, 8), Channel.SHIMMY);
+        playback.receiveGrip(grip(current, Channel.SHIMMY, stamp, 0x25, 8), Channel.SHIMMY);
+        playback.receiveGrip(new Grip(current, Channel.SHIMMY, stamp, 33, 0x20, 2, carry.lip(), carry.outward()),
+                Channel.SHIMMY);
+        playback.receiveGrip(carry, Channel.SHIMMY);
+        assertNull(playback.visibleGrip(current.feet(), 0, true));
+        assertEquals(-1, playback.appliedMovingHoldTick(), "Presentation never ACKs a pending mover");
+        playback.applied(current);
+        assertSame(carry, playback.visibleGrip(current.feet(), 0, true));
+        assertEquals(0x21, carry.sequence());
+        assertEquals(0, LEDGE.add(0, 1, -.33).add(pivot).distanceTo(carry.worldLip()), 1e-8);
+        assertEquals(11, playback.appliedMovingHoldTick());
+        playback.arbitrate(true);
+        playback.arbitrate(false);
+        playback.receiveGrip(carry, Channel.SHIMMY);
+        assertNull(playback.visibleGrip(current.feet(), 0, true));
+        playback.clear();
+        assertNull(playback.visibleGrip(current.feet(), 0, true));
+    }
+
+    private static Grip grip(Frame frame, Channel channel, Rac1MovingLedge.Stamp stamp, int sequence, int key) {
+        var lip = frame.feet().add(0, 1, -.33);
+        return new Grip(frame, channel, stamp, frame.tick() * 3 + 2, sequence, key,
+                stamp == null ? lip : lip.subtract(stamp.pivot()), new Vec3(0, 0, 1));
+    }
 
     @Test
     void firstHoldCanApplyAfterTheWallTerminalEvenWithNoClientTickBetweenFrames() {

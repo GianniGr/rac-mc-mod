@@ -89,6 +89,7 @@ public final class WrenchPlayerPoseHook {
                 scope.player, scope.partialTick);
         if (action.phase() == WrenchActionPresentation.Phase.IDLE) {
             TRANSITIONS.remove(scope.player.getUUID());
+            scope.root = Rac1TraversalPlayerPose.apply(scope.player, model, scope.partialTick);
             return;
         }
         if (action.phase() == WrenchActionPresentation.Phase.NORMAL) {

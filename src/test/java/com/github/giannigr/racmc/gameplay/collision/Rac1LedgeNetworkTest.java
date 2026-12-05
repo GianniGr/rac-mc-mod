@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Channel;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Frame;
+import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Grip;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Input;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.MovingFrame;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Phase;
@@ -66,6 +67,36 @@ class Rac1LedgeNetworkTest {
         assertFalse(frame(3, 16, 3, Phase.HOLD, true, Vec3.ZERO).valid());
         assertFalse(frame(3, 16, -1, Phase.HOLD, false, Vec3.ZERO).valid());
         assertFalse(frame(3, 16, 3, Phase.RELEASE, true, new Vec3(0, Double.NaN, 0)).valid());
+    }
+
+    @Test
+    void optionalGripCodecKeepsAnIndependentExactFrameAndRejectsImpossibleMetadata() {
+        var frame = frame(3, 17, 5, Phase.HOLD, false, Vec3.ZERO);
+        var pivot = new Vec3(.2, 0, -.2);
+        var stamp = new Rac1MovingLedge.Stamp(new Rac1MovingLedge.Key(DIMENSION, 7, ACTOR), 17, pivot);
+        var lip = new Vec3(0, 1, -.3);
+        var outward = new Vec3(0, 0, 1);
+        var stationary = new Grip(frame, Channel.BASE, null, 51, 0x20, 13, lip, outward);
+        var recoil = new Grip(frame, Channel.SHIMMY, stamp, 53, 0x25, 14, lip.subtract(pivot), outward);
+        assertEquals(Channel.BASE, Channel.negotiate(true, Set.of(Input.TYPE, Frame.TYPE, Grip.TYPE)::contains));
+        var bytes = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            for (var grip : List.of(stationary, recoil)) {
+                assertTrue(grip.valid());
+                Grip.CODEC.encode(bytes, grip);
+                assertEquals(grip, Grip.CODEC.decode(bytes));
+                assertFalse(bytes.isReadable());
+            }
+        } finally {
+            bytes.release();
+        }
+        assertFalse(new Grip(frame, Channel.BASE, null, 50, 0x20, 13, lip, outward).valid());
+        assertFalse(new Grip(frame, Channel.BASE, null, 51, 0x20, 14, lip, outward).valid());
+        assertFalse(new Grip(frame, Channel.SHIMMY, stamp, 53, 0x22, 0, lip, outward).valid());
+        assertFalse(new Grip(frame, Channel.BASE, null, 51, 0x24, 3, lip, outward).valid());
+        assertFalse(new Grip(frame, Channel.BASE, null, 51, 0x21, 0, lip, Vec3.ZERO).valid());
+        assertFalse(new Grip(frame, Channel.BASE, null, 51, 0x21, 0, lip.add(20, 0, 0), outward).valid());
+        assertFalse(new Grip(frame, Channel.BASE, null, 51, 0x21, 0, new Vec3(Double.NaN, 0, 0), outward).valid());
     }
 
     @Test

@@ -35,15 +35,20 @@ class Rac1LedgeShimmyTest {
         boolean reversed = false;
         int stopped = 0;
         for (int step = 0; step < 24; step++) {
+            assertEquals(step, shimmy.key());
             var delta = shimmy.displacement(Vec3.ZERO, beside, 1);
             assertEquals(0, delta.y, 1e-10);
             peak = Math.max(peak, delta.length());
             reversed |= delta.z < 0;
+            assertEquals(0x25, shimmy.sequence(), "Signed recoil stays in the same slot");
             if (delta.lengthSqr() == 0) stopped++;
         }
         assertEquals(.081, peak, 1e-10);
         assertTrue(reversed && stopped > 0);
         shimmy.end();
+        shimmy.direction(LEFT, OUT);
+        assertEquals(0x24, shimmy.sequence());
+        assertEquals(0, shimmy.key());
         assertEquals(0, shimmy.displacement(Vec3.ZERO, beside, 1).lengthSqr());
     }
 }
