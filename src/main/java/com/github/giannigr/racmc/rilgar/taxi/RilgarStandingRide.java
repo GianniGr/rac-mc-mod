@@ -362,7 +362,7 @@ public final class RilgarStandingRide implements RilgarStandingLink.Geometry, Au
 
     /** Keep an in-flight stander on the accepted deck while leaving ordinary on-deck walking intact. */
     public static Vec3 keepOnDeck(Entity entity, Vec3 movement) {
-        if (!ENABLED || !(entity instanceof Player player) || player.noPhysics || movement.equals(Vec3.ZERO)) return movement;
+        if (!(entity instanceof Player player) || player.noPhysics || movement.equals(Vec3.ZERO)) return movement;
         var level = player.level();
         var ride = level instanceof ServerLevel server ? SERVER.get(server) : null;
         var collision = ride == null ? clientCollision(level) : ride.collision;

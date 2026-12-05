@@ -50,20 +50,34 @@ public final class NovalisCollisionNetwork {
 
     private NovalisCollisionNetwork() {}
 
-    public record Offer(Map<ResourceKey<Level>, NovalisCollisionIdentity> identities, String stoneTopDigest)
+    public record Movers(boolean standingTaxi, String kerwanDigest) {
+        public static final Movers NONE = new Movers(false, "");
+
+        public Movers {
+            if (!kerwanDigest.isEmpty() && !kerwanDigest.matches("[0-9a-f]{64}")) {
+                throw new IllegalArgumentException("Invalid Kerwan mover digest");
+            }
+        }
+    }
+
+    public record Offer(Map<ResourceKey<Level>, NovalisCollisionIdentity> identities, String stoneTopDigest, Movers movers)
             implements CustomPacketPayload {
         static final Type<Offer> TYPE = new Type<>(id("original_collision_offer"));
         static final StreamCodec<FriendlyByteBuf, Offer> CODEC = StreamCodec.of(
-                (buffer, payload) -> write(buffer, payload.identities, payload.stoneTopDigest),
-                buffer -> new Offer(read(buffer), readStoneTopDigest(buffer)));
+                (buffer, payload) -> write(buffer, payload.identities, payload.stoneTopDigest, payload.movers),
+                buffer -> new Offer(read(buffer), readStoneTopDigest(buffer), readMovers(buffer)));
         public Offer {
             identities = Map.copyOf(identities);
             validateStoneTopDigest(stoneTopDigest);
         }
+        public Offer(Map<ResourceKey<Level>, NovalisCollisionIdentity> identities, String stoneTopDigest) {
+            this(identities, stoneTopDigest, Movers.NONE);
+        }
         @Override public Type<Offer> type() { return TYPE; }
 
         boolean matches(Confirm confirm) {
-            return identities.equals(confirm.identities) && stoneTopDigest.equals(confirm.stoneTopDigest);
+            return identities.equals(confirm.identities) && stoneTopDigest.equals(confirm.stoneTopDigest)
+                    && movers.equals(confirm.movers);
         }
     }
 
@@ -93,15 +107,18 @@ public final class NovalisCollisionNetwork {
         @Override public Type<WallState> type() { return TYPE; }
     }
 
-    public record Confirm(Map<ResourceKey<Level>, NovalisCollisionIdentity> identities, String stoneTopDigest)
+    public record Confirm(Map<ResourceKey<Level>, NovalisCollisionIdentity> identities, String stoneTopDigest, Movers movers)
             implements CustomPacketPayload {
         static final Type<Confirm> TYPE = new Type<>(id("original_collision_confirm"));
         static final StreamCodec<FriendlyByteBuf, Confirm> CODEC = StreamCodec.of(
-                (buffer, payload) -> write(buffer, payload.identities, payload.stoneTopDigest),
-                buffer -> new Confirm(read(buffer), readStoneTopDigest(buffer)));
+                (buffer, payload) -> write(buffer, payload.identities, payload.stoneTopDigest, payload.movers),
+                buffer -> new Confirm(read(buffer), readStoneTopDigest(buffer), readMovers(buffer)));
         public Confirm {
             identities = Map.copyOf(identities);
             validateStoneTopDigest(stoneTopDigest);
+        }
+        public Confirm(Map<ResourceKey<Level>, NovalisCollisionIdentity> identities, String stoneTopDigest) {
+            this(identities, stoneTopDigest, Movers.NONE);
         }
         @Override public Type<Confirm> type() { return TYPE; }
     }
@@ -129,6 +146,10 @@ public final class NovalisCollisionNetwork {
                     || !NovalisChairmanBridgeMedia.COLLIDER_DIGEST.equals(colliderDigest)) {
                 throw new IllegalArgumentException("Invalid Novalis Chairman bridge state");
             }
+        }
+
+        public boolean advances(BridgeState previous) {
+            return deployed && !previous.deployed && identity.equals(previous.identity);
         }
 
         @Override public Type<BridgeState> type() { return TYPE; }
@@ -264,20 +285,27 @@ public final class NovalisCollisionNetwork {
     }
 
     private static void write(FriendlyByteBuf buffer, Map<ResourceKey<Level>, NovalisCollisionIdentity> identities,
-                              String stoneTopDigest) {
+                              String stoneTopDigest, Movers movers) {
         buffer.writeVarInt(identities.size());
         identities.forEach((level, identity) -> {
             buffer.writeResourceLocation(level.location());
             buffer.writeVarInt(identity.profile());
             buffer.writeUtf(identity.digest(), 64);
         });
-        // Keep the existing wire format for native and legacy profiles. An older client cannot confirm
-        // an enrolled top: its response has no digest, even if it accepts the extended offer.
-        if (!stoneTopDigest.isEmpty()) buffer.writeUtf(stoneTopDigest, 64);
+        // Preserve the existing format when no movers are enrolled.
+        if (!stoneTopDigest.isEmpty() || !movers.equals(Movers.NONE)) buffer.writeUtf(stoneTopDigest, 64);
+        if (!movers.equals(Movers.NONE)) {
+            buffer.writeBoolean(movers.standingTaxi());
+            buffer.writeUtf(movers.kerwanDigest(), 64);
+        }
     }
 
     private static String readStoneTopDigest(FriendlyByteBuf buffer) {
         return buffer.isReadable() ? buffer.readUtf(64) : "";
+    }
+
+    private static Movers readMovers(FriendlyByteBuf buffer) {
+        return buffer.isReadable() ? new Movers(buffer.readBoolean(), buffer.readUtf(64)) : Movers.NONE;
     }
 
     private static void validateStoneTopDigest(String digest) {

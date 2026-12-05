@@ -11,9 +11,17 @@ import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.mojang.logging.LogUtils;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -73,7 +81,7 @@ public final class KerwanTowerMedia {
 
     public static List<Route> prepare(OriginalCollisionProfile profile, Rac1StaticCollision.Result collision,
                                       Rac1MediaLease lease) throws Exception {
-        if (!ENABLED || profile != KerwanLevel.ORIGINAL_COLLISION) return List.of();
+        if (profile != KerwanLevel.ORIGINAL_COLLISION) return List.of();
         require(profile.digests().contains(collision.geometrySha256()), "Mismatched Kerwan Original terrain");
         var source = Rac1LevelMedia.read(lease, Rac1ArtLevel.KERWAN);
         var panels = hull(source, CLASS);
@@ -109,6 +117,42 @@ public final class KerwanTowerMedia {
         return List.copyOf(routes);
     }
 
+    /** Match the exact hull, wall tags and motion that will be used by both level instances. */
+    public static String digest(List<Route> routes) {
+        if (routes.isEmpty()) return "";
+        try {
+            var hash = MessageDigest.getInstance("SHA-256");
+            try (var data = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), hash))) {
+                for (var route : routes) {
+                    data.writeInt(route.row());
+                    write(data, route.first());
+                    write(data, route.last());
+                    data.writeInt(route.dwellTicks());
+                    data.writeInt(route.startDelayTicks());
+                    data.writeInt(route.faces().size());
+                    for (int i = 0; i < route.faces().size(); i++) {
+                        var face = route.faces().get(i);
+                        write(data, face.a());
+                        write(data, face.b());
+                        write(data, face.c());
+                        data.writeInt(route.surfaceTypes().get(i));
+                    }
+                }
+            }
+            return HexFormat.of().formatHex(hash.digest());
+        } catch (IOException impossible) {
+            throw new UncheckedIOException(impossible);
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
+        }
+    }
+
+    private static void write(DataOutputStream data, Vec3 point) throws IOException {
+        data.writeDouble(point.x);
+        data.writeDouble(point.y);
+        data.writeDouble(point.z);
+    }
+
     private static List<Rac1RigidMobyCollision.Face> hull(Rac1LevelMedia source, int type) throws AssetFormatException {
         var entry = source.coreIndex().mobyClass(type);
         require(entry != null && entry.offset() > 0, "Missing Kerwan mover class");
@@ -123,7 +167,7 @@ public final class KerwanTowerMedia {
     }
 
     public static boolean matchesArt(int row, int type) {
-        return ENABLED && PLACEMENTS.stream().anyMatch(placement -> placement.row() == row && placement.type() == type);
+        return PLACEMENTS.stream().anyMatch(placement -> placement.row() == row && placement.type() == type);
     }
 
     public static boolean isMoverRow(int row) {

@@ -1,21 +1,33 @@
 package com.github.giannigr.racmc.client.novalis;
 
+import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.asset.level.KerwanTowerMedia;
 import com.github.giannigr.racmc.asset.level.Rac1LevelArt.Instance;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
+import com.github.giannigr.racmc.kerwan.KerwanTowerNetwork;
 import com.github.giannigr.racmc.kerwan.KerwanTowerPreview;
 import com.github.giannigr.racmc.kerwan.KerwanVersaTargets;
-import com.github.giannigr.racmc.novalis.platform.NovalisPlatformEntity;
-import java.util.HashMap;
+import java.lang.ref.WeakReference;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 
 /** Level 03's city geometry, authored Versa-Targets and native fallback footprint. */
-final class KerwanLevelPresentation {
+@EventBusSubscriber(modid = RacMcConstants.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+public final class KerwanLevelPresentation {
+    private static WeakReference<LocalPlayer> viewer = new WeakReference<>(null);
+    private static WeakReference<ClientLevel> visitLevel = new WeakReference<>(null);
+    private static long visit;
+    private static NovalisLevelRender reportedArt;
+
     private static final NovalisLevelDepartureAppearance.Marker DEPARTURE =
             new NovalisLevelDepartureAppearance.Marker(KerwanLevel.DEPARTURE_FLOOR, 0b0001, false);
     static final Rac1LevelPresentation PROFILE = new Rac1LevelPresentation(
@@ -40,31 +52,21 @@ final class KerwanLevelPresentation {
                 }
 
                 @Override public Map<Integer, Vec3> trackedPoses(ClientLevel level, float partialTick) {
-                    var positions = new HashMap<Integer, Vec3>();
-                    if (!KerwanTowerPreview.attached(level)) return positions;
-                    for (var entity : level.entitiesForRendering()) {
-                        if (entity instanceof NovalisPlatformEntity view && !view.isRemoved()
-                                && KerwanTowerMedia.isMoverRow(view.placement())) {
-                            positions.put(view.placement(), view.position());
-                        }
-                    }
-                    return positions;
+                    return KerwanTowerPreview.trackedPoses(level);
                 }
 
                 @Override public void opaqueDrawn(ClientLevel level, LevelRenderer renderer, NovalisLevelRender art) {
-                    var local = Minecraft.getInstance().getSingleplayerServer();
-                    if (local != null && KerwanTowerPreview.attached(level)
-                            && art.originalMovingPlacements().containsAll(KerwanTowerMedia.ROWS)) {
-                        var kerwan = local.getLevel(KerwanLevel.LEVEL);
-                        if (kerwan != null) KerwanTowerPreview.artReady(kerwan, art, art.originalMovingPlacements());
+                    if (currentVisit() && visitLevel.get() == level && reportedArt != art
+                            && KerwanTowerPreview.hasMoverArt(level, art.originalMovingPlacements())) {
+                        reportedArt = art;
+                        KerwanTowerNetwork.ready(visit, true);
                     }
                 }
 
                 @Override public void release(NovalisLevelRender art) {
-                    var local = Minecraft.getInstance().getSingleplayerServer();
-                    if (local != null) {
-                        var kerwan = local.getLevel(KerwanLevel.LEVEL);
-                        if (kerwan != null) KerwanTowerPreview.retireArt(kerwan, art);
+                    if (reportedArt == art) {
+                        reportedArt = null;
+                        if (currentVisit()) KerwanTowerNetwork.ready(visit, false);
                     }
                 }
 
@@ -74,6 +76,26 @@ final class KerwanLevelPresentation {
             });
 
     private KerwanLevelPresentation() {}
+
+    @SubscribeEvent
+    public static void setup(FMLClientSetupEvent event) {
+        KerwanTowerNetwork.setClient((recipient, ticket) -> {
+            if (recipient instanceof LocalPlayer player && player.level() instanceof ClientLevel level
+                    && KerwanTowerPreview.attached(level) && ticket.visit() > 0) {
+                viewer = new WeakReference<>(player);
+                visitLevel = new WeakReference<>(level);
+                visit = ticket.visit();
+                reportedArt = null;
+            }
+        });
+    }
+
+    private static boolean currentVisit() {
+        var client = Minecraft.getInstance();
+        var player = viewer.get();
+        return player != null && player == client.player && visitLevel.get() == client.level
+                && player.connection.getConnection().isConnected();
+    }
 
     private static boolean tower(Instance instance) {
         return KerwanTowerMedia.matchesArt(instance.id(), instance.key().id());

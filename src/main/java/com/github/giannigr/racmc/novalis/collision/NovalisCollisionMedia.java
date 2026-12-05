@@ -21,12 +21,15 @@ import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.kerwan.KerwanCableLayout;
 import com.github.giannigr.racmc.kerwan.KerwanCablePose;
 import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
+import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.kerwan.KerwanTowerPreview;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionNetwork.Movers;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisChairmanBridge;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.novalis.traversal.WallJumpRoutes;
 import com.github.giannigr.racmc.rilgar.RilgarCollisionProfile;
+import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import com.github.giannigr.racmc.rilgar.lift.RilgarLiftDistrict;
 import com.github.giannigr.racmc.rilgar.taxi.RilgarTaxiMedia;
 import com.github.giannigr.racmc.swingshot.AuthoredVersaTargets;
@@ -109,10 +112,14 @@ public final class NovalisCollisionMedia {
         }
 
         public void attach(Level level, boolean wallOpenedForClient, boolean bridgeDeployedForClient) {
+            attach(level, wallOpenedForClient, bridgeDeployedForClient, RilgarTaxiMedia.standingEnabled());
+        }
+
+        public void attach(Level level, boolean wallOpenedForClient, boolean bridgeDeployedForClient, boolean standingTaxi) {
             if (caveWall == null) LevelTriangleMeshes.register(level, mesh());
             else NovalisCaveWall.attach(level, identity, caveWall, wallOpenedForClient);
             RilgarCollisionProfile.attach(level, profile, mesh());
-            if (rilgarStandingTaxi != null) rilgarStandingTaxi.attachParkedPreview(level);
+            if (rilgarStandingTaxi != null) rilgarStandingTaxi.attach(level, standingTaxi);
             if (profile == RilgarCollisionProfile.DISTRICT && level instanceof ServerLevel serverLevel) {
                 RilgarLiftDistrict.attach(serverLevel, identity, rilgarLifts);
             }
@@ -141,21 +148,36 @@ public final class NovalisCollisionMedia {
 
     public static Prepared load(Source source) throws Exception {
         var profile = OriginalCollisionProfiles.NOVALIS;
-        return load(source, List.of(profile), false).get(profile.level());
+        return load(source, List.of(profile), false, false).get(profile.level());
     }
 
     public static Map<ResourceKey<Level>, Prepared> loadMatching(Source source,
             Map<ResourceKey<Level>, NovalisCollisionIdentity> expected) throws Exception {
+        return loadMatching(source, expected, Movers.NONE);
+    }
+
+    public static Map<ResourceKey<Level>, Prepared> loadMatching(Source source,
+            Map<ResourceKey<Level>, NovalisCollisionIdentity> expected, Movers movers) throws Exception {
         var profiles = new java.util.ArrayList<OriginalCollisionProfile>();
         for (var entry : expected.entrySet()) profiles.add(OriginalCollisionProfiles.require(entry.getKey(), entry.getValue()));
-        var prepared = load(source, profiles, false);
+        var prepared = load(source, profiles, false, !movers.kerwanDigest().isEmpty());
         for (var entry : expected.entrySet()) {
             var local = prepared.get(entry.getKey());
             if (local == null || !entry.getValue().equals(local.identity())) {
                 throw new IOException("Verified local collision does not match the requested identity");
             }
         }
+        if (!movers.equals(movers(prepared, movers.standingTaxi()))) {
+            throw new IOException("Verified local mover geometry does not match the server");
+        }
         return prepared;
+    }
+
+    static Movers movers(Map<ResourceKey<Level>, Prepared> prepared, boolean standingTaxi) {
+        var kerwan = prepared.get(KerwanLevel.LEVEL);
+        var rilgar = prepared.get(RilgarRaceCourse.LEVEL);
+        return new Movers(standingTaxi && rilgar != null && rilgar.rilgarStandingTaxi() != null,
+                kerwan == null ? "" : KerwanTowerMedia.digest(kerwan.kerwanTower()));
     }
 
     public static String stoneTopDigest(Map<ResourceKey<Level>, Prepared> prepared) {
@@ -168,7 +190,7 @@ public final class NovalisCollisionMedia {
     }
 
     private static Map<ResourceKey<Level>, Prepared> load(Source source, Collection<OriginalCollisionProfile> profiles,
-            boolean includeRaceSimulation) throws Exception {
+            boolean includeRaceSimulation, boolean includeKerwanTower) throws Exception {
         if (profiles.isEmpty()) return Map.of();
         Map<ResourceKey<Level>, Prepared> prepared = new LinkedHashMap<>();
         try (var lease = source.lease()) {
@@ -194,7 +216,7 @@ public final class NovalisCollisionMedia {
                           Optional.empty(), // Door preparation stays dormant pending complete late-join admission.
                           prepareStandingTaxi(profile, collision, lease),
                           prepareFloat(profile, collision, lease),
-                          prepareKerwanTower(profile, collision, lease)));
+                           includeKerwanTower ? prepareKerwanTower(profile, collision, lease) : List.of()));
             }
             lease.checkValid();
         }
@@ -267,9 +289,11 @@ public final class NovalisCollisionMedia {
         return wall;
     }
 
-    static Map<ResourceKey<Level>, Prepared> await(Source source, Collection<OriginalCollisionProfile> profiles)
+    static Map<ResourceKey<Level>, Prepared> await(Source source, Collection<OriginalCollisionProfile> profiles,
+                                                   boolean integrated)
             throws Exception {
-        var load = Util.backgroundExecutor().submit(() -> load(source, profiles, true));
+        var load = Util.backgroundExecutor().submit(() -> load(source, profiles, true,
+                integrated && KerwanTowerMedia.ENABLED));
         try {
             return load.get(LOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } finally {

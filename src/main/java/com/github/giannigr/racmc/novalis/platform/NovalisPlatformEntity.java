@@ -66,6 +66,10 @@ public final class NovalisPlatformEntity extends Entity {
         return getEntityData().get(PLACEMENT);
     }
 
+    public boolean hasAcceptedTop() {
+        return !getEntityData().get(ACCEPTED_TOP).isEmpty();
+    }
+
     public @Nullable PlatformRoute route() {
         return NovalisPlatforms.route(level(), placement());
     }
