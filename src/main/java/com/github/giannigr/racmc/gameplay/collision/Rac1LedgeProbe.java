@@ -510,7 +510,8 @@ public final class Rac1LedgeProbe {
             var pivot = mover.stamp().pivot();
             var local = mover.hull().mesh().clipFaces(from.subtract(pivot), to.subtract(pivot), 0,
                     mover.hull().mesh().size(), mode == RayMode.CANDIDATE).orElse(null);
-            if (local == null || (local.fraction() - hit.fraction()) * length > HIT_TIE) {
+            // Fractions are along the same ray; HIT_TIE is a distance in blocks.
+            if (local == null || Math.abs(local.fraction() - hit.fraction()) * length > HIT_TIE) {
                 obstruction = Math.min(obstruction, hit.fraction());
                 continue;
             }

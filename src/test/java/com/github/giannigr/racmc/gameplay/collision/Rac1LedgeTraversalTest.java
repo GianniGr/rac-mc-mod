@@ -385,7 +385,8 @@ class Rac1LedgeTraversalTest {
     @ValueSource(strings = {"climb", "edit", "occupant", "missing", "unavailable", "replacement", "duplicate",
             "stale", "gap", "predecessor", "entityCoverage", "neighbor", "ownWall", "bodyMismatch",
             "timeout", "unapplied", "competing", "crouch", "staticPeer", "shimmyPeer", "production", "noFloor",
-            "backface", "wetTop", "unloadedAtGrab", "editAtGrab", "occupantAtGrab", "otherHullAtGrab"})
+            "backface", "wetTop", "unloadedAtGrab", "editAtGrab", "occupantAtGrab", "otherHullAtGrab",
+            "worldHullLower", "matchedHull", "worldHullHigher"})
     @SuppressWarnings("unchecked")
     void translatingGripUsesExactPostAndSeparatelySweptTravel(String scenario) throws Exception {
         var server = allocate(DedicatedServer.class);
@@ -426,7 +427,7 @@ class Rac1LedgeTraversalTest {
                     : Rac1LedgeTraversal.enroll(level, floor, identity, null, unused -> level.competing,
                             new Rac1LedgeTraversal.MovingOwner(unused -> true, unused -> true, (owner, stamp) -> true)));
             MovingTriangleViews.attach(level, moving);
-            var rejectedGrab = switch (scenario) {
+            var expectedGrab = switch (scenario) {
                 case "unloadedAtGrab" -> {
                     level.entitiesLoaded = false;
                     yield Rac1LedgeProbe.Status.UNAVAILABLE;
@@ -447,17 +448,33 @@ class Rac1LedgeTraversalTest {
                     moving.extra = List.of(new MovingTriangleViews.Surface(solid.identity(), solid.bounds(), solid.mesh()));
                     yield Rac1LedgeProbe.Status.OBSTRUCTED;
                 }
+                case "worldHullLower", "matchedHull", "worldHullHigher" -> {
+                    moving.post(new Vec3(0, .08, 0));
+                    moving.worldHullOffsetY = switch (scenario) {
+                        case "worldHullLower" -> -.08;
+                        case "worldHullHigher" -> .08;
+                        default -> 0;
+                    };
+                    yield scenario.equals("matchedHull") ? Rac1LedgeProbe.Status.CONTACT : Rac1LedgeProbe.Status.OBSTRUCTED;
+                }
                 default -> null;
             };
             assertFalse(Rac1LedgeTraversal.travel(player, false));
             transport.press(player, 0, false, false, false);
             Rac1LedgeTraversal.acceptedOrdinary(player, new Vec3(0, -.01, 0));
-            if (rejectedGrab != null) {
+            if (expectedGrab != null) {
                 var ground = Rac1LedgeProbe.ground(player, prepared, approach, 2);
                 var sample = new Rac1LedgeProbe.Sample(2, 0, approach, new Vec3(0, -.01, 0), new Vec3(1, 0, 0),
                         ground, .3, 0, Rac1LedgeProbe.Airborne.FALLING);
-                assertEquals(rejectedGrab, Rac1LedgeProbe.findNative(player, sample, true).status());
-                assertFalse(Rac1LedgeTraversal.hasGrip(player));
+                var result = Rac1LedgeProbe.findNative(player, sample, true);
+                assertEquals(expectedGrab, result.status());
+                assertEquals(expectedGrab == Rac1LedgeProbe.Status.CONTACT, Rac1LedgeTraversal.hasGrip(player));
+                if (expectedGrab == Rac1LedgeProbe.Status.CONTACT) {
+                    assertEquals(moving.pose.stamp(), result.contact().mover().stamp());
+                    assertEquals(67.48, result.contact().geometry().top().hit().point().y, 1e-8);
+                } else {
+                    assertNull(result.contact());
+                }
                 return;
             }
             if (List.of("staticPeer", "shimmyPeer", "production", "noFloor", "backface", "wetTop").contains(scenario)) {
@@ -723,6 +740,7 @@ class Rac1LedgeTraversalTest {
         List<MovingTriangleViews.Surface> extra = List.of();
         boolean visible = true;
         boolean available = true;
+        double worldHullOffsetY;
 
         TestMover(ProbeLevel level, Rac1StaticCollision.Result shelf, String scenario) {
             var face0 = shelf.mesh().triangle(4);
@@ -746,7 +764,7 @@ class Rac1LedgeTraversalTest {
         }
 
         MovingTriangleViews.Surface surface() {
-            var pivot = pose.stamp().pivot();
+            var pivot = pose.stamp().pivot().add(0, worldHullOffsetY, 0);
             var mesh = pose.hull().mesh();
             var world = available ? new TriangleMesh(IntStream.range(0, mesh.size())
                     .mapToObj(index -> translated(mesh.triangle(index), pivot)).toList()) : null;
