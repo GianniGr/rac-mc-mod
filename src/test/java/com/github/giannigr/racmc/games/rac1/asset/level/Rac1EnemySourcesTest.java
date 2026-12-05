@@ -109,10 +109,14 @@ class Rac1EnemySourcesTest {
         owner.put(2, create(dormant));
         owner.put(1, create(Rac1EnemySources.inspect(data, SOURCE, 1)));
         var target = new AmoeboidFamily.Target(ATTACKER, new Vec3(1, 0, 0), true, true);
-        var missing = new AmoeboidFamily.Frame(Vec3.ZERO, Optional.empty(), List.of(target));
+        var missing = new AmoeboidFamily.Frame(Vec3.ZERO, Optional.empty(), Optional.empty(), List.of(target));
         assertEquals(Phase.ACTIVE, AmoeboidFamily.tick(owner.get(0), missing).next().phase());
-        var command = new AmoeboidFamily.GateCommand(new MemberInstance(gate, INSTALLATION, 0, 1), true);
-        var open = new AmoeboidFamily.Frame(Vec3.ZERO, Optional.of(command), List.of(target));
+        var live = new MemberInstance(gate, INSTALLATION, 0, 2);
+        var staleCommand = new AmoeboidFamily.GateCommand(new MemberInstance(gate, INSTALLATION, 0, 1), true);
+        var stale = new AmoeboidFamily.Frame(Vec3.ZERO, Optional.of(live), Optional.of(staleCommand), List.of(target));
+        assertEquals(Phase.ACTIVE, AmoeboidFamily.tick(owner.get(0), stale).next().phase());
+        var command = new AmoeboidFamily.GateCommand(live, true);
+        var open = new AmoeboidFamily.Frame(Vec3.ZERO, Optional.of(live), Optional.of(command), List.of(target));
         assertEquals(Phase.WINDUP, AmoeboidFamily.tick(owner.get(0), open).next().phase());
         assertEquals(List.of(1), rows(hit(data, owner, 0)));
         assertEquals(Phase.CUBOID_WAIT, owner.get(2).phase());

@@ -92,7 +92,7 @@ public final class AmoeboidFamily {
         }
     }
 
-    /** Call only for admitted members; a present gate requires a matching live command in each frame. */
+    /** Call only for admitted members; a linked gate requires live authority and a matching command each frame. */
     public static Body start(MemberInstance instance, Parameters parameters, Start start, Optional<MemberSpec> gate,
             Vec3 home, double range) {
         var phase = switch (start) {
@@ -115,10 +115,16 @@ public final class AmoeboidFamily {
         }
     }
 
-    public record Frame(Vec3 position, Optional<GateCommand> gate, List<Target> targets) {
+    /**
+     * Resolve liveGate from the owner's current loaded actors independently of gateCommand.
+     * An absent, removed or unloaded linked actor has no liveGate.
+     */
+    public record Frame(Vec3 position, Optional<MemberInstance> liveGate, Optional<GateCommand> gateCommand,
+            List<Target> targets) {
         public Frame {
             checkVector(position);
-            Objects.requireNonNull(gate);
+            Objects.requireNonNull(liveGate);
+            Objects.requireNonNull(gateCommand);
             targets = List.copyOf(targets);
         }
     }
@@ -172,16 +178,19 @@ public final class AmoeboidFamily {
     }
 
     private static Stream<Target> targets(Body body, Frame frame) {
-        if (body.targetGate().isPresent() && frame.gate()
-                .filter(command -> command.enabled() && command.source().sameAttempt(body.instance())
-                        && body.targetGate().orElseThrow().equals(command.source().member()))
-                .isEmpty()) {
-            return Stream.empty();
-        }
+        if (!gateOpen(body, frame)) return Stream.empty();
         if (body.home().distanceTo(frame.position()) > body.range()) return Stream.empty();
         return frame.targets().stream().filter(target -> target.visible() && target.insideArena()
                 && body.home().distanceTo(target.position()) <= body.range()
                 && Math.abs(frame.position().y - target.position().y) <= body.parameters().verticalReach());
+    }
+
+    private static boolean gateOpen(Body body, Frame frame) {
+        if (body.targetGate().isEmpty()) return true;
+        var live = frame.liveGate().orElse(null);
+        var command = frame.gateCommand().orElse(null);
+        return live != null && command != null && command.enabled() && live.equals(command.source())
+                && live.sameAttempt(body.instance()) && body.targetGate().orElseThrow().equals(live.member());
     }
 
     private static Optional<Target> lockedTarget(Body body, Frame frame) {

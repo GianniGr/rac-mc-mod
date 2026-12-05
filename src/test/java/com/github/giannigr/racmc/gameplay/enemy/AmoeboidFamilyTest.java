@@ -75,18 +75,48 @@ class AmoeboidFamilyTest {
     @Test
     void linkedGateNeedsAKnownCurrentCommandForThisSource() {
         var source = instance(Size.LARGE, 0);
-        var gate = instance(Size.SMALL, 1);
+        var old = instance(Size.SMALL, 1);
+        var gate = new MemberInstance(old.member(), old.installation(), old.attempt(), old.incarnation() + 1);
         var body = AmoeboidFamily.start(source, tuned(Size.LARGE, 3), Start.AWAKE, Optional.of(gate.member()),
                 Vec3.ZERO, 10);
         var hero = new Target(HERO, new Vec3(1, 0, 0), true, true);
-        var stale = new MemberInstance(gate.member(), gate.installation(), 0, gate.incarnation());
-        assertEquals(ACTIVE, AmoeboidFamily.tick(body, frame(Vec3.ZERO, hero)).next().phase());
-        assertEquals(ACTIVE, AmoeboidFamily.tick(body, frame(new GateCommand(gate, false), hero)).next().phase());
-        assertEquals(ACTIVE, AmoeboidFamily.tick(body, frame(new GateCommand(stale, true), hero)).next().phase());
-        assertEquals(ACTIVE, AmoeboidFamily.tick(body, frame(new GateCommand(source, true), hero)).next().phase());
-        var windup = AmoeboidFamily.tick(body, frame(new GateCommand(gate, true), hero)).next();
+        var command = new GateCommand(gate, true);
+        var admitted = gateFrame(gate, command, hero);
+        var windup = AmoeboidFamily.tick(body, admitted).next();
         assertEquals(WINDUP, windup.phase());
-        assertEquals(RECOVERY, AmoeboidFamily.tick(windup, frame(Vec3.ZERO, hero)).next().phase());
+        var continuing = AmoeboidFamily.tick(windup, admitted).next();
+        assertEquals(WINDUP, continuing.phase());
+        var lunging = AmoeboidFamily.tick(continuing, admitted).next();
+        assertEquals(LUNGING, lunging.phase());
+        assertTrue(AmoeboidFamily.tick(lunging, admitted).strike().isPresent());
+
+        var stale = gateFrame(gate, new GateCommand(old, true), hero);
+        var unavailable = new Frame(Vec3.ZERO, Optional.empty(), Optional.of(command), List.of(hero));
+        var missingCommand = new Frame(Vec3.ZERO, Optional.of(gate), Optional.empty(), List.of(hero));
+        var disabled = gateFrame(gate, new GateCommand(gate, false), hero);
+        var wrongAttempt = new MemberInstance(gate.member(), gate.installation(), 0, gate.incarnation());
+        var wrongInstall = new MemberInstance(gate.member(), DECOY, gate.attempt(), gate.incarnation());
+        var wrongEvidence = new MemberInstance(new MemberSpec(gate.member().source(), gate.member().classId(), 99),
+                gate.installation(), gate.attempt(), gate.incarnation());
+        for (var blocked : List.of(stale, unavailable, missingCommand, disabled,
+                gateFrame(wrongAttempt, new GateCommand(wrongAttempt, true), hero),
+                gateFrame(wrongInstall, new GateCommand(wrongInstall, true), hero),
+                gateFrame(wrongEvidence, new GateCommand(wrongEvidence, true), hero),
+                gateFrame(source, new GateCommand(source, true), hero))) {
+            assertEquals(ACTIVE, AmoeboidFamily.tick(body, blocked).next().phase());
+            assertEquals(RECOVERY, AmoeboidFamily.tick(windup, blocked).next().phase());
+            assertTrue(AmoeboidFamily.tick(lunging, blocked).strike().isEmpty());
+        }
+    }
+
+    @Test
+    void explicitlyUngatedBodyAcquiresWithoutLinkedAuthorityOrCommand() {
+        var hero = new Target(HERO, new Vec3(1, 0, 0), true, true);
+        var body = start(Size.LARGE, 0, 3, Start.AWAKE);
+        var frame = frame(Vec3.ZERO, hero);
+        var windup = AmoeboidFamily.tick(body, frame).next();
+        assertEquals(WINDUP, windup.phase());
+        assertEquals(WINDUP, AmoeboidFamily.tick(windup, frame).next().phase());
     }
 
     @Test
@@ -155,11 +185,11 @@ class AmoeboidFamilyTest {
     }
 
     private static Frame frame(Vec3 position, Target... targets) {
-        return new Frame(position, Optional.empty(), List.of(targets));
+        return new Frame(position, Optional.empty(), Optional.empty(), List.of(targets));
     }
 
-    private static Frame frame(GateCommand command, Target target) {
-        return new Frame(Vec3.ZERO, Optional.of(command), List.of(target));
+    private static Frame gateFrame(MemberInstance live, GateCommand command, Target target) {
+        return new Frame(Vec3.ZERO, Optional.of(live), Optional.of(command), List.of(target));
     }
 
     private static AcceptedHit hit(MemberInstance victim) {
