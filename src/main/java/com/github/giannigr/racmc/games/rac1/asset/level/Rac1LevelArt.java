@@ -9,6 +9,7 @@ import java.util.Optional;
 /**
  * In-memory retail level presentation. All positions, bounds and distances use original Z-up
  * source units. Terrain is level-space; scenery meshes are class-local and shared by instances.
+ * Sky directions are camera-local and do not contribute to bounds or visibility.
  * The client owns the world transform, render resources and generation check at publication.
  * As with other Rac1Texture consumers, treat the borrowed pixel buffers as read-only.
  */
@@ -18,7 +19,8 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
                               Rac1LevelFog fog, List<Water> waters,
                               Optional<RilgarSeaMedia.Presentation> rilgarSea,
                               Optional<AridiaLiquidMedia.Controller> aridiaLiquid,
-                              Optional<AridiaLiquidMedia.Mud> aridiaMud) {
+                               Optional<AridiaLiquidMedia.Mud> aridiaMud,
+                               Optional<Rac1LevelSky> sky) {
     public Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision revision, Bounds bounds,
                         List<Fragment> terrain, Map<ClassKey, Mesh> scenery, List<Instance> instances,
                         Map<TextureKey, List<Rac1Texture>> textures, Rac1LevelVisibility visibility,
@@ -34,6 +36,16 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
                         Optional<AridiaLiquidMedia.Controller> aridiaLiquid) {
         this(level, generation, revision, bounds, terrain, scenery, instances, textures, visibility, fog,
                 waters, rilgarSea, aridiaLiquid, Optional.empty());
+    }
+
+    public Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision revision, Bounds bounds,
+                        List<Fragment> terrain, Map<ClassKey, Mesh> scenery, List<Instance> instances,
+                        Map<TextureKey, List<Rac1Texture>> textures, Rac1LevelVisibility visibility,
+                        Rac1LevelFog fog, List<Water> waters, Optional<RilgarSeaMedia.Presentation> rilgarSea,
+                        Optional<AridiaLiquidMedia.Controller> aridiaLiquid,
+                        Optional<AridiaLiquidMedia.Mud> aridiaMud) {
+        this(level, generation, revision, bounds, terrain, scenery, instances, textures, visibility, fog,
+                waters, rilgarSea, aridiaLiquid, aridiaMud, Optional.empty());
     }
 
     public Rac1LevelArt {

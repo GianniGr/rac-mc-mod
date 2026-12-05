@@ -106,6 +106,33 @@ class Rac1CoreIndexTest {
     }
 
     @Test
+    void skyUsesTheNextKnownStartWithoutChangingExistingClassSpans() throws DiscFormatException {
+        byte[] bytes = index();
+        int shrubTable = Rac1CoreIndex.HEADER_SIZE + 0x480;
+        int gadgetTable = Rac1CoreIndex.HEADER_SIZE + 0x40;
+        writeInt(bytes, 0x10, 0xa00);
+        writeInt(bytes, 0x28, 1);
+        writeInt(bytes, 0x2c, shrubTable);
+        writeInt(bytes, shrubTable, 0xb00);
+        var index = Rac1CoreIndex.parse(bytes);
+        assertEquals(new Rac1CoreIndex.SkyRange(0xa00, 0x100), index.skyRange(0x10000).orElseThrow());
+        assertEquals(0x1600, index.blockSize(0xa00), "Class bounds continue to omit shrub and gadget starts");
+        assertEquals(new Rac1CoreIndex.SkyRange(0xa00, 0x20), index.skyRange(0xa20).orElseThrow());
+        assertThrows(DiscFormatException.class, () -> index.skyRange(0xa00));
+
+        writeInt(bytes, shrubTable, Integer.MAX_VALUE);
+        var gadgetBound = Rac1CoreIndex.parse(bytes);
+        assertEquals(new Rac1CoreIndex.SkyRange(0xa00, 0x600), gadgetBound.skyRange(0x10000).orElseThrow());
+        writeInt(bytes, gadgetTable, -1);
+        assertEquals(new Rac1CoreIndex.SkyRange(0xa00, 0x1600),
+                Rac1CoreIndex.parse(bytes).skyRange(0x10000).orElseThrow());
+        writeInt(bytes, 0x2c, Integer.MAX_VALUE);
+        assertThrows(DiscFormatException.class, () -> Rac1CoreIndex.parse(bytes).skyRange(0x10000));
+        writeInt(bytes, 0x10, 0);
+        assertTrue(Rac1CoreIndex.parse(bytes).skyRange(0x10000).isEmpty());
+    }
+
+    @Test
     @DisplayName("A core index that is too short is refused")
     void aCoreIndexThatIsTooShortIsRefused() {
         assertThrows(DiscFormatException.class, () -> Rac1CoreIndex.parse(new byte[16]));

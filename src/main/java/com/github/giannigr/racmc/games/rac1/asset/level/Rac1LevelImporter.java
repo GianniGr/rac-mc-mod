@@ -77,9 +77,20 @@ public final class Rac1LevelImporter {
         var art = new Rac1LevelArt(level, lease.generation(), lease.revision(), bounds, terrain,
                 scenery.meshes(), scenery.instances(), textures.textures(), visibility,
                 Rac1LevelFog.read(source.gameplay()), water, rilgarSea,
-                aridiaLiquid.map(AridiaLiquidMedia.Intake::controller), aridiaLiquid.flatMap(AridiaLiquidMedia.Intake::mud));
+                aridiaLiquid.map(AridiaLiquidMedia.Intake::controller), aridiaLiquid.flatMap(AridiaLiquidMedia.Intake::mud),
+                readSky(level, source, lease));
         lease.checkValid();
         return art;
+    }
+
+    private static Optional<Rac1LevelSky> readSky(Rac1ArtLevel level, Rac1LevelMedia source, Rac1MediaLease lease)
+            throws IOException {
+        var intake = Rac1SkyDecoder.read(level, source.coreIndex(), source.coreBytes(), source.gameplay());
+        if (intake.malformed()) {
+            lease.checkValid();
+            LogUtils.getLogger().warn("Original {} level sky is malformed; using native sky", level);
+        }
+        return intake.sky();
     }
 
     private static Optional<AridiaLiquidMedia.Intake> readAridiaLiquid(Rac1ArtLevel level,

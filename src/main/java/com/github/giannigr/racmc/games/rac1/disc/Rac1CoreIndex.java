@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.games.rac1.disc;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.TreeSet;
 
 /**
@@ -23,6 +24,7 @@ public final class Rac1CoreIndex {
 
     /** The size of the header of the core index in bytes. */
     public static final int HEADER_SIZE = 0xBC;
+    private static final int SHRUB_CLASS_STRIDE = 0x30;
 
     private final byte[] index;
     private final List<Rac1ClassEntry> mobyClasses;
@@ -200,13 +202,11 @@ public final class Rac1CoreIndex {
         // Unlike the class readers, collision must also account for separate shrubs and gadgets.
         int count = DiscBytes.i32(index, 0x28);
         int table = DiscBytes.i32(index, 0x2c);
-        int shrubStride = 0x30;
-        if (count < 0 || count > index.length / shrubStride
-                || count > 0 && (table < HEADER_SIZE || !DiscBytes.inBounds(index, table, count * shrubStride))) {
+        if (!validShrubTable(count, table)) {
             throw new DiscFormatException("Invalid shrub table while bounding baked collision.");
         }
         for (int i = 0; i < count; i++) {
-            end = collisionEnd(start, end, DiscBytes.i32(index, table + i * shrubStride));
+            end = collisionEnd(start, end, DiscBytes.i32(index, table + i * SHRUB_CLASS_STRIDE));
         }
         for (Rac1GadgetEntry gadget : gadgets) {
             end = collisionEnd(start, end, gadget.offset());
@@ -219,6 +219,42 @@ public final class Rac1CoreIndex {
             throw new DiscFormatException("Invalid class boundary while bounding baked collision.");
         }
         return candidate > start ? Math.min(candidate, end) : end;
+    }
+
+    public record SkyRange(int offset, int size) {}
+
+    /**
+     * The optional level sky block (Wrench 46e8043, level_core.cpp:428–488). Shrubs and
+     * gadgets bound the sky too, without changing the boundary list used by class readers.
+     */
+    public Optional<SkyRange> skyRange(int decodedSize) throws DiscFormatException {
+        int start = DiscBytes.i32(index, 0x10);
+        if (start == 0) return Optional.empty();
+        int end = Math.min(decompressedSize, decodedSize);
+        if (start < 0 || start >= end) {
+            throw new DiscFormatException("Invalid level sky start.");
+        }
+        Integer next = boundaries.higher(start);
+        if (next != null) end = Math.min(end, next);
+        int count = DiscBytes.i32(index, 0x28);
+        int table = DiscBytes.i32(index, 0x2c);
+        if (!validShrubTable(count, table)) {
+            throw new DiscFormatException("Invalid shrub table while bounding level sky.");
+        }
+        for (int i = 0; i < count; i++) {
+            int candidate = DiscBytes.i32(index, table + i * SHRUB_CLASS_STRIDE);
+            if (candidate > start) end = Math.min(end, candidate);
+        }
+        for (Rac1GadgetEntry gadget : gadgets) {
+            if (gadget.offset() > start) end = Math.min(end, gadget.offset());
+        }
+        return Optional.of(new SkyRange(start, end - start));
+    }
+
+    private boolean validShrubTable(int count, int table) {
+        return count >= 0 && count <= index.length / SHRUB_CLASS_STRIDE
+                && (count == 0 || table >= HEADER_SIZE
+                && DiscBytes.inBounds(index, table, count * SHRUB_CLASS_STRIDE));
     }
 
     /**
