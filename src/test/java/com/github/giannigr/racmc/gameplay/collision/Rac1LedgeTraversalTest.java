@@ -293,10 +293,99 @@ class Rac1LedgeTraversalTest {
     }
 
     @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @SuppressWarnings("unchecked")
+    void bakedGrabUsesItsOriginalProofForEitherPeer(boolean movingPeer) throws Exception {
+        var server = allocate(DedicatedServer.class);
+        field(MinecraftServer.class, "serverThread").set(server, Thread.currentThread());
+        var level = allocate(ProbeLevel.class);
+        field(Level.class, "dimension").set(level, KerwanLevel.LEVEL);
+        field(ServerLevel.class, "server").set(level, server);
+        field(ServerLevel.class, "chunkSource").set(level, allocate(ProbeChunks.class));
+        level.clock = new TickRateManager();
+        level.entitiesLoaded = true;
+        var player = fixturePlayer(level);
+        var transport = (ProbeConnection) player.connection;
+        transport.shimmy = true;
+        transport.moving = movingPeer;
+        player.setPos(-.38, 66.32, 2.12);
+        player.setYRot(-90);
+        var shelf = shelf();
+        var mesh = new TriangleMesh(IntStream.range(0, 6).mapToObj(shelf.mesh()::triangle).toList());
+        var collision = new Rac1StaticCollision.Result(mesh, List.of(31, 31, 31, 31, 31, 31), List.of(), List.of(),
+                shelf.solidBounds(), DIGEST, shelf.census(), 6, .75);
+        var profile = new OriginalCollisionProfile(KerwanLevel.LEVEL, 1,
+                new OriginalCollisionProfile.Footprint(-1, 0, -1, 0, 0, 128), Set.of(DIGEST), lease -> collision);
+        var prepared = new Prepared(profile, new NovalisCollisionIdentity(profile.version(), DIGEST), collision, null);
+        var active = (Map<MinecraftServer, Map<ResourceKey<Level>, Prepared>>)
+                field(NovalisCollisionWorld.class, "ACTIVE").get(null);
+        try {
+            active.put(server, Map.of(KerwanLevel.LEVEL, prepared));
+            prepared.attach(level);
+            assertTrue(Rac1LedgeTraversal.enroll(level, mesh, prepared.identity(), null, unused -> false,
+                    new Rac1LedgeTraversal.MovingOwner(unused -> true, unused -> true, (owner, stamp) -> true)));
+            var actual = new Vec3(0, -.01, 0);
+            var ground = Rac1LedgeProbe.ground(player, prepared, player.position(), 2);
+            var sample = new Rac1LedgeProbe.Sample(2, 0, player.position(), actual, new Vec3(1, 0, 0),
+                    ground, .3, 0, Rac1LedgeProbe.Airborne.FALLING);
+            var baseline = Rac1LedgeProbe.findNative(player, sample, false).contact().geometry();
+            assertEquals(baseline, Rac1LedgeProbe.findNative(player, sample, movingPeer).contact().geometry());
+            level.entitiesLoaded = false;
+            assertEquals(baseline, Rac1LedgeProbe.findNative(player, sample, movingPeer).contact().geometry());
+
+            level.entitiesLoaded = true;
+            level.occupant = fixturePlayer(level);
+            level.occupant.setBoundingBox(new AABB(.02, 67.42, 2.08, .20, 67.55, 2.16));
+            assertEquals(baseline, Rac1LedgeProbe.findNative(player, sample, movingPeer).contact().geometry());
+            level.hardOccupant = true;
+            assertEquals(Rac1LedgeProbe.Status.OBSTRUCTED, Rac1LedgeProbe.findNative(player, sample, movingPeer).status());
+            level.hardOccupant = false;
+            assertFalse(Rac1LedgeTraversal.travel(player, false));
+            transport.press(player, 0, false, false, false);
+            Rac1LedgeTraversal.acceptedOrdinary(player, actual);
+            assertTrue(Rac1LedgeTraversal.hasGrip(player));
+
+            var behind = new TestMover(level, shelf, "climb");
+            behind.post(new Vec3(.22, -.2, 0));
+            MovingTriangleViews.attach(level, behind);
+            level.entitiesLoaded = false;
+            assertEquals(baseline, Rac1LedgeProbe.findNative(player, sample, movingPeer).contact().geometry());
+            level.entitiesLoaded = true;
+            MovingTriangleViews.detach(level, behind);
+
+            // This top is closer than the baked top but has no moving wall. It cannot borrow the baked wall.
+            var raised = new TestMover(level, shelf, "climb");
+            var stamp = raised.pose.stamp();
+            var top = new TriangleMesh(List.of(mesh.triangle(4), mesh.triangle(5)));
+            var hull = new Rac1MovingLedge.Hull(top, List.of(31, 31), new AABB(0, 67.4, -3, 4, 67.4, 3));
+            raised.pose = new Rac1MovingLedge.Snapshot(level, hull, stamp, 0, null);
+            raised.post(new Vec3(0, .08, 0));
+            MovingTriangleViews.attach(level, raised);
+            level.occupant = null;
+            var mixed = Rac1LedgeProbe.findNative(player, sample, movingPeer);
+            assertNull(mixed.contact());
+            assertEquals(movingPeer ? Rac1LedgeProbe.Phase.WALL : Rac1LedgeProbe.Phase.TOP, mixed.phase());
+            raised.available = false;
+            assertEquals(Rac1LedgeProbe.Status.UNAVAILABLE, Rac1LedgeProbe.findNative(player, sample, movingPeer).status());
+            raised.available = true;
+            raised.post(Vec3.ZERO);
+            assertEquals(Rac1LedgeProbe.Status.OBSTRUCTED, Rac1LedgeProbe.findNative(player, sample, movingPeer).status());
+            raised.post(new Vec3(0, .08, 0));
+            var wet = new Rac1MovingLedge.Hull(top, List.of(3, 3), hull.bounds());
+            raised.pose = new Rac1MovingLedge.Snapshot(level, wet, raised.pose.stamp(), 0, null);
+            assertEquals(movingPeer ? Rac1LedgeProbe.Status.REJECTED : Rac1LedgeProbe.Status.OBSTRUCTED,
+                    Rac1LedgeProbe.findNative(player, sample, movingPeer).status());
+        } finally {
+            active.remove(server);
+            NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"climb", "edit", "occupant", "missing", "unavailable", "replacement", "duplicate",
             "stale", "gap", "predecessor", "entityCoverage", "neighbor", "ownWall", "bodyMismatch",
             "timeout", "unapplied", "competing", "crouch", "staticPeer", "shimmyPeer", "production", "noFloor",
-            "backface", "wetTop"})
+            "backface", "wetTop", "unloadedAtGrab", "editAtGrab", "occupantAtGrab", "otherHullAtGrab"})
     @SuppressWarnings("unchecked")
     void translatingGripUsesExactPostAndSeparatelySweptTravel(String scenario) throws Exception {
         var server = allocate(DedicatedServer.class);
@@ -337,9 +426,40 @@ class Rac1LedgeTraversalTest {
                     : Rac1LedgeTraversal.enroll(level, floor, identity, null, unused -> level.competing,
                             new Rac1LedgeTraversal.MovingOwner(unused -> true, unused -> true, (owner, stamp) -> true)));
             MovingTriangleViews.attach(level, moving);
+            var rejectedGrab = switch (scenario) {
+                case "unloadedAtGrab" -> {
+                    level.entitiesLoaded = false;
+                    yield Rac1LedgeProbe.Status.UNAVAILABLE;
+                }
+                case "editAtGrab" -> {
+                    level.editedBlock = new BlockPos(0, 67, 2);
+                    yield Rac1LedgeProbe.Status.OBSTRUCTED;
+                }
+                case "occupantAtGrab" -> {
+                    level.occupant = fixturePlayer(level);
+                    level.occupant.setBoundingBox(new AABB(.02, 67.42, 2.08, .20, 67.55, 2.16));
+                    yield Rac1LedgeProbe.Status.OBSTRUCTED;
+                }
+                case "otherHullAtGrab" -> {
+                    var other = new TestMover(level, shelf, "climb");
+                    other.post(new Vec3(0, .08, 0));
+                    var solid = other.surface();
+                    moving.extra = List.of(new MovingTriangleViews.Surface(solid.identity(), solid.bounds(), solid.mesh()));
+                    yield Rac1LedgeProbe.Status.OBSTRUCTED;
+                }
+                default -> null;
+            };
             assertFalse(Rac1LedgeTraversal.travel(player, false));
             transport.press(player, 0, false, false, false);
             Rac1LedgeTraversal.acceptedOrdinary(player, new Vec3(0, -.01, 0));
+            if (rejectedGrab != null) {
+                var ground = Rac1LedgeProbe.ground(player, prepared, approach, 2);
+                var sample = new Rac1LedgeProbe.Sample(2, 0, approach, new Vec3(0, -.01, 0), new Vec3(1, 0, 0),
+                        ground, .3, 0, Rac1LedgeProbe.Airborne.FALLING);
+                assertEquals(rejectedGrab, Rac1LedgeProbe.findNative(player, sample, true).status());
+                assertFalse(Rac1LedgeTraversal.hasGrip(player));
+                return;
+            }
             if (List.of("staticPeer", "shimmyPeer", "production", "noFloor", "backface", "wetTop").contains(scenario)) {
                 assertFalse(Rac1LedgeTraversal.hasGrip(player));
                 return;
@@ -679,6 +799,8 @@ class Rac1LedgeTraversalTest {
         TickRateManager clock;
         AABB nativeWall;
         ProbePlayer occupant;
+        BlockPos editedBlock;
+        boolean hardOccupant;
         boolean entitiesLoaded;
         boolean competing;
 
@@ -692,7 +814,9 @@ class Rac1LedgeTraversalTest {
         @Override public BlockGetter getChunkForCollisions(int x, int z) { return this; }
         @Override public int getHeight() { return 256; }
         @Override public int getMinBuildHeight() { return 0; }
-        @Override public BlockState getBlockState(BlockPos pos) { return Blocks.AIR.defaultBlockState(); }
+        @Override public BlockState getBlockState(BlockPos pos) {
+            return (pos.equals(editedBlock) ? Blocks.STONE : Blocks.AIR).defaultBlockState();
+        }
         @Override public FluidState getFluidState(BlockPos pos) { return Fluids.EMPTY.defaultFluidState(); }
         @Override public boolean containsAnyLiquid(AABB bounds) { return false; }
         @Override public boolean noCollision(Entity entity, AABB bounds) {
@@ -706,7 +830,10 @@ class Rac1LedgeTraversalTest {
             return occupant != null && occupant != except && bounds.intersects(occupant.getBoundingBox())
                     && predicate.test(occupant) ? List.of(occupant) : List.of();
         }
-        @Override public List<VoxelShape> getEntityCollisions(Entity entity, AABB bounds) { return List.of(); }
+        @Override public List<VoxelShape> getEntityCollisions(Entity entity, AABB bounds) {
+            return hardOccupant && occupant != null && bounds.intersects(occupant.getBoundingBox())
+                    ? List.of(Shapes.create(occupant.getBoundingBox())) : List.of();
+        }
     }
 
     private static final class ProbeChunks extends ServerChunkCache {
