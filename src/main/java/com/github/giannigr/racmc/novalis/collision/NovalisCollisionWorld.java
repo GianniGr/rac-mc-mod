@@ -109,25 +109,24 @@ public final class NovalisCollisionWorld {
             for (var dimension : NovalisCollisionStorage.LEVELS.values()) {
                 var identity = saved.get(dimension.level());
                 var profile = identity.original() ? OriginalCollisionProfiles.require(dimension.level(), identity) : null;
+                if (profile == NovalisExteriorProfile.CHAIRMAN_BRIDGE && integrated == null
+                        && !OriginalCollisionProfiles.ALLOW_DEDICATED_CHAIRMAN) {
+                    throw new IOException("This Novalis collision profile requires an integrated server");
+                }
                 NovalisCollisionStorage.checkOwnership(world, dimension, identity, profile);
                 if (profile != null) requested.put(dimension.level(), profile);
                 if (fresh && NovalisCollisionStorage.hasRegionStorage(world, dimension)) fresh = false;
             }
             boolean required = !requested.isEmpty();
-            boolean freshChairman = fresh && integrated != null && OriginalCollisionProfiles.CHAIRMAN_PREVIEW
-                    && !requested.containsKey(NovalisLevel.LEVEL);
             if (fresh) {
-                if (freshChairman) requested.put(NovalisLevel.LEVEL, NovalisExteriorProfile.CHAIRMAN_BRIDGE);
-                OriginalCollisionProfiles.BY_LEVEL.forEach((level, versions) ->
-                        requested.putIfAbsent(level, versions.getFirst()));
+                for (var level : OriginalCollisionProfiles.BY_LEVEL.keySet()) {
+                    requested.putIfAbsent(level, OriginalCollisionProfiles.freshProfile(level, integrated != null));
+                }
             }
             Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared> prepared = Map.of();
             if (!requested.isEmpty()) {
                 prepared = integrated == null ? dedicatedMedia(required, requested.values())
                         : NovalisCollisionMedia.await(integrated, requested.values());
-                if (freshChairman && !prepared.containsKey(NovalisLevel.LEVEL)) {
-                    throw new IOException("Chairman bridge preview requires verified Original media");
-                }
                 for (var entry : saved.entrySet()) {
                     if (!entry.getValue().original()) continue;
                     var local = prepared.get(entry.getKey());

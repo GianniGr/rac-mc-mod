@@ -39,7 +39,7 @@ import org.jetbrains.annotations.Nullable;
 /** Local standing-ride owner: admission, dock readiness, and exact rider/cab receipts. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class RilgarStandingRide implements RilgarStandingLink.Geometry, AutoCloseable {
-    static final boolean ENABLED = Boolean.getBoolean("racmc.rilgarStandingTaxiPreview");
+    static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("racmc.rilgarStandingTaxiPreview", "true"));
     private static final AtomicLong NEXT_WATCH = new AtomicLong();
     private static final Map<ServerLevel, RilgarStandingRide> SERVER = new IdentityHashMap<>();
     private static final Map<Level, ClientRide> CLIENT = new IdentityHashMap<>();

@@ -21,8 +21,7 @@ public final class NovalisExteriorProfile {
     public static final OriginalCollisionProfile LEGACY = profile(1);
     public static final OriginalCollisionProfile MARKERS_ONLY = profile(2);
     public static final OriginalCollisionProfile CAVE_WALL = profile(3);
-    // Reserved for the class-746 installation; kept out of the admission catalog
-    // until real loaded motion and native bank traversal have been verified.
+    // Adds the class-746 bridge at its checked lowered endpoint.
     public static final OriginalCollisionProfile CHAIRMAN_BRIDGE = profile(4);
 
     private NovalisExteriorProfile() {}
