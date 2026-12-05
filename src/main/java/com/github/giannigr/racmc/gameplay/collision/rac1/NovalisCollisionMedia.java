@@ -1,5 +1,8 @@
 package com.github.giannigr.racmc.gameplay.collision.rac1;
 
+import com.github.giannigr.racmc.gameplay.gold.Rac1GoldBoltCoverage;
+import com.github.giannigr.racmc.gameplay.gold.Rac1GoldBoltCoverage.Assessment;
+import com.github.giannigr.racmc.gameplay.gold.Rac1GoldBoltCoverage.State;
 import com.github.giannigr.racmc.games.rac1.asset.AssetFormatException;
 import com.github.giannigr.racmc.games.rac1.asset.level.KerwanCableMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.KerwanTowerMedia;
@@ -7,9 +10,11 @@ import com.github.giannigr.racmc.games.rac1.asset.level.NovalisCaveWallMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.NovalisChairmanBridgeMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.NovalisWaterworksMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1CollisionProfile.Transform;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EncounterSources;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1Gameplay.Moby;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1Gameplay.Point;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1GoldBoltSource;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelReader;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LiftSources;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1StaticCollision;
@@ -62,6 +67,7 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -80,6 +86,7 @@ public final class NovalisCollisionMedia {
     public static final long LOAD_TIMEOUT_SECONDS = 90;
     private static final int TAXI_DISCOVERY_REPORT_LIMIT = 16;
     private static final int CRANK_DISCOVERY_REPORT_LIMIT = 16;
+    private static final int GOLD_BOLT_DISCOVERY_REPORT_LIMIT = 16;
     private static final String GRIND_SCOPE = "traversal/0x74";
     // Neither factory binding has an independently proven exact fit and equivalent authored controls.
     private static final List<ControlledLiftInstall.Approval> APPROVED_LIFTS = List.of();
@@ -127,11 +134,12 @@ public final class NovalisCollisionMedia {
                             @Nullable RilgarTaxiMedia rilgarStandingTaxi,
                             @Nullable RilgarFloatMedia.Definition rilgarFloat,
                                List<KerwanTowerMedia.Route> kerwanTower, ControlledLiftInstall.Staged controlledLifts,
-                               Optional<CrankEvidence> cranks, List<Coverage> coverage) {
+                                Optional<CrankEvidence> cranks, List<Assessment> goldBolts, List<Coverage> coverage) {
         public Prepared {
             cables = List.copyOf(cables);
             rilgarLifts = List.copyOf(rilgarLifts);
             kerwanTower = List.copyOf(kerwanTower);
+            goldBolts = List.copyOf(goldBolts);
             coverage = List.copyOf(coverage);
             boolean bridgeProfile = NovalisExteriorProfile.hasChairmanBridge(identity);
             if (bridgeProfile != (profile == NovalisExteriorProfile.CHAIRMAN_BRIDGE)
@@ -155,6 +163,20 @@ public final class NovalisCollisionMedia {
             if (cranks.filter(evidence -> !evidence.matches(profile, identity, collision)).isPresent()) {
                 throw new IllegalArgumentException("Crank evidence does not match the prepared collision");
             }
+        }
+
+        public Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
+                Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
+                List<KerwanCableLayout.Route> cables, List<RilgarLiftMedia.Definition> rilgarLifts,
+                @Nullable RilgarRacerMedia.Routes rilgarRacers, @Nullable Rac1ExplosiveHits.Geometry caveWall,
+                @Nullable NovalisChairmanBridgeMedia.Endpoint chairmanBridge,
+                @Nullable AuthoredVersaTargets rilgarSewerTargets, Optional<RilgarButtonGeometry.Prepared> rilgarButtons,
+                @Nullable RilgarTaxiMedia rilgarStandingTaxi, @Nullable RilgarFloatMedia.Definition rilgarFloat,
+                List<KerwanTowerMedia.Route> kerwanTower, ControlledLiftInstall.Staged controlledLifts,
+                Optional<CrankEvidence> cranks, List<Coverage> coverage) {
+            this(profile, identity, collision, waterworks, cables, rilgarLifts, rilgarRacers, caveWall, chairmanBridge,
+                    rilgarSewerTargets, rilgarButtons, rilgarStandingTaxi, rilgarFloat, kerwanTower, controlledLifts,
+                    cranks, List.of(), coverage);
         }
 
         public Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
@@ -326,6 +348,8 @@ public final class NovalisCollisionMedia {
         coverage.addAll(lifts.coverage());
         var cranks = prepareCranks(source, profile, identity, collision);
         coverage.addAll(cranks.coverage());
+        var goldBolts = prepareGoldBolts(source, profile, identity, collision);
+        coverage.addAll(goldBolts.coverage());
         coverage.add(prepareGrindCoverage(source, !cables.isEmpty()));
         if (!cables.isEmpty()) {
             coverage.add(new Coverage("traversal/kerwan-cables", Support.PLAYABLE,
@@ -346,8 +370,49 @@ public final class NovalisCollisionMedia {
                 standing,
                 prepareFloat(profile, collision, lease),
                 includeKerwanTower ? prepareKerwanTower(profile, collision, lease) : List.of(),
-                lifts.value(), cranks.value(), coverage);
+                lifts.value(), cranks.value(), goldBolts.value(), coverage);
         return new Data<>(prepared, prepared.coverage());
+    }
+
+    private static Data<List<Assessment>> prepareGoldBolts(Rac1LevelReader.Source source,
+            OriginalCollisionProfile profile, NovalisCollisionIdentity identity, Rac1StaticCollision.Result collision)
+            throws IOException {
+        if (source.slice() != Slice.SERVER_COLLISION) return Data.of(List.of());
+        if (profile.level().equals(NovalisGoldRoom.LEVEL)) {
+            return goldBoltsUnavailable("Gold Room source placement scope has not been verified");
+        }
+        var namespace = source.identity();
+        if (!OriginalCollisionProfiles.BY_LEVEL.containsKey(profile.level())
+                || !namespace.level().equals(OriginalCollisionProfiles.archive(profile))) {
+            return goldBoltsUnavailable("Archive does not match the admitted collision profile");
+        }
+        Transform projection = switch (source.level()) {
+            case NOVALIS -> NovalisLevel.EXTERIOR_COLLISION.transform();
+            case ARIDIA -> AridiaLevel.COLLISION.transform();
+            case KERWAN -> new Transform(KerwanLevel.SOURCE_ORIGIN, KerwanLevel.WORLD_ORIGIN,
+                    KerwanLevel.BLOCKS_PER_SOURCE_UNIT, 0);
+            case RILGAR_RACE_COURSE -> RilgarCollisionProfile.BAKED.transform();
+        };
+        if (projection.scale() != collision.blocksPerSourceUnit()) {
+            return goldBoltsUnavailable("Source projection does not match the admitted collision scale");
+        }
+        return prepareOptional(() -> {
+            var census = Rac1GoldBoltSource.census(source.gameplay(), namespace, profile, identity, projection);
+            // Static source preparation has no independently fitted poses or current visit facts.
+            var staged = Rac1GoldBoltCoverage.stage(census, List.of(), List.of());
+            int total = staged.value().size();
+            int reported = Math.min(total, GOLD_BOLT_DISCOVERY_REPORT_LIMIT);
+            var report = new ArrayList<>(staged.coverage().subList(0, reported));
+            var counts = new EnumMap<State, Integer>(State.class);
+            staged.value().forEach(assessment -> counts.merge(assessment.state(), 1, Integer::sum));
+            report.add(new Coverage("gold-bolt/class-1134", Support.UNRESOLVED,
+                    "Source rows: " + total + "; states: " + counts + "; omitted from report: " + (total - reported)));
+            return new Data<>(staged.value(), report);
+        }, source.lease()::checkValid, goldBoltsUnavailable("Gold Bolt source could not be decoded"));
+    }
+
+    private static Data<List<Assessment>> goldBoltsUnavailable(String detail) {
+        return new Data<>(List.of(), List.of(new Coverage("gold-bolt/class-1134", Support.UNRESOLVED, detail)));
     }
 
     private static Data<Optional<CrankEvidence>> prepareCranks(Rac1LevelReader.Source source,

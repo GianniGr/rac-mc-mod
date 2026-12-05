@@ -34,10 +34,6 @@ public final class Rac1GoldBoltCoverage {
     public record Assessment(Placement placement, State state, Optional<Site> witness) {
         private Coverage coverage() {
             var key = placement.key();
-            var support = switch (state) {
-                case OUTSIDE_AREA, VISIT_BLOCKED -> Support.SCENERY_ONLY;
-                default -> Support.UNRESOLVED;
-            };
             String detail = switch (state) {
                 case OUTSIDE_AREA -> "Source pivot is outside the admitted footprint";
                 case INVALID_PROJECTION -> "Source pivot has no bounded projection";
@@ -48,7 +44,7 @@ public final class Rac1GoldBoltCoverage {
                 case CONFLICTING_EVIDENCE -> "Fit or visit evidence disagrees for this placement";
                 case STAGED -> "Fit and visit staged; both-edition parity and observer agreement pending";
             };
-            return new Coverage("gold-bolt/" + key.level() + "/moby/" + key.row(), support, detail);
+            return new Coverage("gold-bolt/" + key.level() + "/moby/" + key.row(), Support.UNRESOLVED, detail);
         }
     }
 

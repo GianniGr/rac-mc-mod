@@ -5,6 +5,9 @@ import static com.github.giannigr.racmc.levels.loading.LevelLoader.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.giannigr.racmc.gameplay.collision.TriangleMesh;
+import com.github.giannigr.racmc.gameplay.gold.Rac1AuthoredGoldBoltSites;
+import com.github.giannigr.racmc.gameplay.gold.Rac1GoldBoltCoverage.State;
+import com.github.giannigr.racmc.gameplay.worldgen.Rac1AuthoredObjects.Key;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.games.rac1.asset.level.SyntheticGameplayArchive;
@@ -16,10 +19,13 @@ import com.github.giannigr.racmc.levels.rac1.aridia.AridiaLevel;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.levels.rac1.novalis.NovalisCranks;
 import com.github.giannigr.racmc.levels.rac1.novalis.NovalisGoldRoom;
+import com.github.giannigr.racmc.levels.rac1.novalis.NovalisLevel;
 import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCollisionProfile;
+import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCourseTransform;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -104,6 +110,97 @@ class CollisionSourcePreparationTest {
     }
 
     @Test
+    void retainsEveryPickupAssessmentOnAllFourExteriorReferencesWithoutActivation() throws Exception {
+        var bounds = new AABB(0, 60, 0, 1, 61, 1);
+        var fixtures = List.of(
+                new PickupFixture(Rac1ArtLevel.NOVALIS, EXTERIOR, NovalisLevel.SOURCE_ORIGIN, .75, NovalisLevel::sourceToWorld),
+                new PickupFixture(Rac1ArtLevel.ARIDIA, AridiaLevel.ORIGINAL_COLLISION, AridiaLevel.SOURCE_ORIGIN, 1,
+                        AridiaLevel::sourceToWorld),
+                new PickupFixture(Rac1ArtLevel.KERWAN, KerwanLevel.ORIGINAL_COLLISION, KerwanLevel.SOURCE_ORIGIN, .75,
+                        KerwanLevel::sourceToWorld),
+                new PickupFixture(Rac1ArtLevel.RILGAR_RACE_COURSE, RilgarCollisionProfile.ORIGINAL, new Vec3(247, 287, 76), .75,
+                        RilgarCourseTransform::sourceToWorld));
+        var legacy = Rac1AuthoredGoldBoltSites.forDimension(NovalisLevel.LEVEL.location());
+        for (var disc : Rac1DiscCatalog.supported().profiles()) {
+            for (var fixture : fixtures) {
+                var area = fixture.area();
+                var profile = profile(area.level(), area.footprint(), bounds, fixture.scale());
+                var archive = fixture.archive();
+                var pivot = fixture.origin().add(3, -4, 5);
+                var image = pickupArchive(disc, archive, pivot);
+                try (var lease = image.lease(GENERATION, () -> true)) {
+                    var loaded = prepare(lease, Slice.SERVER_COLLISION, profile, IDENTITY, GENERATION, () -> true);
+                    var prepared = loaded.data().value();
+                    var assessments = prepared.goldBolts();
+                    assertEquals(22, assessments.size());
+                    assertEquals(State.OUTSIDE_AREA, assessments.getFirst().state());
+                    assertEquals(State.INVALID_PROJECTION, assessments.getLast().state());
+                    assertEquals(20, assessments.stream().filter(a -> a.state() == State.FIT_UNVERIFIED).count());
+                    assertTrue(assessments.stream().allMatch(a -> a.witness().isEmpty()));
+                    var row = assessments.get(20).placement();
+                    assertEquals(new Key(archive.number(), 319), row.key());
+                    assertEquals(row.key().receiptId(area.level().location()), row.receipt());
+                    assertEquals(loaded.source(), row.area().source());
+                    assertEquals(GENERATION, row.area().source().generation());
+                    assertEquals(lease.discKey(), row.area().source().discKey());
+                    assertEquals(area.level().location(), row.area().dimension());
+                    assertEquals(IDENTITY, row.area().collision());
+                    assertEquals(area.footprint(), row.area().footprint());
+                    assertEquals(fixture.projection().project((float) pivot.x, (float) pivot.y, (float) pivot.z),
+                            row.worldPivot());
+
+                    var report = prepared.coverage().stream().filter(c -> c.scope().startsWith("gold-bolt/")).toList();
+                    assertEquals(17, report.size());
+                    assertEquals("Source rows: 22; states: {OUTSIDE_AREA=1, INVALID_PROJECTION=1, FIT_UNVERIFIED=20}; "
+                            + "omitted from report: 6", report.getLast().detail());
+                    assertTrue(report.stream().allMatch(c -> c.support() == Support.UNRESOLVED));
+                    assertEquals(prepared.coverage(), loaded.data().coverage());
+                    assertEquals(1, image.gameplayReads);
+                    assertEquals(0, image.indexReads);
+                }
+            }
+        }
+        assertEquals(3, legacy.size());
+        assertSame(legacy, Rac1AuthoredGoldBoltSites.forDimension(NovalisLevel.LEVEL.location()));
+        for (var site : legacy) {
+            assertSame(site, Rac1AuthoredGoldBoltSites.matchingSite(
+                    NovalisLevel.LEVEL.location(), site.sceneCell(), site.receipt()));
+        }
+    }
+
+    @Test
+    void keepsClientAndGoldRoomOutOfExteriorStagingAndRequiresTheMatchingArchive() throws Exception {
+        var roomPivot = new Vec3(253.863800, 128.129501, 54.468517);
+        var room = profile(NovalisGoldRoom.LEVEL, new OriginalCollisionProfile.Footprint(-1, 0, -1, 0, 63, 70),
+                new AABB(8, 65, 8, 9, 66, 9), .5);
+        var kerwan = profile(KerwanLevel.LEVEL, KerwanLevel.BAKED_COLLISION.footprint(),
+                new AABB(0, 60, 0, 1, 61, 1), .75);
+        for (var disc : Rac1DiscCatalog.supported().profiles()) {
+            var image = pickupArchive(disc, Rac1ArtLevel.NOVALIS, roomPivot);
+            try (var lease = image.lease(GENERATION, () -> true)) {
+                var client = prepare(lease, Slice.CLIENT_COLLISION, PROFILE, IDENTITY, GENERATION, () -> true).data().value();
+                assertTrue(client.goldBolts().isEmpty());
+                assertTrue(client.coverage().stream().noneMatch(c -> c.scope().startsWith("gold-bolt/")));
+
+                var insideRoom = prepare(lease, Slice.SERVER_COLLISION, room, IDENTITY, GENERATION, () -> true).data().value();
+                assertTrue(insideRoom.goldBolts().isEmpty());
+                assertEquals("Gold Room source placement scope has not been verified",
+                        entry(insideRoom.coverage(), "gold-bolt/class-1134").detail());
+
+                var exterior = loadLevel(ARCHIVE, Game.RAC1, Slice.SERVER_COLLISION, lease,
+                        new MediaMatch(Optional.of(lease.discKey()), GENERATION), () -> true,
+                        source -> NovalisCollisionMedia.prepare(source, kerwan, IDENTITY, false, false, false))
+                        .data().value();
+                assertEquals(IDENTITY, exterior.identity());
+                assertTrue(exterior.goldBolts().isEmpty());
+                assertEquals("Archive does not match the admitted collision profile",
+                        entry(exterior.coverage(), "gold-bolt/class-1134").detail());
+                assertEquals(3, image.gameplayReads);
+            }
+        }
+    }
+
+    @Test
     void reportsDistinctArchiveStatesWithoutExpandingAdmission() throws Exception {
         var expected = Map.of(
                 ABSENT, new Coverage("traversal/0x74", Support.UNRESOLVED, "Archive grind path pointer absent"),
@@ -160,6 +257,8 @@ class CollisionSourcePreparationTest {
                 assertEquals("Encounter source could not be read", entry(prepared.coverage(), "novalis-encounters/source").detail());
                 assertEquals("AUTHORED_LIFT_SOURCE_UNAVAILABLE", entry(prepared.coverage(), "lifts/source").detail());
                 assertEquals("Archive grind path source could not be decoded", entry(prepared.coverage(), "traversal/0x74").detail());
+                assertTrue(prepared.goldBolts().isEmpty());
+                assertEquals("Gold Bolt source could not be decoded", entry(prepared.coverage(), "gold-bolt/class-1134").detail());
                 assertEquals(0, image.gameplayReads);
             }
         }
@@ -219,6 +318,29 @@ class CollisionSourcePreparationTest {
         return new SyntheticGameplayArchive(Files.createTempFile(temp, "synthetic", ".stamp"), disc,
                 Rac1ArtLevel.NOVALIS, table, cranks);
     }
+
+    private SyntheticGameplayArchive pickupArchive(DiscProfile disc, Rac1ArtLevel level, Vec3 pivot) throws Exception {
+        return new SyntheticGameplayArchive(Files.createTempFile(temp, "synthetic", ".stamp"), disc, level, PRESENT, false,
+                data -> {
+                    writePickup(data, 299, pivot.add(0, 0, 1024)); // Bounded projection outside the profile.
+                    for (int row = 300; row < 320; row++) writePickup(data, row, pivot);
+                    writePickup(data, 321, new Vec3(Float.MAX_VALUE, 0, 0));
+                });
+    }
+
+    private static void writePickup(ByteBuffer data, int row, Vec3 pivot) {
+        int at = 0xa0 + row * 0x78;
+        data.putInt(at + 0x18, 1134);
+        data.putFloat(at + 0x30, (float) pivot.x).putFloat(at + 0x34, (float) pivot.y).putFloat(at + 0x38, (float) pivot.z);
+    }
+
+    @FunctionalInterface
+    private interface Projection {
+        Vec3 project(double x, double y, double z);
+    }
+
+    private record PickupFixture(Rac1ArtLevel archive, OriginalCollisionProfile area, Vec3 origin, double scale,
+                                 Projection projection) {}
 
     private static Coverage entry(List<Coverage> coverage, String scope) {
         return coverage.stream().filter(row -> row.scope().equals(scope)).findFirst().orElseThrow();

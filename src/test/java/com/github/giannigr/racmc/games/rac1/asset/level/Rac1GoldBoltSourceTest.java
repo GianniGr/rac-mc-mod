@@ -73,7 +73,7 @@ class Rac1GoldBoltSourceTest {
                 List.of(new Visit(outside, true)));
         assertEquals(State.OUTSIDE_AREA, result.value().get(2).state());
         assertTrue(result.value().get(2).witness().isEmpty());
-        assertEquals(Support.SCENERY_ONLY, result.coverage().get(2).support());
+        assertEquals(Support.UNRESOLVED, result.coverage().get(2).support());
         assertEquals(State.INVALID_PROJECTION, result.value().getLast().state());
     }
 
@@ -85,7 +85,10 @@ class Rac1GoldBoltSourceTest {
         var visit = new Visit(first, true);
         assertEquals(State.FIT_UNVERIFIED, firstState(census, List.of(), List.of(visit)));
         assertEquals(State.VISIT_UNVERIFIED, firstState(census, List.of(fit), List.of()));
-        assertEquals(State.VISIT_BLOCKED, firstState(census, List.of(fit), List.of(new Visit(first, false))));
+        var blocked = Rac1GoldBoltCoverage.stage(census, List.of(fit), List.of(new Visit(first, false)));
+        assertEquals(State.VISIT_BLOCKED, blocked.value().getFirst().state());
+        assertEquals(Support.UNRESOLVED, blocked.coverage().getFirst().support());
+        assertTrue(blocked.value().getFirst().witness().isEmpty());
         for (var invalid : List.of(
                 new Fit(first, new Vec3(Double.NaN, 70, 8), .5f),
                 new Fit(first, fit.point(), Float.POSITIVE_INFINITY),

@@ -18,6 +18,7 @@ import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /** Sparse in-memory archive with edition-shaped headers. The path is only a lease stamp marker. */
 public final class SyntheticGameplayArchive implements Rac1DiscImage {
@@ -47,21 +48,27 @@ public final class SyntheticGameplayArchive implements Rac1DiscImage {
 
     public SyntheticGameplayArchive(Path marker, DiscProfile disc, Rac1ArtLevel level,
             PathTable table, boolean crankRows) throws Exception {
+        this(marker, disc, level, table, crankRows, ignored -> {});
+    }
+
+    public SyntheticGameplayArchive(Path marker, DiscProfile disc, Rac1ArtLevel level,
+            PathTable table, boolean crankRows, Consumer<ByteBuffer> placements) throws Exception {
         this(marker, disc, level, switch (table) {
             case ABSENT, MALFORMED -> ByteBuffer.allocate(0);
             case EMPTY -> Rac1GrindPathSourceTest.gameplay();
             case PRESENT -> Rac1GrindPathSourceTest.gameplay(new Rac1GrindPathSourceTest.Rail(
                     new Rac1Gameplay.Point(10, 0, 0), 4, false,
                     List.of(new Rac1Gameplay.Point(10, 0, 2), new Rac1Gameplay.Point(8, 0, 1))));
-        }, table == PathTable.MALFORMED, crankRows, true);
+        }, table == PathTable.MALFORMED, crankRows, true, placements);
     }
 
     SyntheticGameplayArchive(Path marker, DiscProfile disc, ByteBuffer rails, boolean validMobys) throws Exception {
-        this(marker, disc, Rac1ArtLevel.KERWAN, rails, false, false, validMobys);
+        this(marker, disc, Rac1ArtLevel.KERWAN, rails, false, false, validMobys, ignored -> {});
     }
 
     private SyntheticGameplayArchive(Path marker, DiscProfile disc, Rac1ArtLevel level,
-            ByteBuffer rails, boolean malformedPaths, boolean crankRows, boolean validMobys) throws Exception {
+            ByteBuffer rails, boolean malformedPaths, boolean crankRows, boolean validMobys,
+            Consumer<ByteBuffer> placements) throws Exception {
         this.marker = marker;
         this.disc = disc;
         this.level = level;
@@ -83,6 +90,7 @@ public final class SyntheticGameplayArchive implements Rac1DiscImage {
                 plain.putInt(at, 0x78).putInt(at + 0x58, -1);
             }
         }
+        placements.accept(plain);
         if (rails.hasRemaining()) {
             int section = Rac1GrindPathSourceTest.SECTION;
             plain.putInt(0x74, PATHS).put(PATHS, rails, section, rails.limit() - section);
