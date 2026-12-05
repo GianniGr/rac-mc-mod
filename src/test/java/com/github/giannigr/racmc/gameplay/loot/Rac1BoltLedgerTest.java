@@ -97,4 +97,26 @@ class Rac1BoltLedgerTest {
         assertEquals(2517, reloaded.balance(first));
         assertEquals(3, reloaded.revision(first));
     }
+
+    @Test void pendingRacePrizeRemainsPersonalAndCannotBeClaimedByAnotherRun() {
+        var ledger = new Rac1BoltLedger();
+        UUID originalRun = UUID.randomUUID(), nextRun = UUID.randomUUID();
+        UUID rider = UUID.randomUUID(), other = UUID.randomUUID();
+        assertTrue(ledger.credit(rider, Long.MAX_VALUE - 499));
+        assertEquals(PENDING, ledger.confirmRaceFinish(originalRun, rider, 3));
+        assertEquals(NONE, ledger.confirmRaceFinish(nextRun, rider, 4));
+        assertEquals(NONE, ledger.confirmRaceFinish(originalRun, other, 4));
+        assertEquals(PAID, ledger.confirmRaceFinish(nextRun, other, 1));
+        assertEquals(2000, ledger.balance(other));
+
+        var saved = ledger.save(new CompoundTag(), null);
+        var restored = Rac1BoltLedger.load(saved, null);
+        assertEquals(PENDING, restored.confirmRaceFinish(originalRun, rider, 1));
+        assertEquals(NONE, restored.confirmRaceFinish(nextRun, rider, 4));
+        assertEquals(NONE, restored.confirmRaceFinish(originalRun, other, 4));
+        assertEquals(ALREADY_PAID, restored.confirmRaceFinish(nextRun, other, 1));
+        assertEquals(Long.MAX_VALUE - 499, restored.balance(rider));
+        assertEquals(1, restored.revision(rider));
+        assertEquals(saved, restored.save(new CompoundTag(), null), "the pending 500 cannot become a 2000 award");
+    }
 }

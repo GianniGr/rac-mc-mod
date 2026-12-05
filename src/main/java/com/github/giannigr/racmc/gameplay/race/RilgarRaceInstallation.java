@@ -2,10 +2,12 @@ package com.github.giannigr.racmc.gameplay.race;
 
 import com.github.giannigr.racmc.gameplay.hoverboard.Rac1Hoverboard;
 import com.github.giannigr.racmc.gameplay.collision.rac1.NovalisCollisionWorld;
+import com.github.giannigr.racmc.gameplay.loot.Rac1BoltLedger;
 import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarRaceCourse;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.UUID;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -52,8 +54,18 @@ final class RilgarRaceInstallation implements RaceCourse {
     @Override public List<Pose> grid() { return grid; }
     @Override public Pose exit() { return exit; }
     @Override public RaceRoute route() { return route; }
+    @Override public FinishPolicy finishPolicy() { return RilgarRaceInstallation::awardPodium; }
     @Override public List<RaceRival.Lane> rivals() { return rivals; }
     @Override public List<RacePickup> pickups() { return RilgarBoosts.PICKUPS; }
+
+    static Payout awardPodium(ServerPlayer rider, UUID runId, int place) {
+        int bolts = Rac1BoltLedger.racePrize(place);
+        return switch (Rac1BoltLedger.confirmRaceFinish(rider, runId, place)) {
+            case PAID, ALREADY_PAID -> new Payout(RaceView.Prize.PAID, bolts);
+            case PENDING -> new Payout(RaceView.Prize.PENDING, bolts);
+            case NONE -> Payout.NONE;
+        };
+    }
 
     @Override public @Nullable List<RaceRival> rivalField(ServerLevel level) {
         if (usesOriginalGeometry(level)) {

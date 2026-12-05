@@ -1,6 +1,5 @@
 package com.github.giannigr.racmc.gameplay.race;
 
-import com.github.giannigr.racmc.gameplay.loot.Rac1BoltLedger;
 import com.github.giannigr.racmc.gameplay.travel.ArrivalOccupancy;
 import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisTerrainSupport;
 import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarTerrain;
@@ -243,15 +242,19 @@ final class RaceServer {
             effects.put(entrant, run.attempt.apply(entrant.state, sample));
         }
         // Resolve every sweep before looking at place or awarding. Same-tick finishes use crossing fractions.
-        var finishers = run.entrants.stream()
-                .filter(entrant -> entrant.valid(run.level) && entrant.state.progress().finished()).toList();
-        for (var entrant : finishers) {
-            entrant.place = run.attempt.place(entrant.state.progress(), field);
+        record Finisher(Entrant entrant, RaceAttempt.Finish result) {}
+        var finishers = new ArrayList<Finisher>();
+        for (var entrant : run.entrants) {
+            if (!entrant.valid(run.level)) continue;
+            var finish = run.attempt.finish(entrant.state, field);
+            if (finish == null) continue;
+            entrant.place = finish.place();
             entrant.active = false;
+            finishers.add(new Finisher(entrant, finish));
         }
         var arrivals = new ArrayList<ArrivalOccupancy>();
         try {
-            for (var entrant : finishers) finish(run, entrant, arrivals);
+            for (var finisher : finishers) finish(run, finisher.entrant(), finisher.result(), arrivals);
         } finally {
             arrivals.forEach(ArrivalOccupancy::close);
         }
@@ -392,13 +395,9 @@ final class RaceServer {
         if (player.serverLevel() == run.level) feedback.accept(player, RaceView.closed(run.course.level().location(), run.id));
     }
 
-    private void finish(Run run, Entrant entrant, List<ArrivalOccupancy> arrivals) {
+    private void finish(Run run, Entrant entrant, RaceAttempt.Finish result, List<ArrivalOccupancy> arrivals) {
         var player = entrant.player;
-        entrant.prize = switch (Rac1BoltLedger.confirmRaceFinish(player, run.id, entrant.place)) {
-            case PAID, ALREADY_PAID -> RaceView.Prize.PAID;
-            case PENDING -> RaceView.Prize.PENDING;
-            case NONE -> RaceView.Prize.NONE;
-        };
+        entrant.payout = result.award(player, run.id);
         var boardExit = boardExit(run, entrant);
         entrant.board.retire();
         if (eligible(player) && player.serverLevel() == run.level && !player.isPassenger()) {
@@ -467,8 +466,8 @@ final class RaceServer {
         int place = entrant.place > 0 ? entrant.place : run.attempt.place(progress, run.field());
         feedback.accept(entrant.player, new RaceView(run.course.level().location(), run.id, phase, milliseconds,
                 Math.min(laps, progress.completedLaps() + 1), laps, place, run.fieldSize, (countdownTicks + 19) / 20,
-                RaceView.Warning.valueOf(entrant.state.notice().name()), entrant.prize,
-                entrant.prize == RaceView.Prize.NONE ? 0 : Rac1BoltLedger.racePrize(entrant.place), run.host != null));
+                RaceView.Warning.valueOf(entrant.state.notice().name()), entrant.payout.prize(),
+                entrant.payout.bolts(), run.host != null));
     }
 
     private void publish(Run run) {
@@ -581,7 +580,7 @@ final class RaceServer {
         Vec3 anchor;
         int mountSession;
         RaceBoard.Sample sample;
-        RaceView.Prize prize = RaceView.Prize.NONE;
+        RaceCourse.Payout payout = RaceCourse.Payout.NONE;
         int place;
         boolean active = true;
         boolean staged;

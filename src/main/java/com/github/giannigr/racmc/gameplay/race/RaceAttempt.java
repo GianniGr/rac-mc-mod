@@ -3,6 +3,8 @@ package com.github.giannigr.racmc.gameplay.race;
 import com.github.giannigr.racmc.gameplay.hoverboard.Rac1Hoverboard;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -28,6 +30,11 @@ final class RaceAttempt {
     }
 
     record Effect(boolean recover, boolean contact, int boostTicks) {}
+    record Finish(int place, RaceCourse.FinishPolicy policy) {
+        RaceCourse.Payout award(ServerPlayer rider, UUID runId) {
+            return policy.award(rider, runId, place);
+        }
+    }
 
     void advance(List<Rider> riders) {
         elapsed++;
@@ -60,6 +67,11 @@ final class RaceAttempt {
     int place(RaceProgress progress, List<Rider> field) {
         return 1 + (int) (field.stream().filter(other -> RaceProgress.compare(other.progress, progress) < 0).count()
                 + rivals.stream().filter(rival -> RaceProgress.compare(rival.progress(), progress) < 0).count());
+    }
+
+    @Nullable Finish finish(Rider rider, List<Rider> field) {
+        if (!rider.progress.finished() || !field.contains(rider)) return null;
+        return new Finish(place(rider.progress, field), course.finishPolicy());
     }
 
     private int pickup(Rider rider, List<RaceMotion> motion, boolean grounded) {

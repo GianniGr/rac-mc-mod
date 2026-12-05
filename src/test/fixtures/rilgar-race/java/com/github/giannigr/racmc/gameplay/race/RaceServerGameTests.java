@@ -485,6 +485,7 @@ public final class RaceServerGameTests {
         }
         @Override public Pose exit() { return new Pose(p(3.3, 2.7), 0); }
         @Override public RaceRoute route() { return route; }
+        @Override public FinishPolicy finishPolicy() { return RilgarRaceInstallation::awardPodium; }
         @Override public List<Pose> recovery(int nextGate, Vec3 rider) { return List.of(new Pose(p(2.5, 4.5), 0)); }
         @Override public boolean ready(ServerLevel level, Pose pose) { return ready; }
         @Override public boolean outOfBounds(Vec3 feet) { return feet.y < origin.y - 2; }
