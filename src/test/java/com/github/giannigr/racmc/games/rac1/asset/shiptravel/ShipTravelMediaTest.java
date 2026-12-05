@@ -1,9 +1,12 @@
 package com.github.giannigr.racmc.games.rac1.asset.shiptravel;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.games.rac1.asset.shiptravel.TransitionArchive.Data;
+import com.github.giannigr.racmc.games.rac1.disc.Rac1DiscTables;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -12,6 +15,33 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class ShipTravelMediaTest {
+    @Test
+    void decodesOnlyTheFourFlightDestinationsFromThePictureTable() throws Exception {
+        int levels = Rac1DiscTables.LEVEL_COUNT;
+        int entries = levels * 7;
+        var destinations = List.of(1, 2, 3, 5);
+        int imageStart = 4 + entries * 4;
+        int planetBytes = 0x420 + 128 * 128;
+        int captionBytes = 0x420 + 256 * 32;
+        var pictures = ByteBuffer.allocate(imageStart + destinations.size() * (planetBytes + captionBytes))
+                .order(ByteOrder.LITTLE_ENDIAN).putInt(0, entries);
+        int at = imageStart;
+        for (int i = 0; i < entries; i++) {
+            pictures.putInt(4 + i * 4, at);
+            if (i < levels && destinations.contains(i)) {
+                pictures.putInt(at, 0x50494632).putInt(at + 8, 128).putInt(at + 12, 128).putInt(at + 16, 0x13);
+                at += planetBytes;
+            } else if (destinations.contains(i - levels)) {
+                pictures.putInt(at, 0x50494632).putInt(at + 8, 256).putInt(at + 12, 32).putInt(at + 16, 0x13);
+                at += captionBytes;
+            }
+        }
+        var artwork = TransitionArchive.arrivals(new Data(pictures.array()), 1);
+        assertEquals(destinations, artwork.keySet().stream().map(Rac1ArtLevel::number).toList());
+        assertEquals(List.of(20, 21, 22, 24), artwork.values().stream()
+                .map(ShipTravelMedia.ArrivalArtwork::captionEntry).toList());
+    }
+
     @Test
     void rejectsNegativeOverflowingAndTruncatedSectionOffsets() {
         var data = new Data(new byte[64]);

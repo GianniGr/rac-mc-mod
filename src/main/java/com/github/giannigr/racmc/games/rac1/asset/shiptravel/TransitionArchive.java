@@ -24,6 +24,14 @@ final class TransitionArchive {
     private static final int TOC_TRANSITION = 0x13b8;
     private static final int DECODED_BYTES = 2_863_552;
     private static final int PICTURE_COUNT = Rac1DiscTables.LEVEL_COUNT * 7;
+    // Retail flight approach quad scales for the existing flight destinations.
+    private static final List<Destination> DESTINATIONS = List.of(
+            new Destination(Rac1ArtLevel.NOVALIS, 1f),
+            new Destination(Rac1ArtLevel.ARIDIA, .9f),
+            new Destination(Rac1ArtLevel.KERWAN, 1.4f),
+            new Destination(Rac1ArtLevel.RILGAR_RACE_COURSE, 1.1f));
+
+    private record Destination(Rac1ArtLevel level, float scale) {}
 
     private TransitionArchive() {}
 
@@ -63,29 +71,7 @@ final class TransitionArchive {
         Rac1Texture trail = effect(fxRows, fx, 0, 32);
         Rac1Texture canopy = effect(fxRows, fx, 1, 64);
         var sky = TransitionSky.decode(data.slice(skyStart, picturesStart));
-        var pictures = data.slice(picturesStart, header.word(20));
-        var arrivals = new EnumMap<Rac1ArtLevel, ShipTravelMedia.ArrivalArtwork>(Rac1ArtLevel.class);
-        for (var destination : Rac1ArtLevel.values()) {
-            int planetEntry = destination.number();
-            int captionEntry = Rac1DiscTables.LEVEL_COUNT * Math.max(language, 1) + planetEntry;
-            // Retail flight approach quad scale table, indexed by destination level.
-            float scale = switch (destination) {
-                case NOVALIS -> 1f;
-                case ARIDIA -> .9f;
-                case KERWAN -> 1.4f;
-                case RILGAR_RACE_COURSE -> 1.1f;
-            };
-            var caption = pictureData(pictures, captionEntry, 256, 32);
-            var replacement = ShipTravelMedia.CaptionText.NONE;
-            // Both German slots and NTSC Spanish duplicate the English raster on the same disc.
-            if (destination == Rac1ArtLevel.ARIDIA && (language == 3 || language == 4)
-                    && caption.sameBytes(pictureData(pictures, Rac1DiscTables.LEVEL_COUNT + planetEntry, 256, 32))) {
-                replacement = language == 3 ? ShipTravelMedia.CaptionText.ARIDIA_GERMAN
-                        : ShipTravelMedia.CaptionText.ARIDIA_SPANISH;
-            }
-            arrivals.put(destination, new ShipTravelMedia.ArrivalArtwork(picture(pictures, planetEntry, 128, 128),
-                    indexed(caption, 0x420, caption, 0x20, 256, 32), captionEntry, replacement, scale));
-        }
+        var arrivals = arrivals(data.slice(picturesStart, header.word(20)), language);
 
         var rigs = new ArrayList<FlightRig>(3);
         var pixels = data.slice(0, header.word(13));
@@ -117,6 +103,27 @@ final class TransitionArchive {
         }
         return new ShipTravelMedia(generation, rate, variants, rigs.stream().map(FlightRig::publicRig).toList(),
                 sky, arrivals, trail, canopy, canopies);
+    }
+
+    static EnumMap<Rac1ArtLevel, ShipTravelMedia.ArrivalArtwork> arrivals(Data pictures, int language)
+            throws IOException {
+        var arrivals = new EnumMap<Rac1ArtLevel, ShipTravelMedia.ArrivalArtwork>(Rac1ArtLevel.class);
+        for (var flight : DESTINATIONS) {
+            var destination = flight.level();
+            int planetEntry = destination.number();
+            int captionEntry = Rac1DiscTables.LEVEL_COUNT * Math.max(language, 1) + planetEntry;
+            var caption = pictureData(pictures, captionEntry, 256, 32);
+            var replacement = ShipTravelMedia.CaptionText.NONE;
+            // Both German slots and NTSC Spanish duplicate the English raster on the same disc.
+            if (destination == Rac1ArtLevel.ARIDIA && (language == 3 || language == 4)
+                    && caption.sameBytes(pictureData(pictures, Rac1DiscTables.LEVEL_COUNT + planetEntry, 256, 32))) {
+                replacement = language == 3 ? ShipTravelMedia.CaptionText.ARIDIA_GERMAN
+                        : ShipTravelMedia.CaptionText.ARIDIA_SPANISH;
+            }
+            arrivals.put(destination, new ShipTravelMedia.ArrivalArtwork(picture(pictures, planetEntry, 128, 128),
+                    indexed(caption, 0x420, caption, 0x20, 256, 32), captionEntry, replacement, flight.scale()));
+        }
+        return arrivals;
     }
 
     private static Rac1Texture effect(Data rows, Data data, int slot, int size) throws IOException {
