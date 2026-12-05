@@ -1,7 +1,7 @@
 {
   "required": true,
   "minVersion": "0.8",
-  "package": "com.github.giannigr.racmc.client.actions.mixin",
+  "package": "com.github.giannigr.racmc.presentation.client.actions.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
     "WrenchPlayerModelMixin",

@@ -1,7 +1,7 @@
 {
   "required": true,
   "minVersion": "0.8",
-  "package": "com.github.giannigr.racmc.worldgen.mixin",
+  "package": "com.github.giannigr.racmc.gameplay.worldgen.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": ["ChunkStructureStartsMixin", "NaturalGoldBoltStartMixin"],
   "injectors": { "defaultRequire": 1 }

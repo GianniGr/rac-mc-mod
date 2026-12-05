@@ -1,7 +1,7 @@
 {
   "required": true,
   "minVersion": "0.8",
-  "package": "com.github.giannigr.racmc.client.gold.mixin",
+  "package": "com.github.giannigr.racmc.presentation.client.gold.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
     "GoldWeaponHeldRenderMixin",

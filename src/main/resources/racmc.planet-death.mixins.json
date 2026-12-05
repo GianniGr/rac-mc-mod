@@ -1,7 +1,7 @@
 {
   "required": true,
   "minVersion": "0.8",
-  "package": "com.github.giannigr.racmc.novalis.mixin",
+  "package": "com.github.giannigr.racmc.levels.rac1.novalis.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": ["PlanetPlayerDeathMixin", "PlanetPlayerRestoreMixin"],
   "injectors": {"defaultRequire": 1}

@@ -1,7 +1,7 @@
 {
   "required": true,
   "minVersion": "0.8",
-  "package": "com.github.giannigr.racmc.client.glove.mixin",
+  "package": "com.github.giannigr.racmc.presentation.client.glove.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": ["WornGloveSkinMixin"],
   "injectors": {"defaultRequire": 1}
