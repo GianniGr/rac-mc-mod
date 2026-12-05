@@ -120,6 +120,47 @@ public final class Rac1Gameplay {
 
     public List<Moby> mobys() { return mobys; }
 
+    /**
+     * Serialized MOBY placement rows in authored list order. Negative table offsets mark absent
+     * groups. Visit filtering, runtime remapping and agreement with {@link Moby#groupIndex()} are
+     * outside this lookup.
+     */
+    public Lookup<List<Integer>> mobyGroup(int groupIndex) throws AssetFormatException {
+        if (groupIndex == -1) return absent(LinkState.AUTHORED_NONE);
+        require(groupIndex >= 0, "Invalid MOBY group index");
+        var block = block(bytes, 0x48);
+        if (block == null) return absent(LinkState.MISSING);
+        int count = count(block, Integer.BYTES);
+        require(groupIndex < count, "MOBY group index exceeds table count");
+        // Native member data immediately follows the offset table (Lombyte 5497cf4,
+        // load_level_gameplay.c:1194–1248; ReRAC ae1e343, scheduler.rs:58–100).
+        int base = 0x10 + count * Integer.BYTES;
+        int size = block.getInt(4);
+        require((size & 1) == 0 && fits(block, base, size), "Invalid MOBY group member extent");
+        var members = slice(block, base, size);
+        int offset = block.getInt(0x10 + groupIndex * Integer.BYTES);
+        if (offset < 0) return absent(LinkState.AUTHORED_NONE);
+        require(groupMemberFits(members, offset), "Invalid MOBY group member offset");
+        int end = size;
+        for (int i = 0; i < count; i++) {
+            int other = block.getInt(0x10 + i * Integer.BYTES);
+            if (other > offset && other < end && groupMemberFits(members, other)) end = other;
+        }
+        var rows = new ArrayList<Integer>();
+        for (int at = offset; at < end; at += Short.BYTES) {
+            int member = Short.toUnsignedInt(members.getShort(at));
+            int row = member & 0x7fff;
+            require(row < mobys.size(), "MOBY group member exceeds placement count");
+            rows.add(row);
+            if ((member & 0x8000) != 0) return present(List.copyOf(rows));
+        }
+        throw new AssetFormatException("RaC1 level: MOBY group has no final member within its extent.");
+    }
+
+    private static boolean groupMemberFits(ByteBuffer members, int offset) {
+        return (offset & 1) == 0 && fits(members, offset, Short.BYTES);
+    }
+
     public Lookup<Parameters> parameters(int index) throws AssetFormatException {
         if (index == -1) return absent(LinkState.AUTHORED_NONE);
         require(index >= 0 && mobys.stream().anyMatch(moby -> moby.parameterIndex() == index),
