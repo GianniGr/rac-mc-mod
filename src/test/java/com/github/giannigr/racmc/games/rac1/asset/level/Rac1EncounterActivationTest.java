@@ -15,11 +15,18 @@ import com.github.giannigr.racmc.gameplay.encounter.Rac1EncounterActivation.Room
 import com.github.giannigr.racmc.gameplay.enemy.AmoeboidFamily;
 import com.github.giannigr.racmc.gameplay.enemy.AmoeboidFamily.Body;
 import com.github.giannigr.racmc.gameplay.enemy.AmoeboidFamily.Phase;
+import com.github.giannigr.racmc.gameplay.enemy.AmoeboidFamily.Start;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EncounterSources.ActivationLink;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EncounterSources.GroupCandidate;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.Link;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.MobyGroup;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.Problem;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.SpawnFacts;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.SpawnStatus;
+import com.github.giannigr.racmc.games.rac1.cache.Rac1DiscIdentity;
+import com.github.giannigr.racmc.games.rac1.iso.DiscProfile;
+import com.github.giannigr.racmc.games.rac1.iso.Rac1DiscCatalog;
+import com.github.giannigr.racmc.games.rac1.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.AuthoredKey;
 import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.AuthoredKind;
 import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.MemberInstance;
@@ -27,6 +34,8 @@ import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.MemberSpe
 import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.SourceNamespace;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Game;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.LevelId;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Support;
+import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisExteriorProfile;
 import com.mojang.serialization.JsonOps;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -50,16 +59,28 @@ class Rac1EncounterActivationTest {
     private static final int PARAMETER_SIZE = 0x264;
     private static final int CUBOIDS = DATA + 7 * PARAMETER_SIZE;
     private static final int PLACEMENT_COUNT = 13;
+    private static final int AWAKE_PLACEMENTS = CUBOIDS + 0x10 + 3 * 0x80;
+    // Both editions observed this order and these raw identities. Only the fixture uses those IDs.
+    private static final List<Integer> AWAKE_ROWS = List.of(574, 916, 917, 926, 927, 928, 929);
+    private static final List<Integer> AWAKE_SPAWN_IDS = List.of(652, 653, 654, 745, 746, 747, 748);
+    private static final int AWAKE_PLACEMENT_COUNT = AWAKE_ROWS.getLast() + 1;
     private static final long ATTEMPT = 4;
     private static final UUID INSTALLATION = new UUID(0, 40);
     private static final UUID OTHER_INSTALLATION = new UUID(0, 41);
     private static final UUID ATTACKER = new UUID(0, 50);
     private static final NovalisCollisionIdentity PROFILE = new NovalisCollisionIdentity(3, "a".repeat(64));
     private static final NovalisCollisionIdentity OTHER_PROFILE = new NovalisCollisionIdentity(3, "b".repeat(64));
+    private static final NovalisCollisionIdentity PROFILE_V4 = new NovalisCollisionIdentity(
+            NovalisExteriorProfile.CHAIRMAN_BRIDGE.version(),
+            NovalisExteriorProfile.CHAIRMAN_BRIDGE.digests().iterator().next());
     private static final String EMPTY_CUBOID_DIGEST =
             "38723a2e5e8a17aa7950dc008209944e898f69a7bd10a23c839d341e935fd5ca";
     private static final SpawnFacts UNKNOWN = new SpawnFacts(OptionalInt.empty(), OptionalInt.empty(),
             Optional.empty(), Optional.empty(), Optional.empty());
+    private static final SpawnFacts BEFORE_MISSION = new SpawnFacts(OptionalInt.of(0), OptionalInt.empty(),
+            Optional.of(false), Optional.empty(), Optional.of(false));
+    private static final SpawnFacts AFTER_MISSION = new SpawnFacts(OptionalInt.of(0xff), OptionalInt.empty(),
+            Optional.of(false), Optional.of(false), Optional.empty());
     private static final Route G22 = new Route(new SourceNamespace(LevelId.rac1(Rac1ArtLevel.NOVALIS), "fixture-a"),
             22, List.of(5, 7, 6, 11, 9, 8, 10), List.of(572, 865, 865, 866, 866, 866, 866), 1, 1);
     private static final Route OTHER = new Route(new SourceNamespace(new LevelId(Game.RAC1, 200), "fixture-b"),
@@ -212,6 +233,146 @@ class Rac1EncounterActivationTest {
         assertTrue(fixture.damage(attempt, 5).isEmpty(), "lost room cannot resume a retired attempt");
     }
 
+    @Test
+    void bothEditionShapesAdmitAnAlreadyAwakeParentAndCompleteInSourceOrder() throws Exception {
+        for (var disc : Rac1DiscCatalog.supported().profiles()) {
+            var route = awakeRoute(disc);
+            var bytes = awakeBytes(route);
+            var fixture = awakeFixture(route, bytes);
+            var members = fixture.candidate.members();
+            assertEquals(AWAKE_ROWS, members.stream().map(member -> member.member().source().row()).toList());
+            assertEquals(AWAKE_SPAWN_IDS, members.stream().map(member -> member.member().spawnIdentityWord()).toList());
+            assertEquals(fixture.instance(574).member(), fixture.candidate.awakeParent().orElseThrow());
+            assertTrue(fixture.candidate.activation().isEmpty());
+            var coverage = Rac1EncounterSources.novalis(Rac1Gameplay.decode(bytes, AWAKE_PLACEMENT_COUNT),
+                    route.source()).getFirst();
+            assertEquals(Support.UNRESOLVED, coverage.support());
+            assertTrue(coverage.detail().contains("authored awake row 574; live enrollment, spawn and clearance not verified"));
+            assertTrue(fixture.live.loaded.values().stream().allMatch(status -> status == SpawnStatus.UNRESOLVED));
+            assertTrue(fixture.admitAwake().isEmpty(), "mission byte 6 has no visit facts");
+            fixture.setSpawnFacts(disc.revision() == Rac1DiscRevision.NTSC_U_V1_00 ? BEFORE_MISSION : AFTER_MISSION);
+            assertTrue(fixture.activate(null, Vec3.ZERO).isEmpty(), "the player-trigger contract still needs a fit");
+
+            var awake = fixture.body(574);
+            assertEquals(Phase.ACTIVE, awake.phase());
+            var attempt = fixture.admitAwake().orElseThrow();
+            assertSame(awake, fixture.body(574), "the owner has no wake snapshot to apply");
+            assertTrue(fixture.admitAwake().isEmpty(), "same attempt is accepted only once");
+            assertTrue(fixture.damage(attempt, 916).isEmpty(), "dormant slots are not required until launched");
+            var parent = fixture.damage(attempt, 574).orElseThrow();
+            assertEquals(List.of(916, 917), fixture.apply(parent));
+            assertTrue(parent.encounter().completion().isEmpty());
+            assertEquals(List.of(926, 927), fixture.apply(fixture.damage(attempt, 917).orElseThrow()));
+            assertEquals(List.of(928, 929), fixture.apply(fixture.damage(attempt, 916).orElseThrow()));
+            for (int row : List.of(926, 927, 928)) {
+                var hit = fixture.damage(attempt, row).orElseThrow();
+                fixture.apply(hit);
+                assertTrue(hit.encounter().completion().isEmpty());
+            }
+            var last = fixture.damage(attempt, 929).orElseThrow();
+            fixture.apply(last);
+            assertEquals(fixture.candidate.group(), last.encounter().completion().orElseThrow().group());
+            assertTrue(fixture.damage(attempt, 929).isEmpty());
+            assertTrue(fixture.admitAwake().isEmpty());
+            assertEquals(0, fixture.live.fitRequests, "awake admission must never consult the fit owner");
+        }
+    }
+
+    @Test
+    void awakeAdmissionCanRetryOnlyWithCurrentOwnerBodiesAndEligibleSlots() throws Exception {
+        var profiles = Rac1DiscCatalog.supported().profiles();
+        var route = awakeRoute(profiles.getFirst());
+        var fixture = awakeFixture(route, awakeBytes(route));
+        var otherRoute = awakeRoute(profiles.getLast());
+        var otherEdition = awakeFixture(otherRoute, awakeBytes(otherRoute));
+        fixture.setSpawnFacts(BEFORE_MISSION);
+        assertTrue(fixture.adapter.admitAwake(ATTEMPT, otherEdition.observed).isEmpty());
+        var wrongSourceOwner = new Rac1EncounterActivation(otherEdition.candidate, fixture.live.room, fixture.live);
+        assertTrue(wrongSourceOwner.admitAwake(ATTEMPT, otherEdition.observed).isEmpty());
+        assertTrue(fixture.adapter.admitAwake(ATTEMPT + 1, fixture.observed).isEmpty());
+
+        var parent = fixture.instance(574);
+        var slot = fixture.instance(916);
+        var order = fixture.order().value().orElseThrow();
+        var exact = fixture.live.bodies.get(parent);
+        var body = exact.body();
+        fixture.live.bodies.remove(parent);
+        assertTrue(fixture.admitAwake().isEmpty(), "no current parent body");
+        var newIncarnation = new MemberInstance(parent.member(), parent.installation(), parent.attempt(),
+                parent.incarnation() + 1);
+        var replacementBody = AmoeboidFamily.start(newIncarnation, body.parameters(), Start.AWAKE, Optional.empty(),
+                body.home(), body.range());
+        fixture.live.bodies.put(parent, new AmoeboidState(replacementBody, fixture.order()));
+        assertTrue(fixture.admitAwake().isEmpty(), "the observed parent incarnation is stale");
+        var waiting = AmoeboidFamily.start(parent, body.parameters(), Start.CUBOID_WAIT, Optional.empty(),
+                body.home(), body.range());
+        fixture.put(waiting);
+        assertTrue(fixture.admitAwake().isEmpty(), "an awake source cannot admit a waiting body");
+        var gated = AmoeboidFamily.start(parent, body.parameters(), Start.AWAKE, Optional.of(slot.member()),
+                body.home(), body.range());
+        fixture.put(gated);
+        assertTrue(fixture.admitAwake().isEmpty(), "the owner cannot supply a gate absent from the source");
+        var reordered = new MobyGroup(order.namespace(), order.index(), order.orderedMembers().reversed());
+        fixture.live.bodies.put(parent, new AmoeboidState(body, new Link<>(order.index(), fixture.order().state(),
+                Optional.of(reordered))));
+        assertTrue(fixture.admitAwake().isEmpty(), "the live split order must match exact authored membership");
+        fixture.live.bodies.put(parent, exact);
+
+        var dormant = fixture.body(916);
+        fixture.put(AmoeboidFamily.start(slot, dormant.parameters(), Start.AWAKE, Optional.empty(),
+                dormant.home(), dormant.range()));
+        assertTrue(fixture.admitAwake().isEmpty(), "a split slot must still be dormant at admission");
+        fixture.put(dormant);
+        var incomplete = new ArrayList<>(fixture.observed);
+        incomplete.remove(slot);
+        assertTrue(fixture.adapter.admitAwake(ATTEMPT, incomplete).isEmpty());
+        incomplete.add(parent);
+        assertTrue(fixture.adapter.admitAwake(ATTEMPT, incomplete).isEmpty(), "duplicate observations cannot replace a slot");
+        fixture.live.loaded.remove(slot);
+        assertTrue(fixture.admitAwake().isEmpty(), "no loaded and clear split slot");
+        for (var status : List.of(SpawnStatus.SUPPRESSED, SpawnStatus.UNRESOLVED, SpawnStatus.UNSUPPORTED)) {
+            fixture.live.loaded.put(slot, status);
+            assertTrue(fixture.admitAwake().isEmpty(), "split slot status " + status);
+        }
+        fixture.live.loaded.put(slot, SpawnStatus.ELIGIBLE);
+        var room = fixture.live.room;
+        var wrongProfile = new NovalisCollisionIdentity(3, room.profile().digest());
+        fixture.live.room = new Room(room.installation(), room.id(), room.incarnation(), wrongProfile);
+        assertTrue(fixture.admitAwake().isEmpty(), "same digest is not the same visit profile");
+        var replacement = new Room(room.installation(), room.id(), room.incarnation() + 1, room.profile());
+        fixture.live.room = replacement;
+        assertTrue(fixture.admitAwake().isEmpty(), "same profile is not the same loaded room");
+        fixture.live.room = room;
+        var admitted = fixture.admitAwake().orElseThrow();
+        fixture.live.room = replacement;
+        assertTrue(fixture.damage(admitted, 574).isEmpty());
+        fixture.live.room = room;
+        assertTrue(fixture.damage(admitted, 574).isEmpty(), "lost room retirement cannot be undone");
+        assertTrue(fixture.admitAwake().isEmpty(), "a retired attempt still cannot be replayed");
+    }
+
+    @Test
+    void awakeAdmissionDoesNotReplaceCuboidOrOtherUnsupportedSourceShapes() throws Exception {
+        var cuboid = new Fixture(G22, G22_FIT, INSTALLATION);
+        assertTrue(cuboid.admitAwake().isEmpty());
+        assertTrue(cuboid.activate(G22_FIT, G22_FEET).isPresent());
+        var route = awakeRoute(Rac1DiscCatalog.supported().profiles().getFirst());
+        for (var changed : List.of(
+                awakeBytes(route).putInt(DATA + 0x230, 0), // All dormant.
+                awakeBytes(route).putInt(DATA + PARAMETER_SIZE + 0x230, 1), // Two awake members.
+                awakeBytes(route).putInt(DATA + PARAMETER_SIZE + 0x25c, 0), // Awake plus a cuboid waiter.
+                awakeBytes(route).putInt(DATA + 0x25c, 0), // Awake with an explicit cuboid operand.
+                awakeBytes(route).putInt(DATA + 0x260, 916).putInt(0x50, FIXUPS)
+                        .putInt(FIXUPS, 0).putInt(FIXUPS + 4, 0x260).putInt(FIXUPS + 8, -1), // Resolved gate.
+                awakeBytes(route).putInt(DATA + 0x260, 916), // Missing gate fixup.
+                awakeBytes(route).putInt(0x48, 0))) { // Missing group table.
+            var fixture = awakeFixture(route, changed);
+            fixture.setSpawnFacts(BEFORE_MISSION);
+            assertTrue(fixture.candidate.awakeParent().isEmpty());
+            assertTrue(fixture.admitAwake().isEmpty());
+        }
+    }
+
     private record Route(SourceNamespace source, int index, List<Integer> order, List<Integer> classes,
                          int cuboid, int gate) {
         int waiter() { return order.getFirst(); }
@@ -228,6 +389,16 @@ class Rac1EncounterActivationTest {
         return new MemberSpec(route.source().placement(row), classId, 100 + row);
     }
 
+    private static Route awakeRoute(DiscProfile disc) {
+        return new Route(new SourceNamespace(G22.source().level(), Rac1DiscIdentity.key(disc.revision(), disc)),
+                G22.index(), AWAKE_ROWS, G22.classes(), -1, -1);
+    }
+
+    private static Fixture awakeFixture(Route route, ByteBuffer bytes) throws Exception {
+        return new Fixture(route, new Room(INSTALLATION, "awake-fixture", 1, PROFILE_V4),
+                null, bytes, AWAKE_PLACEMENT_COUNT);
+    }
+
     private static final class Fixture {
         private final GroupCandidate candidate;
         private final Rac1EncounterActivation adapter;
@@ -240,32 +411,47 @@ class Rac1EncounterActivationTest {
         }
 
         private Fixture(Route route, FittedVolume fit, UUID installation, ByteBuffer bytes) throws Exception {
-            var data = Rac1Gameplay.decode(bytes, PLACEMENT_COUNT);
-            candidate = route == G22 ? Rac1EncounterSources.novalisGroup(data, route.source())
+            this(route, new Room(installation, "route-" + route.index(), 1, fit.profile()), fit, bytes, PLACEMENT_COUNT);
+        }
+
+        private Fixture(Route route, Room room, FittedVolume fit, ByteBuffer bytes, int placementCount) throws Exception {
+            var data = Rac1Gameplay.decode(bytes, placementCount);
+            candidate = route.source().level().equals(G22.source().level()) && route.index() == G22.index()
+                    ? Rac1EncounterSources.novalisGroup(data, route.source())
                     : Rac1EncounterSources.group(data, route.source(), route.index());
-            var room = new Room(installation, "route-" + route.index(), 1, fit.profile());
             live = new LoadedOwner(candidate.group(), room, fit);
             adapter = new Rac1EncounterActivation(candidate, room, live);
             if (route.gate() < 0) {
                 links = Map.of();
             } else {
                 var member = spec(route, route.gate(), 740);
-                live.gate = new MemberInstance(member, installation, ATTEMPT, 1);
+                live.gate = new MemberInstance(member, room.installation(), ATTEMPT, 1);
                 links = Map.of(member, live.gate);
             }
+            var home = fit == null ? Vec3.ZERO : fit.bounds().getCenter();
             for (var member : candidate.members().reversed()) {
-                var instance = new MemberInstance(member.member(), installation, ATTEMPT, 1);
+                var instance = new MemberInstance(member.member(), room.installation(), ATTEMPT, 1);
                 observed.add(instance);
-                live.loaded.put(instance, Rac1EnemySources.spawn(member.spawn(), UNKNOWN).status());
                 member.start().ifPresent(start -> {
                     var size = AmoeboidFamily.Size.forClass(member.member().classId()).orElseThrow();
                     int health = size == AmoeboidFamily.Size.LARGE ? 3 : 1;
                     var parameters = new AmoeboidFamily.Parameters(size, health, 0.2, 0.5, 1, 1, 2, 4, 1, 0.5, 0.2);
                     var body = AmoeboidFamily.start(instance, parameters, start,
-                            member.amoeboid().orElseThrow().targetGate().value(), fit.bounds().getCenter(), 9);
+                            member.amoeboid().orElseThrow().targetGate().value(), home, 9);
                     live.bodies.put(instance, new AmoeboidState(body, member.placementGroup()));
                 });
             }
+            setSpawnFacts(UNKNOWN);
+        }
+
+        private void setSpawnFacts(SpawnFacts visit) {
+            for (var member : candidate.members()) {
+                live.loaded.put(instance(member.member().source().row()), Rac1EnemySources.spawn(member.spawn(), visit).status());
+            }
+        }
+
+        private Optional<Attempt> admitAwake() {
+            return adapter.admitAwake(ATTEMPT, observed);
         }
 
         private Optional<Activated> activate(FittedVolume fit, Vec3 feet) {
@@ -316,6 +502,7 @@ class Rac1EncounterActivationTest {
         private Room room;
         private FittedVolume fit;
         private MemberInstance gate;
+        private int fitRequests;
 
         private LoadedOwner(Group group, Room room, FittedVolume fit) {
             this.group = group;
@@ -326,6 +513,7 @@ class Rac1EncounterActivationTest {
         @Override public Optional<Room> currentRoom() { return Optional.ofNullable(room); }
 
         @Override public Optional<FittedVolume> loadedClearFit(ActivationLink link) {
+            fitRequests++;
             return Optional.ofNullable(fit).filter(value -> link.equals(value.link()));
         }
 
@@ -347,12 +535,28 @@ class Rac1EncounterActivationTest {
     }
 
     private static ByteBuffer bytes(Route route) {
-        var bytes = ByteBuffer.allocate(CUBOIDS + 0x10 + 3 * 0x80).order(ByteOrder.LITTLE_ENDIAN);
-        bytes.putInt(0x44, PLACEMENTS).putInt(0x48, GROUPS).putInt(0x54, PARAMETERS)
+        return bytes(route, PLACEMENTS, PLACEMENT_COUNT);
+    }
+
+    private static ByteBuffer awakeBytes(Route route) {
+        var bytes = bytes(route, AWAKE_PLACEMENTS, AWAKE_PLACEMENT_COUNT);
+        bytes.putInt(DATA + 0x230, 1); // Only the observed parent is authored awake.
+        for (int index = 0; index < AWAKE_ROWS.size(); index++) {
+            int at = AWAKE_PLACEMENTS + 0x10 + 0x78 * AWAKE_ROWS.get(index);
+            bytes.putInt(at + 4, 6).putInt(at + 8, 3).putInt(at + 0xc, AWAKE_SPAWN_IDS.get(index));
+        }
+        int parent = AWAKE_PLACEMENTS + 0x10 + 0x78 * AWAKE_ROWS.getFirst();
+        return bytes.putInt(parent + 0x10, 55).putInt(parent + 0x14, 39);
+    }
+
+    private static ByteBuffer bytes(Route route, int placements, int placementCount) {
+        int size = Math.max(AWAKE_PLACEMENTS, placements + 0x10 + 0x78 * placementCount);
+        var bytes = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
+        bytes.putInt(0x44, placements).putInt(0x48, GROUPS).putInt(0x54, PARAMETERS)
                 .putInt(0x58, DATA).putInt(0x60, CUBOIDS);
-        bytes.putInt(PLACEMENTS, PLACEMENT_COUNT);
-        for (int row = 0; row < PLACEMENT_COUNT; row++) {
-            int at = PLACEMENTS + 0x10 + 0x78 * row;
+        bytes.putInt(placements, placementCount);
+        for (int row = 0; row < placementCount; row++) {
+            int at = placements + 0x10 + 0x78 * row;
             int pvar = route.order().indexOf(row);
             int classId = pvar >= 0 ? route.classes().get(pvar) : row == route.gate() ? 740 : 123;
             bytes.putInt(at, 0x78).putInt(at + 0xc, 100 + row).putInt(at + 0x18, classId)

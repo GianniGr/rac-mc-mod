@@ -1,6 +1,9 @@
 package com.github.giannigr.racmc.gameplay.encounter;
 
 import com.github.giannigr.racmc.gameplay.enemy.AmoeboidFamily;
+import com.github.giannigr.racmc.gameplay.enemy.AmoeboidFamily.Phase;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EncounterSources.GroupCandidate;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.Inspection;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.Link;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.LinkState;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.MobyGroup;
@@ -83,13 +86,61 @@ public final class AuthoredEncounters {
 
     public static Optional<Attempt> activate(Definition definition, Live live, UUID installation, long attempt,
             Vec3 verifiedFeet, List<Binding> loaded) {
-        var group = definition.group();
-        Objects.requireNonNull(installation);
-        if (attempt < 0 || !live.owns(group, installation, attempt)
-                || !finite(verifiedFeet.x, verifiedFeet.y, verifiedFeet.z)
+        if (!finite(verifiedFeet.x, verifiedFeet.y, verifiedFeet.z)
                 || definition.verifiedVolume().filter(volume -> volume.contains(verifiedFeet)).isEmpty()) {
             return Optional.empty();
         }
+        return begin(definition.group(), definition.members(), live, installation, attempt, loaded);
+    }
+
+    /** The staged RaC1 awake route requires sourced membership and a room-scoped live owner. */
+    static Optional<Attempt> admitAwake(GroupCandidate candidate, Live live, UUID installation, long attempt,
+            List<MemberInstance> observed) {
+        var parent = candidate.awakeParent().orElse(null);
+        if (parent == null) return Optional.empty();
+        var checked = checkedAmoeboids(candidate, live, parent, Phase.ACTIVE, observed).orElse(null);
+        if (checked == null) return Optional.empty();
+        return begin(candidate.group(), candidate.members().stream().map(Inspection::member).toList(),
+                live, installation, attempt, checked.bindings());
+    }
+
+    record AmoeboidBindings(List<Binding> bindings, AmoeboidFamily.Body parent, Map<MemberInstance, MemberSpec> gates) {}
+
+    /** Match candidate roles to independently read owner bodies. Linked actors are checked by the cuboid adapter. */
+    static Optional<AmoeboidBindings> checkedAmoeboids(GroupCandidate candidate, Live live, MemberSpec parent,
+            Phase parentPhase, List<MemberInstance> observed) {
+        var instances = new HashMap<MemberSpec, MemberInstance>();
+        for (var instance : observed) {
+            if (instances.putIfAbsent(instance.member(), instance) != null) return Optional.empty();
+        }
+        if (instances.size() != candidate.members().size()) return Optional.empty();
+
+        var bindings = new ArrayList<Binding>();
+        var gates = new HashMap<MemberInstance, MemberSpec>();
+        AmoeboidFamily.Body parentBody = null;
+        for (var member : candidate.members()) {
+            var instance = instances.get(member.member());
+            if (instance == null) return Optional.empty();
+            var state = live.amoeboid(candidate.group(), instance).orElse(null);
+            var gate = member.amoeboid().orElseThrow().targetGate().value();
+            boolean required = member.member().equals(parent);
+            var phase = required ? parentPhase : Phase.SPLIT_DORMANT;
+            if (state == null || !state.body().instance().equals(instance) || state.body().phase() != phase
+                    || !state.placementGroup().equals(member.placementGroup()) || !state.body().targetGate().equals(gate)) {
+                return Optional.empty();
+            }
+            gate.ifPresent(target -> gates.put(instance, target));
+            if (required) parentBody = state.body();
+            bindings.add(new Binding(instance, required ? Role.REQUIRED : Role.SPLIT_SLOT));
+        }
+        return parentBody == null ? Optional.empty()
+                : Optional.of(new AmoeboidBindings(List.copyOf(bindings), parentBody, Map.copyOf(gates)));
+    }
+
+    private static Optional<Attempt> begin(Group group, List<MemberSpec> members, Live live,
+            UUID installation, long attempt, List<Binding> loaded) {
+        Objects.requireNonNull(installation);
+        if (attempt < 0 || !live.owns(group, installation, attempt)) return Optional.empty();
         var slots = new HashMap<MemberSpec, Slot>();
         for (var binding : loaded) {
             var instance = binding.instance();
@@ -100,7 +151,7 @@ public final class AuthoredEncounters {
                 return Optional.empty();
             }
         }
-        if (!slots.keySet().equals(new HashSet<>(definition.members()))
+        if (!slots.keySet().equals(new HashSet<>(members))
                 || slots.values().stream().noneMatch(slot -> slot.state() == State.REQUIRED)) {
             return Optional.empty();
         }

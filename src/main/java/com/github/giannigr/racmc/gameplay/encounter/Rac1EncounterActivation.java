@@ -3,18 +3,14 @@ package com.github.giannigr.racmc.gameplay.encounter;
 import com.github.giannigr.racmc.gameplay.collision.rac1.NovalisCollisionIdentity;
 import com.github.giannigr.racmc.gameplay.encounter.AuthoredEncounters.AmoeboidState;
 import com.github.giannigr.racmc.gameplay.encounter.AuthoredEncounters.Attempt;
-import com.github.giannigr.racmc.gameplay.encounter.AuthoredEncounters.Binding;
 import com.github.giannigr.racmc.gameplay.encounter.AuthoredEncounters.Definition;
 import com.github.giannigr.racmc.gameplay.encounter.AuthoredEncounters.Group;
-import com.github.giannigr.racmc.gameplay.encounter.AuthoredEncounters.Role;
 import com.github.giannigr.racmc.gameplay.enemy.AmoeboidFamily;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EncounterSources.ActivationLink;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EncounterSources.GroupCandidate;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.SpawnStatus;
 import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.MemberInstance;
 import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.MemberSpec;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +20,7 @@ import java.util.UUID;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/** Staged handoff for a fitted RaC1 activation link. No registration, block/chunk loads, or spawning. */
+/** Staged handoff for a fitted RaC1 activation or an authored awake parent. No world installation. */
 public final class Rac1EncounterActivation {
     public record Room(UUID installation, String id, long incarnation, NovalisCollisionIdentity profile) {
         public Room {
@@ -71,12 +67,11 @@ public final class Rac1EncounterActivation {
 
     public Optional<Activated> activate(Optional<FittedVolume> verifiedFit, long attempt, Vec3 verifiedFeet,
             List<MemberInstance> observedMembers, Map<MemberSpec, MemberInstance> observedLinks) {
-        if (Thread.currentThread() != owner) throw new IllegalStateException("Activation used off its owner thread");
+        if (!canAdmit(attempt)) return Optional.empty();
         var link = candidate.activation().orElse(null);
         var fit = verifiedFit.orElse(null);
         var group = candidate.group();
-        if (link == null || fit == null || attempt <= lastActivated || !owns(group, room.installation(), attempt)
-                || !room.profile().original() || !room.profile().equals(fit.profile())
+        if (link == null || fit == null || !room.profile().equals(fit.profile())
                 || !link.equals(fit.link()) || live.loadedClearFit(link).filter(fit::equals).isEmpty()) {
             return Optional.empty();
         }
@@ -89,45 +84,45 @@ public final class Rac1EncounterActivation {
             return Optional.empty();
         }
 
-        var instances = new HashMap<MemberSpec, MemberInstance>();
-        for (var instance : observedMembers) {
-            if (instances.putIfAbsent(instance.member(), instance) != null) return Optional.empty();
-        }
-        if (instances.size() != definition.members().size()) return Optional.empty();
-
-        var bindings = new ArrayList<Binding>();
-        var linkedMembers = new HashSet<MemberSpec>();
-        AmoeboidFamily.Body waiting = null;
-        for (var member : candidate.members()) {
-            var instance = instances.get(member.member());
-            if (instance == null) return Optional.empty();
-            var state = live.amoeboid(group, instance).orElse(null);
-            var gate = member.amoeboid().orElseThrow().targetGate().value();
-            boolean wakes = member.member().equals(link.waiter());
-            var phase = wakes ? AmoeboidFamily.Phase.CUBOID_WAIT : AmoeboidFamily.Phase.SPLIT_DORMANT;
-            if (state == null || !state.body().instance().equals(instance) || state.body().phase() != phase
-                    || !state.placementGroup().equals(member.placementGroup()) || !state.body().targetGate().equals(gate)) {
-                return Optional.empty();
-            }
-            if (gate.isPresent()) {
-                var target = gate.orElseThrow();
-                var observed = observedLinks.get(target);
-                if (observed == null || target.equals(member.member()) || !target.equals(observed.member())
-                        || !observed.sameAttempt(instance) || live.linkedActor(target).filter(observed::equals).isEmpty()) {
-                    return Optional.empty();
-                }
-                linkedMembers.add(target);
-            }
-            if (wakes) waiting = state.body();
-            bindings.add(new Binding(instance, wakes ? Role.REQUIRED : Role.SPLIT_SLOT));
-        }
-        if (waiting == null || !linkedMembers.equals(observedLinks.keySet())) return Optional.empty();
+        var checked = AuthoredEncounters.checkedAmoeboids(candidate, live, link.waiter(),
+                AmoeboidFamily.Phase.CUBOID_WAIT, observedMembers).orElse(null);
+        if (checked == null || !matchesLinkedActors(checked.gates(), observedLinks)) return Optional.empty();
 
         var encounter = AuthoredEncounters.activate(definition, roomOwner(), room.installation(), attempt,
-                verifiedFeet, bindings).orElse(null);
+                verifiedFeet, checked.bindings()).orElse(null);
         if (encounter == null) return Optional.empty();
         lastActivated = attempt;
+        var waiting = checked.parent();
         return Optional.of(new Activated(encounter, AmoeboidFamily.wakeCuboid(waiting, waiting.instance())));
+    }
+
+    /** Admit the owner's existing awake body and reserved split slots; no wake snapshot or player event. */
+    public Optional<Attempt> admitAwake(long attempt, List<MemberInstance> observedMembers) {
+        if (!canAdmit(attempt)) return Optional.empty();
+        var encounter = AuthoredEncounters.admitAwake(candidate, roomOwner(), room.installation(), attempt, observedMembers);
+        if (encounter.isPresent()) lastActivated = attempt;
+        return encounter;
+    }
+
+    private boolean matchesLinkedActors(Map<MemberInstance, MemberSpec> gates, Map<MemberSpec, MemberInstance> observedLinks) {
+        var linked = new HashSet<MemberSpec>();
+        for (var entry : gates.entrySet()) {
+            var instance = entry.getKey();
+            var target = entry.getValue();
+            var observed = observedLinks.get(target);
+            if (observed == null || target.equals(instance.member()) || !target.equals(observed.member())
+                    || !observed.sameAttempt(instance) || live.linkedActor(target).filter(observed::equals).isEmpty()) {
+                return false;
+            }
+            linked.add(target);
+        }
+        return linked.equals(observedLinks.keySet());
+    }
+
+    private boolean canAdmit(long attempt) {
+        if (Thread.currentThread() != owner) throw new IllegalStateException("Activation used off its owner thread");
+        return attempt > lastActivated && room.profile().original() && candidate.issue().isEmpty()
+                && owns(candidate.group(), room.installation(), attempt);
     }
 
     private boolean owns(Group group, UUID installation, long attempt) {

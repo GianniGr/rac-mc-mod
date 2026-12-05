@@ -4,6 +4,7 @@ import com.github.giannigr.racmc.gameplay.encounter.AuthoredEncounters.Group;
 import com.github.giannigr.racmc.gameplay.enemy.AmoeboidFamily.Start;
 import com.github.giannigr.racmc.games.rac1.asset.AssetFormatException;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.Inspection;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.LinkState;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.Problem;
 import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.AuthoredKey;
 import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.AuthoredKind;
@@ -68,18 +69,31 @@ public final class Rac1EncounterSources {
 
         /** The bounded staged route is one cuboid waiter and zero or more dormant split slots. */
         public Optional<ActivationLink> activation() {
+            return soleStarter(Start.CUBOID_WAIT).map(waiter -> {
+                var cuboid = waiter.amoeboid().orElseThrow().wakeCuboid().value().orElseThrow();
+                return new ActivationLink(group, waiter.member(), waiter.placement().parameterIndex(),
+                        cuboid.index(), cuboid.sha256());
+            });
+        }
+
+        /** One authored awake member with only unlinked, split-dormant peers. */
+        public Optional<MemberSpec> awakeParent() {
+            return soleStarter(Start.AWAKE).filter(parent -> members.stream().allMatch(member -> {
+                var operands = member.amoeboid().orElseThrow();
+                return operands.wakeCuboid().state() == LinkState.NONE && operands.targetGate().state() == LinkState.NONE;
+            })).map(Inspection::member);
+        }
+
+        private Optional<Inspection> soleStarter(Start initial) {
             if (issue.isPresent()) return Optional.empty();
-            Inspection waiter = null;
+            Inspection starter = null;
             for (var member : members) {
                 var start = member.start().orElse(null);
                 if (start == Start.SPLIT_DORMANT) continue;
-                if (start != Start.CUBOID_WAIT || waiter != null) return Optional.empty();
-                waiter = member;
+                if (start != initial || starter != null) return Optional.empty();
+                starter = member;
             }
-            if (waiter == null) return Optional.empty();
-            var cuboid = waiter.amoeboid().orElseThrow().wakeCuboid().value().orElseThrow();
-            return Optional.of(new ActivationLink(group, waiter.member(), waiter.placement().parameterIndex(),
-                    cuboid.index(), cuboid.sha256()));
+            return Optional.ofNullable(starter);
         }
 
         private Coverage coverage(String scope) {
@@ -93,6 +107,11 @@ public final class Rac1EncounterSources {
                 var support = problems.stream().anyMatch(problem -> problem.support() == Support.UNRESOLVED)
                         ? Support.UNRESOLVED : Support.UNSUPPORTED;
                 return new Coverage(scope, support, "Ordered rows " + rows + "; " + problems);
+            }
+            var awake = awakeParent();
+            if (awake.isPresent()) {
+                return new Coverage(scope, Support.UNRESOLVED, "Ordered rows " + rows + "; authored awake row "
+                        + awake.orElseThrow().source().row() + "; live enrollment, spawn and clearance not verified");
             }
             return new Coverage(scope, Support.UNRESOLVED, "Ordered rows " + rows
                     + (activation().isEmpty() ? "; no supported authored activation link" : "")
