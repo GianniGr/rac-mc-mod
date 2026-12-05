@@ -10,6 +10,17 @@ import org.junit.jupiter.api.Test;
 
 class Rac1GameplayTest {
     @Test
+    void preservesRawSpawnOperandsWithoutChangingMobyAccessors() throws Exception {
+        var fixture = fixture().putInt(0xb4, 15).putInt(0xb8, 0x13).putInt(0xc0, -123).putInt(0xc4, 456);
+        var gameplay = Rac1Gameplay.decode(fixture, 1);
+        fixture.putInt(0xb4, 4);
+        assertEquals(new Rac1Gameplay.SpawnOperands(15, 0x13, 42, -123, 456), gameplay.spawnOperands(0));
+        assertEquals(0x13, gameplay.mobys().getFirst().visitFlags());
+        assertEquals(42, gameplay.mobys().getFirst().identityWord());
+        assertThrows(IndexOutOfBoundsException.class, () -> gameplay.spawnOperands(1));
+    }
+
+    @Test
     void decodesBoundedRecordsWithoutInferringActivation() throws Exception {
         var fixture = fixture();
         var gameplay = Rac1Gameplay.decode(fixture, 1);

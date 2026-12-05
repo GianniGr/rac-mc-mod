@@ -35,6 +35,10 @@ public final class Rac1Gameplay {
     public record Moby(int row, int classId, int visitFlags, int identityWord, float scale, Point pivot,
                        Point rotation, int groupIndex, int rootedWord, int parameterIndex, int mode) {}
 
+    /** Raw words from the validated static placement. Branch operands are not resolved links. */
+    public record SpawnOperands(int missionWord, int flags, int spawnIdentityWord,
+                                int beforeBranchWord, int afterBranchWord) {}
+
     public record Cuboid(int index, Point centre, Point rotation, String sha256) {}
     public record PathPoint(Point source, int auxiliaryWord) {}
     public record Path(int index, List<PathPoint> points, String sha256) {
@@ -119,6 +123,35 @@ public final class Rac1Gameplay {
     }
 
     public List<Moby> mobys() { return mobys; }
+
+    public SpawnOperands spawnOperands(int row) {
+        var moby = mobys.get(row);
+        int at = bytes.getInt(0x44) + 0x10 + row * MOBY_BYTES;
+        return new SpawnOperands(bytes.getInt(at + 4), moby.visitFlags(), moby.identityWord(),
+                bytes.getInt(at + 0x10), bytes.getInt(at + 0x14));
+    }
+
+    /**
+     * Resolve a class-selected PVAR field as a disk placement link only when 0x50 marks it
+     * for MOBY remapping. This result says nothing about whether the destination spawned.
+     */
+    Lookup<Moby> parameterMobyLink(int parameterIndex, int field, int raw) throws AssetFormatException {
+        if (raw == -1) return absent(LinkState.AUTHORED_NONE);
+        require(raw >= 0 && raw < mobys.size(), "PVAR MOBY link exceeds placement count");
+        var links = block(bytes, 0x50);
+        if (links == null) return absent(LinkState.MISSING);
+        boolean found = false;
+        for (int at = 0; fits(links, at, Integer.BYTES); at += 8) {
+            int index = links.getInt(at);
+            if (index < 0) return found ? present(mobys.get(raw)) : absent(LinkState.MISSING);
+            require(fits(links, at, 8), "Truncated PVAR MOBY fixup");
+            if (index == parameterIndex && links.getInt(at + 4) == field) {
+                require(!found, "Duplicate PVAR MOBY fixup");
+                found = true;
+            }
+        }
+        throw new AssetFormatException("RaC1 level: PVAR MOBY fixup list has no terminator.");
+    }
 
     /**
      * Serialized MOBY placement rows in authored list order. Negative table offsets mark absent
