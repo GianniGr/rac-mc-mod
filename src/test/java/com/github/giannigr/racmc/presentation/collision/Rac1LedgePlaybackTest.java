@@ -3,9 +3,12 @@ package com.github.giannigr.racmc.presentation.collision;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Frame;
+import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.MovingFrame;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Phase;
+import com.github.giannigr.racmc.gameplay.collision.Rac1MovingLedge;
 import com.github.giannigr.racmc.gameplay.collision.rac1.NovalisCollisionIdentity;
 import java.util.UUID;
+import java.util.List;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
@@ -143,6 +146,33 @@ class Rac1LedgePlaybackTest {
         assertNotNull(playback.endpoint(LEDGE), "Repeating a stationary hold is normal");
         assertNull(playback.endpoint(AFTER_OTHER_TRAVEL));
         assertNull(playback.endpoint(LEDGE));
+    }
+
+    @Test
+    void queuedMovingHoldCannotOverwriteTheAbsoluteLandingOrAcknowledgePendingCollision() {
+        var playback = new Rac1LedgePlayback();
+        var key = new Rac1MovingLedge.Key(ResourceLocation.parse("racmc:kerwan_tower"), 1, ACTOR);
+        var stamp = new Rac1MovingLedge.Stamp(key, 5, Vec3.ZERO);
+        assertTrue(playback.receive(frame(7, 10, Phase.IDLE, LEDGE), -1, false));
+        var accepted = frame(7, 11, Phase.HOLD, LEDGE);
+        assertTrue(playback.receive(accepted, new MovingFrame(accepted, stamp, Vec3.ZERO, LEDGE, List.of(LEDGE)), 4, false));
+        assertEquals(-1, playback.appliedMovingHoldTick());
+        playback.applied(accepted);
+        assertEquals(11, playback.appliedMovingHoldTick());
+
+        var next = frame(7, 12, Phase.HOLD, LEDGE);
+        assertFalse(playback.receive(next, 4, false), "Static frames cannot impersonate an active moving hold");
+        assertTrue(playback.receive(next, new MovingFrame(next, stamp, Vec3.ZERO, LEDGE, List.of(LEDGE)), 4, false));
+        assertTrue(playback.atAppliedMovingFeet(LEDGE));
+        assertEquals(-1, playback.appliedMovingHoldTick(), "The latest moving frame is pending");
+        assertNull(playback.endpoint(AFTER_OTHER_TRAVEL));
+        var afterPush = frame(7, 13, Phase.HOLD, LEDGE);
+        assertTrue(playback.receive(afterPush, new MovingFrame(afterPush, stamp, Vec3.ZERO, LEDGE, List.of(LEDGE)), 4, false));
+        assertNull(playback.endpoint(LEDGE), "A newer frame cannot re-grab after an external body move");
+        playback.clear(); // The vanilla correction tail retires even an unapplied frame before the next receipt.
+        assertNull(playback.endpoint(AFTER_OTHER_TRAVEL));
+        assertEquals(-1, playback.appliedMovingHoldTick());
+        assertFalse(playback.receive(next, 4, false));
     }
 
     private static Rac1LedgePlayback holding() {

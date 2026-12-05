@@ -86,6 +86,7 @@ public final class KerwanTowerPreview {
             var pivot = installed.position();
             long revision = prior == null ? 0
                     : pivot.equals(prior.pivot()) ? prior.revision() : Math.incrementExact(prior.revision());
+            if (installed.trackedLedgeRevision() != revision) installed.stampLedgePose(revision);
             accepted = new Rac1MovingLedge.Snapshot(level, hull, new Rac1MovingLedge.Stamp(key, revision, pivot),
                     level.getGameTime(), previous != null && previous.postTick() == level.getGameTime() - 1 ? prior : null);
         }
@@ -163,8 +164,17 @@ public final class KerwanTowerPreview {
                 }
                 continue;
             }
-            var pose = trackedPose(level, deck);
-            if (pose != null) result.add(deck.surface(pose));
+            var view = uniqueView(level, deck);
+            if (view == null) continue;
+            var surface = deck.surface(view.position());
+            long revision = view.trackedLedgeRevision();
+            if (revision >= 0) {
+                var key = new Rac1MovingLedge.Key(LEDGE_PROVIDER, deck.route.row(), view.getUUID());
+                var stamp = new Rac1MovingLedge.Stamp(key, revision, view.position());
+                surface = new MovingTriangleViews.Surface(surface.identity(), surface.bounds(), surface.mesh(),
+                        new Rac1MovingLedge.Snapshot(level, deck.hull, stamp, -1, null));
+            }
+            result.add(surface);
         }
         return result;
     }
@@ -299,6 +309,28 @@ public final class KerwanTowerPreview {
         deck.held = null;
         deck.tick = nextTick;
         view.publishAcceptedPose(next, step, riders, pushed);
+    }
+
+    public static boolean permitsLedgeOwner(ServerPlayer player) {
+        var district = DISTRICTS.get(player.level());
+        var viewer = district == null ? null : district.viewers().get(player);
+        return viewer != null && viewer.ready;
+    }
+
+    public static boolean isLedgeProvider(Rac1MovingLedge.Stamp stamp) {
+        return LEDGE_PROVIDER.equals(stamp.key().provider());
+    }
+
+    /** Send the exact already accepted tracking item ahead of the owner's ledge frame. */
+    public static boolean syncLedgeOwner(ServerPlayer player, Rac1MovingLedge.Stamp stamp) {
+        if (!isLedgeProvider(stamp) || !permitsLedgeOwner(player)) return false;
+        var exact = MovingTriangleViews.ledge(player.level(), stamp.key());
+        if (exact == null || !stamp.equals(exact.stamp()) || exact.postTick() != player.level().getGameTime()) return false;
+        if (!(player.serverLevel().getEntity(stamp.key().incarnation()) instanceof NovalisPlatformEntity view)
+                || view.isRemoved() || view.placement() != stamp.key().placement()
+                || !view.position().equals(stamp.pivot()) || view.trackedLedgeRevision() != stamp.revision()) return false;
+        player.connection.send(view.acceptedTopPacket());
+        return true;
     }
 
     private static boolean gripWouldMove(Entity actor, Rac1MovingLedge.Snapshot pose) {

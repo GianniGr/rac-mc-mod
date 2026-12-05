@@ -7,8 +7,10 @@ import com.github.giannigr.racmc.gameplay.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Channel;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Frame;
+import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.MovingFrame;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeProbe;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeTraversal;
+import com.github.giannigr.racmc.gameplay.collision.Rac1MovingLedge;
 import com.github.giannigr.racmc.gameplay.collision.TriangleMovement;
 import com.github.giannigr.racmc.gameplay.crank.CrankNetwork;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCablePose;
@@ -28,6 +30,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
+import org.jetbrains.annotations.Nullable;
 
 /** Mirrors only accepted local endpoints; no client ledge detection, movement prediction or pose authority. */
 @SuppressWarnings({"deprecation", "removal"})
@@ -48,6 +51,7 @@ public final class Rac1LedgeMirror {
             event.enqueueWork(() -> {
                 Rac1LedgeTraversal.installMirror(Rac1LedgeMirror::travel);
                 Rac1LedgeNetwork.receiveOnClient(Rac1LedgeMirror::accept);
+                Rac1LedgeNetwork.receiveMovingOnClient(Rac1LedgeMirror::acceptMoving);
             });
         }
     }
@@ -58,29 +62,45 @@ public final class Rac1LedgeMirror {
     public static void input(MovementInputUpdateEvent event) {
         sync();
         if (event.getEntity() != local || !ready() || age() > 40 || age() < 0) return;
-        var game = Minecraft.getInstance();
-        if (game.screen != null || !game.isWindowActive()) return;
-        // Use the physical controls before any movement owner filters the vanilla input.
-        var keys = game.options;
-        var frame = playback.current();
-        var controls = new Rac1LedgeNetwork.Input(frame.epoch(), ++serial,
-                keys.keyJump.isDown(), keys.keyShift.isDown(), keys.keyDown.isDown());
         boolean held = playback.holding() && age() <= Rac1LedgeNetwork.TIMEOUT && compatible();
-        PacketDistributor.sendToServer(channel.encode(controls, held ? playback.appliedHoldTick() : -1,
-                keys.keyUp.isDown(), keys.keyLeft.isDown(), keys.keyRight.isDown()));
+        if (playback.moving() == null) sendControls(held ? playback.appliedHoldTick() : -1);
+        // Moving input is sent at travel, after exact playback. The normal input event runs
+        // before travel and may already have the next, as yet unapplied, moving frame.
         if (held) {
             event.getInput().shiftKeyDown = false; // Crouch is the drop command; retain the standing collision box.
         }
     }
 
+    private static void sendControls(long heldTick) {
+        var game = Minecraft.getInstance();
+        if (game.screen != null || !game.isWindowActive()) return;
+        var keys = game.options;
+        var frame = playback.current();
+        var controls = new Rac1LedgeNetwork.Input(frame.epoch(), ++serial,
+                keys.keyJump.isDown(), keys.keyShift.isDown(), keys.keyDown.isDown());
+        PacketDistributor.sendToServer(channel.encode(controls, heldTick,
+                keys.keyUp.isDown(), keys.keyLeft.isDown(), keys.keyRight.isDown()));
+    }
+
     private static void accept(Connection source, Frame frame, Channel offered) {
+        accept(source, frame, offered, null);
+    }
+
+    private static void acceptMoving(Connection source, MovingFrame moving) {
+        sync();
+        if (connection != null && connection.hasChannel(MovingFrame.TYPE) && moving.valid()) {
+            accept(source, moving.base(), Channel.SHIMMY, moving);
+        }
+    }
+
+    private static void accept(Connection source, Frame frame, Channel offered, @Nullable MovingFrame moving) {
         sync();
         if (connection == null || connection.getConnection() != source || !supports(offered)
                 || !frame.valid() || !matchesLocal(frame) || frame.epoch() <= rejectedEpoch) return;
         var current = playback.current();
         boolean opensEpoch = current == null || frame.epoch() != current.epoch();
         if (!opensEpoch && offered != channel) return;
-        if (!playback.receive(frame, serial, !compatible() || wallBlocks(frame))) return;
+        if (!playback.receive(frame, moving, serial, !compatible() || wallBlocks(frame))) return;
         if (opensEpoch) {
             serial = -1;
             channel = offered;
@@ -102,20 +122,35 @@ public final class Rac1LedgeMirror {
         var endpoint = playback.endpoint(local.position());
         if (endpoint == null) return false;
         if (WallJumpClient.movedThisTick(local)) return true;
-        if (!apply(endpoint)) {
+        var moving = playback.moving();
+        if (moving != null) {
+            var proof = Rac1MovingLedge.replay(local, moving, playback.alreadyApplied(endpoint));
+            if (proof == Rac1MovingLedge.Replay.PENDING) {
+                sendControls(-1);
+                return playback.atAppliedMovingFeet(local.position());
+            }
+            if (proof == Rac1MovingLedge.Replay.BLOCKED) {
+                playback.retire();
+                return false;
+            }
+            if (!playback.alreadyApplied(endpoint)) install(endpoint);
+        } else if (!apply(endpoint)) {
             playback.retire();
             return false;
         }
         playback.applied(endpoint);
+        if (moving != null) sendControls(playback.appliedMovingHoldTick());
         WallJumpClient.yieldToLedge(local, endpoint.tick());
         return true;
     }
 
     public static boolean hasGlidePriority(LocalPlayer player) {
-        sync();
+        var game = Minecraft.getInstance();
+        if (game.player != local || game.getConnection() != connection) return false;
         return player == local && ready() && compatible() && age() >= 0 && age() <= Rac1LedgeNetwork.TIMEOUT
                 && playback.current().phase() == Rac1LedgeNetwork.Phase.HOLD && !wallBlocks(playback.current())
-                && playback.usable();
+                && playback.usable() && (playback.moving() == null
+                        || Rac1MovingLedge.matches(player.level(), playback.moving().pose()));
     }
 
     private static boolean wallBlocks(Frame frame) {
@@ -129,10 +164,14 @@ public final class Rac1LedgeMirror {
         var baked = LevelTriangleMeshes.baked(local.clientLevel);
         if (baked == null || endpoint.onGround() && !TriangleMovement.supported(baked, body.move(delta))
                 || !Rac1LedgeProbe.clearTravel(local, body, delta)) return false;
+        install(endpoint);
+        return true;
+    }
+
+    private static void install(Frame endpoint) {
         local.setPos(endpoint.feet());
         local.setOnGround(endpoint.onGround());
         local.setDeltaMovement(Vec3.ZERO);
-        return true;
     }
 
     private static boolean compatible() {
