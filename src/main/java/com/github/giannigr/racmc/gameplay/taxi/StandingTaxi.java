@@ -168,8 +168,11 @@ public final class StandingTaxi {
         if (moving && predecessor.revision() == Long.MAX_VALUE) return Status.STALE;
         var next = new Accepted(predecessor.revision() + (moving ? 1 : 0), motion.to(),
                 arrival == null ? Phase.TRAVELLING : Phase.DOCKED, arrival);
-        return acceptBatch(moving ? standing : List.of(), rider -> preflight(rider, motion, predecessor, next),
+        var status = acceptBatch(moving ? standing : List.of(), rider -> preflight(rider, motion, predecessor, next),
                 checked -> acceptStep(step, roster, checked, predecessor, next));
+        // Current deck footing still determines recovery ownership while carry is unavailable.
+        if (status == Status.UNAVAILABLE) updateRiders(roster);
+        return status;
     }
 
     private @Nullable CheckedCarry preflight(TaxiRiders.Rider rider, Motion motion, Accepted predecessor, Accepted next) {
