@@ -11,12 +11,14 @@ import org.junit.jupiter.api.Test;
 class Rac1GameplayTest {
     @Test
     void preservesRawSpawnOperandsWithoutChangingMobyAccessors() throws Exception {
-        var fixture = fixture().putInt(0xb4, 15).putInt(0xb8, 0x13).putInt(0xc0, -123).putInt(0xc4, 456);
+        var fixture = fixture().putInt(0xb4, 15).putInt(0xb8, 0x13).putInt(0xc0, -123).putInt(0xc4, 456)
+                .putInt(0x100, 54);
         var gameplay = Rac1Gameplay.decode(fixture, 1);
         fixture.putInt(0xb4, 4);
         assertEquals(new Rac1Gameplay.SpawnOperands(15, 0x13, 42, -123, 456), gameplay.spawnOperands(0));
         assertEquals(0x13, gameplay.mobys().getFirst().visitFlags());
         assertEquals(42, gameplay.mobys().getFirst().identityWord());
+        assertEquals(54, gameplay.rootedOperand(0));
         assertThrows(IndexOutOfBoundsException.class, () -> gameplay.spawnOperands(1));
     }
 
@@ -123,6 +125,43 @@ class Rac1GameplayTest {
         assertThrows(AssetFormatException.class, () -> Rac1Gameplay.decode(fixture, 3).mobyGroup(0));
     }
 
+    @Test
+    void cylinderReadsOnlyItsBoundedTableAndKeepsBothTransforms() throws Exception {
+        var fixture = fixture().limit(0x400).putInt(0x68, 0x280).putInt(0x74, 0x390);
+        fixture.putInt(0x280, 2).putFloat(0x290, 2).putFloat(0x2a4, 3).putFloat(0x2b8, 8)
+                .putFloat(0x2c8, 42).putFloat(0x2d0, 0.5f).putFloat(0x2fc, Float.NaN).putFloat(0x308, 1)
+                .putFloat(0x338, 4);
+        var gameplay = Rac1Gameplay.decode(fixture, 1);
+        var first = gameplay.cylinder(0).value().orElseThrow();
+        assertEquals(2, first.axes().x().x());
+        assertEquals(3, first.axes().y().y());
+        assertEquals(8, first.axes().z().z());
+        assertEquals(42, first.centre().z());
+        assertEquals(0.5f, first.inverseAxes().x().x());
+        assertEquals(1, first.rotation().z());
+        assertEquals(4, gameplay.cylinder(1).value().orElseThrow().axes().z().z());
+        assertNotEquals(first.sha256(), gameplay.cylinder(1).value().orElseThrow().sha256());
+        assertEquals(Rac1Gameplay.LinkState.AUTHORED_NONE, gameplay.cylinder(-1).state());
+        assertThrows(AssetFormatException.class, () -> gameplay.cylinder(-2));
+        assertThrows(AssetFormatException.class, () -> gameplay.cylinder(2));
+
+        assertThrows(AssetFormatException.class,
+                () -> Rac1Gameplay.decode(fixture.putInt(0x74, 0x38f), 1).cylinder(0));
+        assertThrows(AssetFormatException.class,
+                () -> Rac1Gameplay.decode(fixture.putInt(0x74, 0x390).putInt(0x280, Integer.MAX_VALUE), 1).cylinder(0));
+        assertEquals(Rac1Gameplay.LinkState.MISSING,
+                Rac1Gameplay.decode(fixture.putInt(0x68, 0), 1).cylinder(0).state());
+    }
+
+    @Test
+    void nonfiniteCylinderDoesNotHideItsValidNeighbour() throws Exception {
+        var fixture = fixture().limit(0x400).putInt(0x68, 0x280).putInt(0x280, 2);
+        fixture.putFloat(0x2e4, Float.NaN).putFloat(0x388, 7);
+        var gameplay = Rac1Gameplay.decode(fixture, 1);
+        assertThrows(AssetFormatException.class, () -> gameplay.cylinder(0));
+        assertEquals(7, gameplay.cylinder(1).value().orElseThrow().rotation().z());
+    }
+
     private static ByteBuffer groupFixture() {
         var bytes = ByteBuffer.allocate(0x280).order(ByteOrder.LITTLE_ENDIAN);
         bytes.putInt(0x44, 0xa0).putInt(0x48, 0x230).putInt(0x4c, 0x258);
@@ -136,7 +175,7 @@ class Rac1GameplayTest {
     }
 
     private static ByteBuffer fixture() {
-        var bytes = ByteBuffer.allocate(0x260).order(ByteOrder.LITTLE_ENDIAN);
+        var bytes = ByteBuffer.allocate(0x400).order(ByteOrder.LITTLE_ENDIAN).limit(0x260);
         bytes.putInt(0x44, 0xa0).putInt(0x54, 0x130).putInt(0x58, 0x140)
                 .putInt(0x60, 0x160).putInt(0x70, 0x210);
         bytes.putInt(0xa0, 1).putInt(0xb0, 0x78).putInt(0xbc, 42).putInt(0xc8, 998)

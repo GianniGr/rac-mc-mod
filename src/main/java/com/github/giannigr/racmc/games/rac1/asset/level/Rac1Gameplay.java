@@ -28,6 +28,7 @@ public final class Rac1Gameplay {
     private static final int HEADER_BYTES = 0x90;
     private static final int MOBY_BYTES = 0x78;
     private static final int CUBOID_BYTES = 0x80;
+    private static final int CYLINDER_BYTES = 0x80;
 
     public record Point(float x, float y, float z) {}
 
@@ -40,6 +41,8 @@ public final class Rac1Gameplay {
                                 int beforeBranchWord, int afterBranchWord) {}
 
     public record Cuboid(int index, Point centre, Point rotation, String sha256) {}
+    public record Axes(Point x, Point y, Point z) {}
+    public record Cylinder(int index, Axes axes, Point centre, Axes inverseAxes, Point rotation, String sha256) {}
     public record PathPoint(Point source, int auxiliaryWord) {}
     public record Path(int index, List<PathPoint> points, String sha256) {
         public Path { points = List.copyOf(points); }
@@ -217,6 +220,32 @@ public final class Rac1Gameplay {
         require(index < count, "Cuboid index exceeds table count");
         var record = slice(block, 0x10 + index * CUBOID_BYTES, CUBOID_BYTES);
         return present(new Cuboid(index, point(record, 0x30), point(record, 0x70), digest(record)));
+    }
+
+    /** Raw distance bits at +0x50; the loader uses this only when grounding the placement. */
+    public int rootedOperand(int row) {
+        int at = bytes.getInt(0x44) + 0x10 + mobys.get(row).row() * MOBY_BYTES;
+        return bytes.getInt(at + 0x50);
+    }
+
+    /**
+     * RaC1 gameplay cylinder table at 0x68 (ReRAC ae1e343, rc-formats/src/volumes.rs).
+     * The basis and centre occupy 0x00–0x3f; the inverse acts on the centre-relative point.
+     */
+    public Lookup<Cylinder> cylinder(int index) throws AssetFormatException {
+        if (index == -1) return absent(LinkState.AUTHORED_NONE);
+        require(index >= 0, "Invalid cylinder index");
+        var block = block(bytes, 0x68);
+        if (block == null) return absent(LinkState.MISSING);
+        int count = count(block, CYLINDER_BYTES);
+        require(index < count, "Cylinder index exceeds table count");
+        var record = slice(block, 0x10 + index * CYLINDER_BYTES, CYLINDER_BYTES);
+        return present(new Cylinder(index, axes(record, 0), point(record, 0x30),
+                axes(record, 0x40), point(record, 0x70), digest(record)));
+    }
+
+    private static Axes axes(ByteBuffer bytes, int at) throws AssetFormatException {
+        return new Axes(point(bytes, at), point(bytes, at + 0x10), point(bytes, at + 0x20));
     }
 
     public Lookup<Path> path(int index) throws AssetFormatException {
