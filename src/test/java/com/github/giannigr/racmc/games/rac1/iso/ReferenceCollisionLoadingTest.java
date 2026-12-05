@@ -23,12 +23,15 @@ import java.io.InterruptedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.phys.AABB;
 import org.junit.jupiter.api.Test;
@@ -74,15 +77,28 @@ class ReferenceCollisionLoadingTest {
 
     @Test
     void districtDiscoveryFailsClosedAndReportsEachConsumerWithoutSourcePaths() throws Exception {
+        var reportCoverage = NovalisCollisionWorld.class.getDeclaredMethod(
+                "reportCoverage", ResourceKey.class, List.class, Consumer.class);
+        reportCoverage.setAccessible(true);
+        var messages = new ArrayList<String>();
+        Consumer<String> report = messages::add;
+        var level = RilgarCollisionProfile.DISTRICT.level();
+        reportCoverage.invoke(null, level, List.of(), report);
+        assertTrue(messages.isEmpty());
+
         var pal = Rac1DiscRevision.PAL_V2_00;
         try (var lease = discoveryLease(pal, new AtomicBoolean(true), count -> new byte[count])) {
-            var data = discoverDistrict(lease, LevelLoader.Slice.CLIENT_COLLISION);
+            var data = discoverDistrict(lease, LevelLoader.Slice.SERVER_COLLISION);
             assertTrue(data.value().isEmpty()); // Malformed synthetic gameplay cannot enroll any targets.
             assertEquals(List.of("rilgar-sewer/versa-targets", "rilgar-taxi/class-998"),
                     data.coverage().stream().map(LevelLoader.Coverage::scope).toList());
-            assertTrue(data.coverage().getLast().detail().startsWith("PAL"));
-            assertTrue(data.coverage().stream().allMatch(item -> item.support() == LevelLoader.Support.UNRESOLVED));
+            reportCoverage.invoke(null, level, data.coverage(), report);
+            assertEquals(List.of("Original collision coverage for racmc:rilgar_race_course: "
+                    + "UNRESOLVED rilgar-sewer/versa-targets: Exact District target catalog could not be verified; "
+                    + "UNRESOLVED rilgar-taxi/class-998: PAL class-998 callback and owner-list equivalence are unproven"),
+                    messages);
         }
+        messages.clear();
         try (var lease = discoveryLease(Rac1DiscRevision.NTSC_U_V1_00, new AtomicBoolean(true), count -> {
             throw new IOException("Synthetic read error containing a private path: " + root);
         })) {
@@ -90,7 +106,10 @@ class ReferenceCollisionLoadingTest {
             // The taxi discovery I/O error is optional and its diagnostic exposes no raw exception message.
             var data = discoverDistrict(lease, LevelLoader.Slice.SERVER_COLLISION);
             assertTrue(data.value().isEmpty());
-            assertEquals("Authored taxi services could not be read", data.coverage().getLast().detail());
+            reportCoverage.invoke(null, level, data.coverage(), report);
+            assertEquals(List.of("Original collision coverage for racmc:rilgar_race_course: "
+                    + "UNRESOLVED rilgar-sewer/versa-targets: Exact District target catalog could not be verified; "
+                    + "UNRESOLVED rilgar-taxi/class-998: Authored taxi services could not be read"), messages);
         }
     }
 
