@@ -102,7 +102,7 @@ public class Rac1LiftSourcesTest {
         assertEquals(List.of(CRANK_JOINT_CONTROL, ARCHIVE_HANDLER_UNVERIFIED), row(scan, 44).problems());
         assertEquals(Support.UNRESOLVED, scan.coverage().get(1).support());
         assertEquals("EXACT_FIT_PENDING", scan.coverage().get(1).detail());
-        assertEquals(Support.SCENERY_ONLY, scan.coverage().get(6).support());
+        assertEquals(Support.UNRESOLVED, scan.coverage().get(6).support());
         assertEquals(List.of(OUTSIDE_AREA), row(scan, 45).problems());
         assertTrue(scan.coverage().stream().noneMatch(entry -> entry.support() == Support.PLAYABLE));
         assertThrows(UnsupportedOperationException.class, () -> scan.rows().clear());
@@ -269,11 +269,18 @@ public class Rac1LiftSourcesTest {
         fixture.putInt(pvar(2), 43).putInt(pvar(2) + 4, 42);
         fixture.putInt(fixups, 2).putInt(fixups + 4, 0).putInt(fixups + 8, 2)
                 .putInt(fixups + 12, 4).putInt(fixups + 16, -1);
+        fixture.putInt(placement(7) + 0x18, 432).putInt(placement(7) + 0x58, 2)
+                .putInt(placement(8) + 0x18, 1052).putInt(placement(8) + 0x58, 2);
         var eudora = namespace(4);
         var scan = Rac1LiftSources.scan(gameplay(fixture), eudora, AREA);
         assertEquals(List.of(CRANK_JOINT_CONTROL), row(scan, 44).problems());
         assertEquals(List.of(new LinkedWitness(WitnessKind.CRANK, 43, LinkState.PRESENT),
                 new LinkedWitness(WitnessKind.CARRIED_MOBY, 42, LinkState.PRESENT)), row(scan, 44).links());
+        for (int follower : new int[]{7, 8}) {
+            assertEquals(List.of(CRANK_FOLLOWER_CONTROL), row(scan, follower).problems());
+            assertEquals(List.of(new LinkedWitness(WitnessKind.CRANK, 43, LinkState.PRESENT)),
+                    row(scan, follower).links());
+        }
         assertTrue(scan.candidates().isEmpty());
 
         fixture.putInt(placement(43) + 0x18, 123).putInt(placement(42) + 8, 1);
@@ -281,6 +288,8 @@ public class Rac1LiftSourcesTest {
         assertEquals(List.of(CRANK_JOINT_CONTROL, LINKED_WITNESS_UNRESOLVED), wrong.problems());
         assertEquals(LinkState.WRONG_CLASS, wrong.links().getFirst().state());
         assertEquals(LinkState.CONDITIONAL_TARGET, wrong.links().getLast().state());
+        assertEquals(LinkState.WRONG_CLASS,
+                row(Rac1LiftSources.scan(gameplay(fixture), eudora, AREA), 7).links().getFirst().state());
         fixture.putInt(fixups + 12, 0); // Duplicate crank fixup; absent carried fixup.
         var missing = row(Rac1LiftSources.scan(gameplay(fixture), eudora, AREA), 44);
         assertEquals(LinkState.INVALID, missing.links().getFirst().state());
@@ -302,8 +311,8 @@ public class Rac1LiftSourcesTest {
         assertEquals(List.of(CYCLIC_PISTON_CONTROL), row(novalis, 5).problems());
         assertEquals(List.of(CYCLIC_PISTON_CONTROL), row(novalis, 6).problems());
         var eudora = Rac1LiftSources.scan(data, namespace(4), AREA);
-        assertEquals(List.of(CRANK_FOLLOWER_CONTROL), row(eudora, 7).problems());
-        assertEquals(List.of(CRANK_FOLLOWER_CONTROL), row(eudora, 8).problems());
+        assertEquals(List.of(CRANK_FOLLOWER_CONTROL, PARAMETERS_UNRESOLVED), row(eudora, 7).problems());
+        assertEquals(List.of(CRANK_FOLLOWER_CONTROL, PARAMETERS_UNRESOLVED), row(eudora, 8).problems());
         var batalia = Rac1LiftSources.scan(data, namespace(8), AREA);
         assertEquals(List.of(FERRY_CONTROL, NO_TRAVEL_PATH), row(batalia, 9).problems());
         var hoven = Rac1LiftSources.scan(data, namespace(12), AREA);

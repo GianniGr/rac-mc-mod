@@ -34,7 +34,7 @@ public final class Rac1LiftSources {
         PATH_PLATFORM(Problem.PATH_PLATFORM_CONTROL, 0xd0, 1, 3, 10, 13),
         CYCLIC_PISTON(Problem.CYCLIC_PISTON_CONTROL, 0, 1),
         CRANK_JOINT(Problem.CRANK_JOINT_CONTROL, 0x10, 4),
-        CRANK_FOLLOWER(Problem.CRANK_FOLLOWER_CONTROL, 0, 4),
+        CRANK_FOLLOWER(Problem.CRANK_FOLLOWER_CONTROL, 8, 4),
         FERRY(Problem.FERRY_CONTROL, 0x9c, 8),
         HOVER_PLATFORM(Problem.HOVER_PLATFORM_CONTROL, 0x100, 12);
 
@@ -66,7 +66,7 @@ public final class Rac1LiftSources {
         SPECIAL_START_CONTROL(Support.UNSUPPORTED),
         TILTED_CYLINDER(Support.UNSUPPORTED),
         CYLINDER_SHAPE_UNSUPPORTED(Support.UNSUPPORTED),
-        OUTSIDE_AREA(Support.SCENERY_ONLY),
+        OUTSIDE_AREA(Support.UNRESOLVED),
         NO_TRAVEL_PATH(Support.SCENERY_ONLY),
         STATIC_HOVER_MODE(Support.SCENERY_ONLY),
         GROUP_UNRESOLVED(Support.UNRESOLVED),
@@ -392,6 +392,8 @@ public final class Rac1LiftSources {
                     collector.moby(WitnessKind.CRANK, placement, 0, pvar.word(0), 280);
                     collector.moby(WitnessKind.CARRIED_MOBY, placement, 4, pvar.word(4), -1);
                 }
+                // In class 432/1052, +0x04 is a runtime voice slot, not a carried moby.
+                case CRANK_FOLLOWER -> collector.moby(WitnessKind.CRANK, placement, 0, pvar.word(0), 280);
                 case FERRY -> ferryWitnesses(pvar, collector, problems);
                 case HOVER_PLATFORM -> hoverWitnesses(pvar, placement, collector, problems);
                 default -> throw new IllegalArgumentException("Expected a linked lift family");
