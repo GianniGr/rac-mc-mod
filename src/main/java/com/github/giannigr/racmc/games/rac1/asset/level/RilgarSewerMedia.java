@@ -7,11 +7,14 @@ import com.github.giannigr.racmc.games.rac1.asset.AssetFormatException;
 import com.github.giannigr.racmc.games.rac1.disc.DiscFormatException;
 import com.github.giannigr.racmc.games.rac1.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaLease;
-import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCollisionProfile;
-import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCourseTransform;
+import com.github.giannigr.racmc.gameplay.collision.rac1.OriginalCollisionProfile;
 import com.github.giannigr.racmc.gameplay.swingshot.AuthoredVersaTargets;
 import com.github.giannigr.racmc.gameplay.swingshot.SwingshotTarget.Kind;
 import com.github.giannigr.racmc.games.rac1.wad.WadFormatException;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Data;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Slice;
+import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCollisionProfile;
+import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCourseTransform;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -30,38 +33,39 @@ public final class RilgarSewerMedia {
 
     public static AuthoredVersaTargets prepareTargets(Rac1MediaLease lease, Rac1StaticCollision.Result baked)
             throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
-        requireEdition(lease.revision(), baked.geometrySha256());
-        var gameplay = Rac1LevelMedia.readGameplay(lease, PLACEMENTS.artLevel());
-        var placements = Rac1LevelDecode.table(gameplay, 0x44,
-                Rac1LevelProfile.of(PLACEMENTS.artLevel()).mobys(), Rac1LevelMobys.STRIDE);
-        return targets(gameplay, placements);
+        var source = Rac1LevelReader.select(PLACEMENTS.artLevel().number(), Slice.SERVER_COLLISION, lease);
+        return prepareTargets(source, PLACEMENTS.profile(), baked).value();
     }
 
-    static AuthoredVersaTargets targets(ByteBuffer gameplay, ByteBuffer placements) throws AssetFormatException {
-        int index = 0;
-        for (int row = 0; row < placements.limit() / Rac1LevelMobys.STRIDE; row++) {
-            int classId = Rac1MobyPlacement.classId(placements, row);
-            if (classId != Kind.PULL.classId() && classId != Kind.SWING.classId()) continue;
-            require(index < PLACEMENTS.entries().size(), "Unexpected Rilgar Versa placement");
-            var expected = PLACEMENTS.entries().get(index);
-            int at = row * Rac1LevelMobys.STRIDE;
-            int parameter = placements.getInt(at + 0x58);
-            require(row == expected.row() && classId == expected.kind().classId()
-                    && placements.getInt(at + 0xc) == expected.uid().orElseThrow()
-                    && parameter == PARAMETERS.get(index) && placements.getInt(at + 8) == 0
-                    && placements.getFloat(at + 0x1c) == 1 && placements.getInt(at + 0x4c) == 0
-                    && placements.getInt(at + 0x60) == 0, "Unexpected Rilgar Versa identity or flags at row " + row);
-            var values = parameters(gameplay, parameter);
-            require(values.remaining() == 64 && values.getInt(0) == (expected.kind() == Kind.SWING ? 1 : 0)
-                    && values.getInt(0x1c) == -1 && values.getFloat(0x20) == 0
-                    && values.getInt(0x30) == -1 && values.getInt(0x3c) == -1,
-                    "Unsupported Rilgar Versa eligibility at row " + row);
-            require(expected.matches(Rac1MobyPlacement.decode(PLACEMENTS.artLevel(), placements, row).sourcePose()),
-                    "Unverified Rilgar Versa anchor at row " + row);
-            index++;
+    /** Shared-loader seam for District collision preparation on either side. */
+    public static Data<AuthoredVersaTargets> prepareTargets(Rac1LevelReader.Source source,
+            OriginalCollisionProfile profile, Rac1StaticCollision.Result baked)
+            throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
+        require(profile == PLACEMENTS.profile() && source.level() == PLACEMENTS.artLevel()
+                && (source.slice() == Slice.SERVER_COLLISION || source.slice() == Slice.CLIENT_COLLISION),
+                "Rilgar sewer targets require District collision preparation");
+        requireEdition(source.lease().revision(), baked.geometrySha256());
+        require(baked.solidBounds().filter(profile.footprint()::contains).isPresent(),
+                "Rilgar sewer baked geometry is outside the District footprint");
+        var result = targets(source.gameplay());
+        source.lease().checkValid();
+        return result;
+    }
+
+    static Data<AuthoredVersaTargets> targets(Rac1Gameplay gameplay) throws AssetFormatException {
+        // The general decoder checks the 64-byte layout and both -1 gates. Keep the existing
+        // District census exact until there is evidence to enroll a different set of anchors.
+        var result = Rac1VersaTargets.discover(gameplay, PLACEMENTS, Rac1VersaTargets.GateEvidence.NONE);
+        require(result.value().entries().equals(PLACEMENTS.entries())
+                && result.coverage().size() == PLACEMENTS.entries().size(),
+                "Unverified Rilgar Versa census: " + result.coverage());
+        for (int index = 0; index < PLACEMENTS.entries().size(); index++) {
+            var moby = gameplay.mobys().get(PLACEMENTS.entries().get(index).row());
+            require(moby.parameterIndex() == PARAMETERS.get(index) && moby.scale() == 1,
+                    "Unexpected Rilgar Versa parameter index or scale at row " + moby.row());
         }
-        require(index == PLACEMENTS.entries().size(), "Missing Rilgar Versa placement");
-        return PLACEMENTS;
+        // Prepared collision and presentation both use the canonical District catalog.
+        return new Data<>(PLACEMENTS, result.coverage());
     }
 
     static void requireEdition(Rac1DiscRevision revision, String bakedDigest) throws AssetFormatException {
