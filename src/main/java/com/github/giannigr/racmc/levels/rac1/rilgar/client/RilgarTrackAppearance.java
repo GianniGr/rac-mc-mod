@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.levels.rac1.rilgar.client;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.presentation.level.NovalisLevelViewAccess;
+import com.github.giannigr.racmc.presentation.level.NovalisTerrainAppearance;
 import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarRaceCourse;
 import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarTrackBlock;
 import java.util.ArrayList;
@@ -98,7 +99,7 @@ public final class RilgarTrackAppearance {
         @Override
         public ModelData getModelData(BlockAndTintGetter level, BlockPos pos, BlockState state, ModelData modelData) {
             var current = coverage;
-            if (current != null && level.getLightEngine() == current.level.getLightEngine()) {
+            if (current != null && NovalisTerrainAppearance.matchesCoveredWorld(level, current.level.getLightEngine())) {
                 return modelData;
             }
             var boxes = RilgarTrackBlock.authoredShape(pos).toAabbs();

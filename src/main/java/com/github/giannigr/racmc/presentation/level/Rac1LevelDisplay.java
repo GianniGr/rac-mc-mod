@@ -111,10 +111,15 @@ public final class Rac1LevelDisplay {
         long generation = media.generation();
         if (!LOAD.matches(level, generation)) {
             retire();
-            var liquid = NovalisExteriorWater.volume(level);
-            media.configuredPath().ifPresent(path ->
-                    LOAD.start(level, generation, () -> prepare(presentation, media, path, generation, liquid)));
+            startLoad(level, media, generation, presentation);
         }
+    }
+
+    private static void startLoad(ClientLevel level, Rac1MediaManager media, long generation,
+                                  Rac1LevelPresentation presentation) {
+        var liquid = NovalisExteriorWater.volume(level);
+        media.configuredPath().ifPresent(path ->
+                LOAD.start(level, generation, () -> prepare(presentation, media, path, generation, liquid)));
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -170,13 +175,18 @@ public final class Rac1LevelDisplay {
         if (renderer != client.levelRenderer) return;
         var view = ((NovalisLevelViewAccess) renderer).racmc$novalisViewArea();
         if (view == null || view.getLevelHeightAccessor() != level) return;
-        if (LOAD.status(level, generation) == Status.UNAVAILABLE) {
+        if (LOAD.failed(level, generation)) {
             return;
         }
         var shader = NovalisLevelShader.program();
         if (shader == null) {
-            LOAD.unavailable(level, generation);
-            releaseRender();
+            if (LOAD.programMissing(level, generation)) {
+                releaseRender();
+            }
+            return;
+        }
+        if (LOAD.programRestored(level, generation)) {
+            startLoad(level, media, generation, presentation);
             return;
         }
         try {
@@ -193,7 +203,7 @@ public final class Rac1LevelDisplay {
                 if (!current(level, media, generation)) {
                     retire();
                 } else if (render.ready()) {
-                    if (render.draw(event, shader, !opaque) && current(level, media, generation)) {
+                    if (render.draw(event, shader, !opaque) && opaque && current(level, media, generation)) {
                         LOAD.opaqueDrawn(level, generation);
                         presentation.hooks().opaqueDrawn(level, renderer, render);
                         NovalisTerrainAppearance.cover(level, renderer, presentation.nativeArtBounds());

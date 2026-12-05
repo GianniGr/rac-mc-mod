@@ -55,6 +55,71 @@ class NovalisLevelLoadTest {
     }
 
     @Test
+    void missingProgramReopensTheExactVisitOnceAndRequiresANewOpaqueDraw() throws Exception {
+        Object level = new Object();
+        try (var load = new NovalisLevelLoad<String>()) {
+            load.start(level, 7, () -> "initial");
+            assertEquals("initial", await(load, level, 7));
+            load.opaqueDrawn(level, 7);
+            assertEquals(Status.READY, load.status(level, 7));
+
+            assertTrue(load.programMissing(level, 7), "First missing frame must retire coverage and GPU work");
+            assertFalse(load.programMissing(level, 7), "Later missing frames must not retire again");
+            assertFalse(load.failed(level, 7));
+            assertTrue(load.matches(level, 7), "Tick must not reopen the waiting visit");
+            load.start(level, 7, () -> fail("Must wait for the observed program"));
+            load.opaqueDrawn(level, 7);
+            assertNull(load.poll(level, 7));
+            assertEquals(Status.UNAVAILABLE, load.status(level, 7), "Fallback remains visible");
+
+            assertFalse(load.programRestored(new Object(), 7));
+            assertFalse(load.programRestored(level, 8));
+            assertTrue(load.programRestored(level, 7));
+            load.start(level, 7, () -> "recovered");
+            assertFalse(load.programRestored(level, 7));
+            load.opaqueDrawn(level, 7);
+            assertEquals(Status.PREPARING, load.status(level, 7));
+            assertEquals("recovered", await(load, level, 7));
+            assertEquals(Status.PREPARING, load.status(level, 7), "Prepared art must not hide fallback");
+            load.opaqueDrawn(level, 7);
+            assertEquals(Status.READY, load.status(level, 7));
+        }
+    }
+
+    @Test
+    void missingProgramDiscardsLateCompletionAndInvalidationClearsTheWait() throws Exception {
+        var started = new CountDownLatch(1);
+        var allowFinish = new CountDownLatch(1);
+        Object level = new Object();
+        try (var load = new NovalisLevelLoad<String>()) {
+            load.start(level, 7, () -> {
+                started.countDown();
+                for (;;) {
+                    try {
+                        assertTrue(allowFinish.await(5, TimeUnit.SECONDS));
+                        return "cancelled";
+                    } catch (InterruptedException cancelled) {
+                        continue;
+                    }
+                }
+            });
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                assertTrue(load.programMissing(level, 7));
+                assertNull(load.poll(level, 7));
+                load.invalidate();
+                assertFalse(load.programRestored(level, 7), "Reload or logout invalidates the wait");
+                load.start(level, 7, () -> "fresh after invalidation");
+                assertFalse(load.programRestored(level, 7));
+            } finally {
+                allowFinish.countDown();
+            }
+            assertEquals("fresh after invalidation", await(load, level, 7));
+            assertNull(load.poll(level, 7));
+        }
+    }
+
+    @Test
     void cancelledWorkerCannotPublishAndOnlyNewestRequestStaysQueued() throws Exception {
         var started = new CountDownLatch(1);
         var allowFinish = new CountDownLatch(1);
@@ -99,6 +164,10 @@ class NovalisLevelLoadTest {
             load.start(level, 1, () -> { throw new IllegalStateException(); });
             assertInstanceOf(IllegalStateException.class,
                     assertThrows(ExecutionException.class, () -> await(load, level, 1)).getCause());
+            load.unavailable(level, 1); // The render callback latches an observed preparation or draw error.
+            assertTrue(load.failed(level, 1));
+            assertFalse(load.programMissing(level, 1));
+            assertFalse(load.programRestored(level, 1));
             load.start(level, 1, () -> fail("Failed visits must not retry every frame"));
             assertNull(load.poll(level, 1));
             load.start(level, 2, () -> "new media");
