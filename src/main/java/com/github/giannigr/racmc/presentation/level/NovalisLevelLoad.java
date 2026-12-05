@@ -20,6 +20,7 @@ final class NovalisLevelLoad<T> implements AutoCloseable {
     private long generation;
     private Future<T> pending;
     private Status status = Status.PREPARING;
+    private boolean waitingForProgram;
     private boolean closed;
 
     NovalisLevelLoad() {
@@ -35,18 +36,46 @@ final class NovalisLevelLoad<T> implements AutoCloseable {
     }
 
     Status status(Object expectedLevel, long expectedGeneration) {
-        return matches(expectedLevel, expectedGeneration) ? status : Status.PREPARING;
+        if (!matches(expectedLevel, expectedGeneration)) {
+            return Status.PREPARING;
+        }
+        return waitingForProgram ? Status.UNAVAILABLE : status;
     }
 
     void opaqueDrawn(Object expectedLevel, long expectedGeneration) {
-        if (matches(expectedLevel, expectedGeneration) && pending == null && status == Status.PREPARING) {
+        if (matches(expectedLevel, expectedGeneration) && !waitingForProgram
+                && pending == null && status == Status.PREPARING) {
             status = Status.READY;
         }
+    }
+
+    boolean failed(Object expectedLevel, long expectedGeneration) {
+        return matches(expectedLevel, expectedGeneration) && status == Status.UNAVAILABLE;
+    }
+
+    /** Keeps tick-side deduplication in place for this identity while the shader is absent. */
+    boolean programMissing(Object expectedLevel, long expectedGeneration) {
+        if (!matches(expectedLevel, expectedGeneration) || waitingForProgram || status == Status.UNAVAILABLE) {
+            return false;
+        }
+        waitingForProgram = true;
+        cancelPending();
+        return true;
+    }
+
+    /** Reopens just the waiting request, once a render callback actually sees the program again. */
+    boolean programRestored(Object expectedLevel, long expectedGeneration) {
+        if (!matches(expectedLevel, expectedGeneration) || !waitingForProgram) {
+            return false;
+        }
+        invalidate();
+        return true;
     }
 
     void unavailable(Object expectedLevel, long expectedGeneration) {
         if (matches(expectedLevel, expectedGeneration)) {
             cancelPending();
+            waitingForProgram = false;
             status = Status.UNAVAILABLE;
         }
     }
@@ -74,6 +103,7 @@ final class NovalisLevelLoad<T> implements AutoCloseable {
     void invalidate() {
         level = null;
         status = Status.PREPARING;
+        waitingForProgram = false;
         cancelPending();
     }
 
