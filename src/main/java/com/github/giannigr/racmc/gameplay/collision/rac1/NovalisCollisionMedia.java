@@ -6,6 +6,8 @@ import com.github.giannigr.racmc.games.rac1.asset.level.KerwanTowerMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.NovalisCaveWallMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.NovalisChairmanBridgeMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.NovalisWaterworksMedia;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EncounterSources;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1Gameplay.Moby;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1Gameplay.Point;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelReader;
@@ -22,10 +24,12 @@ import com.github.giannigr.racmc.gameplay.collision.Rac1ExplosiveHits;
 import com.github.giannigr.racmc.gameplay.collision.TriangleMesh;
 import com.github.giannigr.racmc.games.rac1.disc.DiscFormatException;
 import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaLease;
+import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.SourceNamespace;
 import com.github.giannigr.racmc.levels.loading.LevelLoader;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Coverage;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Data;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Game;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.LevelId;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.MediaMatch;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Slice;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Support;
@@ -256,6 +260,7 @@ public final class NovalisCollisionMedia {
                 ? prepareDistrictDiscovery(source, profile, collision) : Data.of(Optional.<AuthoredVersaTargets>empty());
         var standing = prepareStandingTaxi(profile, collision, lease);
         var coverage = new ArrayList<>(rilgar.coverage());
+        coverage.addAll(prepareEncounterCoverage(source, profile));
         if (profile == RilgarCollisionProfile.DISTRICT) {
             coverage.add(new Coverage("rilgar-taxi/legacy-seated", Support.PLAYABLE,
                     "Existing seated service retains its world and dock checks"));
@@ -272,6 +277,25 @@ public final class NovalisCollisionMedia {
                 prepareFloat(profile, collision, lease),
                 includeKerwanTower ? prepareKerwanTower(profile, collision, lease) : List.of(), coverage);
         return new Data<>(prepared, prepared.coverage());
+    }
+
+    static List<Coverage> prepareEncounterCoverage(Rac1LevelReader.Source source, OriginalCollisionProfile profile)
+            throws IOException {
+        if (source.slice() != Slice.SERVER_COLLISION || source.level() != Rac1ArtLevel.NOVALIS
+                || !profile.level().equals(NovalisLevel.LEVEL)) return List.of();
+        var lease = source.lease();
+        List<Coverage> report;
+        try {
+            report = Rac1EncounterSources.novalis(source.gameplay(),
+                    new SourceNamespace(LevelId.rac1(source.level()), lease.discKey()));
+        } catch (InterruptedIOException cancelled) {
+            throw cancelled;
+        } catch (AssetFormatException | DiscFormatException | WadFormatException | IOException failure) {
+            report = List.of(new Coverage("novalis-encounters/source", Support.UNRESOLVED,
+                    "Encounter source could not be read"));
+        }
+        lease.checkValid();
+        return report;
     }
 
     private static Coverage standingCoverage(boolean verified, boolean enabled) {

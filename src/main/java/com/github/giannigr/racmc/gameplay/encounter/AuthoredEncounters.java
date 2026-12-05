@@ -1,0 +1,236 @@
+package com.github.giannigr.racmc.gameplay.encounter;
+
+import com.github.giannigr.racmc.gameplay.enemy.AmoeboidFamily;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.Link;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.LinkState;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.MobyGroup;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.SpawnStatus;
+import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.AuthoredKey;
+import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.AuthoredKind;
+import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.MemberInstance;
+import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.MemberRetired;
+import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.MemberSpec;
+import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.Retirement;
+import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.SourceNamespace;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+/** Server-thread encounter transitions. No staging report is an admitted definition. */
+public final class AuthoredEncounters {
+    private AuthoredEncounters() {}
+
+    public record Group(SourceNamespace source, AuthoredKey key) {
+        public Group {
+            if (key.kind() != AuthoredKind.GROUP || !key.level().equals(source.level())) {
+                throw new IllegalArgumentException("Invalid authored group scope");
+            }
+        }
+    }
+
+    /** A full, fitted volume supplied by the admitted profile, in server world coordinates. */
+    public record Definition(Group group, List<MemberSpec> members, Optional<AABB> verifiedVolume) {
+        public Definition {
+            members = List.copyOf(members);
+            if (members.isEmpty() || members.stream().anyMatch(member ->
+                    !member.source().namespace().equals(group.source()))
+                    || members.stream().map(MemberSpec::source).distinct().count() != members.size()) {
+                throw new IllegalArgumentException("Invalid authored membership");
+            }
+            verifiedVolume.ifPresent(volume -> {
+                if (!finite(volume.minX, volume.minY, volume.minZ, volume.maxX, volume.maxY, volume.maxZ)
+                        || volume.minX >= volume.maxX || volume.minY >= volume.maxY || volume.minZ >= volume.maxZ) {
+                    throw new IllegalArgumentException("Invalid activation volume");
+                }
+            });
+        }
+    }
+
+    public enum Role { REQUIRED, SPLIT_SLOT }
+
+    public record Binding(MemberInstance instance, Role role) {
+        public Binding {
+            Objects.requireNonNull(instance);
+            Objects.requireNonNull(role);
+        }
+    }
+
+    /**
+     * Live observations from the server owner. A member is usable only with exact loaded
+     * ownership, normal clearance and a current ELIGIBLE spawn decision. Never load a chunk here.
+     */
+    public interface Live {
+        boolean owns(Group group, UUID installation, long attempt);
+        Optional<SpawnStatus> loadedAndClear(Group group, MemberInstance instance);
+    }
+
+    public static Optional<Attempt> activate(Definition definition, Live live, UUID installation, long attempt,
+            Vec3 verifiedFeet, List<Binding> loaded) {
+        var group = definition.group();
+        Objects.requireNonNull(installation);
+        if (attempt < 0 || !live.owns(group, installation, attempt)
+                || !finite(verifiedFeet.x, verifiedFeet.y, verifiedFeet.z)
+                || definition.verifiedVolume().filter(volume -> volume.contains(verifiedFeet)).isEmpty()) {
+            return Optional.empty();
+        }
+        var slots = new HashMap<MemberSpec, Slot>();
+        for (var binding : loaded) {
+            var instance = binding.instance();
+            var state = binding.role() == Role.REQUIRED ? State.REQUIRED : State.DORMANT;
+            if (!installation.equals(instance.installation()) || attempt != instance.attempt()
+                    || !admitted(live, group, instance)
+                    || slots.putIfAbsent(instance.member(), new Slot(instance, state, true)) != null) {
+                return Optional.empty();
+            }
+        }
+        if (!slots.keySet().equals(new HashSet<>(definition.members()))
+                || slots.values().stream().noneMatch(slot -> slot.state() == State.REQUIRED)) {
+            return Optional.empty();
+        }
+        return Optional.of(new Attempt(group, installation, attempt, slots, live));
+    }
+
+    private enum State { REQUIRED, DORMANT, DEFEATED }
+    private record Slot(MemberInstance instance, State state, boolean bound) {}
+
+    /** Proof emitted only by an accepted final combat transition. */
+    public static final class Completion {
+        private final Group group;
+
+        private Completion(Group group) { this.group = group; }
+
+        public Group group() { return group; }
+    }
+
+    public record Transition(Optional<Completion> completion) {}
+    public record Hit(AmoeboidFamily.HitResult family, Transition encounter) {}
+
+    /** One server-owned attempt. The caller allocates unique attempt IDs for the group within the installation. */
+    public static final class Attempt {
+        private final Group group;
+        private final UUID installation;
+        private final long attempt;
+        private final Map<MemberSpec, Slot> slots;
+        private final Live live;
+        private final Thread owner = Thread.currentThread();
+        private boolean complete;
+        private boolean retired;
+
+        private Attempt(Group group, UUID installation, long attempt, Map<MemberSpec, Slot> slots, Live live) {
+            this.group = group;
+            this.installation = installation;
+            this.attempt = attempt;
+            this.slots = slots;
+            this.live = live;
+        }
+
+        /** Rebind a lost slot through ordinary loading. This preserves any outstanding obligation. */
+        public boolean rebind(MemberInstance instance) {
+            if (!current()) return false;
+            var slot = slots.get(instance.member());
+            if (slot == null || slot.bound() || slot.state() == State.DEFEATED
+                    || !installation.equals(instance.installation()) || attempt != instance.attempt()
+                    || instance.incarnation() <= slot.instance().incarnation() || !admitted(live, group, instance)) {
+                return false;
+            }
+            slots.put(instance.member(), new Slot(instance, slot.state(), true));
+            return true;
+        }
+
+        /** Ordinary terminal events from any admitted family; split endings require the atomic adapter below. */
+        public Optional<Transition> retire(MemberRetired event) {
+            if (!current()) return Optional.empty();
+            var instance = event.instance();
+            var slot = exactBound(instance);
+            if (slot == null || event.reason() == Retirement.SPLIT) return Optional.empty();
+            if (event.reason() == Retirement.UNLOAD || event.reason() == Retirement.DESPAWN) {
+                slots.put(instance.member(), new Slot(instance, slot.state(), false));
+                return Optional.of(new Transition(Optional.empty()));
+            }
+            if (slot.state() != State.REQUIRED || !admitted(live, group, instance)) return Optional.empty();
+            return Optional.of(finish(instance, List.of()));
+        }
+
+        /**
+         * Consume the owner's current family snapshots and accepted hit on the server thread.
+         * Apply the returned family snapshots before processing another event or publishing intents.
+         */
+        public Optional<Hit> damage(AmoeboidFamily.AcceptedHit hit, Link<MobyGroup> sourceGroup,
+                Map<MemberInstance, AmoeboidFamily.Body> bodies) {
+            if (!current()) return Optional.empty();
+            var victim = hit.victim();
+            var slot = exactBound(victim);
+            if (slot == null || slot.state() != State.REQUIRED || !admitted(live, group, victim)) return Optional.empty();
+            var parent = body(bodies, victim);
+            if (parent == null) return Optional.empty();
+            var ordered = splitOrder(sourceGroup, victim.member());
+            if (ordered.isEmpty()) return Optional.empty();
+            var pool = new ArrayList<AmoeboidFamily.Body>();
+            for (var member : ordered.orElseThrow()) {
+                var child = slots.get(member);
+                if (child == null || child.state() != State.DORMANT
+                        || !child.bound() || !admitted(live, group, child.instance())) continue;
+                var candidate = body(bodies, child.instance());
+                if (candidate != null) pool.add(candidate);
+            }
+            return AmoeboidFamily.damage(parent, hit, pool).map(result -> {
+                var children = result.launches().stream().map(launch -> launch.next().instance()).toList();
+                return new Hit(result, finish(result.parent().event().instance(), children));
+            });
+        }
+
+        private Transition finish(MemberInstance parent, List<MemberInstance> children) {
+            slots.put(parent.member(), new Slot(parent, State.DEFEATED, false));
+            for (var child : children) {
+                slots.put(child.member(), new Slot(child, State.REQUIRED, true));
+            }
+            complete = slots.values().stream().noneMatch(slot -> slot.state() == State.REQUIRED);
+            return new Transition(complete ? Optional.of(new Completion(group)) : Optional.empty());
+        }
+
+        private Slot exactBound(MemberInstance instance) {
+            var slot = slots.get(instance.member());
+            return slot != null && slot.bound() && slot.instance().equals(instance) ? slot : null;
+        }
+
+        private boolean current() {
+            if (Thread.currentThread() != owner) throw new IllegalStateException("Encounter used off its owner thread");
+            if (complete || retired) return false;
+            if (live.owns(group, installation, attempt)) return true;
+            retired = true;
+            return false;
+        }
+    }
+
+    private static Optional<List<MemberSpec>> splitOrder(Link<MobyGroup> sourceGroup, MemberSpec parent) {
+        if (sourceGroup.state() == LinkState.NONE && sourceGroup.operand() == -1) return Optional.of(List.of());
+        return sourceGroup.value().filter(group -> group.index() >= 0 && group.index() == sourceGroup.operand()
+                        && group.namespace().equals(parent.source().namespace()) && group.orderedMembers().contains(parent)
+                        && group.orderedMembers().stream().allMatch(member -> member.source().namespace().equals(group.namespace()))
+                        && group.orderedMembers().stream().map(MemberSpec::source).distinct().count() == group.orderedMembers().size())
+                .map(MobyGroup::orderedMembers);
+    }
+
+    private static AmoeboidFamily.Body body(Map<MemberInstance, AmoeboidFamily.Body> bodies, MemberInstance instance) {
+        var body = bodies.get(instance);
+        return body != null && body.instance().equals(instance) ? body : null;
+    }
+
+    private static boolean admitted(Live live, Group group, MemberInstance instance) {
+        return live.loadedAndClear(group, instance).filter(status -> status == SpawnStatus.ELIGIBLE).isPresent();
+    }
+
+    private static boolean finite(double... values) {
+        for (double value : values) {
+            if (!Double.isFinite(value)) return false;
+        }
+        return true;
+    }
+}
