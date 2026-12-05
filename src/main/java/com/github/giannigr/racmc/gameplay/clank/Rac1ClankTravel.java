@@ -4,7 +4,6 @@ import com.github.giannigr.racmc.gameplay.crank.CrankNetwork;
 import com.github.giannigr.racmc.gameplay.crank.CrankServer;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.gameplay.gold.Rac1GoldBoltStage;
-import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCablePose;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCableTravel;
 import com.github.giannigr.racmc.gameplay.traversal.walljump.WallJumpTraversal;
 import com.github.giannigr.racmc.gameplay.swingshot.SwingshotNetwork;
@@ -22,7 +21,7 @@ public final class Rac1ClankTravel {
     public static void prediction(Predicate<Player> delegate) {prediction=java.util.Objects.requireNonNull(delegate);}
     public static Result replace(Player player) {
         if (player.level().isClientSide()) {
-            if (KerwanCablePose.of(player) != KerwanCablePose.IDLE
+            if (KerwanCableTravel.replacesClientTravel(player)
                     || SwingshotNetwork.ownsClientTravel(player) || CrankNetwork.ownsClientTravel(player)) {
                 WallJumpTraversal.predict(player, true);
                 return Result.OTHER_REPLACEMENT;
