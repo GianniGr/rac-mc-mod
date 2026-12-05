@@ -80,8 +80,7 @@ public final class Rac1LedgeMirror {
         var current = playback.current();
         boolean opensEpoch = current == null || frame.epoch() != current.epoch();
         if (!opensEpoch && offered != channel) return;
-        playback.arbitrate(!compatible() || wallBlocks(frame));
-        if (!playback.receive(frame, serial)) return;
+        if (!playback.receive(frame, serial, !compatible() || wallBlocks(frame))) return;
         if (opensEpoch) {
             serial = -1;
             channel = offered;

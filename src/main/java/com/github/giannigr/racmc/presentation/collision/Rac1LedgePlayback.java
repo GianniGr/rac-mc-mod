@@ -9,27 +9,25 @@ import org.jetbrains.annotations.Nullable;
 final class Rac1LedgePlayback {
     private @Nullable Frame current;
     private @Nullable Frame applied;
-    private boolean interrupted;
     private boolean usable;
 
     @Nullable Frame current() {
         return current;
     }
 
-    boolean receive(Frame frame, long sentSerial) {
+    boolean receive(Frame frame, long sentSerial, boolean blocked) {
         boolean opensEpoch = current == null || frame.epoch() != current.epoch();
         if (current != null && (!frame.follows(current) || !opensEpoch && !sameScope(frame, current))) return false;
         if (opensEpoch ? frame.phase() != Phase.IDLE || frame.acknowledged() != -1 : frame.acknowledged() > sentSerial) {
             return false;
         }
-        if (opensEpoch || frame.phase() == Phase.IDLE) applied = null;
+        if (blocked || opensEpoch || frame.phase() == Phase.IDLE) applied = null;
         current = frame;
-        usable = !interrupted;
+        usable = !blocked;
         return true;
     }
 
     void arbitrate(boolean blocked) {
-        interrupted = blocked;
         // Freeing the incumbent does not reauthorize frames seen before or during its ownership.
         if (blocked) retire();
     }
