@@ -17,6 +17,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -29,7 +30,7 @@ import org.jetbrains.annotations.Nullable;
 
 /** Provides visible recovery surfaces until the current exterior's original art has drawn. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
-final class NovalisTerrainAppearance {
+public final class NovalisTerrainAppearance {
     private static final ModelProperty<Boolean> HIDDEN = new ModelProperty<>();
     private static volatile Coverage coverage;
 
@@ -53,6 +54,16 @@ final class NovalisTerrainAppearance {
         coverage = null;
         if (previous != null && previous.isLive()) {
             previous.rebuild();
+        }
+    }
+
+    /** A chunk build view must identify the covered world before hiding native geometry. */
+    public static boolean matchesCoveredWorld(BlockAndTintGetter view, LevelLightEngine coveredEngine) {
+        try {
+            return view.getLightEngine() == coveredEngine;
+        } catch (UnsupportedOperationException unsupported) {
+            // Some worker views expose light values but cannot supply the live light engine.
+            return false;
         }
     }
 
@@ -89,7 +100,7 @@ final class NovalisTerrainAppearance {
         }
     }
 
-    private static final class FallbackModel extends BakedModelWrapper<BakedModel> {
+    static final class FallbackModel extends BakedModelWrapper<BakedModel> {
         FallbackModel(BakedModel original) {
             super(original);
         }
@@ -98,7 +109,7 @@ final class NovalisTerrainAppearance {
         public ModelData getModelData(BlockAndTintGetter level, BlockPos pos, BlockState state, ModelData modelData) {
             ModelData data = super.getModelData(level, pos, state, modelData);
             var covered = coverage;
-            return covered != null && level.getLightEngine() == covered.level.getLightEngine()
+            return covered != null && matchesCoveredWorld(level, covered.level.getLightEngine())
                     && covered.bounds.isInside(pos)
                     && NovalisTerrainBlock.hasRetailSurface(state)
                     ? data.derive().with(HIDDEN, true).build() : data;
