@@ -472,12 +472,11 @@ public final class NovalisPlatforms extends SavedData {
         ServerLevel level = player.serverLevel();
         if (KerwanTowerPreview.supports(player)) return true;
         var registration = LEVEL_ROUTES.get(level.dimension());
-        if (!eligible(player)) return false;
-        if (registration != null && registration.ready(level) && get(level, registration).hasDeckFooting(level, player)) {
-            return true;
-        }
+        if (registration != null && !registration.ready(level)) registration = null;
         var staged = controlled(level);
-        return staged != null && get(level, staged).hasDeckFooting(level, player);
+        if ((registration == null && staged == null) || !eligible(player)) return false;
+        return registration != null && get(level, registration).hasDeckFooting(level, player)
+                || staged != null && get(level, staged).hasDeckFooting(level, player);
     }
 
     private boolean hasDeckFooting(ServerLevel level, ServerPlayer player) {

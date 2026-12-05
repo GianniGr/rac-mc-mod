@@ -265,6 +265,7 @@ class ControlledLiftInstallTest {
             }
         };
         var caller = allocate(TickPlayer.class);
+        field(Entity.class, "level").set(caller, level);
         field(net.minecraft.world.entity.player.Player.class, "abilities").set(caller, new Abilities());
         level.players = List.of(caller);
         place(caller, new Vec3(70, 30, -22));
@@ -322,6 +323,10 @@ class ControlledLiftInstallTest {
             assertEquals(route.stop(true), view.position());
             assertEquals(upperCall, caller.position());
             assertEquals(List.of(view), level.entities);
+            assertFalse(NovalisPlatforms.hasCurrentDeckFooting(caller));
+            place(caller, view.position());
+            assertTrue(NovalisPlatforms.hasCurrentDeckFooting(caller),
+                    "A live controlled deck supplies footing without a built-in dimension route");
             assertEquals(fit.layoutDigest(), level.saved.save(new CompoundTag(), null).getCompound("41").getString("Layout"));
         } finally {
             NovalisPlatforms.onLevelUnload(unload);
