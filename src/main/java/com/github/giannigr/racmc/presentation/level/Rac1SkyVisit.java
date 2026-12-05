@@ -1,16 +1,19 @@
 package com.github.giannigr.racmc.presentation.level;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ThreadLocalRandom;
 import org.jetbrains.annotations.Nullable;
 
 /** The client-level identity outlives shader reloads; worker results and GPU resources do not. */
 final class Rac1SkyVisit implements AutoCloseable {
     private final Object level;
     private final long generation;
+    private final long seed = ThreadLocalRandom.current().nextLong();
     private long ticks;
     private long sampledCounter = 1;
     private boolean drawn;
     private boolean gpuFailed;
+    private boolean closed;
     private CompletableFuture<Rac1SkyPlan> preparation = new CompletableFuture<>();
     private @Nullable Rac1SkyRender resident;
 
@@ -20,10 +23,12 @@ final class Rac1SkyVisit implements AutoCloseable {
     }
 
     boolean matches(Object expectedLevel, long expectedGeneration) {
-        return level == expectedLevel && generation == expectedGeneration;
+        return !closed && level == expectedLevel && generation == expectedGeneration;
     }
 
     CompletableFuture<Rac1SkyPlan> preparation() { return preparation; }
+
+    long seed() { return seed; }
 
     void tick(boolean running) {
         if (running) ticks++;
@@ -40,26 +45,31 @@ final class Rac1SkyVisit implements AutoCloseable {
     void drawn() { drawn = true; }
 
     @Nullable Rac1SkyRender resident() {
-        if (resident == null && !gpuFailed) {
+        if (resident == null && !gpuFailed && !closed) {
             var plan = preparation.getNow(null);
-            if (plan != null && plan.complete()) resident = new Rac1SkyRender(plan);
+            if (plan != null) resident = new Rac1SkyRender(plan);
         }
         return resident;
     }
 
     void gpuFailed() {
         gpuFailed = true;
-        close();
+        releaseResident();
     }
 
     void reload() {
-        close();
+        releaseResident();
         preparation = new CompletableFuture<>();
         gpuFailed = false;
         drawn = false;
     }
 
     @Override public void close() {
+        closed = true;
+        releaseResident();
+    }
+
+    private void releaseResident() {
         try (var retired = resident) {
             resident = null;
         }

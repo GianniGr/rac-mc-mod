@@ -5,9 +5,13 @@ import static org.lwjgl.opengl.GL32C.*;
 import com.mojang.blaze3d.pipeline.MainTarget;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
+import java.nio.ByteBuffer;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import net.minecraft.client.renderer.ShaderInstance;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4fc;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL33C;
@@ -18,9 +22,13 @@ import org.lwjgl.system.MemoryUtil;
 final class Rac1SkyRender implements AutoCloseable {
     private static final int SKY_BUFFERS = GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT;
     private final Rac1SkyPlan plan;
+    private final @Nullable Rac1SkyPlan.Stars stars;
     private final Map<Integer, Integer> textures = new HashMap<>();
     private int vao;
     private int vertices;
+    private int starVao;
+    private int starVertices;
+    private @Nullable ByteBuffer starStaging;
     private int framebuffer;
     private int color;
     private int depth;
@@ -29,21 +37,22 @@ final class Rac1SkyRender implements AutoCloseable {
 
     Rac1SkyRender(Rac1SkyPlan plan) {
         this.plan = plan;
+        this.stars = plan.stars();
     }
 
     boolean draw(RenderTarget main, ShaderInstance shader, ShaderInstance vanilla, Matrix4fc view, Matrix4fc projection,
-                 long counter, boolean firstFrame) {
+                 long counter, boolean firstFrame, BooleanSupplier current) {
         RenderSystem.assertOnRenderThread();
-        if (!plan.complete() || !supportedTarget(main) || !view.isFinite() || !projection.isFinite()
-                || projection.m23() != -1 || projection.m33() != 0 || glGetError() != GL_NO_ERROR) return false;
+        if (!supportedTarget(main) || !view.isFinite() || !supportedProjection(projection)
+                || glGetError() != GL_NO_ERROR) return false;
         int program = shader.getId();
         int currentProgram = glGetInteger(GL_CURRENT_PROGRAM);
         if (currentProgram != 0 && currentProgram != vanilla.getId()) return false;
         if (!glIsProgram(program) || glGetProgrami(program, GL_LINK_STATUS) != GL_TRUE) return false;
         int matrix = glGetUniformLocation(program, "SkyViewProjection");
-        int textured = glGetUniformLocation(program, "Textured");
+        int passMode = glGetUniformLocation(program, "SkyPass");
         int sampler = glGetUniformLocation(program, "Sampler0");
-        if (matrix < 0 || textured < 0 || sampler < 0
+        if (matrix < 0 || passMode < 0 || sampler < 0
                 || glGetAttribLocation(program, "Position") != 0 || glGetAttribLocation(program, "UV0") != 1
                 || glGetAttribLocation(program, "Color") != 2) return false;
 
@@ -54,6 +63,7 @@ final class Rac1SkyRender implements AutoCloseable {
             glBindFramebuffer(GL_READ_FRAMEBUFFER, main.frameBufferId);
             if (glGetInteger(GL_READ_BUFFER) != GL_COLOR_ATTACHMENT0) return false;
             upload();
+            var starRuns = uploadStarFrame(view, projection, main.width, main.height, counter - 1);
             prepareTarget(main.width, main.height);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
             blit();
@@ -69,27 +79,30 @@ final class Rac1SkyRender implements AutoCloseable {
             glDisable(GL_CULL_FACE);
             glDisable(GL_DITHER);
             glEnablei(GL_BLEND, 0);
-            Rac1SkyGlState.blend(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA,
-                    GL_FUNC_ADD, GL_FUNC_ADD);
+            shellBlend();
             glUseProgram(program);
             glUniform1i(sampler, 0);
             glBindVertexArray(vao);
             var values = stack.mallocFloat(16);
             int currentShell = -1;
             for (var pass : plan.passes()) {
-                // The complete-plan check excludes the P227 Stars slot until its additive draws are integrated.
+                if (pass instanceof Rac1SkyPlan.Stars) {
+                    if (!starRuns.isEmpty()) drawStars(starRuns, passMode);
+                    continue;
+                }
                 var run = (Rac1SkyPlan.Run) pass;
                 if (currentShell != run.shell()) {
                     var transform = Rac1SkyPlan.viewProjection(view, projection, run.angle(counter));
                     glUniformMatrix4fv(matrix, false, transform.get(values));
                     currentShell = run.shell();
                 }
-                glUniform1i(textured, run.gouraud() ? 0 : 1);
+                glUniform1i(passMode, run.gouraud() ? 0 : 1);
                 glDepthMask(run.gouraud()); // GL_ALWAYS must remain enabled for Gouraud far-depth writes.
                 glBindTexture(GL_TEXTURE_2D, run.gouraud() ? 0 : textures.get(run.textureSlot()));
                 glDrawArrays(GL_TRIANGLES, run.first(), run.count());
             }
             check("drawing all sky passes");
+            if (!current.getAsBoolean()) return false;
             glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, main.frameBufferId);
             blit();
@@ -128,24 +141,29 @@ final class Rac1SkyRender implements AutoCloseable {
         return width > 0 && height > 0 && width == viewWidth && height == viewHeight;
     }
 
+    static boolean supportedProjection(Matrix4fc projection) {
+        // GameRenderer multiplies view bob and screen effects into the frame projection.
+        return projection.isFinite() && (projection.m03() != 0 || projection.m13() != 0 || projection.m23() != 0);
+    }
+
     private void upload() {
         if (vao != 0) return;
         vao = glGenVertexArrays();
         vertices = glGenBuffers();
-        glBindVertexArray(vao);
-        glBindBuffer(GL_ARRAY_BUFFER, vertices);
+        bindLayout(vao, vertices);
         var buffer = MemoryUtil.memAlloc(plan.vertices().length);
         try {
             glBufferData(GL_ARRAY_BUFFER, buffer.put(plan.vertices()).flip(), GL_STATIC_DRAW);
         } finally {
             MemoryUtil.memFree(buffer);
         }
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 3, GL_FLOAT, false, Rac1SkyPlan.VERTEX_BYTES, 0L);
-        glEnableVertexAttribArray(1);
-        glVertexAttribPointer(1, 2, GL_FLOAT, false, Rac1SkyPlan.VERTEX_BYTES, 12L);
-        glEnableVertexAttribArray(2);
-        glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, true, Rac1SkyPlan.VERTEX_BYTES, 20L);
+        if (stars != null) {
+            starVao = glGenVertexArrays();
+            starVertices = glGenBuffers();
+            bindLayout(starVao, starVertices);
+            int size = stars.capacity() * Rac1SkyBillboards.VERTICES_PER_STAR * Rac1SkyPlan.VERTEX_BYTES;
+            starStaging = MemoryUtil.memAlloc(size);
+        }
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         for (var entry : plan.textures().entrySet()) {
             int id = glGenTextures();
@@ -161,6 +179,56 @@ final class Rac1SkyRender implements AutoCloseable {
             }
         }
         check("uploading the sky");
+    }
+
+    private static void bindLayout(int vao, int buffer) {
+        glBindVertexArray(vao);
+        glBindBuffer(GL_ARRAY_BUFFER, buffer);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, false, Rac1SkyPlan.VERTEX_BYTES, 0L);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 2, GL_FLOAT, false, Rac1SkyPlan.VERTEX_BYTES, 12L);
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, true, Rac1SkyPlan.VERTEX_BYTES, 20L);
+    }
+
+    private List<Rac1SkyBillboards.Run> uploadStarFrame(Matrix4fc view, Matrix4fc projection,
+                                                        int width, int height, long frameIndex) {
+        if (stars == null) return List.of();
+        var frame = stars.simulation().frame(frameIndex);
+        if (frame.beforeShell() != stars.beforeShell() || frame.sprites().size() != stars.capacity()) {
+            throw new IllegalStateException("RaC1 sky star frame does not match the prepared pass");
+        }
+        var runs = Rac1SkyBillboards.write(frame, view, projection, width, height, starStaging);
+        for (var run : runs) {
+            if (!textures.containsKey(run.slot())) throw new IllegalStateException("Missing RaC1 sky star texture");
+        }
+        if (!runs.isEmpty()) {
+            glBindBuffer(GL_ARRAY_BUFFER, starVertices);
+            glBufferData(GL_ARRAY_BUFFER, starStaging, GL_STREAM_DRAW);
+            check("uploading the sky star frame");
+        }
+        return runs;
+    }
+
+    private void drawStars(List<Rac1SkyBillboards.Run> runs, int passMode) {
+        glUniform1i(passMode, 2);
+        glDepthMask(false);
+        glDisable(GL_DEPTH_TEST);
+        glBindVertexArray(starVao);
+        Rac1SkyGlState.blend(GL_ONE, GL_ONE, GL_ZERO, GL_ONE, GL_FUNC_ADD, GL_FUNC_ADD);
+        for (var run : runs) {
+            glBindTexture(GL_TEXTURE_2D, textures.get(run.slot()));
+            glDrawArrays(GL_TRIANGLES, run.first(), run.count());
+        }
+        glBindVertexArray(vao);
+        shellBlend();
+        glEnable(GL_DEPTH_TEST); // The next shell sets its own depth write mask.
+    }
+
+    private static void shellBlend() {
+        Rac1SkyGlState.blend(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA,
+                GL_FUNC_ADD, GL_FUNC_ADD);
     }
 
     private void prepareTarget(int newWidth, int newHeight) {
@@ -203,12 +271,18 @@ final class Rac1SkyRender implements AutoCloseable {
     }
 
     @Override public void close() {
-        if (vao == 0 && vertices == 0 && textures.isEmpty() && framebuffer == 0 && color == 0 && depth == 0) return;
+        if (vao == 0 && vertices == 0 && starVao == 0 && starVertices == 0 && starStaging == null
+                && textures.isEmpty() && framebuffer == 0 && color == 0 && depth == 0) return;
         RenderSystem.assertOnRenderThread();
         textures.values().forEach(id -> glDeleteTextures(id));
         textures.clear();
         if (vertices != 0) glDeleteBuffers(vertices);
         if (vao != 0) glDeleteVertexArrays(vao);
+        if (starVertices != 0) glDeleteBuffers(starVertices);
+        if (starVao != 0) glDeleteVertexArrays(starVao);
+        MemoryUtil.memFree(starStaging);
+        starStaging = null;
+        starVertices = starVao = 0;
         vertices = vao = 0;
         closeTarget();
     }

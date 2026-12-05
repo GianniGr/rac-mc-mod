@@ -140,10 +140,11 @@ public final class Rac1LevelDisplay {
                                   Rac1LevelPresentation presentation) {
         var liquid = NovalisExteriorWater.volume(level);
         var sky = skyVisit.preparation();
+        long seed = skyVisit.seed();
         media.configuredPath().ifPresent(path ->
                 LOAD.start(level, generation, () -> {
                     try {
-                        return prepare(presentation, media, path, generation, liquid, sky);
+                        return prepare(presentation, media, path, generation, liquid, sky, seed);
                     } finally {
                         sky.complete(null);
                     }
@@ -170,7 +171,9 @@ public final class Rac1LevelDisplay {
         if (resident == null) return false;
         try {
             long counter = visit.counter(partialTick, client.isPaused() || !level.tickRateManager().runsNormally());
-            if (resident.draw(client.getMainRenderTarget(), shader, vanilla, view, projection, counter, visit.firstFrame())) {
+            if (resident.draw(client.getMainRenderTarget(), shader, vanilla, view, projection, counter, visit.firstFrame(),
+                    () -> skyVisit == visit && client.level == level && generation == media.generation()
+                            && mediaAvailable(media) && presentation(level) != null)) {
                 visit.drawn();
                 return true;
             }
@@ -231,7 +234,8 @@ public final class Rac1LevelDisplay {
             return;
         }
         if (!current(level, media, generation)) {
-            releaseRender();
+            if (skyVisit != null && skyVisit.matches(level, generation)) releaseRender();
+            else retire();
             return;
         }
         var renderer = event.getLevelRenderer();
@@ -357,14 +361,14 @@ public final class Rac1LevelDisplay {
 
     static NovalisLevelScene prepare(Rac1LevelPresentation presentation, Rac1MediaManager media,
                                      Path path, long generation) throws Exception {
-        return prepare(presentation, media, path, generation, null, null);
+        return prepare(presentation, media, path, generation, null, null, 0);
     }
 
     private record ImportedArt(Rac1LevelArt art, @Nullable NovalisCrankArt cranks, @Nullable NovalisCrankAudio cues) {}
 
     private static NovalisLevelScene prepare(Rac1LevelPresentation presentation, Rac1MediaManager media,
             Path path, long generation, @Nullable NovalisWaterVolume liquid,
-            @Nullable CompletableFuture<Rac1SkyPlan> sky) throws Exception {
+            @Nullable CompletableFuture<Rac1SkyPlan> sky, long seed) throws Exception {
         var match = new MediaMatch(Optional.empty(), generation);
         try (var lease = LevelLoader.openRac1(media, path, match)) {
             var imported = LevelLoader.loadLevel(LevelId.rac1(presentation.artLevel()), Game.RAC1, Slice.CLIENT_ART,
@@ -383,7 +387,7 @@ public final class Rac1LevelDisplay {
                 Rac1SkyPlan plan = null;
                 try {
                     var sourceSky = imported.art().sky().orElse(null);
-                    if (sourceSky != null) plan = Rac1SkyPlan.prepare(imported.art().level(), sourceSky);
+                    if (sourceSky != null) plan = Rac1SkyPlan.prepare(imported.art().level(), sourceSky, seed);
                 } catch (RuntimeException failure) {
                     LogUtils.getLogger().warn("Could not prepare original level sky for {}.",
                             presentation.dimension().location(), failure);

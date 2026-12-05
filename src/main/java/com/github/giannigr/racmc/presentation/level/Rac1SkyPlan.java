@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.presentation.level;
 
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelSky;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelSkyStars;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -31,13 +32,16 @@ record Rac1SkyPlan(int backdropRgb, boolean clearEveryFrame, List<Pass> passes, 
         }
     }
 
-    /** P227: insert the ordered additive sprite commands here, even if the named shell has no runs. */
-    record Stars(Rac1LevelSky.Fx fx) implements Pass {}
+    /** Ordered additive sprites. This slot also exists if the following shell has no geometry. */
+    record Stars(Rac1LevelSkyStars simulation, int beforeShell, int capacity) implements Pass {}
 
     record Texture(int width, int height, byte[] rgba, int maxAlpha) {}
 
-    boolean complete() {
-        return passes.stream().noneMatch(Stars.class::isInstance);
+    @Nullable Stars stars() {
+        for (var pass : passes) {
+            if (pass instanceof Stars stars) return stars;
+        }
+        return null;
     }
 
     boolean backdrop(boolean firstFrame) {
@@ -49,19 +53,29 @@ record Rac1SkyPlan(int backdropRgb, boolean clearEveryFrame, List<Pass> passes, 
         return new Matrix4f(projection).mul(new Matrix4f(view).setTranslation(0, 0, 0).rotateY((float) angle));
     }
 
-    static @Nullable Rac1SkyPlan prepare(Rac1ArtLevel level, Rac1LevelSky sky) {
-        var fx = sky.fx();
-        int starsBefore = fx.starBeforeShell().orElse(-1);
-        boolean needsStars = level == Rac1ArtLevel.ARIDIA || level == Rac1ArtLevel.RILGAR_RACE_COURSE;
-        if ((needsStars || fx.spriteCapacity() > 0) && starsBefore < 0) return null;
-
+    static @Nullable Rac1SkyPlan prepare(Rac1ArtLevel level, Rac1LevelSky sky, long visitSeed) {
+        var simulation = Rac1LevelSkyStars.prepare(level, sky, visitSeed).orElse(null);
+        if (simulation == null && (Rac1LevelSkyStars.required(level) || sky.fx().spriteCapacity() > 0)) return null;
         var passes = new ArrayList<Pass>();
         var textures = new HashMap<Integer, Texture>();
         var geometry = new ByteArrayOutputStream();
         var vertex = ByteBuffer.allocate(VERTEX_BYTES).order(ByteOrder.nativeOrder());
         int textureBytes = 0;
+        Stars stars = null;
+        if (simulation != null) {
+            var firstFrame = simulation.frame(0);
+            stars = new Stars(simulation, firstFrame.beforeShell(), firstFrame.sprites().size());
+            // P227's generated slots are fixed for the visit. Validate and pack them before admitting the pass.
+            for (int slot : firstFrame.sprites().stream().mapToInt(Rac1LevelSkyStars.Sprite::textureSlot).distinct().toArray()) {
+                var decoded = sky.textures().get(slot);
+                int size = decoded.width() * decoded.height() * 4;
+                if (size > MAX_BYTES - textureBytes) return null;
+                textures.put(slot, texture(decoded, size));
+                textureBytes += size;
+            }
+        }
         for (int ordinal = 0; ordinal < sky.shells().size(); ordinal++) {
-            if (ordinal == starsBefore) passes.add(new Stars(fx));
+            if (stars != null && ordinal == stars.beforeShell()) passes.add(stars);
             var shell = sky.shells().get(ordinal);
             int currentSlot = Integer.MIN_VALUE;
             int first = geometry.size() / VERTEX_BYTES;
@@ -94,7 +108,7 @@ record Rac1SkyPlan(int backdropRgb, boolean clearEveryFrame, List<Pass> passes, 
             int end = geometry.size() / VERTEX_BYTES;
             if (end != first) passes.add(new Run(ordinal, shell.rotationPeriodTicks(), currentSlot, first, end - first));
         }
-        if (starsBefore >= sky.shells().size()) passes.add(new Stars(fx));
+        if (stars != null && stars.beforeShell() >= sky.shells().size()) passes.add(stars);
         if (geometry.size() == 0) return null;
         return new Rac1SkyPlan(sky.backdropRgb(), sky.clearEveryFrame(), List.copyOf(passes),
                 geometry.toByteArray(), Map.copyOf(textures));

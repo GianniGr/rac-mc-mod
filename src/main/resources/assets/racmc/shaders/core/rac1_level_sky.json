@@ -5,6 +5,6 @@
   "samplers": [{"name": "Sampler0"}],
   "uniforms": [
     {"name": "SkyViewProjection", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]},
-    {"name": "Textured", "type": "int", "count": 1, "values": [0]}
+    {"name": "SkyPass", "type": "int", "count": 1, "values": [0]}
   ]
 }
