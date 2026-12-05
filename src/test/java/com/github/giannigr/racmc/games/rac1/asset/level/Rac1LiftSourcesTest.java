@@ -26,7 +26,7 @@ public class Rac1LiftSourcesTest {
         return gameplay(fixture());
     }
 
-    public enum AuthoredChange { YAW, SCALE, PIVOT_Z, CYLINDER_LINK, CYLINDER_RECORD, STARTUP, BRANCH, PARAMETERS }
+    public enum AuthoredChange { YAW, SCALE, PIVOT_Z, MODE, CYLINDER_LINK, CYLINDER_RECORD, STARTUP, BRANCH, PARAMETERS }
 
     public static Rac1Gameplay alteredFirstLift(AuthoredChange change) throws Exception {
         var fixture = fixture();
@@ -35,6 +35,7 @@ public class Rac1LiftSourcesTest {
             case YAW -> fixture.putFloat(first + 0x44, 1);
             case SCALE -> fixture.putFloat(first + 0x1c, 1.5f);
             case PIVOT_Z -> fixture.putFloat(first + 0x38, 33.125f);
+            case MODE -> fixture.putInt(first + 0x60, 0x20);
             case CYLINDER_LINK -> {
                 fixture.putInt(CYLINDERS, 4);
                 volume(fixture, 3, 10, 11, 30, 3);
@@ -123,6 +124,38 @@ public class Rac1LiftSourcesTest {
     }
 
     @Test
+    void stagesExactSubPvarModeInBothEditionNamespaces() throws Exception {
+        var original = twoLiftGameplay();
+        var changed = alteredFirstLift(AuthoredChange.MODE);
+        for (String edition : List.of("PAL_V2_00", "NTSC_U_V1_00")) {
+            var namespace = new SourceNamespace(ARIDIA.level(), edition);
+            var baseline = Rac1LiftSources.scan(original, namespace, AREA);
+            var scan = Rac1LiftSources.scan(changed, namespace, AREA);
+            var first = row(scan, 17);
+            assertEquals(0x20, first.placement().mode());
+            assertTrue(first.problems().isEmpty());
+            var candidate = first.candidate().orElseThrow();
+            var zeroMode = row(baseline, 17).candidate().orElseThrow();
+            assertEquals(zeroMode.lower(), candidate.lower());
+            assertEquals(zeroMode.upper(), candidate.upper());
+            assertEquals(zeroMode.initialDock(), candidate.initialDock());
+            assertEquals(zeroMode.departure(), candidate.departure());
+            assertEquals(zeroMode.witnessExtent(), candidate.witnessExtent());
+            assertNotEquals(zeroMode.authoredFitDigest(), candidate.authoredFitDigest());
+            assertEquals(row(baseline, 41), row(scan, 41));
+            assertEquals("EXACT_FIT_PENDING", scan.coverage().get(1).detail());
+        }
+    }
+
+    @Test
+    void rejectsUnsupportedSerializedModesEvenWhenTheirLowBitsMatch() throws Exception {
+        for (int mode : new int[]{
+                0x01, 0x21, 0x100, 0x120, 0x8000, 0x8020, 0x10000, 0x10020, 0x200000, 0x80000020}) {
+            assertRejected(fixture().putInt(placement(17) + 0x60, mode), PLACEMENT_MODE_UNSUPPORTED);
+        }
+    }
+
+    @Test
     void neverInventsMissingRequiredCylinderAndRetainsOtherRows() throws Exception {
         var fixture = fixture().putInt(pvar(0) + 0xa0, -1);
         assertRejected(fixture, CYLINDER_UNRESOLVED);
@@ -143,7 +176,7 @@ public class Rac1LiftSourcesTest {
     }
 
     @Test
-    void holdsTiltShearDegenerateAxesRootedPlacementsAndUnprovedControls() throws Exception {
+    void holdsTiltShearDegenerateAxesAndVisitFlags() throws Exception {
         assertRejected(fixture().putFloat(cylinder(1) + 0x20, 0.5f), TILTED_CYLINDER);
         assertRejected(fixture().putFloat(cylinder(1) + 0x10, 0.5f), CYLINDER_SHAPE_UNSUPPORTED);
         assertRejected(fixture().putFloat(cylinder(1) + 0x28, 0), CYLINDER_SHAPE_UNSUPPORTED);
@@ -153,15 +186,31 @@ public class Rac1LiftSourcesTest {
         assertRejected(fixture().putFloat(cylinder(1) + 0x38, Float.MAX_VALUE)
                 .putFloat(cylinder(1) + 0x28, Float.MAX_VALUE).putFloat(cylinder(1) + 0x68, 1 / Float.MAX_VALUE),
                 CYLINDER_SHAPE_UNSUPPORTED, AREA_BOUNDARY);
-        assertRejected(fixture().putInt(placement(17) + 0x4c, 1), ROOTED_PLACEMENT);
-        assertRejected(fixture().putInt(placement(17) + 0x60, 0x100), PLACEMENT_MODE_UNSUPPORTED);
-        assertRejected(fixture().putInt(placement(17) + 0x60, 0x200000), PLACEMENT_MODE_UNSUPPORTED);
-        assertRejected(fixture().putFloat(placement(17) + 0x3c, 0.25f), PLACEMENT_TRANSFORM_UNSUPPORTED);
-        assertRejected(fixture().putInt(pvar(0) + 0xa4, 0), SPECIAL_START_CONTROL);
         assertRejected(fixture().putInt(placement(17) + 8, 1), VISIT_FLAGS_UNSUPPORTED);
+    }
+
+    @Test
+    void exactModeStillRequiresNormalStartAndValidAridiaSourceShape() throws Exception {
+        int first = placement(17);
+        var fixture = fixture().putInt(first + 0x60, 0x20);
+        assertRejected(fixture.putInt(pvar(0) + 0xa4, 0), SPECIAL_START_CONTROL);
+        fixture.putInt(pvar(0) + 0xa4, 1);
+        assertRejected(fixture.putInt(first + 0x4c, 1), ROOTED_PLACEMENT);
+        fixture.putInt(first + 0x4c, 0);
+        assertRejected(fixture.putFloat(first + 0x3c, 0.25f), PLACEMENT_TRANSFORM_UNSUPPORTED);
+        fixture.putFloat(first + 0x3c, 0);
+        assertRejected(fixture.putFloat(first + 0x1c, 0), PLACEMENT_TRANSFORM_UNSUPPORTED);
+        fixture.putFloat(first + 0x1c, 1.25f);
+        assertRejected(fixture.putInt(pvar(0) + 0xa0, -1), CYLINDER_UNRESOLVED);
+        fixture.putInt(pvar(0) + 0xa0, 1);
+        assertRejected(fixture.putFloat(cylinder(1) + 0x10, 0.5f), CYLINDER_SHAPE_UNSUPPORTED);
+        fixture.putFloat(cylinder(1) + 0x10, 0);
+        assertRejected(fixture.putFloat(cylinder(1) + 0x30, 50), AREA_BOUNDARY);
+        fixture.putFloat(cylinder(1) + 0x30, 10);
         var otherArchive = new SourceNamespace(new LevelId(Game.RAC1, 1), ARIDIA.verifiedEdition());
-        var otherScan = Rac1LiftSources.scan(gameplay(fixture()), otherArchive, AREA);
+        var otherScan = Rac1LiftSources.scan(gameplay(fixture), otherArchive, AREA);
         assertEquals(List.of(ARCHIVE_HANDLER_UNVERIFIED), row(otherScan, 17).problems());
+        assertTrue(otherScan.candidates().isEmpty());
     }
 
     @Test

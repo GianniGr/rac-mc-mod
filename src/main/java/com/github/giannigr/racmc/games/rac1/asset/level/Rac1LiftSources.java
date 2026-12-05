@@ -243,9 +243,10 @@ public final class Rac1LiftSources {
 
     private static void checkTransform(Moby placement, List<Problem> problems) {
         if (placement.rootedWord() != 0) problems.add(Problem.ROOTED_PLACEMENT);
-        // 0x100 retains native rotation rows; 0x8000 reflects the second row. The adapter only
-        // accepts the layout reconstructed directly from the placement's scale and Euler angles.
-        if (placement.mode() != 0) problems.add(Problem.PLACEMENT_MODE_UNSUPPORTED);
+        // Exact Aridia class-651 mode 0x20 enables sub-PVAR link access without changing the pose
+        // or establishing a valid carry link. Check the full serialized word, including high bits.
+        int mode = placement.mode();
+        if (mode != 0 && mode != 0x20) problems.add(Problem.PLACEMENT_MODE_UNSUPPORTED);
         if (placement.scale() <= 0 || !nearZero(placement.rotation().x()) || !nearZero(placement.rotation().y())) {
             problems.add(Problem.PLACEMENT_TRANSFORM_UNSUPPORTED);
         }
