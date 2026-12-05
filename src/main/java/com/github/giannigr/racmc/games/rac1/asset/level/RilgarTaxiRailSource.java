@@ -5,6 +5,7 @@ import static com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelBytes.sl
 import static com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelBytes.view;
 
 import com.github.giannigr.racmc.games.rac1.asset.AssetFormatException;
+import com.github.giannigr.racmc.games.rac1.asset.level.RilgarTaxiDiscovery.Departure;
 import com.github.giannigr.racmc.games.rac1.disc.DiscFormatException;
 import com.github.giannigr.racmc.games.rac1.disc.Rac1DiscTables;
 import com.github.giannigr.racmc.games.rac1.disc.Rac1LevelHeader;
@@ -86,6 +87,25 @@ public final class RilgarTaxiRailSource {
     public Dock plaza() { return plaza; }
     public Rail outbound() { return outbound; }
     public Rail inbound() { return inbound; }
+
+    /** The staged service must independently match both sides of the existing fitted override. */
+    public static boolean matchesFittedPair(Departure outbound, Departure inbound) {
+        return matches(outbound, TWO, FOUR) && matches(inbound, FOUR, TWO);
+    }
+
+    private static boolean matches(Departure departure, Spec from, Spec to) {
+        var dock = departure.from();
+        var moby = dock.placement();
+        return dock.stop() == from.stop() && departure.to().stop() == to.stop()
+                && moby.row() == from.row() && moby.identityWord() == from.uid()
+                && moby.classId() == RilgarTaxiDiscovery.CLASS_ID && moby.scale() == 1
+                && moby.parameterIndex() == from.parameter() && PVAR.equals(dock.parameterDigest())
+                && dock.cuboid().index() == from.cuboid() && from.cuboidDigest().equals(dock.cuboid().sha256())
+                && dock.cuboid().rotation().x() == 0 && dock.cuboid().rotation().y() == 0
+                && departure.arrival().index() == to.cuboid()
+                && departure.path().index() == from.spline() && departure.path().points().size() == COUNT
+                && from.splineDigest().equals(departure.path().sha256());
+    }
 
     private static Dock dock(ByteBuffer game, Spec spec) throws AssetFormatException {
         int actors = game.getInt(0x44), cubes = game.getInt(0x60);
