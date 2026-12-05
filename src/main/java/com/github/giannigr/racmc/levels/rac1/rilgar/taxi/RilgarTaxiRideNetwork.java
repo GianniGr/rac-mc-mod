@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.levels.rac1.rilgar.taxi;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.gameplay.taxi.TaxiRoute;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -38,11 +39,18 @@ public final class RilgarTaxiRideNetwork {
         });
 
         Update {
-            if (generation < 0 || watch <= 0 || entity <= 0 || sequence < 0
-                    || !(carry.lengthSqr() <= 1) || (sequence == 0) != carry.equals(Vec3.ZERO)
-                    || (sequence == 0 ? predecessor != -1 : predecessor < 0 || frame.revision() - 1 != predecessor)) {
+            if (sequence < 0 || !validFields(generation, watch, entity, frame.revision(), predecessor, sequence == 0, carry)) {
                 throw new IllegalArgumentException("Invalid standing taxi update");
             }
+        }
+
+        /** The recorder supplies the sequence after admission; all other wire fields can be checked up front. */
+        static boolean validFields(long generation, long watch, int entity, long revision, long predecessor,
+                                   boolean baseline, Vec3 carry) {
+            return generation >= 0 && watch > 0 && entity > 0 && revision >= 0
+                    && TaxiRoute.withinCarryReach(carry)
+                    && baseline == carry.equals(Vec3.ZERO)
+                    && (baseline ? predecessor == -1 : predecessor >= 0 && revision - 1 == predecessor);
         }
 
         @Override public Type<Update> type() { return TYPE; }

@@ -44,6 +44,7 @@ final class RilgarStandingLink implements AutoCloseable {
         void arrived(Entity cab, Stop stop);
         boolean available();
         @Nullable Scope carryScope(Entity cab, ServerPlayer player, Accepted predecessor);
+        boolean validCarry(Entity cab, Scope scope, Accepted predecessor, Accepted next, Vec3 displacement);
         void carry(Entity cab, ServerPlayer player, Carry carry);
     }
 
@@ -264,6 +265,10 @@ final class RilgarStandingLink implements AutoCloseable {
 
         @Override public void carry(ServerPlayer player, Carry carry) {
             geometry.carry(entity, player, carry);
+        }
+
+        @Override public boolean validCarry(Scope scope, Accepted predecessor, Accepted next, Vec3 displacement) {
+            return geometry.validCarry(entity, scope, predecessor, next, displacement);
         }
 
         @Override public void publish(Accepted accepted) {

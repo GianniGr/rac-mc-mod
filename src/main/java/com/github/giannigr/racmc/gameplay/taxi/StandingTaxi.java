@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.gameplay.taxi;
 import com.github.giannigr.racmc.gameplay.movers.platform.PlatformCarryFrames.Scope;
 import com.github.giannigr.racmc.gameplay.movers.platform.PlatformCarryFrames.Source;
 import com.github.giannigr.racmc.gameplay.movers.platform.PlatformMovement;
+import com.github.giannigr.racmc.gameplay.taxi.TaxiRoute.CarryStep;
 import com.github.giannigr.racmc.gameplay.taxi.TaxiRoute.Motion;
 import com.github.giannigr.racmc.gameplay.taxi.TaxiRoute.Pose;
 import com.github.giannigr.racmc.gameplay.taxi.TaxiRoute.Rail;
@@ -10,6 +11,8 @@ import com.github.giannigr.racmc.gameplay.taxi.TaxiRoute.Stop;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -26,7 +29,8 @@ public final class StandingTaxi {
     public record Offer(UUID dockVisit, Stop source, Stop destination) {}
     public record Accepted(long revision, Pose pose, Phase phase, @Nullable Stop dock) {}
     public record Carry(Scope scope, Accepted predecessor, Accepted accepted, long sequence, Vec3 displacement) {}
-    private record CheckedCarry(TaxiRiders.Rider rider, Scope scope, PlatformMovement movement, Vec3 destination) {}
+    private record CheckedCarry(ServerPlayer player, Scope scope, PlatformMovement movement,
+                                Vec3 destination, Vec3 displacement) {}
 
     /** The live networked entity delegates support to its runtime and aligns the same pose on the client. */
     public interface View {
@@ -46,6 +50,8 @@ public final class StandingTaxi {
         void publish(Accepted accepted);
         /** The tracked client must have acknowledged this watcher and exact predecessor. */
         @Nullable Scope carryScope(ServerPlayer player, Accepted predecessor);
+        /** Read-only preflight of the receipt the publisher would send for this exact transition. */
+        boolean validCarry(Scope scope, Accepted predecessor, Accepted next, Vec3 displacement);
         /** Deliver the checked receipt to that same watch and cab; the recipient does not supply a pose. */
         void carry(ServerPlayer player, Carry carry);
         /** Update individually owned recovery state before any supported player moves. */
@@ -63,17 +69,21 @@ public final class StandingTaxi {
     private final Entity view;
     private final TaxiRoute route;
     private final World world;
+    private final double deckRadius;
     private Accepted accepted;
     private Offer offer;
     private @Nullable Rail trip;
     private List<ServerPlayer> riders = List.of();
+    private @Nullable Motion remaining;
     private int tick;
+    private boolean departed;
 
     public StandingTaxi(ServerLevel level, Entity view, TaxiRoute route, Stop start, World world) {
         this.level = level;
         this.view = view;
         this.route = route;
         this.world = world;
+        deckRadius = route.deck().horizontalRadius(start.pose());
         accepted = new Accepted(0, start.pose(), Phase.DOCKED, start);
         offer = offerAt(start);
     }
@@ -106,6 +116,7 @@ public final class StandingTaxi {
 
         trip = route.departure(offer.source());
         tick = 0;
+        departed = false;
         updateRiders(roster);
         phase(Phase.TRAVELLING);
         return Status.READY;
@@ -116,80 +127,113 @@ public final class StandingTaxi {
         if (!live()) return Status.STALE;
         if (trip == null) return Status.READY;
 
-        Motion motion = trip.ticks().get(tick);
+        Motion planned = remaining == null ? trip.ticks().get(tick) : remaining;
         var predecessor = accepted;
-        if (!motion.from().equals(predecessor.pose())) return hold(Status.STALE);
-        var standing = TaxiRiders.onDeck(level, route.deck(), accepted.pose(), world);
+        if (!planned.from().equals(predecessor.pose())) return Status.STALE;
+        var standing = TaxiRiders.onDeck(level, route.deck(), predecessor.pose(), world);
         var roster = players(standing);
-        updateRiders(roster);
-        if (tick == 0) {
+        if (!departed) {
             Stop source = trip.source();
             if (standing.isEmpty()) {
+                updateRiders(roster);
                 trip = null;
+                remaining = null;
                 offer = offerAt(source);
                 accepted = new Accepted(accepted.revision(), accepted.pose(), Phase.DOCKED, source);
                 world.departureCancelled(source);
                 return Status.UNSUPPORTED;
             }
             var sourceStatus = world.dock(source, roster);
-            if (sourceStatus != Status.READY) return hold(sourceStatus);
+            if (sourceStatus != Status.READY) return hold(sourceStatus, roster);
         }
-        Stop arrival = tick + 1 == trip.ticks().size() ? trip.destination() : null;
-        if (tick == 0 || arrival != null) {
+        double radius = deckRadius;
+        // A standing footprint can overlap the deck while its feet anchor overhangs its bounds.
+        for (var rider : standing) {
+            double footprint = Math.hypot(rider.body().getXsize() / 2, rider.body().getZsize() / 2);
+            double anchor = rider.feet().subtract(predecessor.pose().pivot()).horizontalDistance();
+            radius = Math.max(radius, Math.max(deckRadius + footprint, anchor));
+        }
+        var step = planned.carryStep(radius);
+        if (step == null) return Status.STALE;
+        var motion = step.head();
+        Stop arrival = step.tail() == null && tick + 1 == trip.ticks().size() ? trip.destination() : null;
+        if (!departed || arrival != null) {
             var dock = world.dock(trip.destination(), roster);
-            if (dock != Status.READY) return hold(dock);
+            if (dock != Status.READY) return hold(dock, roster);
         }
         var clear = check(motion, standing, roster);
-        if (clear != Status.READY) return hold(clear);
+        if (clear != Status.READY) return hold(clear, roster);
 
         boolean moving = !motion.to().equals(predecessor.pose());
+        if (moving && predecessor.revision() == Long.MAX_VALUE) return Status.STALE;
         var next = new Accepted(predecessor.revision() + (moving ? 1 : 0), motion.to(),
                 arrival == null ? Phase.TRAVELLING : Phase.DOCKED, arrival);
-        var checked = new ArrayList<CheckedCarry>(standing.size());
-        if (moving) {
-            for (var rider : standing) {
-                var player = rider.player();
-                var scope = world.carryScope(player, predecessor);
-                var destination = rider.at(motion);
-                if (scope == null || scope.source() != Source.TAXI || !scope.level().equals(level.dimension())
-                        || destination.equals(rider.feet())
-                        || !(player.connection instanceof PlatformMovement movement)
-                        || !movement.canCarryOnPlatform(scope)) return hold(Status.UNAVAILABLE);
-                checked.add(new CheckedCarry(rider, scope, movement, destination));
-            }
+        var status = acceptBatch(moving ? standing : List.of(), rider -> preflight(rider, motion, predecessor, next),
+                checked -> acceptStep(step, roster, checked, predecessor, next));
+        // Current deck footing still determines recovery ownership while carry is unavailable.
+        if (status == Status.UNAVAILABLE) updateRiders(roster);
+        return status;
+    }
+
+    private @Nullable CheckedCarry preflight(TaxiRiders.Rider rider, Motion motion, Accepted predecessor, Accepted next) {
+        var player = rider.player();
+        var destination = rider.at(motion);
+        var displacement = destination.subtract(rider.feet());
+        if (displacement.x == 0 && displacement.y == 0 && displacement.z == 0) displacement = Vec3.ZERO;
+        var scope = world.carryScope(player, predecessor);
+        if (scope == null || scope.source() != Source.TAXI || !scope.level().equals(level.dimension())
+                || !(player.connection instanceof PlatformMovement movement) || !movement.canCarryOnPlatform(scope)
+                || !world.validCarry(scope, predecessor, next, displacement)) return null;
+        return new CheckedCarry(player, scope, movement, destination, displacement);
+    }
+
+    /** Run the entire read-only preflight before any part of the batch is accepted. */
+    static <R, C> Status acceptBatch(List<R> riders, Function<R, @Nullable C> preflight, Consumer<List<C>> commit) {
+        var checked = new ArrayList<C>(riders.size());
+        for (var rider : riders) {
+            var carry = preflight.apply(rider);
+            if (carry == null) return Status.UNAVAILABLE;
+            checked.add(carry);
         }
-        // All guards above are read-only on the level thread; do not move or publish a rejected batch.
-        ++tick;
+        commit.accept(checked);
+        return Status.READY;
+    }
+
+    private void acceptStep(CarryStep step, List<ServerPlayer> roster, List<CheckedCarry> checked,
+                            Accepted predecessor, Accepted next) {
+        updateRiders(roster);
+        departed = true;
+        remaining = step.tail();
+        if (remaining == null) ++tick;
         accepted = next;
+        var arrival = next.dock();
         if (arrival != null) {
             trip = null;
             offer = offerAt(arrival);
             riders = List.of();
         }
-        if (moving) {
-            carry(checked, predecessor, next);
-        } else {
-            world.publish(accepted);
-        }
+        carry(checked, predecessor, next);
         if (arrival != null) world.arrived(arrival, roster);
-        return Status.READY;
     }
 
     private void carry(List<CheckedCarry> checked, Accepted predecessor, Accepted next) {
         for (var step : checked) {
-            var player = step.rider().player();
+            if (step.displacement().equals(Vec3.ZERO)) continue;
+            var player = step.player();
             player.setPos(step.destination());
             player.setOnGround(true);
             player.resetFallDistance();
         }
         world.publish(accepted);
         for (var step : checked) {
-            var player = step.rider().player();
-            var displacement = step.destination().subtract(step.rider().feet());
-            long sequence = step.movement().recordPlatformStep(step.scope(), displacement);
-            player.connection.resetPosition();
-            level.getChunkSource().move(player);
-            world.carry(player, new Carry(step.scope(), predecessor, next, sequence, displacement));
+            var player = step.player();
+            long sequence = 0;
+            if (!step.displacement().equals(Vec3.ZERO)) {
+                sequence = step.movement().recordPlatformStep(step.scope(), step.displacement());
+                player.connection.resetPosition();
+                level.getChunkSource().move(player);
+            }
+            world.carry(player, new Carry(step.scope(), predecessor, next, sequence, step.displacement()));
         }
     }
 
@@ -197,6 +241,7 @@ public final class StandingTaxi {
     public List<ServerPlayer> retire() {
         phase(Phase.RETIRED);
         trip = null;
+        remaining = null;
         var outstanding = riders;
         riders = List.of();
         return outstanding;
@@ -245,7 +290,8 @@ public final class StandingTaxi {
         }
     }
 
-    private Status hold(Status reason) {
+    private Status hold(Status reason, List<ServerPlayer> roster) {
+        updateRiders(roster);
         phase(Phase.HELD);
         return reason;
     }
