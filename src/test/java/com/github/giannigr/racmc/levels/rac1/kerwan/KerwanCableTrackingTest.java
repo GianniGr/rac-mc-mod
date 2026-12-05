@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.levels.rac1.kerwan;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.gameplay.movers.platform.PlatformCarryFrames;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCableTravel.Rider;
 import com.google.common.collect.ImmutableList;
 import java.lang.reflect.Field;
@@ -50,6 +51,7 @@ class KerwanCableTrackingTest {
     private static final Vec3 START = new Vec3(31.75, 72, -3);
     private static final Vec3 EXIT = new Vec3(32.125, 71.875, -3);
     private static final Vec3 MOMENTUM = new Vec3(1.125, -.375, 0);
+    private static boolean plainJUnit;
 
     private ProbePlayer player;
     private ProbeLevel level;
@@ -59,8 +61,8 @@ class KerwanCableTrackingTest {
     @BeforeAll
     static void bootstrapRegistries() throws ReflectiveOperationException {
         SharedConstants.tryDetectVersion();
-        boolean plainJUnit = LoadingModList.get() == null;
-        // The CPU runner has no loader session; feature flags only need an empty mod list.
+        plainJUnit = LoadingModList.get() == null;
+        // The standalone runner has no loader session; feature flags only need an empty mod list.
         if (plainJUnit) LoadingModList.of(List.of(), List.of(), List.of(), List.of(), Map.of());
         try {
             Bootstrap.bootStrap();
@@ -92,6 +94,10 @@ class KerwanCableTrackingTest {
         player.setDeltaMovement(Vec3.ZERO);
         player.setLastSectionPos(SectionPos.of(player));
         connection = allocate(ProbeConnection.class);
+        if (!plainJUnit) {
+            // Unsafe skips the platform mixin's initializer. Its teleport hooks use these frames.
+            field(ServerGamePacketListenerImpl.class, "racmc$platformFrames").set(connection, new PlatformCarryFrames());
+        }
         connection.player = player;
         connection.owner = new ArrayList<>();
         player.connection = connection;
@@ -144,12 +150,11 @@ class KerwanCableTrackingTest {
         // The tracker samples current motion. It must not replay it on the owner after the bundle.
         Vec3 trackedMotion = MOMENTUM.scale(.8);
         player.setDeltaMovement(trackedMotion);
-        tracker.sendChanges();
-        KerwanCableTravel.sendObserverRelease(player, observers::add); // At the tracker's final hurtMarked read.
+        trackChanges(tracker);
         assertTrackedRelease(trackedMotion);
-        assertEquals(List.of(bundle, observers.get(1)), connection.owner);
-        KerwanCableTravel.sendObserverRelease(player, observers::add);
+        trackChanges(tracker);
         assertEquals(3, observers.size(), "Release is consumed by one tracker pass");
+        assertEquals(List.of(bundle, observers.get(1)), connection.owner);
     }
 
     @ParameterizedTest
@@ -159,13 +164,16 @@ class KerwanCableTrackingTest {
         release(negotiated);
         assertEquals(!negotiated, player.hurtMarked);
         player.hurtMarked = true; // For the negotiated case, independent vanilla motion takes precedence.
-        KerwanCableTravel.sendObserverRelease(player, observers::add);
-        assertTrue(observers.isEmpty());
-        tracker.sendChanges();
+        assertTrue(observers.isEmpty(), "Connection tick sends only to the owner");
+        int ownerPacketsBeforeTracking = connection.owner.size();
+        assertEquals(negotiated ? 1 : 0, ownerPacketsBeforeTracking);
+        trackChanges(tracker);
         assertTrackedRelease(MOMENTUM);
-        assertSame(observers.getLast(), connection.owner.getLast());
-        KerwanCableTravel.sendObserverRelease(player, observers::add);
+        trackChanges(tracker);
         assertEquals(3, observers.size());
+        var ownerTrackedPackets = connection.owner.subList(ownerPacketsBeforeTracking, connection.owner.size());
+        assertEquals(List.of(observers.get(1), observers.getLast()), ownerTrackedPackets);
+        assertSame(observers.getLast(), connection.owner.getLast());
     }
 
     private ServerEntity trackerAtStart() {
@@ -175,6 +183,14 @@ class KerwanCableTrackingTest {
         observers.clear();
         connection.owner.clear();
         return tracker;
+    }
+
+    private void trackChanges(ServerEntity tracker) {
+        // Standalone JUnit emulates the hook around the native hurtMarked branch, which clears the flag.
+        boolean nativeHurtMotion = player.hurtMarked;
+        if (plainJUnit && nativeHurtMotion) KerwanCableTravel.sendObserverRelease(player, observers::add);
+        tracker.sendChanges();
+        if (plainJUnit && !nativeHurtMotion) KerwanCableTravel.sendObserverRelease(player, observers::add);
     }
 
     private void assertTrackedRelease(Vec3 velocity) {
@@ -271,7 +287,8 @@ class KerwanCableTrackingTest {
 
         @Override public boolean isAcceptingMessages() { return true; }
         @Override public void send(Packet<?> packet) {
-            if (packet instanceof ClientboundPlayerPositionPacket baseline && KerwanCableTravel.sendingRelease(player)) {
+            if (plainJUnit && packet instanceof ClientboundPlayerPositionPacket baseline
+                    && KerwanCableTravel.sendingRelease(player)) {
                 packet = KerwanCableTravel.releaseBaseline(player, baseline);
             }
             owner.add(packet);
