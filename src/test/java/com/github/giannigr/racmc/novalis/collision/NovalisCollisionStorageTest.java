@@ -84,7 +84,8 @@ class NovalisCollisionStorageTest {
         var legacy = new NovalisCollisionIdentity(old.version(), digest);
         var markers = new NovalisCollisionIdentity(2, digest);
         var wall = new NovalisCollisionIdentity(3, digest);
-        assertEquals(List.of(wallProfile, markerProfile, old), OriginalCollisionProfiles.BY_LEVEL.get(NovalisLevel.LEVEL));
+        assertEquals(List.of(NovalisExteriorProfile.CHAIRMAN_BRIDGE, wallProfile, markerProfile, old),
+                OriginalCollisionProfiles.BY_LEVEL.get(NovalisLevel.LEVEL));
         assertSame(old, OriginalCollisionProfiles.require(NovalisLevel.LEVEL, legacy));
         assertSame(markerProfile, OriginalCollisionProfiles.require(NovalisLevel.LEVEL, markers));
         assertSame(wallProfile, OriginalCollisionProfiles.require(NovalisLevel.LEVEL, wall));
@@ -113,16 +114,33 @@ class NovalisCollisionStorageTest {
     }
 
     @Test
-    void chairmanDraftInheritsWallAndMarkersWithoutTakingOverFreshAdmission() throws Exception {
+    void chairmanProfileIsTheFreshIntegratedDefaultAndKeepsExactIdentityChecks() throws Exception {
         var bridge = NovalisExteriorProfile.CHAIRMAN_BRIDGE;
         var identity = new NovalisCollisionIdentity(bridge.version(), bridge.digests().iterator().next());
         assertTrue(NovalisExteriorProfile.usesTravelMarkersOnly(bridge));
         assertTrue(NovalisCaveWall.supports(identity));
         assertFalse(NovalisExteriorProfile.hasChairmanBridge(new NovalisCollisionIdentity(3, identity.digest())));
-        assertSame(NovalisExteriorProfile.CAVE_WALL, OriginalCollisionProfiles.BY_LEVEL.get(NovalisLevel.LEVEL).getFirst());
-        assertThrows(IOException.class, () -> OriginalCollisionProfiles.require(NovalisLevel.LEVEL, identity));
+        assertSame(bridge, OriginalCollisionProfiles.freshProfile(NovalisLevel.LEVEL, true));
+        assertSame(NovalisExteriorProfile.CAVE_WALL, OriginalCollisionProfiles.freshProfile(NovalisLevel.LEVEL, false));
+        assertSame(bridge, OriginalCollisionProfiles.require(NovalisLevel.LEVEL, identity));
+        assertThrows(IOException.class, () -> OriginalCollisionProfiles.require(NovalisLevel.LEVEL,
+                new NovalisCollisionIdentity(bridge.version(), DIGEST)));
         assertThrows(IllegalArgumentException.class,
                 () -> new NovalisCollisionMedia.Prepared(bridge, identity, null, null));
+    }
+
+    @Test
+    void freshIntegratedWorldWithoutMediaCanStillStartNative() throws Exception {
+        var storage = LevelStorageSource.createDefault(world);
+        try (var fresh = storage.validateAndCreateAccess("native-fallback")) {
+            var opened = new AtomicInteger();
+            NovalisCollisionWorld.integratedLaunch(fresh, true, () -> {
+                opened.incrementAndGet();
+                return null;
+            });
+            assertEquals(1, opened.get());
+            assertEquals(NATIVE, NovalisCollisionStorage.read(fresh.getLevelPath(LevelResource.ROOT)));
+        }
     }
 
     @Test

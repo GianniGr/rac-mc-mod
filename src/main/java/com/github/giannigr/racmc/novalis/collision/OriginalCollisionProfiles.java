@@ -19,22 +19,30 @@ import net.minecraft.world.level.Level;
 /** Ordered common-side admission. Local media loaders stay on the individual profiles. */
 final class OriginalCollisionProfiles {
     static final OriginalCollisionProfile NOVALIS = NovalisExteriorProfile.LEGACY;
-    static final boolean CHAIRMAN_PREVIEW = Boolean.getBoolean("racmc.chairmanBridgePreview");
+    private static final String CHAIRMAN_OPTION = "racmc.chairmanBridgePreview";
+    private static final boolean CHAIRMAN_FOR_FRESH_INTEGRATED =
+            Boolean.parseBoolean(System.getProperty(CHAIRMAN_OPTION, "true"));
+    static final boolean ALLOW_DEDICATED_CHAIRMAN = Boolean.getBoolean(CHAIRMAN_OPTION);
 
-    // Include every supported version, newest first. The first entry sets fresh generation.
+    // Include every supported version, newest first.
     static final Map<ResourceKey<Level>, List<OriginalCollisionProfile>> BY_LEVEL =
-            index(List.of(NovalisExteriorProfile.CAVE_WALL, NovalisExteriorProfile.MARKERS_ONLY, NOVALIS,
+            index(List.of(NovalisExteriorProfile.CHAIRMAN_BRIDGE, NovalisExteriorProfile.CAVE_WALL,
+                    NovalisExteriorProfile.MARKERS_ONLY, NOVALIS,
                     NovalisRoomTerrainGenerator.ORIGINAL,
                     AridiaLevel.ORIGINAL_COLLISION, KerwanLevel.ORIGINAL_COLLISION, KerwanLevel.BAKED_COLLISION,
                     RilgarCollisionProfile.DISTRICT, RilgarCollisionProfile.ORIGINAL));
 
     private OriginalCollisionProfiles() {}
 
+    static OriginalCollisionProfile freshProfile(ResourceKey<Level> level, boolean integrated) {
+        if (level.equals(NovalisLevel.LEVEL) && (!integrated || !CHAIRMAN_FOR_FRESH_INTEGRATED)) {
+            return NovalisExteriorProfile.CAVE_WALL;
+        }
+        return BY_LEVEL.get(level).getFirst();
+    }
+
     static OriginalCollisionProfile require(ResourceKey<Level> level, NovalisCollisionIdentity identity)
             throws IOException {
-        var bridge = NovalisExteriorProfile.CHAIRMAN_BRIDGE;
-        if (CHAIRMAN_PREVIEW && level.equals(NovalisLevel.LEVEL) && identity.profile() == bridge.version()
-                && bridge.digests().contains(identity.digest())) return bridge;
         for (var profile : BY_LEVEL.getOrDefault(level, List.of())) {
             if (profile.version() == identity.profile() && profile.digests().contains(identity.digest())) return profile;
         }

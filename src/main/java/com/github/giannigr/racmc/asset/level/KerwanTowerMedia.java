@@ -22,7 +22,7 @@ import net.minecraft.world.phys.Vec3;
 public final class KerwanTowerMedia {
     public static final int CLASS = 928;
     public static final List<Integer> ROWS = List.of(957, 958);
-    public static final boolean ENABLED = Boolean.getBoolean("racmc.kerwanMoverPreview");
+    public static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("racmc.kerwanMoverPreview", "true"));
     private static final List<Placement> PLACEMENTS = List.of(
             new Placement(6, 69, 868, 61),
             new Placement(7, 70, 868, 62),

@@ -1,6 +1,6 @@
 # Rilgar standing taxi
 
-In `v0.4.2-beta`, enable the experimental single-player ride with `-Dracmc.rilgarStandingTaxiPreview=true` in the Java arguments. Use a world with the Original Rilgar district collision profile and matching verified local disc. Step onto the parked deck, move toward the center without crouching, and press **Enter** when the prompt appears. Stand or walk on the deck during the ride and step off at either dock. Right-click from shore still starts the seated ride when the decks are clear.
+The standing taxi is enabled by default in single-player worlds with the Original Rilgar district collision profile and a matching verified local disc. Step onto the parked deck, move toward the center without crouching, and press **Enter** when the prompt appears. Stand or walk on the deck during the ride and step off at either dock. Right-click from shore still starts the seated ride when the decks are clear.
 
 District admission prepares the verified class-998 hull and authored dock records for rails 68 (2→4) and 67 (4→2) from the same local edition as the baked level. The cab follows the existing fitted seated path at the same cadence, with exact standing dock poses at either end. On both verified editions, the generated route cleared 552 outbound and 1,149 return intervals for the hull and the tested upright stance. The raw rails provide the authored docks and direction; they do not supply timing for this fitted path.
 
