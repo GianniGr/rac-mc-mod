@@ -11,13 +11,18 @@ import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelSkyStars.Kind;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelSkyStars.Position;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelSkyStars.Sprite;
 import com.github.giannigr.racmc.games.rac1.asset.level.SyntheticSkyTexture;
+import com.github.giannigr.racmc.games.rac1.iso.Rac1DiscValidator;
+import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaManager;
+import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaManager.LeaseEpoch;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.OptionalInt;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 final class Rac1SkyPlanTest {
     private static final Fx NO_FX = new Fx(List.of(), 0, 0, OptionalInt.empty());
@@ -76,7 +81,8 @@ final class Rac1SkyPlanTest {
     @Test
     void retainsAuthoredPeriodsAndStartsAtOnePerVisit() {
         var level = new Object();
-        var visit = new Rac1SkyVisit(level, 85);
+        var epoch = new LeaseEpoch(85, 85);
+        var visit = new Rac1SkyVisit(level, epoch);
         assertEquals(1, visit.counter(0, false));
         visit.tick(true);
         assertEquals(6, visit.counter(0.8f, false));
@@ -90,7 +96,7 @@ final class Rac1SkyPlanTest {
             assertEquals(0, run.angle(period / 2), 1e-12);
             assertEquals(Math.PI / 2, run.angle(period + 3L * period / 4), 1e-12);
         }
-        assertEquals(1, new Rac1SkyVisit(new Object(), 85).counter(0, false));
+        assertEquals(1, new Rac1SkyVisit(new Object(), epoch).counter(0, false));
     }
 
     @Test
@@ -133,7 +139,7 @@ final class Rac1SkyPlanTest {
     @Test
     void exactScopeAndResourceEpochKeepStaleAndFailedResultsOut() {
         var level = new Object();
-        var visit = new Rac1SkyVisit(level, 12);
+        var visit = new Rac1SkyVisit(level, new LeaseEpoch(12, 12));
         assertTrue(visit.matches(level, 12));
         assertFalse(visit.matches(new Object(), 12));
         assertFalse(visit.matches(level, 13));
@@ -164,7 +170,43 @@ final class Rac1SkyPlanTest {
         visit.close();
         assertFalse(visit.matches(level, 12));
         assertNull(visit.resident());
-        assertNull(new Rac1SkyVisit(level, 13).resident());
+        assertNull(new Rac1SkyVisit(level, new LeaseEpoch(13, 13)).resident());
+    }
+
+    @Test
+    void resourceReloadRenewsSkyWorkWithoutResettingTheVisitInEitherListenerOrder(@TempDir Path temp) {
+        for (boolean mediaListenerFirst : new boolean[]{true, false}) {
+            try (var media = new Rac1MediaManager(new Rac1DiscValidator(), temp.resolve("unused.properties"))) {
+                var level = new Object();
+                var before = media.leaseEpoch();
+                try (var visit = new Rac1SkyVisit(level, before)) {
+                    var seed = visit.seed();
+                    var old = visit.preparation();
+                    visit.tick(true);
+                    assertEquals(6, visit.counter(0.8f, false));
+                    if (mediaListenerFirst) media.invalidateResourceLeases();
+                    visit.reload();
+                    if (!mediaListenerFirst) media.invalidateResourceLeases();
+
+                    var after = media.leaseEpoch();
+                    assertFalse(visit.matches(level, after.generation()), "old lease cannot draw");
+                    assertTrue(visit.sameVisit(level, after), "a render before the next tick retains the visit");
+                    assertTrue(visit.renew(level, after));
+                    assertTrue(visit.matches(level, after.generation()));
+                    assertEquals(seed, visit.seed());
+                    assertEquals(6, visit.counter(0, true));
+                    assertNotSame(old, visit.preparation());
+                    var latePlan = Rac1SkyPlan.prepare(Rac1ArtLevel.NOVALIS,
+                            new Rac1LevelSky(BACKDROP, false, List.of(gouraud(128)), List.of(), NO_FX), seed);
+                    old.complete(latePlan);
+                    assertNull(visit.resident(), "a late old-lease completion cannot draw");
+                    assertFalse(visit.renew(new Object(), after));
+                    media.invalidateLeases();
+                    media.invalidateResourceLeases();
+                    assertFalse(visit.renew(level, media.leaseEpoch()), "reload cannot mask a visit invalidation");
+                }
+            }
+        }
     }
 
     @Test

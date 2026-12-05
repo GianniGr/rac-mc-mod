@@ -19,7 +19,7 @@ public final class Rac1MediaLeaseLifecycle {
     public static final class Reload {
         private Reload() {}
         @SubscribeEvent public static void register(RegisterClientReloadListenersEvent event) {
-            event.registerReloadListener((ResourceManagerReloadListener) resources -> RacMcClient.media().invalidateLeases());
+            event.registerReloadListener((ResourceManagerReloadListener) resources -> RacMcClient.media().invalidateResourceLeases());
         }
     }
 }

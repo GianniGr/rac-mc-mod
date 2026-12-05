@@ -123,7 +123,8 @@ final class Rac1SkyRender implements AutoCloseable {
                 || glGetInteger(GL_UNPACK_SKIP_ROWS) != 0 || glGetInteger(GL_UNPACK_SKIP_PIXELS) != 0) return false;
         try (var stack = MemoryStack.stackPush()) {
             var viewport = stack.mallocInt(4);
-            var polygon = stack.mallocInt(2);
+            // A forward-compatible core context may only write the shared front/back mode.
+            var polygon = stack.ints(0, GL_FILL);
             var mask = stack.malloc(4);
             var range = stack.mallocFloat(2);
             glGetIntegerv(GL_VIEWPORT, viewport);

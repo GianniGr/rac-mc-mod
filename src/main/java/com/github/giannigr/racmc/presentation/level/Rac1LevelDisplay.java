@@ -123,10 +123,11 @@ public final class Rac1LevelDisplay {
             retire();
             return;
         }
-        long generation = media.generation();
-        if (skyVisit == null || !skyVisit.matches(level, generation)) {
+        var epoch = media.leaseEpoch();
+        long generation = epoch.generation();
+        if (skyVisit == null || !skyVisit.renew(level, epoch)) {
             releaseSky();
-            skyVisit = new Rac1SkyVisit(level, generation);
+            skyVisit = new Rac1SkyVisit(level, epoch);
         } else {
             skyVisit.tick(!client.isPaused() && level.tickRateManager().runsNormally());
         }
@@ -227,14 +228,15 @@ public final class Rac1LevelDisplay {
         var client = Minecraft.getInstance();
         ClientLevel level = client.level;
         var media = RacMcClient.media();
-        long generation = media.generation();
+        var epoch = media.leaseEpoch();
+        long generation = epoch.generation();
         var presentation = presentation(level);
         if (presentation == null || !mediaAvailable(media)) {
             retire();
             return;
         }
         if (!current(level, media, generation)) {
-            if (skyVisit != null && skyVisit.matches(level, generation)) releaseRender();
+            if (skyVisit != null && skyVisit.sameVisit(level, epoch)) releaseRender();
             else retire();
             return;
         }

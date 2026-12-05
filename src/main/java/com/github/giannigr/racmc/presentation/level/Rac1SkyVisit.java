@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.presentation.level;
 
+import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaManager.LeaseEpoch;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadLocalRandom;
 import org.jetbrains.annotations.Nullable;
@@ -7,7 +8,8 @@ import org.jetbrains.annotations.Nullable;
 /** The client-level identity outlives shader reloads; worker results and GPU resources do not. */
 final class Rac1SkyVisit implements AutoCloseable {
     private final Object level;
-    private final long generation;
+    private final long visitGeneration;
+    private long generation;
     private final long seed = ThreadLocalRandom.current().nextLong();
     private long ticks;
     private long sampledCounter = 1;
@@ -17,13 +19,27 @@ final class Rac1SkyVisit implements AutoCloseable {
     private CompletableFuture<Rac1SkyPlan> preparation = new CompletableFuture<>();
     private @Nullable Rac1SkyRender resident;
 
-    Rac1SkyVisit(Object level, long generation) {
+    Rac1SkyVisit(Object level, LeaseEpoch epoch) {
         this.level = level;
-        this.generation = generation;
+        this.visitGeneration = epoch.visitGeneration();
+        this.generation = epoch.generation();
     }
 
     boolean matches(Object expectedLevel, long expectedGeneration) {
         return !closed && level == expectedLevel && generation == expectedGeneration;
+    }
+
+    boolean sameVisit(Object expectedLevel, LeaseEpoch epoch) {
+        return !closed && level == expectedLevel && visitGeneration == epoch.visitGeneration();
+    }
+
+    boolean renew(Object expectedLevel, LeaseEpoch epoch) {
+        if (!sameVisit(expectedLevel, epoch)) return false;
+        if (generation != epoch.generation()) {
+            reload();
+            generation = epoch.generation();
+        }
+        return true;
     }
 
     CompletableFuture<Rac1SkyPlan> preparation() { return preparation; }

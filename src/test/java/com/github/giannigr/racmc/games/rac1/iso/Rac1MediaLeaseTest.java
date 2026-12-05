@@ -142,7 +142,11 @@ class Rac1MediaLeaseTest {
         try {
             select(m,a);
             var old=m.lease(a,key(d)); var stream=old.openFile("SYSTEM.CNF");
-            long count=m.completedAttempts(); m.invalidateLeases();
+            long count=m.completedAttempts();
+            var before=m.leaseEpoch();
+            m.invalidateResourceLeases();
+            assertEquals(before.visitGeneration(),m.leaseEpoch().visitGeneration());
+            assertEquals(before.generation()+1,m.generation());
             assertThrows(IOException.class,() -> stream.read()); assertThrows(IOException.class,old::checkValid);
             try(var fresh=m.lease(a,key(d))) { fresh.checkValid(); }
             assertEquals(count,m.completedAttempts(),"Resource invalidation does not rehash unchanged media");

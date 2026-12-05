@@ -31,7 +31,8 @@ public final class Rac1MediaManager implements Closeable {
     private final ThreadPoolExecutor executor;
     private Future<?> verification;
     private volatile Rac1MediaLease.Retained verified;
-    private volatile long generation, request;
+    private volatile LeaseEpoch leaseEpoch = new LeaseEpoch(0, 0);
+    private volatile long request;
     private volatile boolean closed;
 
     private volatile Rac1MediaState state = Rac1MediaState.UNCONFIGURED;
@@ -101,9 +102,22 @@ public final class Rac1MediaManager implements Closeable {
         begin(path,true);
     }
 
-    /** Memory-only invalidation for resource reload/logout or cancelled asset consumers. */
-    public synchronized void invalidateLeases() { generation++; }
-    public long generation() { return generation; }
+    /** Resource reloads revoke work without ending a visit to the same selection. */
+    public record LeaseEpoch(long generation, long visitGeneration) {}
+
+    public LeaseEpoch leaseEpoch() { return leaseEpoch; }
+    public long generation() { return leaseEpoch.generation(); }
+
+    /** Memory-only invalidation for logout or cancelled asset consumers. */
+    public synchronized void invalidateLeases() {
+        long next = generation() + 1;
+        leaseEpoch = new LeaseEpoch(next, next);
+    }
+
+    public synchronized void invalidateResourceLeases() {
+        var current = leaseEpoch;
+        leaseEpoch = new LeaseEpoch(current.generation() + 1, current.visitGeneration());
+    }
 
     /** Unsets this active session without deleting or rewriting the remembered configuration. */
     public synchronized void unset() {
@@ -122,8 +136,8 @@ public final class Rac1MediaManager implements Closeable {
                 || expectedPath==null || !source.image.sourcePath().equals(expectedPath.toAbsolutePath().normalize())
                 || !source.key.equals(expectedDiscKey))
             throw new IOException("No fully verified current media selection matches the requested lease");
-        long epoch=generation;
-        return new Rac1MediaLease(source,epoch,() -> !closed && generation==epoch && verified==source
+        long epoch=generation();
+        return new Rac1MediaLease(source,epoch,() -> !closed && generation()==epoch && verified==source
                 && state==Rac1MediaState.VALID && !isChecking());
     }
 
@@ -143,7 +157,7 @@ public final class Rac1MediaManager implements Closeable {
 
     private void requireOpen() { if (closed) throw new IllegalStateException("Media manager closed"); }
     private void cancelRequest() {
-        request++; generation++;
+        request++; invalidateLeases();
         if (verification!=null) verification.cancel(true);
         executor.purge();
     }
@@ -276,7 +290,7 @@ public final class Rac1MediaManager implements Closeable {
                     String key=image.revision().label()+"|"+profile.productCode()+"|"+profile.imageSha1();
                     revokeVerified();
                     verified=new Rac1MediaLease.Retained(image,key,after,() -> sourceChanged(image));
-                    adopted=true; generation++;
+                    adopted=true; invalidateLeases();
                     configuredPath = image.sourcePath();
                     state = Rac1MediaState.VALID;
                     attemptState = Rac1MediaState.VALID;
@@ -316,7 +330,7 @@ public final class Rac1MediaManager implements Closeable {
     }
     private synchronized void sourceChanged(Rac1DiscImage image) {
         if (verified==null || verified.image!=image) return;
-        revokeVerified(); generation++;
+        revokeVerified(); invalidateLeases();
         state=Rac1MediaState.INVALID;
         if (!isChecking()) {
             attemptState=Rac1MediaState.INVALID;
