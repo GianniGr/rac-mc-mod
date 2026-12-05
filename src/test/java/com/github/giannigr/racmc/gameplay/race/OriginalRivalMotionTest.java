@@ -253,6 +253,57 @@ class OriginalRivalMotionTest {
     }
 
     @Test
+    void partialSharedEdgesSupportTheSameStepDownAsConformingTiles() {
+        for (double stride : List.of(.06, .12, .24)) {
+            double start = 3.02 - stride;
+            double join = 3.04 - stride;
+            var triangles = new ArrayList<Triangle>();
+            surface(triangles, -15, join, .12, .12);
+            surface(triangles, join, 3, .12, .12, -10, 0);
+            surface(triangles, join, 3, .12, .12, 0, 10);
+            surface(triangles, 3, 60, 0, 0);
+            var motion = atStepDown(new TriangleMesh(triangles), start, bounds -> true);
+            for (int step = 0; step < 32; step++) motion.step(stride);
+            assertEquals(start + 32 * stride, motion.feet().x, 1e-8);
+            assertEquals(0, motion.feet().y, 1e-8);
+            assertFalse(motion.airborne());
+        }
+    }
+
+    @Test
+    void almostJoinedEdgesCannotContinueTheDepartureDeck() {
+        for (double stride : List.of(.06, .12, .24)) {
+            for (boolean differentHeight : List.of(false, true)) {
+                var triangles = new ArrayList<Triangle>();
+                surface(triangles, -15, 3, .12, .12);
+                surface(triangles, 3, 60, 0, 0);
+                double gap = differentHeight ? 0 : 5e-8;
+                double y = differentHeight ? .12 - 5e-8 : .12;
+                surface(triangles, 3 + gap, 4.5, y, y, .28, .35);
+                var motion = atStepDown(new TriangleMesh(triangles), bounds -> true);
+                for (int step = 0; step < 24; step++) assertNull(motion.step(stride));
+                assertTrue(motion.feet().x > 3 && motion.feet().x < 3.39);
+                assertEquals(.12, motion.feet().y, 1e-8);
+                assertFalse(motion.airborne());
+            }
+        }
+    }
+
+    @Test
+    void excessiveLocalEdgeCandidatesDoNotAuthorizeStepDownCarry() {
+        var triangles = new ArrayList<Triangle>();
+        surface(triangles, -15, 2.98, .12, .12);
+        for (int duplicate = 0; duplicate < 100; duplicate++) {
+            surface(triangles, 2.98, 3, .12, .12);
+        }
+        surface(triangles, 3, 60, 0, 0);
+        var motion = atStepDown(new TriangleMesh(triangles), bounds -> true);
+        assertNull(motion.step(.24));
+        assertTrue(motion.feet().x < 3);
+        assertEquals(.12, motion.feet().y, 1e-8);
+    }
+
+    @Test
     void coplanarButDisconnectedDeckCannotTakeOverFromTheCarriedFace() {
         var triangles = stepDown(3);
         // The footprint already overlaps this separate shelf on the first accepted step.
@@ -361,9 +412,13 @@ class OriginalRivalMotionTest {
     }
 
     private static OriginalRivalMotion atStepDown(TriangleMesh mesh, @Nullable Predicate<AABB> clear) {
-        var lane = path(point(2.96), point(8), point(10), point(12));
+        return atStepDown(mesh, 2.96, clear);
+    }
+
+    private static OriginalRivalMotion atStepDown(TriangleMesh mesh, double start, @Nullable Predicate<AABB> clear) {
+        var lane = path(point(start), point(8), point(10), point(12));
         return new OriginalRivalMotion(new Routes(line(), List.of(gapJump()), List.of(lane)),
-                0, mesh, new Vec3(2.96, .12, 0), () -> 0, clear);
+                0, mesh, new Vec3(start, .12, 0), () -> 0, clear);
     }
 
     private static List<Triangle> stepDown(double receivingStart) {
@@ -584,10 +639,15 @@ class OriginalRivalMotionTest {
     }
 
     private static void surface(List<Triangle> triangles, double from, double to, double low, double high) {
-        var a = new Vec3(from, low, -10);
-        var b = new Vec3(to, high, -10);
-        var c = new Vec3(to, high, 10);
-        var d = new Vec3(from, low, 10);
+        surface(triangles, from, to, low, high, -10, 10);
+    }
+
+    private static void surface(List<Triangle> triangles, double from, double to, double low, double high,
+                                double near, double far) {
+        var a = new Vec3(from, low, near);
+        var b = new Vec3(to, high, near);
+        var c = new Vec3(to, high, far);
+        var d = new Vec3(from, low, far);
         triangles.add(new Triangle(a, b, c));
         triangles.add(new Triangle(a, c, d));
     }
