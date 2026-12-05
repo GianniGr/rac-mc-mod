@@ -42,13 +42,6 @@ public final class EncounterProgress {
     ).apply(instance, (source, id) -> new Group(source, new AuthoredKey(source.level(), AuthoredKind.GROUP, id))));
 
     public record Mission(Group prerequisite, AuthoredKey key, String grant) {
-        private static final Codec<Mission> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-                GROUP.fieldOf("group").forGetter(Mission::prerequisite),
-                ID.fieldOf("id").forGetter(mission -> mission.key().id()),
-                ID.fieldOf("grant").forGetter(Mission::grant)
-        ).apply(instance, (group, id, grant) -> new Mission(group,
-                new AuthoredKey(group.source().level(), AuthoredKind.MISSION, id), grant)));
-
         public Mission {
             if (key.kind() != AuthoredKind.MISSION || !key.level().equals(prerequisite.source().level())
                     || grant.isBlank()) throw new IllegalArgumentException("Invalid authored mission scope");
@@ -59,20 +52,26 @@ public final class EncounterProgress {
 
     private record MissionScope(SourceNamespace source, AuthoredKey key) {}
 
-    private record Receipt(Mission mission, UUID player) {
-        private static final Codec<Receipt> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-                Mission.CODEC.fieldOf("mission").forGetter(Receipt::mission),
-                UUIDUtil.CODEC.fieldOf("player").forGetter(Receipt::player)
-        ).apply(instance, Receipt::new));
-    }
+    private record Receipt(Mission mission, UUID player) {}
+
+    private static final Codec<Mission> MISSION = RecordCodecBuilder.create(instance -> instance.group(
+            GROUP.fieldOf("group").forGetter(Mission::prerequisite),
+            ID.fieldOf("id").forGetter(mission -> mission.key().id()),
+            ID.fieldOf("grant").forGetter(Mission::grant)
+    ).apply(instance, (group, id, grant) -> new Mission(group,
+            new AuthoredKey(group.source().level(), AuthoredKind.MISSION, id), grant)));
+    private static final Codec<Receipt> RECEIPT = RecordCodecBuilder.create(instance -> instance.group(
+            MISSION.fieldOf("mission").forGetter(Receipt::mission),
+            UUIDUtil.CODEC.fieldOf("player").forGetter(Receipt::player)
+    ).apply(instance, Receipt::new));
 
     /** All fields are required. Absence of the whole ledger in a legacy save supplies no authorization. */
     public static final Codec<EncounterProgress> CODEC = RecordCodecBuilder.<EncounterProgress>create(
             instance -> instance.group(
                     Codec.intRange(VERSION, VERSION).fieldOf("version").forGetter(progress -> VERSION),
                     GROUP.listOf().fieldOf("completed_groups").forGetter(progress -> progress.groups),
-                    Mission.CODEC.listOf().fieldOf("completed_missions").forGetter(progress -> progress.missions),
-                    Receipt.CODEC.listOf().fieldOf("receipts").forGetter(progress -> progress.receipts)
+                    MISSION.listOf().fieldOf("completed_missions").forGetter(progress -> progress.missions),
+                    RECEIPT.listOf().fieldOf("receipts").forGetter(progress -> progress.receipts)
             ).apply(instance, (version, groups, missions, receipts) -> new EncounterProgress(groups, missions, receipts))
     ).validate(EncounterProgress::validate);
 

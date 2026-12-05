@@ -69,6 +69,16 @@ public final class AuthoredEncounters {
     public interface Live {
         boolean owns(Group group, UUID installation, long attempt);
         Optional<SpawnStatus> loadedAndClear(Group group, MemberInstance instance);
+
+        /** Read the exact current body and source link from the server owner, independently of the hit request. */
+        default Optional<AmoeboidState> amoeboid(Group group, MemberInstance instance) { return Optional.empty(); }
+    }
+
+    public record AmoeboidState(AmoeboidFamily.Body body, Link<MobyGroup> placementGroup) {
+        public AmoeboidState {
+            Objects.requireNonNull(body);
+            Objects.requireNonNull(placementGroup);
+        }
     }
 
     public static Optional<Attempt> activate(Definition definition, Live live, UUID installation, long attempt,
@@ -144,7 +154,7 @@ public final class AuthoredEncounters {
             return true;
         }
 
-        /** Ordinary terminal events from any admitted family; split endings require the atomic adapter below. */
+        /** Administrative retirement for any member; Amoeboid combat must go through damage. */
         public Optional<Transition> retire(MemberRetired event) {
             if (!current()) return Optional.empty();
             var instance = event.instance();
@@ -154,12 +164,13 @@ public final class AuthoredEncounters {
                 slots.put(instance.member(), new Slot(instance, slot.state(), false));
                 return Optional.of(new Transition(Optional.empty()));
             }
-            if (slot.state() != State.REQUIRED || !admitted(live, group, instance)) return Optional.empty();
+            if (slot.state() != State.REQUIRED || AmoeboidFamily.Size.forClass(instance.member().classId()).isPresent()
+                    || !admitted(live, group, instance)) return Optional.empty();
             return Optional.of(finish(instance, List.of()));
         }
 
         /**
-         * Consume the owner's current family snapshots and accepted hit on the server thread.
+         * Check the supplied snapshots against the server owner, then compute the admitted pool in source order.
          * Apply the returned family snapshots before processing another event or publishing intents.
          */
         public Optional<Hit> damage(AmoeboidFamily.AcceptedHit hit, Link<MobyGroup> sourceGroup,
@@ -168,22 +179,41 @@ public final class AuthoredEncounters {
             var victim = hit.victim();
             var slot = exactBound(victim);
             if (slot == null || slot.state() != State.REQUIRED || !admitted(live, group, victim)) return Optional.empty();
-            var parent = body(bodies, victim);
-            if (parent == null) return Optional.empty();
-            var ordered = splitOrder(sourceGroup, victim.member());
+            var parentState = checkedAmoeboid(victim, bodies);
+            if (parentState == null || !parentState.placementGroup().equals(sourceGroup)) return Optional.empty();
+            var parent = parentState.body();
+            var ordered = splitOrder(parentState.placementGroup(), victim.member());
             if (ordered.isEmpty()) return Optional.empty();
             var pool = new ArrayList<AmoeboidFamily.Body>();
-            for (var member : ordered.orElseThrow()) {
-                var child = slots.get(member);
-                if (child == null || child.state() != State.DORMANT
-                        || !child.bound() || !admitted(live, group, child.instance())) continue;
-                var candidate = body(bodies, child.instance());
-                if (candidate != null) pool.add(candidate);
+            // Identify which missing records could affect P203's next-size selection.
+            var childSize = switch (parent.parameters().size()) {
+                case LARGE -> AmoeboidFamily.Size.MEDIUM;
+                case MEDIUM -> AmoeboidFamily.Size.SMALL;
+                case SMALL -> null;
+            };
+            if (parent.health() > 1 && childSize != null) {
+                for (var member : ordered.orElseThrow()) {
+                    var child = slots.get(member);
+                    if (member.classId() != childSize.classId() || child == null
+                            || child.state() != State.DORMANT || !child.bound()
+                            || !admitted(live, group, child.instance())) continue;
+                    var candidate = checkedAmoeboid(child.instance(), bodies);
+                    if (candidate == null || candidate.body().phase() != AmoeboidFamily.Phase.SPLIT_DORMANT) {
+                        return Optional.empty();
+                    }
+                    pool.add(candidate.body());
+                }
             }
             return AmoeboidFamily.damage(parent, hit, pool).map(result -> {
                 var children = result.launches().stream().map(launch -> launch.next().instance()).toList();
                 return new Hit(result, finish(result.parent().event().instance(), children));
             });
+        }
+
+        private AmoeboidState checkedAmoeboid(MemberInstance instance, Map<MemberInstance, AmoeboidFamily.Body> bodies) {
+            var state = live.amoeboid(group, instance).orElse(null);
+            return state != null && instance.equals(state.body().instance()) && state.body().equals(bodies.get(instance))
+                    ? state : null;
         }
 
         private Transition finish(MemberInstance parent, List<MemberInstance> children) {
@@ -216,11 +246,6 @@ public final class AuthoredEncounters {
                         && group.orderedMembers().stream().allMatch(member -> member.source().namespace().equals(group.namespace()))
                         && group.orderedMembers().stream().map(MemberSpec::source).distinct().count() == group.orderedMembers().size())
                 .map(MobyGroup::orderedMembers);
-    }
-
-    private static AmoeboidFamily.Body body(Map<MemberInstance, AmoeboidFamily.Body> bodies, MemberInstance instance) {
-        var body = bodies.get(instance);
-        return body != null && body.instance().equals(instance) ? body : null;
     }
 
     private static boolean admitted(Live live, Group group, MemberInstance instance) {

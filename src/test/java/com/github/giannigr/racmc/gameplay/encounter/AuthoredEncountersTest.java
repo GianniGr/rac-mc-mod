@@ -4,6 +4,7 @@ import static com.github.giannigr.racmc.gameplay.encounter.AuthoredEncounters.Ro
 import static com.github.giannigr.racmc.gameplay.encounter.AuthoredEncounters.Role.SPLIT_SLOT;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.gameplay.encounter.AuthoredEncounters.AmoeboidState;
 import com.github.giannigr.racmc.gameplay.encounter.AuthoredEncounters.Binding;
 import com.github.giannigr.racmc.gameplay.encounter.AuthoredEncounters.Definition;
 import com.github.giannigr.racmc.gameplay.encounter.AuthoredEncounters.Group;
@@ -98,6 +99,7 @@ class AuthoredEncountersTest {
         var bodies = Map.of(PARENT, body(PARENT, 2, false), FIRST, body(FIRST, 1, true),
                 SECOND, body(SECOND, 1, true), FOREIGN, body(FOREIGN, 1, true), BLOCKED, body(BLOCKED, 1, true));
         var order = order(PARENT, FOREIGN, BLOCKED, SECOND, FIRST);
+        live.setAmoeboids(order, bodies);
         var result = encounter.damage(hit(PARENT), order, bodies).orElseThrow();
         assertEquals(Retirement.SPLIT, result.family().parent().event().reason());
         assertEquals(List.of(SECOND, FIRST), result.family().launches().stream().map(launch ->
@@ -108,27 +110,79 @@ class AuthoredEncountersTest {
         for (var launch : result.family().launches()) {
             var child = launch.next().instance();
             var active = AmoeboidFamily.landed(launch.next(), child, Vec3.ZERO);
-            var end = encounter.damage(hit(child), order, Map.of(child, active)).orElseThrow();
+            var landed = Map.of(child, active);
+            live.setAmoeboids(order, landed);
+            var end = encounter.damage(hit(child), order, landed).orElseThrow();
             assertTrue(end.family().launches().isEmpty());
             assertTrue(end.family().drop().isEmpty());
             assertEquals(child.equals(FIRST), end.encounter().completion().isPresent());
         }
-        assertEquals(foreignGroup, otherEncounter.retire(terminal(FOREIGN)).orElseThrow()
-                .completion().orElseThrow().group());
+        var foreignOrder = order(FOREIGN);
+        var activeForeign = Map.of(FOREIGN, body(FOREIGN, 1, false));
+        foreignLive.setAmoeboids(foreignOrder, activeForeign);
+        assertEquals(foreignGroup, otherEncounter.damage(hit(FOREIGN), foreignOrder, activeForeign).orElseThrow()
+                .encounter().completion().orElseThrow().group());
+    }
+
+    @Test
+    void rawTerminalEventCannotBypassAtomicSplit() {
+        var bindings = List.of(new Binding(PARENT, REQUIRED), new Binding(FIRST, SPLIT_SLOT));
+        var live = new Live(GROUP, bindings);
+        var encounter = activate(GROUP, bindings, live);
+        var parent = body(PARENT, 2, false);
+        var child = body(FIRST, 1, true);
+        assertEquals(Retirement.SPLIT, AmoeboidFamily.damage(parent, hit(PARENT), List.of(child))
+                .orElseThrow().parent().event().reason());
+        var terminal = AmoeboidFamily.damage(parent, hit(PARENT), List.of()).orElseThrow().parent().event();
+        assertEquals(Retirement.ACCEPTED_COMBAT, terminal.reason());
+        assertTrue(encounter.retire(terminal).isEmpty(), "An incomplete raw family pool bypassed the atomic split");
+
+        var fullOrder = order(PARENT, FIRST);
+        var fullBodies = Map.of(PARENT, parent, FIRST, child);
+        live.setAmoeboids(fullOrder, fullBodies);
+        assertTrue(encounter.damage(hit(PARENT), order(PARENT), fullBodies).isEmpty());
+        assertTrue(encounter.damage(hit(PARENT), new Link<>(-1, LinkState.NONE, Optional.empty()), fullBodies).isEmpty());
+        assertTrue(encounter.damage(hit(PARENT), fullOrder, Map.of(PARENT, parent)).isEmpty());
+        assertTrue(encounter.damage(hit(PARENT), fullOrder, Map.of(PARENT, body(PARENT, 1, false), FIRST, child))
+                .isEmpty());
+        assertTrue(encounter.damage(hit(PARENT), fullOrder, Map.of(PARENT, parent, FIRST, body(FIRST, 1, false)))
+                .isEmpty());
+        live.amoeboids.remove(FIRST);
+        assertTrue(encounter.damage(hit(PARENT), fullOrder, fullBodies).isEmpty());
+
+        live.setAmoeboids(fullOrder, fullBodies);
+        var split = encounter.damage(hit(PARENT), fullOrder, fullBodies).orElseThrow();
+        assertEquals(List.of(FIRST), split.family().launches().stream().map(launch -> launch.next().instance()).toList());
+        assertTrue(split.encounter().completion().isEmpty());
+        assertTrue(encounter.retire(terminal(FIRST)).isEmpty());
+        var landed = AmoeboidFamily.landed(split.family().launches().getFirst().next(), FIRST, Vec3.ZERO);
+        var last = Map.of(FIRST, landed);
+        live.setAmoeboids(fullOrder, last);
+        var defeated = encounter.damage(hit(FIRST), fullOrder, last).orElseThrow();
+        assertTrue(defeated.family().launches().isEmpty());
+        assertTrue(defeated.family().drop().isEmpty());
+        assertTrue(defeated.encounter().completion().isPresent());
     }
 
     @Test
     void ignoresUnavailableSlotsAndNeverUsesMissingOrDisconnectedSplitEvidence() {
-        var live = new Live(GROUP, MIXED);
-        var encounter = activate(GROUP, MIXED, live);
+        var small = member(6, 866);
+        var bindings = List.of(new Binding(PARENT, REQUIRED), new Binding(OTHER, REQUIRED),
+                new Binding(FIRST, SPLIT_SLOT), new Binding(small, SPLIT_SLOT));
+        var live = new Live(GROUP, bindings);
+        var encounter = activate(GROUP, bindings, live);
         var bodies = Map.of(PARENT, body(PARENT, 2, false), FIRST, body(FIRST, 1, true));
-        assertTrue(encounter.damage(hit(PARENT), new Link<>(22, LinkState.MISSING, Optional.empty()),
-                bodies).isEmpty());
-        assertTrue(encounter.damage(hit(PARENT), order(FIRST), bodies).isEmpty());
-        assertTrue(encounter.damage(hit(PARENT), order(PARENT, FIRST, FIRST), bodies).isEmpty());
+        for (Link<MobyGroup> unresolved : List.of(new Link<MobyGroup>(22, LinkState.MISSING, Optional.empty()),
+                order(FIRST), order(PARENT, FIRST, FIRST))) {
+            live.setAmoeboids(unresolved, bodies);
+            assertTrue(encounter.damage(hit(PARENT), unresolved, bodies).isEmpty());
+        }
         assertTrue(encounter.retire(new MemberRetired(PARENT, Retirement.SPLIT, Optional.of(PLAYER))).isEmpty());
         live.loaded.remove(FIRST);
-        var hit = encounter.damage(hit(PARENT), order(PARENT, FIRST), bodies).orElseThrow();
+        var order = order(PARENT, small, FIRST);
+        var parentOnly = Map.of(PARENT, bodies.get(PARENT));
+        live.setAmoeboids(order, parentOnly);
+        var hit = encounter.damage(hit(PARENT), order, parentOnly).orElseThrow();
         assertTrue(hit.family().launches().isEmpty());
         assertTrue(hit.family().drop().isPresent());
         assertTrue(hit.encounter().completion().isEmpty());
@@ -143,8 +197,10 @@ class AuthoredEncountersTest {
         assertTrue(encounter.retire(terminal(OTHER)).isEmpty());
         assertTrue(encounter.retire(new MemberRetired(OTHER, Retirement.UNLOAD, Optional.empty()))
                 .orElseThrow().completion().isEmpty());
-        var body = body(PARENT, 1, false);
-        var killed = encounter.damage(hit(PARENT), order(PARENT, FIRST), Map.of(PARENT, body)).orElseThrow();
+        var order = order(PARENT, FIRST);
+        var bodies = Map.of(PARENT, body(PARENT, 1, false));
+        live.setAmoeboids(order, bodies);
+        var killed = encounter.damage(hit(PARENT), order, bodies).orElseThrow();
         assertTrue(killed.family().launches().isEmpty());
         assertTrue(killed.encounter().completion().isEmpty());
         live.loaded.put(OTHER, SpawnStatus.ELIGIBLE);
@@ -273,6 +329,7 @@ class AuthoredEncountersTest {
     private static final class Live implements AuthoredEncounters.Live {
         private final Group group;
         private final Map<MemberInstance, SpawnStatus> loaded = new HashMap<>();
+        private final Map<MemberInstance, AmoeboidState> amoeboids = new HashMap<>();
         private boolean owned = true;
 
         private Live(Group group, List<Binding> bindings) {
@@ -286,6 +343,15 @@ class AuthoredEncountersTest {
 
         @Override public Optional<SpawnStatus> loadedAndClear(Group candidate, MemberInstance instance) {
             return group.equals(candidate) ? Optional.ofNullable(loaded.get(instance)) : Optional.empty();
+        }
+
+        @Override public Optional<AmoeboidState> amoeboid(Group candidate, MemberInstance instance) {
+            return group.equals(candidate) ? Optional.ofNullable(amoeboids.get(instance)) : Optional.empty();
+        }
+
+        private void setAmoeboids(Link<MobyGroup> order, Map<MemberInstance, AmoeboidFamily.Body> bodies) {
+            amoeboids.clear();
+            bodies.forEach((instance, body) -> amoeboids.put(instance, new AmoeboidState(body, order)));
         }
     }
 }
