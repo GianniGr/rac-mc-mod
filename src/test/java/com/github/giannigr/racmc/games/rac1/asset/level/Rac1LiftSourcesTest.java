@@ -21,7 +21,20 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
-class Rac1LiftSourcesTest {
+public class Rac1LiftSourcesTest {
+    public static Rac1Gameplay twoLiftGameplay() throws Exception {
+        return gameplay(fixture());
+    }
+
+    public static Rac1Gameplay denseLiftCensus() throws Exception {
+        var fixture = fixture();
+        for (int row = 0; row < ROW_COUNT; row++) {
+            int kind = placement(row) + 0x18;
+            if (fixture.getInt(kind) == 123) fixture.putInt(kind, 715);
+        }
+        fixture.putInt(placement(0) + 0x18, 651); // In-area actor with missing PVAR.
+        return gameplay(fixture);
+    }
     private static final int PLACEMENTS = 0xa0;
     private static final int GROUPS = 0x2100;
     private static final int PVAR_TABLE = 0x2140;

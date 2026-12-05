@@ -11,6 +11,7 @@ import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EncounterSources;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1Gameplay.Moby;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1Gameplay.Point;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelReader;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LiftSources;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarButtonGeometry;
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarFloatMedia;
@@ -22,6 +23,7 @@ import com.github.giannigr.racmc.games.rac1.asset.level.RilgarTaxiDiscovery.Serv
 import com.github.giannigr.racmc.gameplay.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.gameplay.collision.Rac1ExplosiveHits;
 import com.github.giannigr.racmc.gameplay.collision.TriangleMesh;
+import com.github.giannigr.racmc.gameplay.movers.platform.ControlledLiftInstall;
 import com.github.giannigr.racmc.games.rac1.disc.DiscFormatException;
 import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.SourceNamespace;
@@ -33,12 +35,14 @@ import com.github.giannigr.racmc.levels.loading.LevelLoader.LevelId;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.MediaMatch;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Slice;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Support;
+import com.github.giannigr.racmc.levels.rac1.aridia.AridiaLevel;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCableLayout;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCablePose;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCableTravel;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanTowerPreview;
 import com.github.giannigr.racmc.levels.rac1.novalis.NovalisLevel;
+import com.github.giannigr.racmc.levels.rac1.novalis.NovalisGoldRoom;
 import com.github.giannigr.racmc.gameplay.collision.rac1.NovalisCollisionNetwork.Movers;
 import com.github.giannigr.racmc.levels.rac1.novalis.mechanism.NovalisChairmanBridge;
 import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisExteriorProfile;
@@ -73,6 +77,8 @@ import org.jetbrains.annotations.Nullable;
 public final class NovalisCollisionMedia {
     public static final long LOAD_TIMEOUT_SECONDS = 90;
     private static final int TAXI_DISCOVERY_REPORT_LIMIT = 16;
+    // Neither factory binding has an independently proven exact fit and equivalent authored controls.
+    private static final List<ControlledLiftInstall.Approval> APPROVED_LIFTS = List.of();
     private static final RilgarTaxiDiscovery.Inputs UNVERIFIED_TAXI_VISIT = new RilgarTaxiDiscovery.Inputs() {
         @Override public Optional<Boolean> spawned(Moby placement) { return Optional.empty(); }
         @Override public Optional<Point> initializedPose(Moby placement) { return Optional.empty(); }
@@ -90,7 +96,8 @@ public final class NovalisCollisionMedia {
                             Optional<RilgarButtonGeometry.Prepared> rilgarButtons,
                             @Nullable RilgarTaxiMedia rilgarStandingTaxi,
                             @Nullable RilgarFloatMedia.Definition rilgarFloat,
-                             List<KerwanTowerMedia.Route> kerwanTower, List<Coverage> coverage) {
+                              List<KerwanTowerMedia.Route> kerwanTower, ControlledLiftInstall.Staged controlledLifts,
+                              List<Coverage> coverage) {
         public Prepared {
             cables = List.copyOf(cables);
             rilgarLifts = List.copyOf(rilgarLifts);
@@ -112,6 +119,9 @@ public final class NovalisCollisionMedia {
                     || rilgarFloat.baked() != collision.mesh())) {
                 throw new IllegalArgumentException("Invalid row-1041 float for original collision profile");
             }
+            if (!controlledLifts.matches(profile, identity, collision)) {
+                throw new IllegalArgumentException("Controlled lifts do not match the prepared collision");
+            }
         }
 
         public Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
@@ -123,7 +133,8 @@ public final class NovalisCollisionMedia {
                         Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
                         List<KerwanCableLayout.Route> cables) {
             this(profile, identity, collision, waterworks, cables, List.of(),
-                    null, null, null, null, Optional.empty(), null, null, List.of(), List.of());
+                    null, null, null, null, Optional.empty(), null, null, List.of(),
+                    ControlledLiftInstall.Staged.EMPTY, List.of());
         }
 
         public TriangleMesh mesh() {
@@ -163,6 +174,7 @@ public final class NovalisCollisionMedia {
                     ? rilgarSewerTargets : AuthoredVersaTargets.forProfile(profile);
             if (targets != null) SwingshotTargets.attach(level, mesh(), targets);
             if (chairmanBridge != null) NovalisChairmanBridge.attach(level, identity, chairmanBridge, bridgeDeployedForClient);
+            controlledLifts.attach(level);
         }
     }
 
@@ -261,6 +273,8 @@ public final class NovalisCollisionMedia {
         var standing = prepareStandingTaxi(profile, collision, lease);
         var coverage = new ArrayList<>(rilgar.coverage());
         coverage.addAll(prepareEncounterCoverage(source, profile));
+        var lifts = prepareLifts(source, profile, identity, collision);
+        coverage.addAll(lifts.coverage());
         if (profile == RilgarCollisionProfile.DISTRICT) {
             coverage.add(new Coverage("rilgar-taxi/legacy-seated", Support.PLAYABLE,
                     "Existing seated service retains its world and dock checks"));
@@ -275,8 +289,59 @@ public final class NovalisCollisionMedia {
                 Optional.empty(), // Door preparation stays dormant pending complete late-join admission.
                 standing,
                 prepareFloat(profile, collision, lease),
-                includeKerwanTower ? prepareKerwanTower(profile, collision, lease) : List.of(), coverage);
+                 includeKerwanTower ? prepareKerwanTower(profile, collision, lease) : List.of(), lifts.value(), coverage);
         return new Data<>(prepared, prepared.coverage());
+    }
+
+    private static Data<ControlledLiftInstall.Staged> prepareLifts(Rac1LevelReader.Source source,
+            OriginalCollisionProfile profile, NovalisCollisionIdentity identity, Rac1StaticCollision.Result collision)
+            throws IOException {
+        var archive = LevelId.rac1(source.level());
+        var layout = new ControlledLiftInstall.Layout(archive, liftTransform(source.level(), profile),
+                collision.blocksPerSourceUnit());
+        var lease = source.lease();
+        return prepareLiftData(() -> {
+            var scan = Rac1LiftSources.scan(source.gameplay(), new SourceNamespace(archive, lease.discKey()),
+                    layout.area(profile.footprint()));
+            return ControlledLiftInstall.stage(scan, layout, profile, identity, collision, APPROVED_LIFTS);
+        }, lease::checkValid);
+    }
+
+    private static ControlledLiftInstall.SourceToWorld liftTransform(Rac1ArtLevel level, OriginalCollisionProfile profile) {
+        return switch (level) {
+            case NOVALIS -> profile.level().equals(NovalisGoldRoom.LEVEL)
+                    ? NovalisGoldRoom.COLLISION_TRANSFORM::sourceToWorld
+                    : NovalisLevel.EXTERIOR_COLLISION.transform()::sourceToWorld;
+            case ARIDIA -> AridiaLevel.COLLISION.transform()::sourceToWorld;
+            case KERWAN -> KerwanLevel::sourceToWorld;
+            case RILGAR_RACE_COURSE -> RilgarCollisionProfile.BAKED.transform()::sourceToWorld;
+        };
+    }
+
+    @FunctionalInterface
+    interface LiftData {
+        ControlledLiftInstall.Staged read() throws AssetFormatException, DiscFormatException, WadFormatException, IOException;
+    }
+
+    @FunctionalInterface
+    interface VerifyLiftLease {
+        void verify() throws IOException;
+    }
+
+    static Data<ControlledLiftInstall.Staged> prepareLiftData(LiftData read, VerifyLiftLease verify) throws IOException {
+        verify.verify();
+        Data<ControlledLiftInstall.Staged> result;
+        try {
+            var staged = read.read();
+            result = new Data<>(staged, staged.coverage());
+        } catch (InterruptedIOException cancelled) {
+            throw cancelled;
+        } catch (AssetFormatException | DiscFormatException | WadFormatException | IOException failure) {
+            result = new Data<>(ControlledLiftInstall.Staged.EMPTY, List.of(
+                    new Coverage("lifts/source", Support.UNRESOLVED, "AUTHORED_LIFT_SOURCE_UNAVAILABLE")));
+        }
+        verify.verify();
+        return result;
     }
 
     static List<Coverage> prepareEncounterCoverage(Rac1LevelReader.Source source, OriginalCollisionProfile profile)

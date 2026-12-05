@@ -14,8 +14,12 @@ import com.github.giannigr.racmc.gameplay.trigger.AuthoredGroundedInput;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiPredicate;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.SectionPos;
@@ -38,6 +42,7 @@ import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import org.jetbrains.annotations.Nullable;
@@ -51,6 +56,8 @@ public final class NovalisPlatforms extends SavedData {
     private static final Map<ResourceKey<Level>, LevelRoutes> LEVEL_ROUTES = Map.of(
             NovalisLevel.LEVEL, new LevelRoutes("racmc_novalis_platforms", false, PlatformRoute.ALL),
             AridiaLevel.KEY, new LevelRoutes("racmc_aridia_lifts", true, AridiaLiftRoutes.ALL));
+    private static final Map<Level, ControlledLiftInstall.Staged> CONTROLLED = new IdentityHashMap<>();
+    private static final String CONTROLLED_SAVE = "racmc_controlled_lifts";
 
     private record LevelRoutes(String saveName, boolean needsMesh, List<PlatformRoute> routes,
                                Factory<NovalisPlatforms> factory) {
@@ -66,8 +73,36 @@ public final class NovalisPlatforms extends SavedData {
 
     private final Map<Integer, PlatformMotion> motion = new HashMap<>();
     private final Map<Integer, NovalisPlatformEntity> views = new HashMap<>();
+    private final Map<Integer, ControlledLiftInstall.Fit> controlled;
 
-    private NovalisPlatforms() {}
+    private NovalisPlatforms() { this(Map.of()); }
+
+    NovalisPlatforms(Map<Integer, ControlledLiftInstall.Fit> controlled) {
+        this.controlled = Map.copyOf(controlled);
+    }
+
+    static synchronized void install(Level level, ControlledLiftInstall.Staged staged) {
+        var existing = CONTROLLED.putIfAbsent(level, staged);
+        if (existing != null && existing != staged) {
+            throw new IllegalStateException("Controlled lifts already have an owner for " + level.dimension().location());
+        }
+    }
+
+    @SubscribeEvent
+    static synchronized void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof Level level) CONTROLLED.remove(level);
+    }
+
+    private static synchronized @Nullable ControlledLiftInstall.Staged controlled(Level level) {
+        var staged = CONTROLLED.get(level);
+        return staged != null && staged.active(level) ? staged : null;
+    }
+
+    private static NovalisPlatforms get(ServerLevel level, ControlledLiftInstall.Staged staged) {
+        var fits = staged.fits();
+        return level.getDataStorage().computeIfAbsent(new Factory<>(() -> new NovalisPlatforms(fits),
+                (tag, registries) -> loadControlled(tag, fits)), CONTROLLED_SAVE);
+    }
 
     private static NovalisPlatforms get(ServerLevel level, LevelRoutes registration) {
         return level.getDataStorage().computeIfAbsent(registration.factory(), registration.saveName());
@@ -84,7 +119,25 @@ public final class NovalisPlatforms extends SavedData {
 
     static @Nullable PlatformRoute route(Level level, int placement) {
         var route = registeredRoute(level.dimension(), placement);
-        return route == null ? null : route.forLevel(level);
+        if (route != null) return route.forLevel(level);
+        var staged = controlled(level);
+        var fit = staged == null ? null : staged.fits().get(placement);
+        return fit == null ? null : fit.route();
+    }
+
+    static boolean overlapsRegisteredRoute(ResourceKey<Level> dimension, AABB area) {
+        var registration = LEVEL_ROUTES.get(dimension);
+        if (registration == null) return false;
+        for (var registered : registration.routes()) {
+            var route = registered.forTerrain(true);
+            for (int i = 1; i < route.stops().size(); i++) {
+                var from = route.stops().get(i - 1);
+                var to = route.stops().get(i);
+                var envelope = route.deck(from).minmax(ControlledLiftInstall.riderEnvelope(route, from));
+                if (envelope.expandTowards(to.subtract(from)).intersects(area)) return true;
+            }
+        }
+        return false;
     }
 
     private static NovalisPlatforms load(CompoundTag tag, List<PlatformRoute> routes) {
@@ -100,10 +153,29 @@ public final class NovalisPlatforms extends SavedData {
         return saved;
     }
 
+    static NovalisPlatforms loadControlled(CompoundTag tag, Map<Integer, ControlledLiftInstall.Fit> fits) {
+        var saved = new NovalisPlatforms(fits);
+        if (tag.getInt("Version") != 1) return saved;
+        fits.forEach((placement, fit) -> {
+            var entry = tag.getCompound(Integer.toString(placement));
+            if (fit.layoutDigest().equals(entry.getString("Layout")) && entry.contains("Progress", Tag.TAG_DOUBLE)
+                    && entry.contains("Direction", Tag.TAG_INT) && entry.contains("Wait", Tag.TAG_INT)
+                    && entry.contains("Armed", Tag.TAG_BYTE)) {
+                saved.motion.put(placement, PlatformMotion.load(entry, fit.route()));
+            }
+        });
+        return saved;
+    }
+
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         tag.putInt("Version", 1);
-        motion.forEach((placement, state) -> tag.put(Integer.toString(placement), state.save()));
+        motion.forEach((placement, state) -> {
+            var entry = state.save();
+            var fit = controlled.get(placement);
+            if (fit != null) entry.putString("Layout", fit.layoutDigest());
+            tag.put(Integer.toString(placement), entry);
+        });
         return tag;
     }
 
@@ -114,12 +186,15 @@ public final class NovalisPlatforms extends SavedData {
             if (registration != null && registration.ready(level)) {
                 get(level, registration).tick(level, registration.routes());
             }
+            var staged = controlled(level);
+            if (staged != null) get(level, staged).tickControlled(level);
         }
     }
 
     public static boolean supportsLevel(Level level) {
         var registration = LEVEL_ROUTES.get(level.dimension());
-        return registration != null && registration.ready(level) || KerwanTowerPreview.attached(level);
+        return registration != null && registration.ready(level) || KerwanTowerPreview.attached(level)
+                || controlled(level) != null;
     }
 
     @SubscribeEvent
@@ -150,7 +225,7 @@ public final class NovalisPlatforms extends SavedData {
                     || !level.isPositionEntityTicking(view.blockPosition())) {
                 continue;
             }
-            var next = tickPlatform(level, route, state, view);
+            var next = tickPlatform(level, route, state, view, null);
             if (!next.equals(state)) {
                 motion.put(route.placement(), next);
                 setDirty();
@@ -159,16 +234,47 @@ public final class NovalisPlatforms extends SavedData {
         for (var player : level.players()) rememberRide(player);
     }
 
+    private void tickControlled(ServerLevel level) {
+        if (level.players().isEmpty()) return;
+        for (var fit : controlled.values()) {
+            var route = fit.route();
+            var state = controlledState(route);
+            var top = route.at(state.progress());
+            var view = loadedView(level, route, top, fit);
+            if (view == null || level.getEntity(view.getUUID()) != view || !view.position().equals(top)
+                    || !level.isPositionEntityTicking(view.blockPosition())) continue;
+            recordControlled(fit, state, tickPlatform(level, route, state, view, fit));
+        }
+    }
+
+    PlatformMotion controlledState(PlatformRoute route) {
+        var saved = motion.get(route.placement());
+        return saved == null ? PlatformMotion.atHome(route) : saved;
+    }
+
+    void recordControlled(ControlledLiftInstall.Fit fit, PlatformMotion from, PlatformMotion accepted) {
+        if (!accepted.equals(from)) {
+            motion.put(fit.route().placement(), accepted);
+            setDirty();
+        }
+    }
+
     private PlatformMotion state(PlatformRoute route) {
         return motion.computeIfAbsent(route.placement(), unused -> PlatformMotion.atHome(route));
     }
 
     private @Nullable NovalisPlatformEntity loadedView(ServerLevel level, PlatformRoute route, Vec3 top) {
+        return loadedView(level, route, top, null);
+    }
+
+    private @Nullable NovalisPlatformEntity loadedView(ServerLevel level, PlatformRoute route, Vec3 top,
+                                                        @Nullable ControlledLiftInstall.Fit fit) {
         int id = route.placement();
         var chunk = level.getChunkSource().getChunkNow(
                 SectionPos.blockToSectionCoord(top.x), SectionPos.blockToSectionCoord(top.z));
         var view = views.get(id);
-        if (view != null && !view.isRemoved() && chunk != null) return view;
+        if (view != null && !view.isRemoved() && chunk != null
+                && (fit == null || level.getEntity(view.getUUID()) == view)) return view;
         if (view != null) {
             views.remove(id);
             view.discard();
@@ -179,23 +285,39 @@ public final class NovalisPlatforms extends SavedData {
                 || !level.getEntities((Entity) null, deck, NovalisPlatforms::body).isEmpty()) {
             return null;
         }
+        if (fit != null && (!level.isPositionEntityTicking(BlockPos.containing(top))
+                || !initialClear(fit, area -> PlatformSweep.loaded(level, area),
+                    area -> PlatformSweep.clear(level, null, area, Vec3.ZERO,
+                            obstacles(level, null, area, Vec3.ZERO, List.of()))))) return null;
         view = NovalisPlatformEntity.create(level, route, top);
         if (!level.addFreshEntity(view)) return null;
         views.put(id, view);
         return view;
     }
 
+    static boolean initialClear(ControlledLiftInstall.Fit fit, Predicate<AABB> loaded, Predicate<AABB> clear) {
+        return loaded.test(fit.sweep().minmax(fit.lowerDock()).minmax(fit.upperDock()))
+                && clear.test(fit.sweep()) && clear.test(fit.lowerDock()) && clear.test(fit.upperDock());
+    }
+
     private static PlatformMotion tickPlatform(ServerLevel level, PlatformRoute route, PlatformMotion state,
-                                               NovalisPlatformEntity view) {
+                                                NovalisPlatformEntity view, @Nullable ControlledLiftInstall.Fit fit) {
         var top = view.position();
         var deck = view.getBoundingBox();
         if (!PlatformSweep.loaded(level, deck)) return state;
         var riders = level.getEntities(view, deck.inflate(0, CONTACT, 0),
                 entity -> rider(entity, deck) && !staticFooting(level, entity));
-        boolean vacant = riders.isEmpty() && level.players().stream().noneMatch(player ->
-                eligible(player) && Math.abs(player.getY() - top.y) < 2 && horizontalDistance(player, top) < 1.5);
         boolean boarding = riders.stream().anyMatch(ServerPlayer.class::isInstance);
         Vec3 opposite = route.stop(!state.atFarStop());
+        if (fit != null) {
+            boolean called = state.direction() == 0 && level.players().stream().anyMatch(player ->
+                    eligible(player) && fit.atOppositeDock(player.position(), opposite));
+            return stepControlled(fit, state, boarding, called,
+                    (nextTop, step) -> clearArrival(level, view, fit, nextTop)
+                            && movePlatform(level, route, view, riders, deck, nextTop, step, true));
+        }
+        boolean vacant = riders.isEmpty() && level.players().stream().noneMatch(player ->
+                eligible(player) && Math.abs(player.getY() - top.y) < 2 && horizontalDistance(player, top) < 1.5);
         boolean called = !route.cyclic() && riders.isEmpty() && calledFrom(level, opposite, top);
         PlatformMotion requested = state.demand(route, vacant, boarding, called);
         if (requested.direction() == 0 || requested.ticksLeft() > 0) return requested;
@@ -203,34 +325,63 @@ public final class NovalisPlatforms extends SavedData {
         PlatformMotion next = requested.advance(route);
         Vec3 nextTop = route.at(next.progress());
         Vec3 step = nextTop.subtract(top);
-        if (!level.isPositionEntityTicking(BlockPos.containing(nextTop))) return requested.blocked(route);
-        if (!route.cyclic() && step.y < 0 && level.players().stream().anyMatch(player ->
-                eligible(player) && top.y - player.getY() > .675 && top.y - player.getY() < 3
-                        && horizontalDistance(player, top) < 2.1225)) {
-            return requested.blocked(route);
+        return movePlatform(level, route, view, riders, deck, nextTop, step, false) ? next : requested.blocked(route);
+    }
+
+    @FunctionalInterface
+    interface AcceptedStep {
+        boolean move(Vec3 nextTop, Vec3 step);
+    }
+
+    static PlatformMotion stepControlled(ControlledLiftInstall.Fit fit, PlatformMotion state, boolean boarding,
+                                         boolean called, AcceptedStep move) {
+        var route = fit.route();
+        // The authored stop waits on the rider or opposite-dock condition, with no legacy vacancy/rearm delay.
+        if (state.direction() == 0 && !boarding && !called) return state;
+        var requested = state.direction() == 0
+                ? new PlatformMotion(state.progress(), state.atFarStop() ? -1 : 1, 0, false, 0) : state;
+        var next = requested.advance(route);
+        var nextTop = route.at(next.progress());
+        return move.move(nextTop, nextTop.subtract(route.at(state.progress()))) ? next : state;
+    }
+
+    private static boolean movePlatform(ServerLevel level, PlatformRoute route, NovalisPlatformEntity view,
+                                        List<Entity> riders, AABB deck, Vec3 nextTop, Vec3 step, boolean controlled) {
+        if (!level.isPositionEntityTicking(BlockPos.containing(nextTop))) return false;
+        if (!controlled && !route.cyclic() && step.y < 0 && level.players().stream().anyMatch(player ->
+                eligible(player) && view.getY() - player.getY() > .675 && view.getY() - player.getY() < 3
+                        && horizontalDistance(player, view.position()) < 2.1225)) {
+            return false;
         }
         if (riders.stream().anyMatch(rider -> rider instanceof ServerPlayer player
                 && (!(player.connection instanceof PlatformMovement movement) || !movement.canCarryOnPlatform()))) {
-            return requested.blocked(route);
+            return false;
         }
         var contacts = level.getEntities(view, deck.expandTowards(step), actor -> body(actor) && !riders.contains(actor)
                 && PlatformSweep.hits(deck, step, actor.getBoundingBox()));
         var pushed = PlatformSweep.sidePushes(level, view, step, contacts, riders, deck::intersects,
                 NovalisPlatforms::body, surface -> false);
-        if (pushed == null) return requested.blocked(route);
+        if (pushed == null) return false;
         var moved = new ArrayList<>(riders);
         moved.addAll(pushed);
-        if (!PlatformSweep.clear(level, view, deck, step, obstacles(level, view, deck, step, moved))) {
-            return requested.blocked(route);
-        }
-        for (Entity rider : riders) {
-            var box = rider.getBoundingBox();
-            if (!PlatformSweep.clear(level, rider, box, step, obstacles(level, view, box, step, moved))) {
-                return requested.blocked(route);
-            }
-        }
+        if (!clearBodies(deck, riders, Entity::getBoundingBox, (entity, box) ->
+                PlatformSweep.clear(level, entity == null ? view : entity, box, step,
+                        obstacles(level, view, box, step, moved)))) return false;
         view.publishAcceptedPose(nextTop, step, riders, pushed);
-        return next;
+        return true;
+    }
+
+    private static boolean clearArrival(ServerLevel level, NovalisPlatformEntity view,
+                                        ControlledLiftInstall.Fit fit, Vec3 nextTop) {
+        AABB dock;
+        if (nextTop.equals(fit.route().stop(false))) dock = fit.lowerDock();
+        else if (nextTop.equals(fit.route().stop(true))) dock = fit.upperDock();
+        else return true;
+        return PlatformSweep.clear(level, view, dock, Vec3.ZERO, List.of());
+    }
+
+    static <T> boolean clearBodies(AABB deck, List<T> riders, Function<T, AABB> box, BiPredicate<T, AABB> clear) {
+        return clear.test(null, deck) && riders.stream().allMatch(rider -> clear.test(rider, box.apply(rider)));
     }
 
     private static boolean calledFrom(ServerLevel level, Vec3 opposite, Vec3 top) {
@@ -239,7 +390,7 @@ public final class NovalisPlatforms extends SavedData {
         return level.players().stream().anyMatch(player -> call.matches(level, player));
     }
 
-    private static List<AABB> obstacles(ServerLevel level, NovalisPlatformEntity platform, AABB area,
+    private static List<AABB> obstacles(ServerLevel level, @Nullable NovalisPlatformEntity platform, AABB area,
                                         Vec3 step, List<Entity> moved) {
         return level.getEntities(platform, area.expandTowards(step), entity -> body(entity) && !moved.contains(entity))
                 .stream().map(Entity::getBoundingBox).toList();
@@ -299,9 +450,17 @@ public final class NovalisPlatforms extends SavedData {
         ServerLevel level = player.serverLevel();
         if (KerwanTowerPreview.supports(player)) return true;
         var registration = LEVEL_ROUTES.get(level.dimension());
-        if (registration == null || !registration.ready(level) || !eligible(player)) return false;
+        if (!eligible(player)) return false;
+        if (registration != null && registration.ready(level) && get(level, registration).hasDeckFooting(level, player)) {
+            return true;
+        }
+        var staged = controlled(level);
+        return staged != null && get(level, staged).hasDeckFooting(level, player);
+    }
+
+    private boolean hasDeckFooting(ServerLevel level, ServerPlayer player) {
         var body = player.getBoundingBox();
-        for (var view : get(level, registration).views.values()) {
+        for (var view : views.values()) {
             var deck = view.getBoundingBox();
             if (Math.abs(body.minY - deck.maxY) < .001 && supported(deck, body)
                     && !view.isRemoved() && level.getEntity(view.getUUID()) == view
