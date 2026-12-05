@@ -3,20 +3,26 @@ package com.github.giannigr.racmc.presentation.audio.level;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.RacMcMod;
 import com.github.giannigr.racmc.levels.rac1.aridia.AridiaLevel;
-import com.github.giannigr.racmc.games.rac1.cache.Rac1DiscIdentity;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.platform.neoforge.client.RacMcClient;
 import com.github.giannigr.racmc.presentation.client.audio.OriginalMusicHandoff;
 import com.github.giannigr.racmc.presentation.client.shiptravel.ShipTravelScreen;
-import com.github.giannigr.racmc.games.rac1.iso.Rac1DiscCatalog;
-import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.levels.rac1.novalis.NovalisLevel;
 import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarRaceCourse;
+import com.github.giannigr.racmc.levels.loading.LevelLoader;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Data;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Game;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.LevelId;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.MediaMatch;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Slice;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
@@ -48,22 +54,24 @@ public final class NovalisMusicClient {
     private static boolean closed;
 
     private enum ScoreSource {
-        NOVALIS(NovalisMusicSound.ID),
-        KERWAN("kerwan_music"),
-        ARIDIA("aridia_music"),
-        RILGAR("rilgar_music");
+        NOVALIS(Rac1ArtLevel.NOVALIS, NovalisMusicSound.ID),
+        KERWAN(Rac1ArtLevel.KERWAN, "kerwan_music"),
+        ARIDIA(Rac1ArtLevel.ARIDIA, "aridia_music"),
+        RILGAR(Rac1ArtLevel.RILGAR_RACE_COURSE, "rilgar_music");
 
         private static final Map<ResourceKey<Level>, ScoreSource> EXTERIORS = Map.of(
                 NovalisLevel.LEVEL, NOVALIS, KerwanLevel.LEVEL, KERWAN,
                 AridiaLevel.KEY, ARIDIA, RilgarRaceCourse.LEVEL, RILGAR);
 
+        final Rac1ArtLevel artLevel;
         final ResourceLocation soundId;
 
-        ScoreSource(String soundPath) {
-            this(ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, soundPath));
+        ScoreSource(Rac1ArtLevel artLevel, String soundPath) {
+            this(artLevel, ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, soundPath));
         }
 
-        ScoreSource(ResourceLocation soundId) {
+        ScoreSource(Rac1ArtLevel artLevel, ResourceLocation soundId) {
+            this.artLevel = artLevel;
             this.soundId = soundId;
         }
     }
@@ -298,27 +306,7 @@ public final class NovalisMusicClient {
         var result = new CompletableFuture<Prepared>();
         Thread worker = new Thread(() -> {
             try {
-                Prepared prepared;
-                try (var lease = open(media, owner, verifyKey)) {
-                    if (lease.generation() != owner.generation) throw new IOException("Stale original music lease");
-                    NovalisMusicScore score = null;
-                    List<NovalisDryAmbience.Emitter> ambience = List.of();
-                    if (verifyKey == null) {
-                        switch (source) {
-                            case NOVALIS -> {
-                                var novalis = NovalisMusicMedia.readVisit(lease);
-                                score = novalis.music();
-                                ambience = novalis.ambience();
-                            }
-                            case KERWAN -> score = KerwanMusicMedia.read(lease);
-                            case ARIDIA -> score = PlanetMusicMedia.ARIDIA.read(lease);
-                            case RILGAR -> score = PlanetMusicMedia.RILGAR.read(lease);
-                        }
-                    }
-                    lease.checkValid();
-                    prepared = new Prepared(lease.discKey(), score, ambience);
-                }
-                result.complete(prepared);
+                result.complete(prepare(media, owner, verifyKey, source));
             } catch (Exception failure) {
                 result.completeExceptionally(failure);
             }
@@ -328,17 +316,29 @@ public final class NovalisMusicClient {
         worker.start();
     }
 
-    private static Rac1MediaLease open(Rac1MediaManager media, Selection owner, String verifyKey) throws IOException {
+    private static Prepared prepare(Rac1MediaManager media, Selection owner, String verifyKey, ScoreSource scoreSource)
+            throws Exception {
         if (!owner.current(media)) throw new IOException("Stale original music selection");
-        if (verifyKey != null) return media.lease(owner.path, verifyKey);
-        for (var profile : Rac1DiscCatalog.supported().profiles()) {
-            try {
-                return media.lease(owner.path, Rac1DiscIdentity.key(profile.revision(), profile));
-            } catch (IOException mismatch) {
-                // Only the media manager's retained path and fully verified edition can issue a lease.
-            }
+        var match = new MediaMatch(Optional.ofNullable(verifyKey), owner.generation);
+        try (var lease = LevelLoader.openRac1(media, owner.path, match)) {
+            return LevelLoader.loadLevel(LevelId.rac1(scoreSource.artLevel), Game.RAC1, Slice.CLIENT_AUDIO,
+                    lease, match, () -> owner.current(media), source -> {
+                        if (verifyKey != null) return Data.of(new Prepared(lease.discKey(), null, List.of()));
+                        return Data.of(readScore(source.level(), source.lease()));
+                    }).data().value();
         }
-        throw new IOException("No verified original music disc selection");
+    }
+
+    private static Prepared readScore(Rac1ArtLevel level, Rac1MediaLease lease) throws Exception {
+        return switch (level) {
+            case NOVALIS -> {
+                var novalis = NovalisMusicMedia.readVisit(lease);
+                yield new Prepared(lease.discKey(), novalis.music(), novalis.ambience());
+            }
+            case KERWAN -> new Prepared(lease.discKey(), KerwanMusicMedia.read(lease), List.of());
+            case ARIDIA -> new Prepared(lease.discKey(), PlanetMusicMedia.ARIDIA.read(lease), List.of());
+            case RILGAR_RACE_COURSE -> new Prepared(lease.discKey(), PlanetMusicMedia.RILGAR.read(lease), List.of());
+        };
     }
 
     private static void retireVisit() {

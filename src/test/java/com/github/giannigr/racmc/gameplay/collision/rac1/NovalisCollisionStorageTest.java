@@ -37,6 +37,22 @@ class NovalisCollisionStorageTest {
     @TempDir Path world;
 
     @Test
+    void everySavedProfileSelectsItsReferenceArchiveWithoutChangingVersions() throws Exception {
+        var archiveNumbers = Map.of(NovalisLevel.LEVEL, 1, NovalisGoldRoom.LEVEL, 1, AridiaLevel.KEY, 2,
+                KerwanLevel.LEVEL, 3, RilgarRaceCourse.LEVEL, 5);
+        assertEquals(archiveNumbers.keySet(), OriginalCollisionProfiles.BY_LEVEL.keySet());
+        for (var entry : OriginalCollisionProfiles.BY_LEVEL.entrySet()) {
+            for (var profile : entry.getValue()) {
+                assertEquals(archiveNumbers.get(entry.getKey()), OriginalCollisionProfiles.archive(profile).number());
+                for (String digest : profile.digests()) {
+                    var identity = new NovalisCollisionIdentity(profile.version(), digest);
+                    assertSame(profile, OriginalCollisionProfiles.require(entry.getKey(), identity));
+                }
+            }
+        }
+    }
+
+    @Test
     void activationIsExplicitAndImmutable() throws Exception {
         assertEquals(NATIVE, NovalisCollisionStorage.read(world));
         assertFalse(NovalisCollisionStorage.hasRegionStorage(world));

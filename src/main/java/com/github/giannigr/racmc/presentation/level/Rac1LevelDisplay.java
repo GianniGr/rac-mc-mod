@@ -4,20 +4,24 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.games.rac1.asset.level.NovalisCrankArt;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1ArtLevel;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelImporter;
-import com.github.giannigr.racmc.games.rac1.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.platform.neoforge.client.RacMcClient;
 import com.github.giannigr.racmc.presentation.level.NovalisLevelDisplay.Status;
 import com.github.giannigr.racmc.presentation.client.render.Rac1WrenchItemRenderer;
-import com.github.giannigr.racmc.games.rac1.iso.Rac1DiscCatalog;
-import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisExteriorWater;
 import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisWaterVolume;
 import com.github.giannigr.racmc.games.rac1.audio.NovalisCrankAudio;
+import com.github.giannigr.racmc.levels.loading.LevelLoader;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Data;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Game;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.LevelId;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.MediaMatch;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Slice;
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -277,32 +281,22 @@ public final class Rac1LevelDisplay {
 
     private static NovalisLevelScene prepare(Rac1LevelPresentation presentation, Rac1MediaManager media,
             Path path, long generation, @Nullable NovalisWaterVolume liquid) throws Exception {
-        for (var profile : Rac1DiscCatalog.supported().profiles()) {
-            Rac1MediaLease lease;
-            try {
-                lease = media.lease(path, Rac1DiscIdentity.key(profile.revision(), profile));
-            } catch (IOException mismatch) {
-                continue;
-            }
-            try (lease) {
-                if (lease.generation() != generation) {
-                    throw new IOException("Level selection changed.");
-                }
-                var novalis = presentation.artLevel() == Rac1ArtLevel.NOVALIS
-                        ? Rac1LevelImporter.loadNovalisVisit(lease) : null;
-                var art = novalis == null ? Rac1LevelImporter.load(lease, presentation.artLevel()) : novalis.level();
-                if (art.level() != presentation.artLevel() || art.revision() != lease.revision()
-                        || art.generation() != generation) {
-                    throw new IOException("Level scene identity does not match the request.");
-                }
-                var scene = NovalisLevelScene.prepare(presentation.hooks().selectArt(art), presentation.sourceToWorld(),
-                        presentation.blocksPerUnit(), presentation.hooks(), novalis == null ? null : novalis.cranks(),
-                        novalis == null ? null : novalis.cues(), liquid);
-                lease.checkValid();
-                return scene;
-            }
+        var match = new MediaMatch(Optional.empty(), generation);
+        try (var lease = LevelLoader.openRac1(media, path, match)) {
+            return LevelLoader.loadLevel(LevelId.rac1(presentation.artLevel()), Game.RAC1, Slice.CLIENT_ART,
+                    lease, match, () -> generation == media.generation() && mediaAvailable(media), source -> {
+                        var novalis = source.level() == Rac1ArtLevel.NOVALIS
+                                ? Rac1LevelImporter.loadNovalisVisit(source.lease()) : null;
+                        var art = novalis == null ? Rac1LevelImporter.load(source.lease(), source.level()) : novalis.level();
+                        if (art.level() != source.level() || art.revision() != lease.revision()
+                                || art.generation() != generation) {
+                            throw new IOException("Level scene identity does not match the request.");
+                        }
+                        return Data.of(NovalisLevelScene.prepare(presentation.hooks().selectArt(art),
+                                presentation.sourceToWorld(), presentation.blocksPerUnit(), presentation.hooks(),
+                                novalis == null ? null : novalis.cranks(), novalis == null ? null : novalis.cues(), liquid));
+                    }).data().value();
         }
-        throw new IOException("The current selection has no verified level lease.");
     }
 
     private static void retire() {

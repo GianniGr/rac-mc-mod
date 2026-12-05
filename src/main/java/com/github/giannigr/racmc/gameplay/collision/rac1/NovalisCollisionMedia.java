@@ -6,6 +6,7 @@ import com.github.giannigr.racmc.games.rac1.asset.level.KerwanTowerMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.NovalisCaveWallMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.NovalisChairmanBridgeMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.NovalisWaterworksMedia;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelReader;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarButtonGeometry;
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarFloatMedia;
@@ -14,10 +15,14 @@ import com.github.giannigr.racmc.games.rac1.asset.level.RilgarRacerMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarSewerMedia;
 import com.github.giannigr.racmc.gameplay.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.gameplay.collision.Rac1ExplosiveHits;
-import com.github.giannigr.racmc.gameplay.collision.rac1.OriginalCollisionProfile;
 import com.github.giannigr.racmc.gameplay.collision.TriangleMesh;
 import com.github.giannigr.racmc.games.rac1.disc.DiscFormatException;
 import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaLease;
+import com.github.giannigr.racmc.levels.loading.LevelLoader;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Data;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Game;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.MediaMatch;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Slice;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCableLayout;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCablePose;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCableTravel;
@@ -148,7 +153,7 @@ public final class NovalisCollisionMedia {
 
     public static Prepared load(Source source) throws Exception {
         var profile = OriginalCollisionProfiles.NOVALIS;
-        return load(source, List.of(profile), false, false).get(profile.level());
+        return load(source, List.of(profile), Map.of(), Slice.SERVER_COLLISION, false, false).get(profile.level());
     }
 
     public static Map<ResourceKey<Level>, Prepared> loadMatching(Source source,
@@ -160,13 +165,7 @@ public final class NovalisCollisionMedia {
             Map<ResourceKey<Level>, NovalisCollisionIdentity> expected, Movers movers) throws Exception {
         var profiles = new java.util.ArrayList<OriginalCollisionProfile>();
         for (var entry : expected.entrySet()) profiles.add(OriginalCollisionProfiles.require(entry.getKey(), entry.getValue()));
-        var prepared = load(source, profiles, false, !movers.kerwanDigest().isEmpty());
-        for (var entry : expected.entrySet()) {
-            var local = prepared.get(entry.getKey());
-            if (local == null || !entry.getValue().equals(local.identity())) {
-                throw new IOException("Verified local collision does not match the requested identity");
-            }
-        }
+        var prepared = load(source, profiles, expected, Slice.CLIENT_COLLISION, false, !movers.kerwanDigest().isEmpty());
         if (!movers.equals(movers(prepared, movers.standingTaxi()))) {
             throw new IOException("Verified local mover geometry does not match the server");
         }
@@ -190,37 +189,58 @@ public final class NovalisCollisionMedia {
     }
 
     private static Map<ResourceKey<Level>, Prepared> load(Source source, Collection<OriginalCollisionProfile> profiles,
+            Map<ResourceKey<Level>, NovalisCollisionIdentity> expected, Slice slice,
             boolean includeRaceSimulation, boolean includeKerwanTower) throws Exception {
         if (profiles.isEmpty()) return Map.of();
         Map<ResourceKey<Level>, Prepared> prepared = new LinkedHashMap<>();
         try (var lease = source.lease()) {
-            if (lease == null) return Map.of(); // No current integrated selection; saved original worlds still require a match.
-            for (var profile : profiles) {
-                var collision = profile.loader().load(lease);
-                var digest = collision.geometrySha256();
-                if (!profile.digests().contains(digest)
-                        || collision.solidBounds().filter(profile.footprint()::contains).isEmpty()) {
-                    throw new IOException("Verified collision is not supported for " + profile.level().location());
+            if (lease == null) {
+                if (expected.values().stream().anyMatch(NovalisCollisionIdentity::original)) {
+                    throw new IOException("Verified collision media is required for the requested identity");
                 }
-                var identity = new NovalisCollisionIdentity(profile.version(), digest);
-                var caveWall = prepareCaveWall(profile,
-                        () -> Rac1ExplosiveHits.Geometry.prepare(collision.mesh(), NovalisCaveWallMedia.read(lease)));
-                var bridge = NovalisExteriorProfile.hasChairmanBridge(identity)
-                        ? NovalisChairmanBridgeMedia.readEndpoint(lease, collision, caveWall) : null;
-                prepared.put(profile.level(), new Prepared(profile, identity, collision,
-                        NovalisExteriorProfile.prepare(profile, identity, lease),
-                        KerwanCableMedia.prepare(profile, collision, lease),
-                        RilgarCollisionProfile.prepareLifts(profile, collision, lease),
-                         includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall, bridge,
-                         prepareSewerTargets(profile, collision, lease),
-                          Optional.empty(), // Door preparation stays dormant pending complete late-join admission.
-                          prepareStandingTaxi(profile, collision, lease),
-                          prepareFloat(profile, collision, lease),
-                           includeKerwanTower ? prepareKerwanTower(profile, collision, lease) : List.of()));
+                return Map.of(); // Fresh integrated worlds may start native without a selection.
+            }
+            var match = new MediaMatch(Optional.empty(), lease.generation());
+            for (var profile : profiles) {
+                var identity = expected.getOrDefault(profile.level(), NovalisCollisionIdentity.NATIVE);
+                var loaded = LevelLoader.loadLevel(OriginalCollisionProfiles.archive(profile), Game.RAC1, slice,
+                        lease, match, () -> true,
+                        level -> Data.of(prepare(level, profile, identity, includeRaceSimulation, includeKerwanTower)));
+                prepared.put(profile.level(), loaded.data().value());
             }
             lease.checkValid();
         }
         return Map.copyOf(prepared);
+    }
+
+    /** Assemble the existing collision and gameplay adapters on the same staged source. */
+    private static Prepared prepare(Rac1LevelReader.Source source, OriginalCollisionProfile profile,
+            NovalisCollisionIdentity expected, boolean includeRaceSimulation, boolean includeKerwanTower) throws Exception {
+        var lease = source.lease();
+        var collision = profile.loader().load(lease);
+        var digest = collision.geometrySha256();
+        if (!profile.digests().contains(digest)
+                || collision.solidBounds().filter(profile.footprint()::contains).isEmpty()) {
+            throw new IOException("Verified collision is not supported for " + profile.level().location());
+        }
+        var identity = new NovalisCollisionIdentity(profile.version(), digest);
+        if (expected.original() && !expected.equals(identity)) {
+            throw new IOException("Verified collision does not match the requested identity for " + profile.level().location());
+        }
+        var caveWall = prepareCaveWall(profile,
+                () -> Rac1ExplosiveHits.Geometry.prepare(collision.mesh(), NovalisCaveWallMedia.read(lease)));
+        var bridge = NovalisExteriorProfile.hasChairmanBridge(identity)
+                ? NovalisChairmanBridgeMedia.readEndpoint(lease, collision, caveWall) : null;
+        return new Prepared(profile, identity, collision,
+                NovalisExteriorProfile.prepare(profile, identity, lease),
+                KerwanCableMedia.prepare(profile, collision, lease),
+                RilgarCollisionProfile.prepareLifts(profile, collision, lease),
+                includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall, bridge,
+                prepareSewerTargets(profile, collision, lease),
+                Optional.empty(), // Door preparation stays dormant pending complete late-join admission.
+                prepareStandingTaxi(profile, collision, lease),
+                prepareFloat(profile, collision, lease),
+                includeKerwanTower ? prepareKerwanTower(profile, collision, lease) : List.of());
     }
 
     private static List<KerwanTowerMedia.Route> prepareKerwanTower(OriginalCollisionProfile profile,
@@ -290,9 +310,9 @@ public final class NovalisCollisionMedia {
     }
 
     static Map<ResourceKey<Level>, Prepared> await(Source source, Collection<OriginalCollisionProfile> profiles,
-                                                   boolean integrated)
+            Map<ResourceKey<Level>, NovalisCollisionIdentity> saved, boolean integrated)
             throws Exception {
-        var load = Util.backgroundExecutor().submit(() -> load(source, profiles, true,
+        var load = Util.backgroundExecutor().submit(() -> load(source, profiles, saved, Slice.SERVER_COLLISION, true,
                 integrated && KerwanTowerMedia.ENABLED));
         try {
             return load.get(LOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS);

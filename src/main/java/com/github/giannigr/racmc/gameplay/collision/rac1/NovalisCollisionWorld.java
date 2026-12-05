@@ -127,15 +127,8 @@ public final class NovalisCollisionWorld {
             }
             Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared> prepared = Map.of();
             if (!requested.isEmpty()) {
-                prepared = integrated == null ? dedicatedMedia(required, requested.values())
-                        : NovalisCollisionMedia.await(integrated, requested.values(), true);
-                for (var entry : saved.entrySet()) {
-                    if (!entry.getValue().original()) continue;
-                    var local = prepared.get(entry.getKey());
-                    if (local == null || !entry.getValue().equals(local.identity())) {
-                        throw new IOException("Verified collision does not match the saved identity for " + entry.getKey().location());
-                    }
-                }
+                prepared = integrated == null ? dedicatedMedia(required, requested.values(), saved)
+                        : NovalisCollisionMedia.await(integrated, requested.values(), saved, true);
             }
             LAUNCHES.put(storage, new Launch(saved, prepared, fresh));
         } catch (InterruptedException interrupted) {
@@ -216,7 +209,8 @@ public final class NovalisCollisionWorld {
     }
 
     private static Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared> dedicatedMedia(boolean required,
-            Collection<OriginalCollisionProfile> profiles) throws Exception {
+            Collection<OriginalCollisionProfile> profiles, Map<ResourceKey<Level>, NovalisCollisionIdentity> saved)
+            throws Exception {
         Path config = FMLPaths.CONFIGDIR.get().resolve(RacMcConstants.MOD_ID).resolve(OPT_IN);
         if (Files.notExists(config, LinkOption.NOFOLLOW_LINKS)) {
             if (required) throw new IOException("This world requires dedicated original Novalis collision media");
@@ -233,7 +227,7 @@ public final class NovalisCollisionWorld {
         Path image = config.getParent().resolve(selection);
         try (var manager = new Rac1MediaManager(new Rac1DiscValidator(), config)) {
             manager.verifyTemporarily(image).get(NovalisCollisionMedia.LOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            return NovalisCollisionMedia.await(manager::leaseCurrent, profiles, false);
+            return NovalisCollisionMedia.await(manager::leaseCurrent, profiles, saved, false);
         }
     }
 
