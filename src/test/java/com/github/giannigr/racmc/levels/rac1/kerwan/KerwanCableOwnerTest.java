@@ -49,7 +49,7 @@ class KerwanCableOwnerTest {
                 .distanceTo(guest.tickFeet.get(150)), EPSILON);
         assertTrue(guest.tickFeet.get(300).distanceTo(START) > legacy.tickFeet.get(300).distanceTo(START));
         assertEquals(400, guest.serverSlide);
-        assertEquals(455, guest.clientSlide);
+        assertEquals(455, guest.ownerSlideFrame);
         assertEquals(900, legacy.serverSlide);
         assertEquals(300, host.serverSlide);
     }
@@ -190,7 +190,7 @@ class KerwanCableOwnerTest {
                     int arrive = tick + delivery;
                     events.add(new Timed(arrive, 0, () -> {
                         assertTrue(owner.accept(update));
-                        if (update.phase() == SLIDE) ride.clientSlide = arrive;
+                        if (update.phase() == SLIDE) ride.ownerSlideFrame = arrive;
                     }));
                 } else {
                     ride.awaiting = true;
@@ -215,7 +215,7 @@ class KerwanCableOwnerTest {
         final Map<Integer, Vec3> tickFeet = new HashMap<>();
         Vec3 feet = START;
         int serverSlide;
-        int clientSlide;
+        int ownerSlideFrame;
         int clearedHeadings;
         boolean awaiting;
 

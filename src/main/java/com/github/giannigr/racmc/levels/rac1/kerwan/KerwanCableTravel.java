@@ -14,13 +14,20 @@ import com.github.giannigr.racmc.gameplay.gold.Rac1GoldBoltStage;
 import com.github.giannigr.racmc.content.item.RacMcItems;
 import com.github.giannigr.racmc.gameplay.swingshot.SwingshotServer;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCableNetwork.Update;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
+import net.minecraft.core.SectionPos;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -45,6 +52,8 @@ public final class KerwanCableTravel {
     private static final int GRAB_BLEND_TICKS = 6;
     private static final Map<ServerLevel, Course> COURSES = new WeakHashMap<>();
     private static final Map<ServerPlayer, Rider> RIDERS = new WeakHashMap<>();
+    // The tracker can run after a stopped ride has already been removed.
+    private static final Set<ServerPlayer> OBSERVER_RELEASES = Collections.newSetFromMap(new WeakHashMap<>());
     private static final AtomicLong OWNER_EPOCH = new AtomicLong();
     private static final Set<RelativeMovement> KEEP_LOOK = Set.of(RelativeMovement.Y_ROT, RelativeMovement.X_ROT);
 
@@ -142,17 +151,26 @@ public final class KerwanCableTravel {
             rider.ownerEpoch = OWNER_EPOCH.incrementAndGet();
             rider.ownerStep = 0;
             // Pre runs inside doTick, before the listener's final absMoveTo(firstGood).
-            player.connection.resetPosition();
-            sync(player, rider, KEEP_LOOK);
+            rebaseAcceptedPosition(player);
+            if (RIDERS.get(player) == rider) sync(player, rider, KEEP_LOOK);
         } else if (negotiatedRide) {
             if (rider.route != null) {
-                // Preserve the accepted feet through doTick and make inbound look packets zero-displacement.
-                player.connection.resetPosition();
+                rebaseAcceptedPosition(player);
+                if (RIDERS.get(player) != rider) return;
                 rider.ownerStep++;
                 player.connection.send(ownerUpdate(player, rider));
             }
         } else if (!TriangleMovement.reaches(feet, player.position())) {
             sync(player, rider, Set.of());
+        }
+    }
+
+    static void rebaseAcceptedPosition(ServerPlayer player) {
+        // Keep the accepted feet through doTick and keep inbound look packets zero-displacement.
+        player.connection.resetPosition();
+        // The owner may send no movement packet to advance vanilla's distance-manager origin.
+        if (!SectionPos.of(player).equals(player.getLastSectionPos())) {
+            player.serverLevel().getChunkSource().move(player);
         }
     }
 
@@ -179,6 +197,7 @@ public final class KerwanCableTravel {
             rider.course = course;
             rider.route = route;
             rider.releasedOwner = false;
+            OBSERVER_RELEASES.remove(player);
             rider.progress = progress;
             rider.speed = Math.clamp(motion.dot(route.direction()) * .5 / SUBSTEPS, 0, CRUISE);
             rider.exitStep = rider.poseTicks = 0;
@@ -267,12 +286,26 @@ public final class KerwanCableTravel {
             rider.sendingRelease = true;
             try {
                 sync(player, rider, KEEP_LOOK);
-                player.connection.resetPosition();
             } finally {
                 rider.sendingRelease = false;
             }
+            rebaseAcceptedPosition(player);
         }
         rider.ownerEpoch = 0;
+    }
+
+    public static ClientboundBundlePacket releaseBaseline(ServerPlayer player, ClientboundPlayerPositionPacket baseline) {
+        // The absolute position clears client velocity. Restore exit momentum in the same owner bundle.
+        var bundle = new ClientboundBundlePacket(List.of(baseline, new ClientboundSetEntityMotionPacket(player)));
+        OBSERVER_RELEASES.add(player);
+        return bundle;
+    }
+
+    public static void sendObserverRelease(ServerPlayer player, Consumer<Packet<?>> broadcast) {
+        // At the vanilla motion send point, a real hurtMarked update already covers both recipients.
+        if (OBSERVER_RELEASES.remove(player) && !player.hurtMarked) {
+            broadcast.accept(new ClientboundSetEntityMotionPacket(player));
+        }
     }
 
     private static Update ownerUpdate(ServerPlayer player, Rider rider) {
@@ -333,7 +366,9 @@ public final class KerwanCableTravel {
 
     public static void teleport(ServerPlayer player) {
         var rider = RIDERS.get(player);
-        if (rider != null && !rider.syncingPosition) invalidate(player);
+        if (rider != null && rider.syncingPosition) return;
+        OBSERVER_RELEASES.remove(player);
+        invalidate(player);
     }
 
     private static void invalidate(ServerPlayer player) {
@@ -342,12 +377,16 @@ public final class KerwanCableTravel {
 
     @SubscribeEvent
     public static void leave(EntityLeaveLevelEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player) invalidate(player);
+        if (event.getEntity() instanceof ServerPlayer player) {
+            OBSERVER_RELEASES.remove(player);
+            invalidate(player);
+        }
     }
 
     @SubscribeEvent
     public static void unload(LevelEvent.Unload event) {
         if (event.getLevel() instanceof ServerLevel level && COURSES.remove(level) != null) {
+            OBSERVER_RELEASES.removeIf(player -> player.serverLevel() == level);
             level.players().forEach(KerwanCableTravel::invalidate);
         }
     }

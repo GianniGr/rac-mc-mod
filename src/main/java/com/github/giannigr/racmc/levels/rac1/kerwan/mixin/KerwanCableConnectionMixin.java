@@ -8,7 +8,6 @@ import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
-import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import org.spongepowered.asm.mixin.Mixin;
@@ -26,11 +25,7 @@ abstract class KerwanCableConnectionMixin {
         if (!(packet instanceof ClientboundPlayerPositionPacket baseline)) {
             send.call(listener, packet);
         } else if (KerwanCableTravel.sendingRelease(player)) {
-            // The absolute position clears client velocity. Apply native motion in the same main-thread
-            // bundle, before any client tick, using normal vanilla teleport and motion handlers.
-            var motion = new ClientboundSetEntityMotionPacket(player);
-            send.call(listener, new ClientboundBundlePacket(List.of(baseline, motion)));
-            player.serverLevel().getChunkSource().broadcast(player, motion);
+            send.call(listener, KerwanCableTravel.releaseBaseline(player, baseline));
         } else {
             var entry = KerwanCableTravel.entryUpdate(player, baseline.getId());
             send.call(listener, entry == null ? baseline
