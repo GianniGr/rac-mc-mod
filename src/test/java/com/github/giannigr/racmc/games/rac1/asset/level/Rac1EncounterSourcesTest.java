@@ -26,7 +26,13 @@ class Rac1EncounterSourcesTest {
 
     @Test
     void groupOrderAndControllerLinksAreSeparateStructuralEvidence() throws Exception {
-        var report = report(fixture());
+        var data = Rac1Gameplay.decode(fixture(), CLASSES.length);
+        var candidate = Rac1EncounterSources.novalisGroup(data, SOURCE);
+        assertTrue(candidate.issue().isEmpty());
+        assertEquals(List.of(0, 2, 1, 6, 4, 3, 5),
+                candidate.members().stream().map(member -> member.member().source().row()).toList());
+        assertTrue(candidate.activation().isEmpty(), "NPC activation and checkpoint cuboids cannot supply G22's link");
+        var report = Rac1EncounterSources.novalis(data, SOURCE);
         assertEquals(3, report.size());
         assertEquals(Support.UNRESOLVED, report.get(0).support());
         assertTrue(report.get(0).detail().contains("Ordered rows [0, 2, 1, 6, 4, 3, 5]"));
@@ -57,11 +63,18 @@ class Rac1EncounterSourcesTest {
 
     @Test
     void missingOrInvalidGroupAndUnsupportedFamilyStayVisible() throws Exception {
-        assertTrue(report(fixture().putInt(0x48, 0)).getFirst().detail().contains("absent"));
-        assertTrue(report(fixture().putInt(placement(1) + 0x48, 21)).getFirst().detail().contains("disconnected"));
-        assertTrue(report(fixture().putShort(GROUP + 0x10 + 23 * 4, (short) 0x7fff))
-                .getFirst().detail().contains("Malformed"));
-        assertEquals(Support.UNSUPPORTED, report(fixture().putInt(placement(1) + 0x18, 133)).getFirst().support());
+        var absent = fixture().putInt(0x48, 0);
+        assertEquals(Rac1EncounterSources.GroupIssue.ABSENT, candidate(absent).issue().orElseThrow());
+        assertTrue(report(absent).getFirst().detail().contains("absent"));
+        var disconnected = fixture().putInt(placement(1) + 0x48, 21);
+        assertEquals(Rac1EncounterSources.GroupIssue.DISCONNECTED, candidate(disconnected).issue().orElseThrow());
+        assertTrue(report(disconnected).getFirst().detail().contains("disconnected"));
+        var malformed = fixture().putShort(GROUP + 0x10 + 23 * 4, (short) 0x7fff);
+        assertEquals(Rac1EncounterSources.GroupIssue.MALFORMED, candidate(malformed).issue().orElseThrow());
+        assertTrue(report(malformed).getFirst().detail().contains("Malformed"));
+        var unsupported = fixture().putInt(placement(1) + 0x18, 133);
+        assertEquals(Rac1EncounterSources.GroupIssue.PATTERN, candidate(unsupported).issue().orElseThrow());
+        assertEquals(Support.UNSUPPORTED, report(unsupported).getFirst().support());
         assertTrue(report(fixture().putInt(DATA + 0x258, 3)).getFirst().detail().contains("RIPPLE_FALL_UNSUPPORTED"));
     }
 
@@ -78,6 +91,10 @@ class Rac1EncounterSourcesTest {
 
     private static List<Coverage> report(ByteBuffer bytes) throws Exception {
         return Rac1EncounterSources.novalis(Rac1Gameplay.decode(bytes, CLASSES.length), SOURCE);
+    }
+
+    private static Rac1EncounterSources.GroupCandidate candidate(ByteBuffer bytes) throws Exception {
+        return Rac1EncounterSources.novalisGroup(Rac1Gameplay.decode(bytes, CLASSES.length), SOURCE);
     }
 
     private static int placement(int row) { return PLACEMENTS + 0x10 + 0x78 * row; }

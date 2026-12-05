@@ -1,29 +1,116 @@
 package com.github.giannigr.racmc.games.rac1.asset.level;
 
+import com.github.giannigr.racmc.gameplay.encounter.AuthoredEncounters.Group;
+import com.github.giannigr.racmc.gameplay.enemy.AmoeboidFamily.Start;
 import com.github.giannigr.racmc.games.rac1.asset.AssetFormatException;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.Inspection;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1EnemySources.Problem;
+import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.AuthoredKey;
+import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.AuthoredKind;
+import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.MemberSpec;
 import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.SourceNamespace;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Coverage;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Game;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.LevelId;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Support;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
-/** Bounded structural report from an already verified Novalis source. No enrollment. */
+/** Bounded structural candidates and coverage from an already verified RaC1 source. No enrollment. */
 public final class Rac1EncounterSources {
-    private static final int GROUP = 22;
+    private static final int NOVALIS_GROUP = 22;
+    private static final List<Integer> NOVALIS_CLASSES = List.of(572, 865, 865, 866, 866, 866, 866);
     private static final int CONTROLLER_LIMIT = 8;
     private static final String PREFIX = "novalis-encounters/";
 
     private Rac1EncounterSources() {}
 
-    public static List<Coverage> novalis(Rac1Gameplay data, SourceNamespace source) {
+    public enum GroupIssue {
+        ABSENT(Support.UNRESOLVED, "Group list absent"),
+        DISCONNECTED(Support.UNRESOLVED, "Duplicate or disconnected group membership"),
+        PATTERN(Support.UNSUPPORTED, "Group does not match the documented Amoeboid pattern"),
+        MALFORMED(Support.UNRESOLVED, "Malformed group list");
+
+        private final Support support;
+        private final String detail;
+
+        GroupIssue(Support support, String detail) {
+            this.support = support;
+            this.detail = detail;
+        }
+    }
+
+    /** Exact 0x25c link: source/group, linking placement and PVAR, and destination cuboid bytes. */
+    public record ActivationLink(Group group, MemberSpec waiter, int parameterIndex, int cuboidIndex,
+                                 String cuboidDigest) {}
+
+    public static final class GroupCandidate {
+        private final Group group;
+        private final Optional<GroupIssue> issue;
+        private final List<Inspection> members;
+
+        private GroupCandidate(Group group, Optional<GroupIssue> issue, List<Inspection> members) {
+            this.group = group;
+            this.issue = issue;
+            this.members = List.copyOf(members);
+        }
+
+        public Group group() { return group; }
+        public Optional<GroupIssue> issue() { return issue; }
+        public List<Inspection> members() { return members; }
+
+        public List<Problem> memberProblems() {
+            return members.stream().flatMap(member -> member.problems().stream()).distinct().toList();
+        }
+
+        /** The bounded staged route is one cuboid waiter and zero or more dormant split slots. */
+        public Optional<ActivationLink> activation() {
+            if (issue.isPresent()) return Optional.empty();
+            Inspection waiter = null;
+            for (var member : members) {
+                var start = member.start().orElse(null);
+                if (start == Start.SPLIT_DORMANT) continue;
+                if (start != Start.CUBOID_WAIT || waiter != null) return Optional.empty();
+                waiter = member;
+            }
+            if (waiter == null) return Optional.empty();
+            var cuboid = waiter.amoeboid().orElseThrow().wakeCuboid().value().orElseThrow();
+            return Optional.of(new ActivationLink(group, waiter.member(), waiter.placement().parameterIndex(),
+                    cuboid.index(), cuboid.sha256()));
+        }
+
+        private Coverage coverage(String scope) {
+            if (issue.isPresent()) {
+                var problem = issue.orElseThrow();
+                return new Coverage(scope, problem.support, problem.detail);
+            }
+            var rows = members.stream().map(member -> member.member().source().row()).toList();
+            var problems = memberProblems();
+            if (!problems.isEmpty()) {
+                var support = problems.stream().anyMatch(problem -> problem.support() == Support.UNRESOLVED)
+                        ? Support.UNRESOLVED : Support.UNSUPPORTED;
+                return new Coverage(scope, support, "Ordered rows " + rows + "; " + problems);
+            }
+            return new Coverage(scope, Support.UNRESOLVED, "Ordered rows " + rows
+                    + (activation().isEmpty() ? "; no supported authored activation link" : "")
+                    + "; exact enrollment, spawn and activation volume not verified");
+        }
+    }
+
+    // ReRAC ae1e343, creatures.md: public G22 pattern, not an edition-specific admission list.
+    public static GroupCandidate novalisGroup(Rac1Gameplay data, SourceNamespace source) {
         if (!source.level().equals(LevelId.rac1(Rac1ArtLevel.NOVALIS))) {
             throw new IllegalArgumentException("Expected Novalis encounter source");
         }
+        return group(data, source, NOVALIS_GROUP);
+    }
+
+    public static List<Coverage> novalis(Rac1Gameplay data, SourceNamespace source) {
         var report = new ArrayList<Coverage>();
-        report.add(group(data, source));
+        report.add(novalisGroup(data, source).coverage(PREFIX + "g22"));
         int controllers = 0;
         for (var placement : data.mobys()) {
             if (placement.classId() != 730 && placement.classId() != 790) continue;
@@ -39,35 +126,32 @@ public final class Rac1EncounterSources {
         return List.copyOf(report);
     }
 
-    // ReRAC ae1e343, creatures.md: public G22 pattern, not an edition-specific admission list.
-    private static Coverage group(Rac1Gameplay data, SourceNamespace source) {
-        String scope = PREFIX + "g22";
+    public static GroupCandidate group(Rac1Gameplay data, SourceNamespace source, int index) {
+        if (source.level().game() != Game.RAC1 || index < 0) {
+            throw new IllegalArgumentException("Expected RaC1 group source");
+        }
+        var group = new Group(source, new AuthoredKey(source.level(), AuthoredKind.GROUP, "moby-group-" + index));
         try {
-            var rows = data.mobyGroup(GROUP).value().orElse(List.of());
-            if (rows.isEmpty()) return new Coverage(scope, Support.UNRESOLVED, "Group list absent");
+            var rows = data.mobyGroup(index).value().orElse(List.of());
+            if (rows.isEmpty()) return rejected(group, GroupIssue.ABSENT);
             var rowSet = new HashSet<>(rows);
             if (rowSet.size() != rows.size()
-                    || data.mobys().stream().anyMatch(moby -> (moby.groupIndex() == GROUP) != rowSet.contains(moby.row()))) {
-                return new Coverage(scope, Support.UNRESOLVED, "Duplicate or disconnected group membership");
+                    || data.mobys().stream().anyMatch(moby -> (moby.groupIndex() == index) != rowSet.contains(moby.row()))) {
+                return rejected(group, GroupIssue.DISCONNECTED);
             }
-            var classes = rows.stream().map(row -> data.mobys().get(row).classId()).sorted().toList();
-            if (!classes.equals(List.of(572, 865, 865, 866, 866, 866, 866))) {
-                return new Coverage(scope, Support.UNSUPPORTED, "Group does not match the documented Amoeboid pattern");
+            if (index == NOVALIS_GROUP && source.level().equals(LevelId.rac1(Rac1ArtLevel.NOVALIS))) {
+                var classes = rows.stream().map(row -> data.mobys().get(row).classId()).sorted().toList();
+                if (!classes.equals(NOVALIS_CLASSES)) return rejected(group, GroupIssue.PATTERN);
             }
-            var ordered = Rac1EnemySources.inspect(data, source, rows.getFirst()).placementGroup().value().orElseThrow();
-            var problems = ordered.orderedMembers().stream()
-                    .flatMap(member -> Rac1EnemySources.inspect(data, source, member.source().row()).problems().stream())
-                    .distinct().toList();
-            if (!problems.isEmpty()) {
-                var support = problems.stream().anyMatch(problem -> problem.support() == Support.UNRESOLVED)
-                        ? Support.UNRESOLVED : Support.UNSUPPORTED;
-                return new Coverage(scope, support, "Ordered rows " + rows + "; " + problems);
-            }
-            return new Coverage(scope, Support.UNRESOLVED, "Ordered rows " + rows
-                    + "; exact enrollment, spawn and activation volume not verified");
+            var members = rows.stream().map(row -> Rac1EnemySources.inspect(data, source, row)).toList();
+            return new GroupCandidate(group, Optional.empty(), members);
         } catch (AssetFormatException malformed) {
-            return new Coverage(scope, Support.UNRESOLVED, "Malformed group list");
+            return rejected(group, GroupIssue.MALFORMED);
         }
+    }
+
+    private static GroupCandidate rejected(Group group, GroupIssue issue) {
+        return new GroupCandidate(group, Optional.of(issue), List.of());
     }
 
     // ReRAC ae1e343, mission_npc.rs: these are individual links; none proves a group dependency.
