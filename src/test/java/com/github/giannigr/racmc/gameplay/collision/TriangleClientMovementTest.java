@@ -413,14 +413,16 @@ class TriangleClientMovementTest {
 
             var heli = new Rac1ClankEquipment(true, true, false, true, Rac1ClankEquipment.Module.HELI);
             var motion = new Rac1ClankMotion(Profile.ORIGINAL_60);
+            var glideHold = new Rac1ClankInput.GlideHold();
             var jump = Rac1ClankInput.digital(true, true, false, false, false, false, false, 0);
             var onStone = Rac1ClankNativeCollision.observe(player, Rac1ClankMotion.Vector.ZERO);
             assertTrue(onStone.compatible());
             assertTrue(onStone.grounded());
             assertEquals(0, onStone.groundDistance());
-            motion.input(jump);
+            assertFalse(motion.eligibleGlideHold(heli, onStone), "The tracked stone excludes this tick from Glide entry");
+            motion.input(jump, glideHold.sample(0, jump.jumpHeld() && motion.eligibleGlideHold(heli, onStone), false));
             assertFalse(motion.step(heli, onStone).controlled(), "Fresh Jump must stay with vanilla");
-            motion.input(jump);
+            motion.input(jump, glideHold.sample(1, jump.jumpHeld() && motion.eligibleGlideHold(heli, onStone), false));
             assertFalse(motion.step(heli, onStone).controlled(), "Held Jump on the top must not start glide");
 
             level.block = Shapes.create(new AABB(1, player.getBoundingBox().maxY + .05, 1, 2, 8, 3));
@@ -437,7 +439,19 @@ class TriangleClientMovementTest {
             var offStone = Rac1ClankNativeCollision.observe(player, Rac1ClankMotion.Vector.ZERO);
             assertFalse(offStone.grounded());
             assertEquals(feet.y, offStone.groundDistance(), 1e-6);
-            assertEquals(Action.GLIDE, motion.step(heli, offStone).action(), "The held key still works in open air");
+            for (int tick = 2; tick < 4; tick++) {
+                var openAir = Rac1ClankNativeCollision.observe(player, Rac1ClankMotion.Vector.ZERO);
+                motion.input(jump, glideHold.sample(tick,
+                        jump.jumpHeld() && motion.eligibleGlideHold(heli, openAir), false));
+                for (int substep = 0; substep < 3; substep++) {
+                    assertFalse(motion.step(heli, openAir).controlled(), "The first two open-air ticks stay with vanilla");
+                }
+            }
+            var thirdOpenAirTick = Rac1ClankNativeCollision.observe(player, Rac1ClankMotion.Vector.ZERO);
+            motion.input(jump, glideHold.sample(4,
+                    jump.jumpHeld() && motion.eligibleGlideHold(heli, thirdOpenAirTick), false));
+            assertEquals(Action.GLIDE, motion.step(heli, thirdOpenAirTick).action(),
+                    "The held key starts Glide on the third eligible open-air tick");
 
             player.setPos(feet);
             level.collisionChunksReady = false;
