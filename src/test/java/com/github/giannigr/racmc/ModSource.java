@@ -65,12 +65,12 @@ public final class ModSource {
     private static Path findTheProject() {
         String given = System.getProperty("racmc.projectDir");
         if (given != null && Files.isRegularFile(
-                Paths.get(given).resolve(ROOT + "com/github/giannigr/racmc/item/BlasterItem.java"))) {
+                Paths.get(given).resolve(ROOT + "com/github/giannigr/racmc/content/item/BlasterItem.java"))) {
             return Paths.get(given);
         }
         Path directory = Paths.get("").toAbsolutePath();
         while (directory != null && !Files.isRegularFile(
-                directory.resolve(ROOT + "com/github/giannigr/racmc/item/BlasterItem.java"))) {
+                directory.resolve(ROOT + "com/github/giannigr/racmc/content/item/BlasterItem.java"))) {
             directory = directory.getParent();
         }
         assertTrue(directory != null, "the source of the mod is not found");

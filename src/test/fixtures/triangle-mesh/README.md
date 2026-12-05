@@ -10,7 +10,7 @@ Use Java 21 and a fresh absolute `$case` directory outside all worktrees. Run
 from the repository root in PowerShell:
 
 ```powershell
-.\gradlew.bat --no-daemon --no-configuration-cache test --tests 'com.github.giannigr.racmc.collision.*Test' assemble
+.\gradlew.bat --no-daemon --no-configuration-cache test --tests 'com.github.giannigr.racmc.gameplay.collision.*Test' assemble
 
 $case = Join-Path $env:LOCALAPPDATA 'Temp\opencode\triangle-mesh-repro'
 New-Item -ItemType Directory -Path $case -ErrorAction Stop
@@ -50,12 +50,12 @@ private dev artifact. Its camera method and all production artifacts are unchang
 ```powershell
 .\gradlew.bat --no-daemon --no-configuration-cache --project-cache-dir "$case\camera-cache" `
     --init-script src/test/fixtures/triangle-camera.init.gradle "-PtriangleCameraDirectory=$case\camera" `
-    test --tests 'com.github.giannigr.racmc.collision.TriangleClientCameraTest'
+    test --tests 'com.github.giannigr.racmc.gameplay.collision.TriangleClientCameraTest'
 ```
 The separate Gradle project cache keeps fixture task history and output
 cleanup isolated from ordinary builds in the same checkout.
 
-The `P137 LOOKUP` line in `build/test-results/test/TEST-com.github.giannigr.racmc.collision.TriangleMeshTest.xml`
+The `P137 LOOKUP` line in `build/test-results/test/TEST-com.github.giannigr.racmc.gameplay.collision.TriangleMeshTest.xml`
 records 192 deterministic neighborhoods on 32,768 generated triangles. The
 test compares each set of candidates with a full triangle-bounds scan, reports
 the largest node and triangle-bounds test counts, and records the median of
@@ -68,7 +68,7 @@ geometry, allocation/GC behavior, or a server tick budget.
 
 ## Common API handoff
 
-`com.github.giannigr.racmc.collision.TriangleMesh` is immutable. Construct it from
+`com.github.giannigr.racmc.gameplay.collision.TriangleMesh` is immutable. Construct it from
 static `List<TriangleMesh.Triangle>` in Minecraft block
 coordinates after any translation/rotation/scale. The input index is the
 triangle ID. Faces are two-sided; finite, nondegenerate input is required.

@@ -69,7 +69,7 @@ Original semantics: [OpenRAC class-6 update][open-box],
 On Java 21, the focused headless suite is:
 
 ```powershell
-.\gradlew.bat --offline --max-workers=2 test --tests 'com.github.giannigr.racmc.client.audio.novalis.*' --tests '*Rac1PcmStreamTest' --tests '*PsAdpcmTest' --tests '*Rac1MediaLeaseTest' assemble
+.\gradlew.bat --offline --max-workers=2 test --tests 'com.github.giannigr.racmc.presentation.audio.level.*' --tests '*Rac1PcmStreamTest' --tests '*PsAdpcmTest' --tests '*Rac1MediaLeaseTest' assemble
 ```
 
 Set `RACMC_NOVALIS_MUSIC_NTSC` and `RACMC_NOVALIS_MUSIC_PAL` privately to the

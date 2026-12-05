@@ -52,7 +52,7 @@ pull-to-swing centers are 11.116 units apart with a 3-unit rise; the measured Ar
 Focused Java 21 tests:
 
 ```powershell
-.\gradlew.bat --offline --max-workers=2 test --tests 'com.github.giannigr.racmc.swingshot.SwingshotTargetTest'
+.\gradlew.bat --offline --max-workers=2 test --tests 'com.github.giannigr.racmc.gameplay.swingshot.SwingshotTargetTest'
 ```
 
 In an isolated headless slot, set `$privateDirectory` to a fresh absolute private path outside

@@ -41,7 +41,7 @@ On a tree containing both slices, run the focused unit tests and the opt-in
 headless GameTest in a fresh private directory:
 
 ```powershell
-.\gradlew.bat test --tests "com.github.giannigr.racmc.loot.Rac1Bolt*Test"
+.\gradlew.bat test --tests "com.github.giannigr.racmc.gameplay.loot.Rac1Bolt*Test"
 .\gradlew.bat --no-configuration-cache -I src/test/fixtures/bolt-grabber.init.gradle "-PboltGrabberDirectory=C:\approved\private\bolt-grabber-case" runGameTestServer
 ```
 
