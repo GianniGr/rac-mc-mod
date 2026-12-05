@@ -12,7 +12,9 @@ import java.util.UUID;
 import java.util.function.Predicate;
 import net.minecraft.client.Camera;
 import net.minecraft.client.CameraType;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.sounds.SoundEngine;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.AABB;
@@ -85,11 +87,56 @@ class SwingshotCameraTest {
         assertEquals(.5, client.feet.x, 1e-10);
     }
 
-    @Test void anEarlyReceiptDoesNotRewindAnInFlightBlend() {
-        var client = warmed(FIRST_PERSON);
+    @Test void anEarlyReceiptContinuesTheInFlightBlendWithoutAStockPulse() {
+        for (CameraType type : CameraType.values()) {
+            var client = warmed(type);
+            assertEquals(.5, client.stock(60).x, 1e-10);
+            assertEquals(.4, client.pivot(60, area -> true).x, 1e-10);
+            client.receive(frame(102, 1), 65);
+            assertEquals(.65, client.stock(65).x, 1e-7);
+            assertEquals(.45, client.pivot(65, area -> true).x, 1e-10);
+            assertEquals(.505, client.pivot(70, area -> true).x, 1e-10);
+        }
+    }
+
+    @Test void steadyAndAlternatingReceiptsKeepAContinuousBoundedPivotAcrossTickPhases() {
+        for (int cadence = 45; cadence <= 65; cadence++) verifyCadence(cadence);
+        verifyCadence(45, 50, 45, 65, 46, 55, 49, 45);
+    }
+
+    private static void verifyCadence(int... intervals) {
+        for (CameraType type : CameraType.values()) {
+            for (int firstReceipt = 0; firstReceipt < 50; firstReceipt += 5) {
+                var client = new Timeline(type);
+                double previous = 0;
+                int nextReceipt = firstReceipt;
+                int sequence = 0;
+                for (int time = 0; time <= 1000; time++) {
+                    if (time == nextReceipt) {
+                        client.receive(frame(100 + sequence, sequence * .5), time);
+                        nextReceipt += intervals[sequence % intervals.length];
+                        sequence++;
+                    }
+                    if (time % 50 == 0) client.tick();
+                    if (time % 5 != 0) continue;
+                    double camera = client.pivot(time, area -> true).x;
+                    String at = type + " phase " + firstReceipt + " at " + time + " ms";
+                    assertTrue(camera >= previous - 1e-8, at);
+                    assertTrue(camera - previous <= .056, at);
+                    assertTrue(client.feet.x - camera <= .556, at);
+                    previous = camera;
+                }
+            }
+        }
+    }
+
+    @Test void carriedBlendIsRecheckedForClearanceAtTheEarlyReceipt() {
+        var client = warmed(THIRD_PERSON_BACK);
         assertEquals(.4, client.pivot(60, area -> true).x, 1e-10);
-        client.receive(frame(102, 1), 66);
-        assertEquals(client.stock(66), client.pivot(66, area -> fail("Previous blend had not finished")));
+        client.receive(frame(102, 1), 65);
+        var wall = new AABB(.36, 1.4, -2, .37, 1.7, -1.9);
+        assertEquals(client.stock(65), client.pivot(65, area -> !area.intersects(wall)));
+        assertEquals(client.stock(70), client.pivot(70, area -> fail("Blocked continued span was reused")));
     }
 
     @Test void aWallBetweenTheOlderAndLatestEyesRetiresTheOffsetInEveryPerspective() {
@@ -182,6 +229,17 @@ class SwingshotCameraTest {
         var returning = CrankOperatingCamera.class.getDeclaredField("returning");
         assertEquals(CrankCameraCurve.Pose.class, returning.getType());
         assertTrue(java.lang.reflect.Modifier.isStatic(returning.getModifiers()));
+    }
+
+    @Test void pinnedListenerSnapshotsTheCameraOutsideTheRenderFrame() throws Exception {
+        assertOrdered(calls(Minecraft.class, "runTick", "(Z)V"),
+                "updateSource(Lnet/minecraft/client/Camera;)V",
+                "fireRenderFramePre(Lnet/minecraft/client/DeltaTracker;)V",
+                "render(Lnet/minecraft/client/DeltaTracker;Z)V",
+                "fireRenderFramePost(Lnet/minecraft/client/DeltaTracker;)V");
+        assertOrdered(calls(SoundEngine.class, "updateSource", "(Lnet/minecraft/client/Camera;)V"),
+                "getPosition()Lnet/minecraft/world/phys/Vec3;", "getLookVector()Lorg/joml/Vector3f;",
+                "getUpVector()Lorg/joml/Vector3f;", "execute(Ljava/lang/Runnable;)V");
     }
 
     private static List<String> calls(Class<?> type, String name, String descriptor) throws Exception {
