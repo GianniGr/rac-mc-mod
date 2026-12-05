@@ -18,7 +18,7 @@ final class Rac1LedgeClimb {
         this.landing = landing;
     }
 
-    Vec3 landing() { return landing; }
+    Vec3 landing(Vec3 pivot) { return landing.add(pivot); }
 
     /**
      * The receiving centre can be inset from the retail capsule's landing point. Carry the bounded
@@ -26,15 +26,20 @@ final class Rac1LedgeClimb {
      * Null means the arc can no longer reach the verified receiver.
      */
     @Nullable Vec3 next(Vec3 feet, double lipY) {
+        return next(feet, lipY, Vec3.ZERO);
+    }
+
+    @Nullable Vec3 next(Vec3 feet, double lipY, Vec3 pivot) {
         if (key++ < TAKEOFF_KEY) return Vec3.ZERO;
+        var target = landing(pivot);
         double rate = Rac1LedgeProbe.SOURCE_RATE;
         double elapsed = (key - TAKEOFF_KEY - 1) / rate;
         double y = (LAUNCH_SPEED - GRAVITY * (elapsed + .5 / rate)) * scale / rate;
-        var toward = new Vec3(landing.x - feet.x, 0, landing.z - feet.z);
-        double rise = Math.max(lipY, landing.y);
+        var toward = new Vec3(target.x - feet.x, 0, target.z - feet.z);
+        double rise = Math.max(lipY, target.y);
         boolean atReceiver = TriangleMovement.reaches(toward, Vec3.ZERO);
         if (y < 0 && feet.y + y <= rise && !atReceiver) return null;
-        if (y < 0) y = Math.max(y, landing.y - feet.y);
+        if (y < 0) y = Math.max(y, target.y - feet.y);
         // Respect both ends of a descending segment: Entity.move resolves Y before horizontal.
         if (Math.min(feet.y, feet.y + y) <= rise + 1e-5 || atReceiver) return new Vec3(0, y, 0);
         double speed = 2 * Math.clamp((key - 13) / 14.0, 0.0, 1.0) * scale / rate;

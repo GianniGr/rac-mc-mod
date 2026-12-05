@@ -22,7 +22,12 @@ public final class MovingTriangleViews {
     public record Identity(int placement, long generation, long revision) {}
 
     /** A null mesh reserves this query region while the authoritative frame is unavailable. */
-    public record Surface(Identity identity, AABB bounds, @Nullable TriangleMesh mesh) {}
+    public record Surface(Identity identity, AABB bounds, @Nullable TriangleMesh mesh,
+                          @Nullable Rac1MovingLedge.Snapshot ledge) {
+        public Surface(Identity identity, AABB bounds, @Nullable TriangleMesh mesh) {
+            this(identity, bounds, mesh, null);
+        }
+    }
 
     public record Ray(Optional<TriangleMesh.RayHit> hit, @Nullable Identity mover) {}
 
@@ -49,12 +54,30 @@ public final class MovingTriangleViews {
     }
 
     public static List<Surface> candidates(Level level, AABB area) {
+        return installed(level).stream().filter(surface -> surface.bounds.inflate(1e-4).intersects(area)).toList();
+    }
+
+    private static List<Surface> installed(Level level) {
         List<Supplier<List<Surface>>> providers;
         synchronized (MovingTriangleViews.class) {
             providers = List.copyOf(PROVIDERS.getOrDefault(level, List.of()));
         }
-        return providers.stream().flatMap(provider -> provider.get().stream())
-                .filter(surface -> surface.bounds.inflate(1e-4).intersects(area)).toList();
+        return providers.stream().flatMap(provider -> provider.get().stream()).toList();
+    }
+
+    /** Resolve by provider and placement even after the bounds have left the old query. */
+    public static @Nullable Rac1MovingLedge.Snapshot ledge(Level level, Rac1MovingLedge.Key key) {
+        Rac1MovingLedge.Snapshot found = null;
+        for (var surface : installed(level)) {
+            var pose = surface.ledge();
+            if (pose == null) continue;
+            var candidate = pose.stamp().key();
+            if (!candidate.provider().equals(key.provider()) || candidate.placement() != key.placement()) continue;
+            if (found != null || surface.mesh() == null || pose.level() != level || !candidate.equals(key)
+                    || !pose.stamp().valid() || !surface.bounds().equals(pose.placed().bounds())) return null;
+            found = pose;
+        }
+        return found;
     }
 
     public static Query movement(Level level, AABB area) {

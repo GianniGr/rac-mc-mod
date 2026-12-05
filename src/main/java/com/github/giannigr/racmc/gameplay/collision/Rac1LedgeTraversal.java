@@ -28,7 +28,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.jetbrains.annotations.Nullable;
 
-/** Opt-in adapter for the native on-foot movement path. The provider does not supply ledge geometry. */
+/** Opt-in adapter for the native on-foot movement path. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class Rac1LedgeTraversal {
     private static final Map<ServerLevel, Enrollment> LEVELS = new IdentityHashMap<>();
@@ -45,7 +45,8 @@ public final class Rac1LedgeTraversal {
         }
     }
 
-    private record Enrollment(Prepared geometry, Predicate<ServerPlayer> competing, @Nullable Site site) {
+    private record Enrollment(Prepared geometry, Predicate<ServerPlayer> competing, @Nullable Site site,
+                              boolean moving) {
         boolean allowsShimmy() {
             return site == null || site.shimmy();
         }
@@ -95,12 +96,20 @@ public final class Rac1LedgeTraversal {
     /** Call after exact admission. A null site enables the shared baked grab, climb and shimmy probes. */
     public static boolean enroll(ServerLevel level, TriangleMesh expectedMesh, NovalisCollisionIdentity expectedIdentity,
                                  @Nullable Site site, Predicate<ServerPlayer> competing) {
+        // Moving endpoints require an ordered owner landing before the existing carry receiver rebases.
+        // That handoff is not negotiated by the static ledge or shimmy channels.
+        return enroll(level, expectedMesh, expectedIdentity, site, competing, false);
+    }
+
+    /** Package-local authority seam; no production enrollment may opt in using the static mirror. */
+    static boolean enroll(ServerLevel level, TriangleMesh expectedMesh, NovalisCollisionIdentity expectedIdentity,
+                          @Nullable Site site, Predicate<ServerPlayer> competing, boolean moving) {
         if (!level.getServer().isSameThread()) return false;
         var admission = NovalisCollisionWorld.activeOriginal(level).orElse(null);
         if (admission == null || !admission.identity().original() || admission.mesh() != expectedMesh
                 || admission.collision().bakedSolidCount() == 0 || !admission.identity().equals(expectedIdentity)) return false;
         if (LEVELS.containsKey(level)) return false;
-        LEVELS.put(level, new Enrollment(admission, java.util.Objects.requireNonNull(competing), site));
+        LEVELS.put(level, new Enrollment(admission, java.util.Objects.requireNonNull(competing), site, moving));
         return true;
     }
 
@@ -142,10 +151,14 @@ public final class Rac1LedgeTraversal {
         if (session.sampled == tick) return false; // The ordinary grab was already this tick's last sample.
 
         Vec3 start = player.position();
+        if (!session.actor.followPost()) {
+            release(server, session, tick);
+            return false;
+        }
         for (int step = 0; step < 3 && session.actor.holding(); step++) {
             session.actor.step(tick * 3 + step, Vec3.ZERO, 0, controls);
             if (session(server, false) != session) return !player.position().equals(start);
-            if (!available(server, session.enrollment)) {
+            if (!available(server, session.enrollment, false, session.actor.landedStillLive())) {
                 release(server, session, tick);
                 return !player.position().equals(start);
             }
@@ -199,29 +212,58 @@ public final class Rac1LedgeTraversal {
         if (session == null || session.endpoint == null) return false;
         var accepted = session.endpoint;
         long tick = player.level().getGameTime();
+        boolean movingLanding = accepted.onGround() && session.actor.landedStillLive();
         return accepted.gameTime() == tick && session.input.at(tick) != null
                 && accepted.feet().equals(player.position()) && session.body.equals(player.getBoundingBox())
-                && accepted.onGround() == player.onGround() && available(player, session.enrollment)
+                && accepted.onGround() == player.onGround()
+                && available(player, session.enrollment, false, movingLanding)
                 && session.actor.endpointStillLive()
-                && (!accepted.onGround() || TriangleMovement.supported(session.enrollment.geometry.mesh(), session.body));
+                && (!accepted.onGround() || movingLanding
+                        || TriangleMovement.supported(session.enrollment.geometry.mesh(), session.body));
     }
 
     /** Observe the current grip without creating, retiring, or advancing a traversal session. */
     public static boolean hasGrip(ServerPlayer player) {
+        var session = liveSession(player);
+        if (session == null || !session.actor.holding()) return false;
+        var mover = session.actor.mover();
+        if (mover == null) return true;
+        long tick = session.level.getGameTime();
+        var current = MovingTriangleViews.ledge(session.level, mover.stamp().key());
+        return current != null && session.actor.matchingHeldBody() && session.input.at(tick) != null
+                && (current.postTick() == tick && mover.postTick() == tick && current.samePose(mover)
+                        || current.follows(mover, tick));
+    }
+
+    private static @Nullable Session liveSession(ServerPlayer player) {
         var level = player.serverLevel();
-        if (!level.getServer().isSameThread()) return false;
+        if (!level.getServer().isSameThread()) return null;
         var session = SESSIONS.get(player);
         return session != null && session.level == level && session.enrollment == LEVELS.get(level)
-                && session.connection == player.connection && session.actor.holding()
-                && NovalisCollisionWorld.activeOriginal(level).orElse(null) == session.enrollment.geometry;
+                && session.connection == player.connection
+                && NovalisCollisionWorld.activeOriginal(level).orElse(null) == session.enrollment.geometry ? session : null;
+    }
+
+    /** A provider may hold its step only for the grip on the exact pose it would otherwise carry/push. */
+    public static boolean vetoMoverCarry(ServerPlayer player, Rac1MovingLedge.Snapshot pose) {
+        var session = liveSession(player);
+        if (session == null || !session.actor.matchingHeldBody()) return false;
+        long tick = session.level.getGameTime();
+        var anchor = session.actor.mover();
+        var installed = MovingTriangleViews.ledge(session.level, pose.stamp().key());
+        return installed != null && installed.postTick() == tick - 1 && pose.postTick() == installed.postTick()
+                && installed.samePose(pose) && anchor != null && pose.samePose(anchor)
+                && anchor.postTick() == installed.postTick() && session.input.at(tick) != null
+                && available(player, session.enrollment);
     }
 
     /** Read the last accepted native approach; only the real movement driver may take a grip. */
     public static boolean hasGlidePriority(ServerPlayer player, Vec3 actual) {
-        var session = session(player, false);
+        var session = liveSession(player);
         if (session == null || !available(player, session.enrollment, true)) return false;
         long tick = player.level().getGameTime();
-        return session.input.at(tick) != null && (session.actor.holding() && session.actor.endpointStillLive()
+        return session.input.at(tick) != null && (session.actor.holding()
+                && (session.actor.endpointStillLive() || session.actor.canFollowPost())
                 || session.sampled != tick && session.actor.canCatchNative(tick * 3 + 2, actual));
     }
 
@@ -263,7 +305,8 @@ public final class Rac1LedgeTraversal {
         invalidate(player);
         if (!create || !available(player, enrollment)) return null;
         var site = enrollment.site;
-        var actor = Rac1LedgeActor.attach(player, site == null ? null : site.bounds()).orElseThrow();
+        var actor = Rac1LedgeActor.attach(player, site == null ? null : site.bounds(),
+                enrollment.moving && channel == Rac1LedgeNetwork.Channel.SHIMMY).orElseThrow();
         var next = new Session(enrollment, player, actor, channel);
         SESSIONS.put(player, next);
         return next;
@@ -274,6 +317,11 @@ public final class Rac1LedgeTraversal {
     }
 
     private static boolean available(ServerPlayer player, Enrollment enrollment, boolean wallJump) {
+        return available(player, enrollment, wallJump, false);
+    }
+
+    private static boolean available(ServerPlayer player, Enrollment enrollment, boolean wallJump,
+                                     boolean exactLedgeLanding) {
         return !player.wonGame && !player.noPhysics && player.hurtTime == 0 && player.getPose() == Pose.STANDING
                 && player.serverLevel().tickRateManager().runsNormally()
                 && player.connection instanceof Rac1ClankConnectionAccess access && !access.racmc$clankAwaitingTeleport()
@@ -281,7 +329,7 @@ public final class Rac1LedgeTraversal {
                 && (wallJump || !WallJumpTraversal.hasContactPriority(player))
                 && (enrollment.site == null || enrollment.site.bounds().intersects(player.getBoundingBox()))
                 && !WaterworksSlide.suppressBasinContact(player) && !enrollment.competing.test(player)
-                && !NovalisPlatforms.hasCurrentDeckFooting(player)
+                && (exactLedgeLanding || !NovalisPlatforms.hasCurrentDeckFooting(player))
                 && !(player.connection instanceof PlatformMovement platform && platform.hasPendingPlatformCarry())
                 && Rac1LedgeProbe.loaded(player.serverLevel(), player.getBoundingBox().inflate(1))
                 && Rac1ClankNativeCollision.compatible(player);

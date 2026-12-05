@@ -35,32 +35,36 @@ public final class Rac1LedgeActor {
     private final ServerLevel level;
     private final NovalisCollisionMedia.Prepared original;
     private final @Nullable AABB site;
+    private final boolean allowMoving;
     private final Rac1LedgeHang hang = new Rac1LedgeHang();
     private final Rac1LedgeShimmy shimmy = new Rac1LedgeShimmy();
     private final Rac1LedgeHandoff handoff;
     private @Nullable Climbing climbing;
     private @Nullable AABB heldBox;
+    private @Nullable Rac1MovingLedge.Snapshot landedOn;
     private long lastTick = Long.MIN_VALUE;
     private long lastStep = -1;
     private int stepsThisTick;
 
-    private Rac1LedgeActor(ServerPlayer player, ServerLevel level, NovalisCollisionMedia.Prepared original, @Nullable AABB site) {
+    private Rac1LedgeActor(ServerPlayer player, ServerLevel level, NovalisCollisionMedia.Prepared original,
+                          @Nullable AABB site, boolean allowMoving) {
         this.player = player;
         this.level = level;
         this.original = original;
         this.site = site;
+        this.allowMoving = allowMoving;
         handoff = new Rac1LedgeHandoff(new Rac1LedgeHandoff.Scope(level, player.connection, original));
     }
 
     /** Allocate one driver per actor and admission; this does not register events or arbitrate packets. */
     public static Optional<Rac1LedgeActor> attach(ServerPlayer player) {
-        return attach(player, null);
+        return attach(player, null, false);
     }
 
-    static Optional<Rac1LedgeActor> attach(ServerPlayer player, @Nullable AABB site) {
+    static Optional<Rac1LedgeActor> attach(ServerPlayer player, @Nullable AABB site, boolean allowMoving) {
         var level = player.serverLevel();
         return level.getServer().isSameThread()
-                ? NovalisCollisionWorld.activeOriginal(level).map(original -> new Rac1LedgeActor(player, level, original, site))
+                ? NovalisCollisionWorld.activeOriginal(level).map(original -> new Rac1LedgeActor(player, level, original, site, allowMoving))
                 : Optional.empty();
     }
 
@@ -82,12 +86,53 @@ public final class Rac1LedgeActor {
         return handoff.epoch();
     }
 
+    @Nullable Rac1MovingLedge.Snapshot mover() {
+        var anchor = climbing == null ? hang.anchor() : climbing.anchor();
+        return anchor == null ? null : anchor.mover();
+    }
+
+    @Nullable Rac1MovingLedge.Snapshot landedOn() {
+        return landedOn;
+    }
+
+    boolean matchingHeldBody() {
+        return heldBox != null && heldBox.equals(player.getBoundingBox()) && !player.onGround();
+    }
+
+    /** Run only once, at the held native driver, after the mover has finished Post for this tick. */
+    boolean followPost() {
+        var before = mover();
+        if (before == null) return true;
+        long tick = level.getGameTime();
+        var after = followTarget(before);
+        if (after == null) return false;
+        var delta = after.stamp().pivot().subtract(before.stamp().pivot());
+        applyMoving(delta);
+        if (climbing == null) hang.continueOn(hang.anchor().at(after));
+        else climbing = new Climbing(climbing.anchor().at(after), climbing.motion());
+        if (!delta.equals(Vec3.ZERO)) handoff.followed(handoffPose(tick));
+        return true;
+    }
+
+    boolean canFollowPost() {
+        var before = mover();
+        return before != null && followTarget(before) != null;
+    }
+
+    private @Nullable Rac1MovingLedge.Snapshot followTarget(Rac1MovingLedge.Snapshot before) {
+        if (!matchingHeldBody()) return null;
+        var after = MovingTriangleViews.ledge(level, before.stamp().key());
+        if (after == null || !after.follows(before, level.getGameTime())) return null;
+        var delta = after.stamp().pivot().subtract(before.stamp().pivot());
+        return Rac1MovingLedge.clearFollow(player, heldBox, delta, before, after) ? after : null;
+    }
+
     boolean endpointStillLive() {
         if (!admitted() || competing() || !compatible()
                 || Rac1LedgeProbe.space(player, player.getBoundingBox()) != Rac1LedgeProbe.Status.HIT) {
             return false;
         }
-        if (heldBox == null) return true;
+        if (heldBox == null) return landedOn == null || landedStillLive();
         var anchor = climbing == null ? hang.anchor() : climbing.anchor();
         var current = new Rac1LedgeProbe.Pose(lastStep, level.getGameTime(), player.position(),
                 player.getBoundingBox().getXsize() * .5);
@@ -96,6 +141,7 @@ public final class Rac1LedgeActor {
 
     void cancel() {
         stop(Action.DROP);
+        landedOn = null;
         handoff.suppress(level.getGameTime());
     }
 
@@ -112,7 +158,7 @@ public final class Rac1LedgeActor {
         var pose = new Rac1LedgeProbe.Pose(sourceStep, level.getGameTime(), player.position(),
                 player.getBoundingBox().getXsize() * .5);
         var sample = sample(pose, actual, 0);
-        return liveContact(sample, Rac1LedgeProbe.findNative(player, sample).contact());
+        return liveContact(sample, Rac1LedgeProbe.findNative(player, sample, allowMoving).contact());
     }
 
     private Step advance(long sourceStep, Vec3 delta, double gravityStep, Rac1LedgeHang.Controls controls, boolean nativeMove) {
@@ -121,6 +167,7 @@ public final class Rac1LedgeActor {
         if (tick < lastTick || tick == lastTick && stepsThisTick >= SOURCE_STEPS_PER_TICK) return UNAVAILABLE;
         boolean continuous = sourceStep == lastStep + 1 && (tick == lastTick || tick == lastTick + 1);
         stepsThisTick = tick == lastTick ? stepsThisTick + 1 : 1;
+        if (tick != lastTick) landedOn = null;
         lastTick = tick;
         lastStep = sourceStep;
 
@@ -174,7 +221,7 @@ public final class Rac1LedgeActor {
 
     private Step observe(Vec3 actual, double gravityStep, Rac1LedgeHang.Controls controls, boolean nativeMove) {
         var sample = sample(pose(), actual, gravityStep);
-        var result = nativeMove ? Rac1LedgeProbe.findNative(player, sample) : Rac1LedgeProbe.findBaked(player, sample);
+        var result = nativeMove ? Rac1LedgeProbe.findNative(player, sample, allowMoving) : Rac1LedgeProbe.findBaked(player, sample);
         var contact = result.contact();
         boolean live = liveContact(sample, contact);
         var command = nativeMove ? hang.observeNative(sample, contact, live, controls)
@@ -203,7 +250,7 @@ public final class Rac1LedgeActor {
             if (!TriangleMovement.reaches(pose.feet(), anchor.geometry().hangFeet())) return stop(Action.DROP);
             var landing = Rac1LedgeProbe.landing(player, original, anchor);
             if (landing == null) return stop(Action.DROP);
-            climbing = new Climbing(anchor, new Rac1LedgeClimb(anchor.blocksPerUnit(), landing));
+            climbing = new Climbing(anchor, new Rac1LedgeClimb(anchor.blocksPerUnit(), landing.subtract(pivot(anchor))));
             return new Step(Action.CLIMB, Vec3.ZERO, null);
         }
         if (command.action() == Rac1LedgeHang.Action.HOLD && command.sequence() == 0x21
@@ -240,9 +287,15 @@ public final class Rac1LedgeActor {
 
     private boolean anchorStillLive(Rac1LedgeProbe.Contact anchor, Rac1LedgeProbe.Pose pose) {
         var feet = climbing == null ? pose.feet() : anchor.geometry().hangFeet();
-        var ground = Rac1LedgeProbe.ground(player, original, feet, pose.sourceStep());
+        var mover = anchor.mover();
+        if (mover != null) {
+            var live = MovingTriangleViews.ledge(level, mover.stamp().key());
+            if (live == null || !mover.samePose(live)) return false;
+        }
+        var ground = mover == null ? Rac1LedgeProbe.ground(player, original, feet, pose.sourceStep())
+                : Rac1LedgeProbe.MissingFloor.LOADED_MISS;
         return withinSite(anchor) && Rac1LedgeProbe.recheck(player, original, anchor, pose, feet, ground) == Rac1LedgeProbe.Status.HIT
-                && (climbing == null || climbing.motion().landing().equals(Rac1LedgeProbe.landing(player, original, anchor)));
+                && (climbing == null || sameLanding(climbing, Rac1LedgeProbe.landing(player, original, anchor)));
     }
 
     private boolean withinSite(Rac1LedgeProbe.Contact anchor) {
@@ -252,14 +305,21 @@ public final class Rac1LedgeActor {
 
     private Step climb(Vec3 feet, Climbing phase) {
         var landing = Rac1LedgeProbe.landing(player, original, phase.anchor());
-        if (!phase.motion().landing().equals(landing)) return stop(Action.DROP);
-        var displacement = phase.motion().next(feet, phase.anchor().geometry().top().hit().point().y);
+        if (!sameLanding(phase, landing)) return stop(Action.DROP);
+        var displacement = phase.motion().next(feet, phase.anchor().geometry().top().hit().point().y, pivot(phase.anchor()));
         if (displacement == null) return stop(Action.DROP);
         var moved = ownedMove(displacement, Action.CLIMB);
         if (moved.action() != Action.CLIMB || !TriangleMovement.reaches(player.position(), landing)) return moved;
-        if (!TriangleMovement.supported(original.mesh(), player.getBoundingBox())) {
+        var mover = phase.anchor().mover();
+        var body = player.getBoundingBox();
+        if (!(mover == null ? TriangleMovement.supported(original.mesh(), body) : Rac1MovingLedge.supported(mover, body))) {
             stop(Action.DROP);
             return new Step(Action.DROP, moved.accepted(), null);
+        }
+        if (mover != null) {
+            player.setOnGround(true);
+            player.resetFallDistance();
+            landedOn = mover;
         }
         stop(Action.LAND);
         return new Step(Action.LAND, moved.accepted(), null);
@@ -267,6 +327,11 @@ public final class Rac1LedgeActor {
 
     private Step ownedMove(Vec3 request, Action action) {
         var start = player.getBoundingBox();
+        if (mover() != null) {
+            if (!Rac1MovingLedge.clearTravel(player, start, request)) return stop(Action.DROP);
+            applyMoving(request);
+            return new Step(action, request, null);
+        }
         if (!Rac1LedgeProbe.clearTravel(player, start, request)) {
             return stop(Action.DROP);
         }
@@ -280,6 +345,29 @@ public final class Rac1LedgeActor {
         heldBox = player.getBoundingBox();
         player.setDeltaMovement(Vec3.ZERO);
         return new Step(action, actual, null);
+    }
+
+    private void applyMoving(Vec3 request) {
+        if (!request.equals(Vec3.ZERO)) player.setPos(player.position().add(request));
+        player.setDeltaMovement(Vec3.ZERO);
+        heldBox = player.getBoundingBox();
+    }
+
+    private static Vec3 pivot(Rac1LedgeProbe.Contact anchor) {
+        var mover = anchor.mover();
+        return mover == null ? Vec3.ZERO : mover.stamp().pivot();
+    }
+
+    private static boolean sameLanding(Climbing phase, @Nullable Vec3 landing) {
+        return landing != null && TriangleMovement.reaches(phase.motion().landing(pivot(phase.anchor())), landing);
+    }
+
+    boolean landedStillLive() {
+        var landed = landedOn;
+        if (landed == null || landed.postTick() != level.getGameTime()) return false;
+        var live = MovingTriangleViews.ledge(level, landed.stamp().key());
+        return live != null && live.samePose(landed) && Rac1MovingLedge.supported(live, player.getBoundingBox())
+                && Rac1MovingLedge.clearTravel(player, player.getBoundingBox(), Vec3.ZERO);
     }
 
     private Rac1LedgeProbe.Sample sample(Rac1LedgeProbe.Pose pose, Vec3 actual, double gravityStep) {

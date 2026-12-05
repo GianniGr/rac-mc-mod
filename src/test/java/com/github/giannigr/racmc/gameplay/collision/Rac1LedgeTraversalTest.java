@@ -22,12 +22,15 @@ import com.github.giannigr.racmc.gameplay.traversal.walljump.WallJumpTraversal;
 import com.github.giannigr.racmc.gameplay.collision.rac1.OriginalCollisionProfile;
 import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
@@ -61,6 +64,7 @@ import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.world.phys.shapes.Shapes;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
@@ -96,6 +100,7 @@ class Rac1LedgeTraversalTest {
         player.abilities = new Abilities();
         player.connection = allocate(ProbeConnection.class);
         var transport = (ProbeConnection) player.connection;
+        transport.shimmy = true;
         player.setPos(APPROACH);
         player.setDeltaMovement(Vec3.ZERO);
         player.setYRot(-75); // Catch from an oblique approach.
@@ -273,6 +278,237 @@ class Rac1LedgeTraversalTest {
         assertTrue(Rac1LedgeTraversal.travel(player, false), "Ledge travel did not run at input " + serial);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"climb", "edit", "occupant", "missing", "unavailable", "replacement", "duplicate",
+            "stale", "gap", "predecessor", "entityCoverage", "neighbor", "ownWall", "bodyMismatch",
+            "timeout", "crouch", "staticPeer", "production", "noFloor", "backface", "wetTop"})
+    @SuppressWarnings("unchecked")
+    void translatingGripUsesExactPostAndSeparatelySweptTravel(String scenario) throws Exception {
+        var server = allocate(DedicatedServer.class);
+        field(MinecraftServer.class, "serverThread").set(server, Thread.currentThread());
+        var level = allocate(ProbeLevel.class);
+        field(Level.class, "dimension").set(level, IMPORT);
+        field(ServerLevel.class, "server").set(level, server);
+        field(ServerLevel.class, "chunkSource").set(level, allocate(ProbeChunks.class));
+        level.clock = new TickRateManager();
+
+        level.entitiesLoaded = true;
+        var player = fixturePlayer(level);
+        var transport = (ProbeConnection) player.connection;
+        transport.shimmy = !scenario.equals("staticPeer");
+        var approach = new Vec3(-.38, 66.32, 2.12);
+        player.setPos(approach);
+        player.setYRot(-90);
+
+        var shelf = shelf();
+        var floor = new TriangleMesh(List.of(shelf.mesh().triangle(0), shelf.mesh().triangle(1)).stream()
+                .map(face -> scenario.equals("noFloor") ? translated(face, new Vec3(0, 0, -4)) : face).toList());
+        var collision = new Rac1StaticCollision.Result(floor, List.of(31, 31), List.of(), List.of(),
+                shelf.solidBounds(), DIGEST, shelf.census(), 2, .75);
+        var profile = new OriginalCollisionProfile(IMPORT, 1,
+                new OriginalCollisionProfile.Footprint(-1, 0, -1, 0, 0, 128),
+                Set.of(DIGEST), lease -> collision);
+        var identity = new NovalisCollisionIdentity(profile.version(), DIGEST);
+        var prepared = new Prepared(profile, identity, collision, null);
+        var active = (Map<MinecraftServer, Map<ResourceKey<Level>, Prepared>>)
+                field(NovalisCollisionWorld.class, "ACTIVE").get(null);
+        var moving = new TestMover(level, shelf, scenario);
+        try {
+            active.put(server, Map.of(IMPORT, prepared));
+            prepared.attach(level);
+            assertTrue(scenario.equals("production")
+                    ? Rac1LedgeTraversal.enroll(level, floor, identity, null, unused -> false)
+                    : Rac1LedgeTraversal.enroll(level, floor, identity, null, unused -> false, true));
+            MovingTriangleViews.attach(level, moving);
+            assertFalse(Rac1LedgeTraversal.travel(player, false));
+            transport.press(player, 0, false, false, false);
+            Rac1LedgeTraversal.acceptedOrdinary(player, new Vec3(0, -.01, 0));
+            if (List.of("staticPeer", "production", "noFloor", "backface", "wetTop").contains(scenario)) {
+                assertFalse(Rac1LedgeTraversal.hasGrip(player));
+                return;
+            }
+            assertTrue(Rac1LedgeTraversal.hasGrip(player));
+            assertFalse(Rac1LedgeTraversal.travel(player, false));
+            assertEquals(approach, player.position());
+            assertEquals(Phase.IDLE, transport.frame.phase());
+
+            var previous = moving.pose;
+            level.tick++;
+            transport.press(player, 1, false, false, false);
+            assertTrue(Rac1LedgeTraversal.vetoMoverCarry(player, previous));
+            assertFalse(Rac1LedgeTraversal.vetoMoverCarry(fixturePlayer(level), previous));
+            moving.post(new Vec3(0, 0, .20));
+            assertTrue(Rac1LedgeTraversal.travel(player, false));
+            assertTrue(Rac1LedgeTraversal.ownsPacket(player));
+            assertEquals(approach.z + .20, player.getZ(), 1e-8, "Follow happens before the pull");
+            var first = player.position();
+            assertTrue(Rac1LedgeTraversal.travel(player, false));
+            assertEquals(first, player.position(), "The same Post cannot be consumed twice");
+
+            for (int serial = 2; serial <= 8; serial++) {
+                level.tick++;
+                moving.post(serial < 7 ? moving.pose.stamp().pivot() : Vec3.ZERO);
+                transport.press(player, serial, false, false, false);
+                assertTrue(Rac1LedgeTraversal.travel(player, false));
+            }
+            assertEquals(approach.z, player.getZ(), 1e-8, "Dwell keeps local contact and reversal restores its world Z");
+            var held = player.position();
+
+            level.tick++;
+            if (scenario.equals("crouch")) {
+                Rac1LedgeTraversal.accept(player, new Input(transport.frame.epoch(), 9, false, true, false));
+            } else if (!scenario.equals("timeout")) {
+                transport.press(player, 9, false, false, false);
+            }
+            var before = moving.pose;
+            var delta = switch (scenario) {
+                case "climb", "crouch" -> Vec3.ZERO;
+                case "ownWall" -> new Vec3(-.2, 0, 0);
+                default -> new Vec3(0, 0, 1);
+            };
+            var thinObstruction = new AABB(held.x - .1, held.y + .2, held.z + .45,
+                    held.x + .1, held.y + .8, held.z + .50);
+            switch (scenario) {
+                case "edit" -> level.nativeWall = thinObstruction;
+                case "occupant" -> {
+                    level.occupant = fixturePlayer(level);
+                    level.occupant.setBoundingBox(thinObstruction);
+                }
+                case "neighbor" -> moving.extra = List.of(new MovingTriangleViews.Surface(
+                        new MovingTriangleViews.Identity(91, 1, 1), thinObstruction,
+                        new TriangleMesh(List.of(new Triangle(new Vec3(thinObstruction.minX, thinObstruction.minY, thinObstruction.minZ),
+                                new Vec3(thinObstruction.maxX, thinObstruction.minY, thinObstruction.minZ),
+                                new Vec3(thinObstruction.minX, thinObstruction.maxY, thinObstruction.minZ))))));
+                case "missing" -> moving.visible = false;
+                case "unavailable" -> moving.available = false;
+                case "entityCoverage" -> level.entitiesLoaded = false;
+                case "bodyMismatch" -> {
+                    player.setPos(held.add(0, .01, 0));
+                    held = player.position();
+                }
+                default -> {}
+            }
+            if (!scenario.equals("stale")) moving.post(delta);
+            if (scenario.equals("duplicate")) moving.extra = List.of(moving.surface());
+            if (List.of("replacement", "gap", "predecessor").contains(scenario)) {
+                var accepted = moving.pose;
+                var stamp = accepted.stamp();
+                var key = stamp.key();
+                moving.pose = new Rac1MovingLedge.Snapshot(level, accepted.hull(),
+                        new Rac1MovingLedge.Stamp(scenario.equals("replacement")
+                                ? new Rac1MovingLedge.Key(key.provider(), key.placement(), UUID.randomUUID()) : key,
+                                scenario.equals("predecessor") ? stamp.revision() : stamp.revision() + 1, stamp.pivot()),
+                        level.tick, scenario.equals("predecessor") ? stamp : before.stamp());
+            }
+            if (scenario.equals("timeout")) {
+                for (int i = 0; i <= Rac1LedgeNetwork.TIMEOUT; i++) {
+                    level.tick++;
+                    moving.post(moving.pose.stamp().pivot());
+                }
+            }
+            if (!scenario.equals("climb")) {
+                assertFalse(Rac1LedgeTraversal.travel(player, false));
+                assertEquals(held, player.position(), "A failed transition cannot move the held body");
+                assertFalse(Rac1LedgeTraversal.hasGrip(player));
+                assertFalse(Rac1LedgeTraversal.ownsPacket(player));
+                assertEquals(Phase.IDLE, transport.frame.phase());
+                return;
+            }
+
+            assertTrue(Rac1LedgeTraversal.travel(player, false));
+            for (int serial = 10; serial <= 14; serial++) {
+                level.tick++;
+                moving.post(moving.pose.stamp().pivot());
+                transport.press(player, serial, false, true, false);
+                assertTrue(Rac1LedgeTraversal.travel(player, false));
+            }
+            assertTrue(player.getZ() < held.z - .1, "The shimmy crosses the local coplanar wall seam");
+            assertEquals(held.y, player.getY(), 1e-8);
+            var arc = new ArrayList<Vec3>();
+            for (int i = 0; i < 30 && transport.frame.phase() == Phase.HOLD; i++) {
+                level.tick++;
+                moving.post(new Vec3(0, 0, .002 * i));
+                transport.press(player, i + 15, i == 0, false, false);
+                assertTrue(Rac1LedgeTraversal.travel(player, false));
+                arc.add(player.position());
+            }
+            assertEquals(Phase.RELEASE, transport.frame.phase());
+            assertTrue(transport.frame.onGround(), () -> "Climb arc did not land: " + arc);
+            assertEquals(67.4, player.getY(), 1e-8);
+            assertTrue(Rac1MovingLedge.supported(moving.pose, player.getBoundingBox()));
+            assertTrue(Rac1LedgeTraversal.ownsPacket(player), "Landing is published with the mover's exact support");
+            assertFalse(Rac1LedgeTraversal.hasGrip(player));
+            level.tick++;
+            assertFalse(Rac1LedgeTraversal.vetoMoverCarry(player, moving.pose), "The terminal pose is an ordinary rider");
+        } finally {
+            active.remove(server);
+            NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));
+        }
+    }
+
+    private static Triangle translated(Triangle face, Vec3 offset) {
+        return new Triangle(face.a().add(offset), face.b().add(offset), face.c().add(offset));
+    }
+
+    private static ProbePlayer fixturePlayer(ProbeLevel level) throws ReflectiveOperationException {
+        var player = allocate(ProbePlayer.class);
+        field(Entity.class, "level").set(player, level);
+        field(Entity.class, "position").set(player, Vec3.ZERO);
+        field(Entity.class, "blockPosition").set(player, BlockPos.ZERO);
+        field(Entity.class, "chunkPosition").set(player, ChunkPos.ZERO);
+        field(Entity.class, "uuid").set(player, UUID.randomUUID());
+        field(Entity.class, "forgeFluidTypeHeight").set(player, new Object2DoubleOpenHashMap<>());
+        player.setLevelCallback(EntityInLevelCallback.NULL);
+        player.abilities = new Abilities();
+        player.connection = allocate(ProbeConnection.class);
+        player.setPos(Vec3.ZERO);
+        player.setDeltaMovement(Vec3.ZERO);
+        return player;
+    }
+
+    private static final class TestMover implements Supplier<List<MovingTriangleViews.Surface>> {
+        Rac1MovingLedge.Snapshot pose;
+        List<MovingTriangleViews.Surface> extra = List.of();
+        boolean visible = true;
+        boolean available = true;
+
+        TestMover(ProbeLevel level, Rac1StaticCollision.Result shelf, String scenario) {
+            var face0 = shelf.mesh().triangle(4);
+            var face1 = shelf.mesh().triangle(5);
+            if (scenario.equals("backface")) {
+                face0 = new Triangle(face0.a(), face0.c(), face0.b());
+                face1 = new Triangle(face1.a(), face1.c(), face1.b());
+            }
+            int topType = scenario.equals("wetTop") ? 3 : 31;
+            var mesh = new TriangleMesh(List.of(shelf.mesh().triangle(2), shelf.mesh().triangle(3), face0, face1));
+            var hull = new Rac1MovingLedge.Hull(mesh, List.of(31, 31, topType, topType), new AABB(0, 64, -3, 4, 67.4, 3));
+            var key = new Rac1MovingLedge.Key(ResourceLocation.parse("racmc:test_deck"), 1, UUID.randomUUID());
+            pose = new Rac1MovingLedge.Snapshot(level, hull, new Rac1MovingLedge.Stamp(key, 0, Vec3.ZERO), level.tick, null);
+        }
+
+        void post(Vec3 pivot) {
+            var prior = pose.stamp();
+            long revision = prior.revision() + (prior.pivot().equals(pivot) ? 0 : 1);
+            pose = new Rac1MovingLedge.Snapshot(pose.level(), pose.hull(),
+                    new Rac1MovingLedge.Stamp(prior.key(), revision, pivot), pose.level().getGameTime(), prior);
+        }
+
+        MovingTriangleViews.Surface surface() {
+            var pivot = pose.stamp().pivot();
+            var mesh = pose.hull().mesh();
+            var world = available ? new TriangleMesh(IntStream.range(0, mesh.size())
+                    .mapToObj(index -> translated(mesh.triangle(index), pivot)).toList()) : null;
+            return new MovingTriangleViews.Surface(new MovingTriangleViews.Identity(1, 0, 0),
+                    pose.placed().bounds(), world, pose);
+        }
+
+        @Override public List<MovingTriangleViews.Surface> get() {
+            var result = new ArrayList<>(extra);
+            if (visible) result.add(surface());
+            return result;
+        }
+    }
+
     private static Rac1StaticCollision.Result shelf() {
         var a = new Vec3(0, 64, -3);
         var b = new Vec3(0, 64, 3);
@@ -310,6 +546,8 @@ class Rac1LedgeTraversalTest {
         long tick;
         TickRateManager clock;
         AABB nativeWall;
+        ProbePlayer occupant;
+        boolean entitiesLoaded;
 
         ProbeLevel() {
             super(null, null, null, null, null, null, null, false, 0, List.of(), false, null);
@@ -327,7 +565,14 @@ class Rac1LedgeTraversalTest {
         @Override public boolean noCollision(Entity entity, AABB bounds) {
             return nativeWall == null || !nativeWall.intersects(bounds);
         }
-        @Override public Iterable<VoxelShape> getBlockCollisions(Entity entity, AABB bounds) { return List.of(); }
+        @Override public boolean areEntitiesLoaded(long chunk) { return entitiesLoaded; }
+        @Override public Iterable<VoxelShape> getBlockCollisions(Entity entity, AABB bounds) {
+            return nativeWall != null && nativeWall.intersects(bounds) ? List.of(Shapes.create(nativeWall)) : List.of();
+        }
+        @Override public List<Entity> getEntities(Entity except, AABB bounds, Predicate<? super Entity> predicate) {
+            return occupant != null && occupant != except && bounds.intersects(occupant.getBoundingBox())
+                    && predicate.test(occupant) ? List.of(occupant) : List.of();
+        }
         @Override public List<VoxelShape> getEntityCollisions(Entity entity, AABB bounds) { return List.of(); }
     }
 
@@ -356,6 +601,7 @@ class Rac1LedgeTraversalTest {
         }
 
         @Override public boolean isAlive() { return true; }
+        @Override public float getHealth() { return 20; }
         @Override public boolean isSpectator() { return false; }
         @Override public boolean isCreative() { return false; }
         @Override public boolean isSleeping() { return false; }
@@ -378,12 +624,15 @@ class Rac1LedgeTraversalTest {
         Frame frame;
         Channel channel;
         Object wallFrame;
+        boolean shimmy;
         long clankSerial;
         long clankEpoch = -1;
 
         ProbeConnection() { super(null, null, null, null); }
 
-        @Override public boolean hasChannel(CustomPacketPayload.Type<?> type) { return true; }
+        @Override public boolean hasChannel(CustomPacketPayload.Type<?> type) {
+            return shimmy || type != ShimmyFrame.TYPE && type != ShimmyInput.TYPE;
+        }
         @Override public boolean isAcceptingMessages() { return true; }
         @Override public boolean racmc$clankAwaitingTeleport() { return false; }
         public boolean hasPendingPlatformCarry() { return false; } // Overrides the transformed connection method.
