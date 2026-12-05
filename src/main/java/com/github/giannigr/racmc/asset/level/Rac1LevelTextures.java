@@ -44,6 +44,13 @@ public final class Rac1LevelTextures {
         return materials.computeIfAbsent(material, value -> value);
     }
 
+    Material entityCutout(TextureKey key) throws AssetFormatException {
+        lookup(key);
+        // The placed target's entity texture repeats and samples only the original base image.
+        var material = new Material(key, false, false, 0, Alpha.ENTITY_CUTOUT, false);
+        return materials.computeIfAbsent(material, value -> value);
+    }
+
     public List<Rac1Texture> lookup(TextureKey key) throws AssetFormatException {
         var chain = textures.get(key);
         if (chain == null) {

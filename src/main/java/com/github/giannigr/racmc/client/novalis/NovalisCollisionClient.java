@@ -107,7 +107,7 @@ public final class NovalisCollisionClient {
         var bridge = BRIDGE.get(connection);
         if (prepared != null) prepared.attach(level,
                 wall != null && wall.opened() && wall.identity().equals(prepared.identity()),
-                bridge != null && bridge.identity().equals(prepared.identity()) ? bridge.loweredTicks() : 0);
+                bridge != null && bridge.identity().equals(prepared.identity()) && bridge.deployed());
         RilgarLiftClient.attach(level, prepared == null ? java.util.List.of() : prepared.rilgarLifts());
     }
 
@@ -144,9 +144,9 @@ public final class NovalisCollisionClient {
         var previous = BRIDGE.get(connection);
         if (prepared == null || !prepared.identity().equals(packet.identity()) || listener == null
                 || listener.getConnection() != connection || previous == null
-                || packet.loweredTicks() <= previous.loweredTicks()) return;
+                || !previous.identity().equals(packet.identity()) || previous.deployed() || !packet.deployed()) return;
         BRIDGE.put(connection, packet);
-        NovalisChairmanBridge.updateClient(client.level, packet.identity(), packet.loweredTicks());
+        NovalisChairmanBridge.deployClient(client.level, packet.identity());
     }
 
     @SubscribeEvent

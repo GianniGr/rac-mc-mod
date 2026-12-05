@@ -165,10 +165,11 @@ public final class Rac1HydroRuntime {
     }
     public static boolean ownsTravel(ServerPlayer player) {
         var c=CONTROLS.get(player.getUUID());
-        return c!=null&&c.player==player&&c.controlled&&c.tick==player.serverLevel().getGameTime()
-                &&c.world==player.level()&&c.clankEpoch==Rac1ClankServer.session(player).epoch()
-                &&accessValid(c)&&!teleporting(player)&&Rac1HydroWater.observe(player).compatible()
-                &&(c.handoff||Rac1HydroWater.observe(player).propulsion());
+        if (c == null || c.player != player || !c.controlled || c.tick != player.serverLevel().getGameTime()
+                || c.world != player.level() || c.clankEpoch != Rac1ClankServer.session(player).epoch()
+                || !accessValid(c) || teleporting(player)) return false;
+        var water = Rac1HydroWater.observeForOwnership(player);
+        return water.compatible() && (c.handoff || water.propulsion());
     }
     public static ServerboundMovePlayerPacket authoritativePacket(ServerPlayer p,ServerboundMovePlayerPacket raw) {
         if(!ownsTravel(p))return raw;

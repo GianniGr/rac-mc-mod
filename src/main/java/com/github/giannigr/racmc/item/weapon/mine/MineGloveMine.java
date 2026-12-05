@@ -1,6 +1,7 @@
 package com.github.giannigr.racmc.item.weapon.mine;
 
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.Rac1ExplosiveHits;
 import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import com.github.giannigr.racmc.item.weapon.bomb.BombGlovePose;
@@ -343,7 +344,10 @@ public final class MineGloveMine extends Projectile {
                        @org.jetbrains.annotations.Nullable RangedCrateHits.Contact directCrate) {
         var owner = activeOwner(level);
         if (owner == null) return;
-        var area = new AABB(position(), position()).inflate(blastRange());
+        var origin = position();
+        var area = new AABB(origin, origin).inflate(blastRange());
+        var wall = MineGloveCast.loaded(level, area) ? Rac1ExplosiveHits.captureBlast(level,
+                damageSources().explosion(this, owner), origin, origin.add(0, .12, 0), blastRange()) : null;
         var targets = level.getEntities(this, area, e -> (e == direct || inBlast(e.getBoundingBox()))
                 && (crate(e) || e instanceof LivingEntity living && mayHit(living, owner))
                 && (e == direct || visible(level, nearest(e.getBoundingBox()), null)));
@@ -355,7 +359,6 @@ public final class MineGloveMine extends Projectile {
             }
         }
         var crates = new ArrayList<GroundCrate>();
-        var origin = position();
         var motion = getDeltaMovement();
         for (var pos : BlockPos.betweenClosed(BlockPos.containing(area.minX, area.minY, area.minZ),
                 BlockPos.containing(area.maxX, area.maxY, area.maxZ))) {
@@ -390,6 +393,7 @@ public final class MineGloveMine extends Projectile {
             crate.contact().commit(owner, RangedCrateHits.Fuse.SHORT,
                     () -> current.getAsBoolean() && visible(level, Vec3.atCenterOf(crate.pos()), crate.pos()));
         }
+        if (wall != null) wall.commit(() -> current.getAsBoolean() && MineGloveCast.loaded(level, area));
     }
 
     private void emit(ServerLevel level, Kind kind) {

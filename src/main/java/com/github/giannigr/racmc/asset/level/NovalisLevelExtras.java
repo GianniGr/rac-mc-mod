@@ -65,17 +65,22 @@ final class NovalisLevelExtras {
             double spread = pose.getFloat(0x20), tilt = pose.getFloat(0x24);
             require(spread >= 0 && spread <= 1 && tilt >= 0 && tilt <= 1, "invalid pad arm pose");
             for (int arm = 0; arm < 3; arm++) {
-                double az = placements.getFloat(at + 0x44) + arm * (2 * Math.PI / 3);
-                double ay = Math.toRadians(-20);
-                double distance = spread * 2.4 - 1.2;
-                var radial = affine(0, 0, 0, 0, ay, az, 1, 1);
-                double x = placements.getFloat(at + 0x30) + distance * radial.xx();
-                double y = placements.getFloat(at + 0x34) + distance * radial.xy();
-                double z = placements.getFloat(at + 0x38) - 0.4 + distance * radial.xz();
-                var transform = affine(x, y, z, 0, ay - tilt * Math.PI / 3, az, 1, 1);
+                var transform = armTransform(placements.getFloat(at + 0x30), placements.getFloat(at + 0x34),
+                        placements.getFloat(at + 0x38), placements.getFloat(at + 0x44), arm, spread, tilt);
                 scenery.addInstance(source.profile().mobys() + 1 + (parent - OUTER_PAD) * 3 + arm, key,
                         Rac1LevelVisibility.ALWAYS_VISIBLE, 64, transform, mesh, List.of(), parent);
             }
         }
+    }
+
+    static Transform armTransform(double x, double y, double z, double padYaw, int arm, double spread, double tilt) {
+        double yaw = padYaw + arm * (2 * Math.PI / 3);
+        double pitch = Math.toRadians(-20);
+        double distance = spread * 2.4 - 1.2;
+        // The retail matrix stores the transformed +X axis as row zero. Our affine transforms
+        // store one output coordinate per row, so the same direction is the first column.
+        var radial = affine(0, 0, 0, 0, pitch, yaw, 1, 1);
+        return affine(x + distance * radial.xx(), y + distance * radial.yx(), z - 0.4 + distance * radial.zx(),
+                0, pitch - tilt * Math.PI / 3, yaw, 1, 1);
     }
 }

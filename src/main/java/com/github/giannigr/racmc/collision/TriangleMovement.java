@@ -169,6 +169,26 @@ public final class TriangleMovement {
         return resolve(mesh, List.of(), start, requested, shapes, grounded, maxRise);
     }
 
+    /** Race preview: trim only the baked lateral probe, keeping the full native body and vertical sweep. */
+    public static Vec3 resolveWithRaisedBakedSole(TriangleMesh mesh, AABB start, Vec3 requested,
+                                                List<VoxelShape> shapes, double rise) {
+        double y = clip(mesh, List.of(), List.of(), start, shapes, Axis.Y, requested.y).distance;
+        AABB body = start.move(0, y, 0);
+        boolean zFirst = Math.abs(requested.x) < Math.abs(requested.z);
+        Axis first = zFirst ? Axis.Z : Axis.X;
+        Axis second = zFirst ? Axis.X : Axis.Z;
+        var major = raisedBakedAxis(mesh, body, shapes, first, requested.get(first), rise);
+        var minor = raisedBakedAxis(mesh, body.move(major), shapes, second, requested.get(second), rise);
+        return major.add(minor).add(0, y, 0);
+    }
+
+    private static Vec3 raisedBakedAxis(TriangleMesh mesh, AABB body, List<VoxelShape> shapes, Axis axis,
+                                       double wanted, double rise) {
+        double nativeLimit = Shapes.collide(axis, body, shapes, wanted);
+        AABB probe = new AABB(body.minX, body.minY + rise, body.minZ, body.maxX, body.maxY, body.maxZ);
+        return vector(axis, clip(mesh, List.of(), List.of(), probe, List.of(), axis, nativeLimit).distance);
+    }
+
     public static Path resolve(TriangleMesh mesh, List<MechanismBox> pieces, AABB start, Vec3 requested,
                                List<VoxelShape> shapes, boolean grounded, double maxRise) {
         return resolve(mesh, pieces, List.of(), start, requested, shapes, grounded, maxRise);

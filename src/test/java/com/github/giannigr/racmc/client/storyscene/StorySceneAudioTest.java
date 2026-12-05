@@ -22,7 +22,7 @@ class StorySceneAudioTest {
         var first = StorySceneAudio.acquire(refresh);
         try {
             first.admit(voice);
-            assertThrows(IllegalStateException.class, () -> first.admit(voice()));
+            assertThrows(IllegalStateException.class, () -> first.admit(voice));
             assertTrue(StorySceneAudio.admits(voice));
             assertEquals(0.7f, StorySceneAudio.effectiveGain(0.7f, voice));
             assertEquals(0f, StorySceneAudio.effectiveGain(0.7f, voice()));
@@ -48,6 +48,23 @@ class StorySceneAudioTest {
         } finally {
             first.close();
             voice.close();
+        }
+    }
+
+    @Test
+    void multipleExactCinematicCuesCanPlayButTheirLateChannelsStayMutedAfterRelease() {
+        try (var confirmation = voice(); var flight = voice(); var gameplay = voice()) {
+            try (var mix = StorySceneAudio.acquire(() -> {})) {
+                mix.admit(confirmation);
+                mix.admit(flight);
+                assertEquals(.5f, StorySceneAudio.effectiveGain(.5f, confirmation));
+                assertEquals(.4f, StorySceneAudio.effectiveGain(.4f, flight));
+                assertEquals(0f, StorySceneAudio.effectiveGain(.7f, gameplay));
+                assertEquals(0f, StorySceneAudio.effectiveGain(.7f, null));
+            }
+            assertEquals(0f, StorySceneAudio.effectiveGain(.5f, confirmation));
+            assertEquals(0f, StorySceneAudio.effectiveGain(.4f, flight));
+            assertEquals(.7f, StorySceneAudio.effectiveGain(.7f, null));
         }
     }
 

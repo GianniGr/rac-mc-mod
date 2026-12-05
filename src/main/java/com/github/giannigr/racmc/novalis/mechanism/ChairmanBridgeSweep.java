@@ -39,7 +39,7 @@ final class ChairmanBridgeSweep {
         return clear(terrain, geometry, obstacles, oldRaise, newRaise, 0);
     }
 
-    private static List<AABB> blockViews(AABB area) {
+    static List<AABB> blockViews(AABB area) {
         if (area.getZsize() <= MAX_BLOCK_VIEW_SPAN) return List.of(area);
         // The authored pair spans north/south. Overlap the views at the seam and use
         // each view's native shape halo; keep the returned collision boxes unclipped.

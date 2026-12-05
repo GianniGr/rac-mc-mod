@@ -30,6 +30,11 @@ public final class Rac1ClankNativeCollision {
         if (floor.mesh() != null) {
             ground = TriangleMovement.floorDistance(floor.mesh(), box, ground, GROUND_EPSILON);
         }
+        // The entity move can ground on an accepted receiver outside the composed mesh.
+        // Its exact sole contact must also keep an ordinary Jump out of glide admission.
+        if (floor.ready() && ground >= GROUND_EPSILON && TriangleMovement.supportedByReceiver(player, box)) {
+            ground = 0;
+        }
 
         double yaw = Math.toRadians(player.getYRot());
         Vec3 ahead = new Vec3(-Math.sin(yaw) * 2.5, 0, Math.cos(yaw) * 2.5);

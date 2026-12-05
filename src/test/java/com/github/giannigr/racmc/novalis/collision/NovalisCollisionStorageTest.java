@@ -130,19 +130,27 @@ class NovalisCollisionStorageTest {
         var profile = NovalisExteriorProfile.CHAIRMAN_BRIDGE;
         var identity = new NovalisCollisionIdentity(profile.version(), profile.digests().iterator().next());
         var digest = com.github.giannigr.racmc.asset.level.NovalisChairmanBridgeMedia.COLLIDER_DIGEST;
-        var state = new NovalisCollisionNetwork.BridgeState(identity, digest, 20);
         var buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
-            NovalisCollisionNetwork.BridgeState.CODEC.encode(buffer, state);
-            assertEquals(state, NovalisCollisionNetwork.BridgeState.CODEC.decode(buffer));
-            assertFalse(buffer.isReadable());
+            for (boolean deployed : new boolean[] {false, true}) {
+                var state = new NovalisCollisionNetwork.BridgeState(identity, digest, deployed);
+                buffer.clear();
+                NovalisCollisionNetwork.BridgeState.CODEC.encode(buffer, state);
+                assertEquals(state, NovalisCollisionNetwork.BridgeState.CODEC.decode(buffer));
+                assertFalse(buffer.isReadable());
+            }
+            buffer.clear();
+            buffer.writeVarInt(identity.profile());
+            buffer.writeUtf(identity.digest(), 64);
+            buffer.writeUtf(digest, 64);
+            buffer.writeByte(2);
+            assertThrows(IllegalArgumentException.class, () -> NovalisCollisionNetwork.BridgeState.CODEC.decode(buffer));
         } finally {
             buffer.release();
         }
         assertThrows(IllegalArgumentException.class, () -> new NovalisCollisionNetwork.BridgeState(
-                new NovalisCollisionIdentity(3, identity.digest()), digest, 20));
-        assertThrows(IllegalArgumentException.class, () -> new NovalisCollisionNetwork.BridgeState(identity, digest, 41));
-        assertThrows(IllegalArgumentException.class, () -> new NovalisCollisionNetwork.BridgeState(identity, DIGEST, 20));
+                new NovalisCollisionIdentity(3, identity.digest()), digest, true));
+        assertThrows(IllegalArgumentException.class, () -> new NovalisCollisionNetwork.BridgeState(identity, DIGEST, true));
     }
 
     @Test

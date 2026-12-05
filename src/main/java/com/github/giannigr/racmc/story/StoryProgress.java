@@ -43,10 +43,9 @@ final class StoryProgress extends SavedData {
         return chairmanBridge().flatMap(action -> ChairmanBridgePhase.read(chairmanBridgePhase, action));
     }
 
-    boolean advanceChairmanBridge(ChairmanBridgePhase previous) {
-        if (previous.loweredTicks() == ChairmanBridgePhase.LOWERING_TICKS
-                || chairmanBridgePhase().filter(previous::equals).isEmpty()) return false;
-        chairmanBridgePhase = new ChairmanBridgePhase(previous.action(), previous.loweredTicks() + 1).save();
+    boolean deployChairmanBridge(ChairmanBridgePhase previous) {
+        if (previous.deployed() || chairmanBridgePhase().filter(previous::equals).isEmpty()) return false;
+        chairmanBridgePhase = new ChairmanBridgePhase(previous.action(), true).save();
         setDirty();
         return true;
     }
@@ -65,7 +64,7 @@ final class StoryProgress extends SavedData {
             if (previous == null && bridge != null && actor.equals(player)
                     && chairmanBridge == null && chairmanBridgePhase == null) {
                 chairmanBridge = bridge.save();
-                chairmanBridgePhase = new ChairmanBridgePhase(bridge, 0).save();
+                chairmanBridgePhase = new ChairmanBridgePhase(bridge, false).save();
             }
         }
         setDirty();

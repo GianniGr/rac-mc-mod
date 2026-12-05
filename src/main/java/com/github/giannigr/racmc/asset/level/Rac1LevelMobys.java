@@ -11,6 +11,7 @@ import com.github.giannigr.racmc.asset.Rac1Animation;
 import com.github.giannigr.racmc.asset.Rac1AnimationEvaluator;
 import com.github.giannigr.racmc.asset.Rac1Skeleton;
 import com.github.giannigr.racmc.asset.Rac1SkinnedMesh;
+import com.github.giannigr.racmc.asset.SwingshotMedia;
 import com.github.giannigr.racmc.disc.Rac1ClassEntry;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.swingshot.AuthoredVersaTargets;
@@ -41,7 +42,8 @@ final class Rac1LevelMobys {
             int at = id * STRIDE;
             int clazz = Rac1MobyPlacement.classId(placements, id);
             var target = versaTargets == null ? null : versaTargets.entryAt(id);
-            if (target == null && !profile.staticMobys().contains(clazz)) continue;
+            boolean tower = profile.level() == Rac1ArtLevel.KERWAN && KerwanTowerMedia.matchesArt(id, clazz);
+            if (target == null && !tower && !profile.staticMobys().contains(clazz)) continue;
             checkpoint(lease);
             try {
                 var key = new ClassKey(SceneryKind.MOBY, clazz);
@@ -54,9 +56,12 @@ final class Rac1LevelMobys {
                     var entry = source.coreIndex().mobyClass(clazz);
                     var blob = scenery.blob(entry);
                     var tint = tint(placements, at);
-                    mesh = profile.level() == Rac1ArtLevel.NOVALIS && NovalisDryMotion.includes(clazz)
-                            ? NovalisDryMotion.read(blob, entry, scenery, tint) : mesh(blob, entry, scenery, tint, -1);
-                    if (target != null) validateTargetMesh(target.kind(), mesh);
+                    if (target != null) {
+                        mesh = targetMesh(blob, entry, scenery, tint, target.kind());
+                    } else {
+                        mesh = profile.level() == Rac1ArtLevel.NOVALIS && NovalisDryMotion.includes(clazz)
+                                ? NovalisDryMotion.read(blob, entry, scenery, tint) : mesh(blob, entry, scenery, tint, -1);
+                    }
                     scenery.meshes().put(key, mesh);
                 }
                 float distance = placements.getInt(at + 0x20);
@@ -64,8 +69,17 @@ final class Rac1LevelMobys {
                 int bit = placements.getInt(at + 0x5c) == 0
                         ? bits.getOrDefault(placements.getInt(at + 0x0c), Rac1LevelVisibility.ALWAYS_VISIBLE)
                         : Rac1LevelVisibility.ALWAYS_VISIBLE;
-                scenery.addInstance(placement.row(), key, bit, distance, placement.sourcePose(), mesh, List.of());
+                if (tower) {
+                    scenery.addInstance(id, key, Rac1LevelVisibility.ALWAYS_VISIBLE, distance,
+                            KerwanTowerMedia.artPose(id, placements, source.gameplay()), mesh, List.of());
+                } else {
+                    scenery.addInstance(placement.row(), key, bit, distance, placement.sourcePose(), mesh, List.of());
+                }
             } catch (AssetFormatException malformed) {
+                if (tower) {
+                    LogUtils.getLogger().warn("Kerwan preview platform art at row {} unavailable", id, malformed);
+                    continue;
+                }
                 if (target != null) {
                     LogUtils.getLogger().debug("Original {} Versa-Target art at row {} unavailable",
                             profile.level(), id, malformed);
@@ -88,10 +102,67 @@ final class Rac1LevelMobys {
     }
 
     static void validateTargetMesh(SwingshotTarget.Kind kind, Mesh mesh) throws AssetFormatException {
-        int triangles = kind == SwingshotTarget.Kind.PULL ? 264 : 528;
+        int triangles = kind == SwingshotTarget.Kind.PULL
+                ? SwingshotMedia.PULL_TARGET_TRIANGLES : SwingshotMedia.SWING_TARGET_TRIANGLES;
         require(mesh.faces().size() == triangles
                         && mesh.faces().stream().allMatch(face -> face.material().texture() != null),
                 "incomplete authored Versa-Target mesh");
+    }
+
+    private static Mesh targetMesh(ByteBuffer blob, Rac1ClassEntry entry, Rac1LevelScenery scenery, Tint tint,
+                                   SwingshotTarget.Kind kind) throws AssetFormatException {
+        var reader = reader(blob);
+        var geometry = reader.readMesh();
+        // Both retail classes set their ambient to 0xc0 when activated. Keep the placed light set.
+        var activeTint = new Tint(0xc0, 0xc0, 0xc0, tint.set());
+        var base = mesh(reader, geometry, entry, scenery, activeTint, geometry.positions(), geometry.normals(), true);
+        validateTargetMesh(kind, base);
+        if (kind != SwingshotTarget.Kind.PULL) return base;
+
+        try {
+            return animatePullTarget(reader, geometry, entry, scenery, activeTint, base);
+        } catch (AssetFormatException malformed) {
+            LogUtils.getLogger().debug("Original Pull Versa-Target animation unavailable", malformed);
+            return base;
+        }
+    }
+
+    private static Mesh animatePullTarget(MobyClassReader reader, MobyClassReader.Mesh geometry, Rac1ClassEntry entry,
+            Rac1LevelScenery scenery, Tint tint, Mesh base) throws AssetFormatException {
+        int sequence = reader.sequenceOffset(0);
+        require(reader.jointCount() == 1 && sequence > 0, "missing Pull Versa-Target rig or sequence zero");
+        var keys = reader.readSequence(sequence);
+        float duration = keys.times()[keys.times().length - 1];
+        int rate = MobySequenceReader.TICKS_PER_SECOND;
+        require(keys.sourceTiming().headerTimes16().length == SwingshotMedia.PULL_TARGET_KEYS
+                        && keys.loop() && Math.abs(duration * rate - SwingshotMedia.PULL_TARGET_LOOP_FRAMES) < .001,
+                "unexpected Pull Versa-Target sequence zero");
+        var samples = new float[SwingshotMedia.PULL_TARGET_LOOP_FRAMES];
+        for (int i = 0; i < samples.length; i++) {
+            samples[i] = (float) i / rate;
+        }
+        return animatedMesh(reader, geometry, entry, scenery, tint, base, keys, samples, duration, false);
+    }
+
+    static Mesh animatedMesh(MobyClassReader reader, MobyClassReader.Mesh geometry, Rac1ClassEntry entry,
+            Rac1LevelScenery scenery, Tint tint, Mesh base, MobySequenceReader.Keys keys, float[] samples,
+            float duration, boolean reactive) throws AssetFormatException {
+        var skeleton = skeleton(reader);
+        var skin = skin(geometry);
+        var animation = animation(keys);
+        var bounds = base.bounds();
+        var poses = new ArrayList<DryPose>(samples.length);
+        boolean entityCutout = base.faces().getFirst().material().alpha() == Alpha.ENTITY_CUTOUT;
+        for (float seconds : samples) {
+            var matrices = Rac1AnimationEvaluator.evaluate(skeleton, animation, seconds, reader.scale());
+            float[] positions = new float[geometry.positions().length];
+            float[] normals = new float[geometry.normals().length];
+            Rac1AnimationEvaluator.pose(skin, matrices, positions, normals);
+            var sampled = mesh(reader, geometry, entry, scenery, tint, positions, normals, entityCutout);
+            poses.add(new DryPose(seconds, sampled));
+            bounds = bounds.union(sampled.bounds());
+        }
+        return new Mesh(base.vertices(), base.faces(), bounds, new DryMotion(reactive, poses, duration));
     }
 
     static Mesh mesh(ByteBuffer blob, Rac1ClassEntry entry, Rac1LevelScenery scenery,
@@ -117,6 +188,12 @@ final class Rac1LevelMobys {
 
     static Mesh mesh(MobyClassReader reader, MobyClassReader.Mesh geometry, Rac1ClassEntry entry,
             Rac1LevelScenery scenery, Tint tint, float[] positions, float[] normals) throws AssetFormatException {
+        return mesh(reader, geometry, entry, scenery, tint, positions, normals, false);
+    }
+
+    private static Mesh mesh(MobyClassReader reader, MobyClassReader.Mesh geometry, Rac1ClassEntry entry,
+            Rac1LevelScenery scenery, Tint tint, float[] positions, float[] normals, boolean entityCutout)
+            throws AssetFormatException {
         var metadata = reader.readMaterialMetadata();
         require(geometry.vertexCount() > 0 && geometry.triangleCount() > 0, "missing moby draw mesh");
         var vertices = new ArrayList<Vertex>(geometry.vertexCount());
@@ -135,8 +212,10 @@ final class Rac1LevelMobys {
                 int s = (int) state.clamp();
                 int t = (int) (state.clamp() >>> 32);
                 require((s == 0 || s == 1) && (t == 0 || t == 1), "unsupported moby sampler");
-                materials.put(selector, scenery.textures().material(texture, s == 1, t == 1,
-                        (short) state.tex1(), false));
+                var material = entityCutout && texture != null
+                        ? scenery.textures().entityCutout(texture)
+                        : scenery.textures().material(texture, s == 1, t == 1, (short) state.tex1(), false);
+                materials.put(selector, material);
             }
             byte[] factors = packet.normalMultipliers();
             int end = vertices.size() + packet.vertexCount();
@@ -146,9 +225,12 @@ final class Rac1LevelMobys {
                 float nx = normals[3 * v], ny = normals[3 * v + 1], nz = normals[3 * v + 2];
                 int lit = scenery.lights().scenery(tint.set(), tint.r(), tint.g(), tint.b(), 255,
                         new float[] {nx, ny, nz});
+                int color = multiply(lit, factors, i * 4);
+                // Match the placed target renderer: texture coverage, with an opaque shaded shell.
+                if (entityCutout) color |= 0xff000000;
                 vertices.add(new Vertex(positions[3 * v], positions[3 * v + 1], positions[3 * v + 2],
                         geometry.uvs()[2 * v], geometry.uvs()[2 * v + 1],
-                        multiply(lit, factors, i * 4), nx, ny, nz, -1));
+                        color, nx, ny, nz, -1));
             }
             // MobyClassReader appends faces in packet order, including packets which carry GS state.
             while (triangle < geometry.triangleCount() && geometry.indices()[3 * triangle] < end

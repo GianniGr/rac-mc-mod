@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.doom;
 
+import com.github.giannigr.racmc.collision.Rac1ExplosiveHits;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
@@ -241,11 +242,13 @@ public final class DoomBot extends PathfinderMob {
                 }
             }
             var at = position();
+            var explosion = damageSources().explosion(this, owner);
+            var wall = Rac1ExplosiveHits.captureBlast(level, explosion, origin, origin, blastRadius());
             for (var target : targets) {
                 if (!current(level, owner) || !position().equals(at)) break;
                 if (!inBlast(level, origin, target)) continue;
                 if (target instanceof LivingEntity living && DoomRules.mayDamage(owner, living)
-                        && living.hurt(damageSources().explosion(this, owner), DoomRules.BLAST_DAMAGE)) {
+                        && living.hurt(explosion, DoomRules.BLAST_DAMAGE)) {
                     var direction = living.position().subtract(origin).multiply(1, 0, 1).normalize();
                     living.push(direction.x * .25, .25, direction.z * .25);
                     living.hurtMarked = true;
@@ -259,6 +262,8 @@ public final class DoomBot extends PathfinderMob {
                 crate.contact().commit(owner, RangedCrateHits.Fuse.SHORT,
                         () -> current(level, owner) && position().equals(at) && inBlast(level, origin, crate.pos()));
             }
+            if (wall != null) wall.commit(() -> current(level, owner) && position().equals(at)
+                    && DoomRules.loaded(level, area));
         }
         if (current(level, owner)) DoomCue.send(owner, DoomCue.Kind.BLAST, origin, isGold());
         discard();

@@ -197,18 +197,18 @@ public final class StoryServer {
                 .filter(phase -> phase.action().installation().equals(identity));
     }
 
-    /** Commit just the next step after the Novalis owner accepts its paired sweep. */
-    public boolean advanceChairmanBridge(ServerLevel level, ChairmanBridgePhase previous) {
+    /** Commit the pending request after one checked, paired endpoint clearance. */
+    public boolean deployChairmanBridge(ServerLevel level, ChairmanBridgePhase previous) {
         requireServerThread(server);
         var identity = bridgeInstallation(level);
-        return previous.action().installation().equals(identity) && StoryProgress.get(server).advanceChairmanBridge(previous);
+        return previous.action().installation().equals(identity) && StoryProgress.get(server).deployChairmanBridge(previous);
     }
 
     private NovalisCollisionIdentity bridgeInstallation(ServerLevel level) {
         if (level.getServer() != server || !level.dimension().equals(NovalisLevel.LEVEL)) return null;
-        var identity = NovalisCollisionWorld.identity(server, level.dimension());
-        return NovalisExteriorProfile.hasChairmanBridge(identity) && NovalisCollisionWorld.matchesActiveGeometry(level)
-                ? identity : null;
+        var prepared = NovalisCollisionWorld.activeOriginal(level).orElse(null);
+        return prepared != null && NovalisExteriorProfile.hasChairmanBridge(prepared.identity())
+                && prepared.chairmanBridge() != null ? prepared.identity() : null;
     }
 
     private ActionResult accept(ServerPlayer actor, UUID id, ResourceLocation objective, UUID event,

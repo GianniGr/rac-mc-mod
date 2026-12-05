@@ -2,12 +2,13 @@ package com.github.giannigr.racmc.novalis.traversal;
 
 import com.github.giannigr.racmc.RacMcMod;
 import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
-import com.github.giannigr.racmc.kerwan.KerwanWallJumpEnrollment;
+import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -15,6 +16,7 @@ import org.jetbrains.annotations.Nullable;
 final class KerwanWallJumpTrace {
     private static final boolean ENABLED = Boolean.getBoolean("racmc.kerwanWallTrace");
     private static final int LIMIT = 80;
+    private static final AABB LOWER_SHAFT = new AABB(-43.5, 65.9, -31, -40.75, 73.5, -26.65);
     private static final AtomicInteger SERVER = new AtomicInteger();
     private static final AtomicInteger CLIENT = new AtomicInteger();
 
@@ -25,21 +27,25 @@ final class KerwanWallJumpTrace {
     }
 
     static @Nullable Sample server(ServerPlayer player) {
-        return ENABLED && !player.onGround() && KerwanWallJumpEnrollment.inLowerShaft(player, player.getBoundingBox())
+        return ENABLED && !player.onGround() && inLowerShaft(player, player.getBoundingBox())
                 && claim(SERVER) ? new Sample(player) : null;
     }
 
     static void client(Player player, WallJumpNetwork.Frame frame, String outcome) {
         if (!ENABLED || !frame.active() && player.onGround()) return;
         var body = player.getBoundingBox();
-        boolean localInScope = KerwanWallJumpEnrollment.inLowerShaft(player, body);
+        boolean localInScope = inLowerShaft(player, body);
         boolean frameInScope = frame.active() && frame.dimension().equals(player.level().dimension().location())
                 && Double.isFinite(frame.feet().lengthSqr())
-                && KerwanWallJumpEnrollment.inLowerShaft(player, body.move(frame.feet().subtract(player.position())));
+                && inLowerShaft(player, body.move(frame.feet().subtract(player.position())));
         if ((!localInScope && !frameInScope) || !claim(CLIENT)) return;
         RacMcMod.LOGGER.info("KERWAN_WALL_TRACE client tick={} serverTick={} epoch={} ack={} feet={} frameFeet={} state={} outcome={}",
                 player.level().getGameTime(), frame.tick(), frame.epoch(), frame.acknowledged(), player.position(),
                 frame.feet(), frame.state(), outcome);
+    }
+
+    private static boolean inLowerShaft(Player player, AABB body) {
+        return player.level().dimension().equals(KerwanLevel.LEVEL) && LOWER_SHAFT.intersects(body);
     }
 
     static final class Sample {

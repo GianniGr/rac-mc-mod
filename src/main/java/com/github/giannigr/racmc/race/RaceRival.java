@@ -108,7 +108,9 @@ final class RaceRival {
             var seam = motion.step(speed / OriginalRivalMotion.STEPS);
             var to = motion.feet();
             if (seam != null) {
-                double weight = seam.subtract(from).horizontalDistance() / to.subtract(from).horizontalDistance();
+                double across = seam.subtract(from).horizontalDistance();
+                double weight = across > 0 ? across / to.subtract(from).horizontalDistance()
+                        : from.distanceTo(seam) / (from.distanceTo(seam) + seam.distanceTo(to));
                 double split = Mth.lerp(weight, start, end);
                 if (split > start && split < end) {
                     pieces.add(new RaceMotion(from, seam, start, split));

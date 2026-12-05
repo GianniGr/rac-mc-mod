@@ -44,6 +44,25 @@ class OriginalRivalMotionTest {
     }
 
     @Test
+    void groundedRacerKeepsFullPlanarStepOverTheCrest() {
+        var triangles = new ArrayList<Triangle>();
+        surface(triangles, -15, 0, 0, 0);
+        surface(triangles, 0, 4, 0, 2.4);
+        surface(triangles, 4, 60, 2.4, 2.4);
+        var rival = rival(new TriangleMesh(triangles), gapJump(), () -> 0);
+        boolean sweptCrest = false;
+        for (int step = 0; step < 65; step++) {
+            double previousX = rival.feet().x;
+            var seam = rival.step(SPEED);
+            if (seam != null && Math.abs(seam.x - 4) < 1e-8) sweptCrest = true;
+            assertEquals(SPEED, rival.feet().x - previousX, 1e-8);
+            assertFalse(rival.airborne());
+        }
+        assertTrue(sweptCrest);
+        assertEquals(2.4, rival.feet().y, 1e-8);
+    }
+
+    @Test
     void continuousMotionDoesNotCrossAWallEvenWithGroundOnItsFarSide() {
         var triangles = new ArrayList<Triangle>();
         surface(triangles, -15, 60, 0, 0);
@@ -52,6 +71,50 @@ class OriginalRivalMotionTest {
         for (int i = 0; i < 80; i++) rival.step(SPEED);
         assertEquals(3, rival.feet().x, 1e-3);
         assertEquals(0, rival.feet().y, 1e-3);
+    }
+
+    @Test
+    void raisedProbeClearsALowSideButStillFindsTheLowerLandingOrARealWall() {
+        var triangles = new ArrayList<Triangle>();
+        surface(triangles, 1.2, 4, -.05, -.05);
+        var low = new Vec3(1, -.2, -10);
+        var high = new Vec3(1, .14, 10);
+        triangles.add(new Triangle(low, new Vec3(1, .14, -10), high));
+        triangles.add(new Triangle(low, high, new Vec3(1, -.2, 10)));
+        var start = new Vec3(0, .1, 0);
+        var end = new Vec3(2, -.1, 0);
+        var mesh = new TriangleMesh(triangles);
+        assertEquals(1, OriginalRivalMotion.clipLateral(mesh, start, end, 0).point().x, 1e-8);
+        var landing = OriginalRivalMotion.clipLateral(mesh, start, end, .25);
+        assertEquals(-.05, landing.point().y, 1e-8);
+        assertEquals(1, landing.normal().y, 1e-8);
+        wall(triangles, 1);
+        assertEquals(1, OriginalRivalMotion.clipLateral(new TriangleMesh(triangles), start, end, .25).point().x, 1e-8);
+    }
+
+    @Test
+    void smallCurbPublishesTheRaisedPathToItsSupportedTop() {
+        var triangles = new ArrayList<Triangle>();
+        surface(triangles, -15, 3, 0, 0);
+        surface(triangles, 3, 60, .12, .12);
+        var low = new Vec3(3, 0, -10);
+        var high = new Vec3(3, .12, 10);
+        triangles.add(new Triangle(low, new Vec3(3, .12, -10), high));
+        triangles.add(new Triangle(low, high, new Vec3(3, 0, 10)));
+        var rival = rival(new TriangleMesh(triangles), gapJump(), () -> 0);
+        boolean sweptRise = false;
+        for (int step = 0; step < 70; step++) {
+            var before = rival.feet();
+            var seam = rival.step(.24);
+            if (seam != null && seam.x == before.x) {
+                assertEquals(.12, seam.y, 1e-8);
+                assertTrue(rival.feet().x > 3);
+                sweptRise = true;
+            }
+        }
+        assertTrue(sweptRise);
+        assertEquals(.12, rival.feet().y, 1e-8);
+        assertFalse(rival.airborne());
     }
 
     @Test

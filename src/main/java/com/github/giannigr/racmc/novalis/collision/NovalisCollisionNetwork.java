@@ -106,22 +106,27 @@ public final class NovalisCollisionNetwork {
         @Override public Type<Confirm> type() { return TYPE; }
     }
 
-    /** One accepted sample for both halves. Only bridge-capable profiles negotiate this channel. */
-    public record BridgeState(NovalisCollisionIdentity identity, String colliderDigest, int loweredTicks)
+    /** One accepted deployment for both halves. Only bridge-capable profiles negotiate this channel. */
+    public record BridgeState(NovalisCollisionIdentity identity, String colliderDigest, boolean deployed)
             implements CustomPacketPayload {
-        static final Type<BridgeState> TYPE = new Type<>(id("novalis_chairman_bridge_state"));
+        static final Type<BridgeState> TYPE = new Type<>(id("novalis_chairman_bridge_deployment"));
         static final StreamCodec<FriendlyByteBuf, BridgeState> CODEC = StreamCodec.of((buffer, packet) -> {
             buffer.writeVarInt(packet.identity.profile());
             buffer.writeUtf(packet.identity.digest(), 64);
             buffer.writeUtf(packet.colliderDigest, 64);
-            buffer.writeVarInt(packet.loweredTicks);
+            buffer.writeByte(packet.deployed ? 1 : 0);
         }, buffer -> new BridgeState(new NovalisCollisionIdentity(buffer.readVarInt(), buffer.readUtf(64)),
-                buffer.readUtf(64), buffer.readVarInt()));
+                buffer.readUtf(64), readDeployed(buffer)));
+
+        private static boolean readDeployed(FriendlyByteBuf buffer) {
+            int state = buffer.readUnsignedByte();
+            if (state > 1) throw new IllegalArgumentException("Invalid Chairman bridge deployment");
+            return state == 1;
+        }
 
         public BridgeState {
             if (!NovalisExteriorProfile.hasChairmanBridge(identity)
-                    || !NovalisChairmanBridgeMedia.COLLIDER_DIGEST.equals(colliderDigest)
-                    || !NovalisChairmanBridge.validTicks(loweredTicks)) {
+                    || !NovalisChairmanBridgeMedia.COLLIDER_DIGEST.equals(colliderDigest)) {
                 throw new IllegalArgumentException("Invalid Novalis Chairman bridge state");
             }
         }
@@ -165,7 +170,7 @@ public final class NovalisCollisionNetwork {
         var identity = NovalisCollisionWorld.identity(player.getServer());
         if (NovalisCaveWall.supports(identity) && NovalisCaveWall.opened(level)) sendWall(player, wallState(identity, true));
         if (NovalisExteriorProfile.hasChairmanBridge(identity)) {
-            sendBridge(player, bridgeState(identity, NovalisChairmanBridge.loweredTicks(level)));
+            sendBridge(player, bridgeState(identity, NovalisChairmanBridge.deployed(level)));
         }
     }
 
@@ -180,13 +185,13 @@ public final class NovalisCollisionNetwork {
         }
     }
 
-    public static void bridgeAdvanced(ServerLevel level, NovalisCollisionIdentity identity, int ticks) {
-        var packet = bridgeState(identity, ticks);
+    public static void bridgeDeployed(ServerLevel level, NovalisCollisionIdentity identity) {
+        var packet = bridgeState(identity, true);
         for (var player : level.getServer().getPlayerList().getPlayers()) sendBridge(player, packet);
     }
 
-    private static BridgeState bridgeState(NovalisCollisionIdentity identity, int ticks) {
-        return new BridgeState(identity, NovalisChairmanBridgeMedia.COLLIDER_DIGEST, ticks);
+    private static BridgeState bridgeState(NovalisCollisionIdentity identity, boolean deployed) {
+        return new BridgeState(identity, NovalisChairmanBridgeMedia.COLLIDER_DIGEST, deployed);
     }
 
     private static void sendBridge(ServerPlayer player, BridgeState packet) {
@@ -247,7 +252,7 @@ public final class NovalisCollisionNetwork {
                 sender.accept(wallState(identity, NovalisCaveWall.opened(wallLevel)));
             }
             if (NovalisExteriorProfile.hasChairmanBridge(identity)) {
-                sender.accept(bridgeState(identity, NovalisChairmanBridge.loweredTicks(server.getLevel(NovalisLevel.LEVEL))));
+                sender.accept(bridgeState(identity, NovalisChairmanBridge.deployed(server.getLevel(NovalisLevel.LEVEL))));
             }
             sender.accept(offer);
             CompletableFuture.delayedExecutor(NovalisCollisionMedia.LOAD_TIMEOUT_SECONDS + 5, TimeUnit.SECONDS).execute(() -> {

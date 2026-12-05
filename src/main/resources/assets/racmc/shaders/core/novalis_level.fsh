@@ -25,7 +25,8 @@ void main() {
         }
     }
     vec4 texel = texture(Sampler0, texCoord, MipBias) * vertexColor;
-    if (WaterOpacity < 0.0 && ((AlphaMode == 1 && texel.a < 0.5) || (AlphaMode == 2 && texel.a < (1.0 / 255.0)))) {
+    if (WaterOpacity < 0.0 && ((AlphaMode == 1 && texel.a < 0.5)
+            || (AlphaMode == 2 && texel.a < (1.0 / 255.0)) || (AlphaMode == 3 && texel.a < 0.1))) {
         discard;
     }
     // GS MODULATE uses 128 = unity; fog affects the clamped RGB and leaves coverage alone.

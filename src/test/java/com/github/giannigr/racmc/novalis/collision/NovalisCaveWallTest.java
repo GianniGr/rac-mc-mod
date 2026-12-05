@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.novalis.collision;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.collision.Rac1ExplosiveHits;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
@@ -86,13 +87,13 @@ class NovalisCaveWallTest {
                 })));
         assertThrows(IOException.class,
                 () -> NovalisCollisionMedia.prepareCaveWall(NovalisExteriorProfile.CAVE_WALL, () -> null));
-        var geometry = NovalisCaveWall.Geometry.prepare(new TriangleMesh(List.of()), List.of(face(0)));
+        var geometry = Rac1ExplosiveHits.Geometry.prepare(new TriangleMesh(List.of()), List.of(face(0)));
         assertSame(geometry, NovalisCollisionMedia.prepareCaveWall(NovalisExteriorProfile.CAVE_WALL, () -> geometry));
     }
 
     @Test void precomputedViewsPreserveBakedFacesAndIdentifyOnlyTheAppendedWall() {
         var baked = new TriangleMesh(List.of(face(1)));
-        var geometry = NovalisCaveWall.Geometry.prepare(baked, List.of(face(0)));
+        var geometry = Rac1ExplosiveHits.Geometry.prepare(baked, List.of(face(0)));
         var from = new Vec3(-1, .2, .2);
         var to = new Vec3(2, .2, .2);
         assertSame(baked, geometry.baked());

@@ -14,7 +14,8 @@ import org.jetbrains.annotations.Nullable;
 
 /** Authored deck, bank, and ramp cross-sections fitted to the visible L05 race district. */
 final class RilgarTrackLayout {
-    private static final double CHECKPOINT_EDGE_MARGIN = 2.5;
+    private static final double CHECKPOINT_EDGE_MARGIN = 4.5;
+    private static final double CHECKPOINT_EXTRA_HEADROOM = 4;
     // A held flat-ground hop peaks at about 2.9 blocks. Allow extra rise from the
     // approach grade and ramp launches where they meet this road-level window.
     private static final double ROAD_HEADROOM = 6;
@@ -319,9 +320,13 @@ final class RilgarTrackLayout {
             var edge = slice.left.subtract(slice.right);
             var midpoint = slice.left.lerp(slice.right, .5);
             var forward = new Vec3(-edge.z, 0, edge.x);
-            var road = opening(rightEdge, leftEdge, Math.min(slice.left.y, slice.right.y) - 0.5,
-                    Math.max(slice.left.y, slice.right.y) + rise);
-            return new Gate(new Vec3(midpoint.x, slice.center.y, midpoint.z), forward, road, alternate);
+            double roadTop = Math.max(slice.left.y, slice.right.y) + rise;
+            // Stacked shortcut decks retain the original air gap between their two timing windows.
+            if (alternate == null || alternate.minY() <= roadTop) roadTop += CHECKPOINT_EXTRA_HEADROOM;
+            var road = opening(rightEdge, leftEdge, Math.min(slice.left.y, slice.right.y) - 0.5, roadTop);
+            var upper = alternate == null ? null : new Gate.Opening(alternate.minLateral(), alternate.maxLateral(),
+                    alternate.minY(), alternate.maxY() + CHECKPOINT_EXTRA_HEADROOM);
+            return new Gate(new Vec3(midpoint.x, slice.center.y, midpoint.z), forward, road, upper);
         }
     }
 }

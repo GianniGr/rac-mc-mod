@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.devastator;
 
+import com.github.giannigr.racmc.collision.Rac1ExplosiveHits;
 import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.Rac1DamageConversion;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
@@ -286,7 +287,11 @@ public final class Rac1DevastatorMissile extends Projectile {
         boolean continuing = false;
         try {
             Vec3 sightOrigin = normal == null ? point : point.add(normal.scale(.02));
-            var splash = splashTargets(level, point, sightOrigin);
+            var area = new AABB(point, point).inflate(blastRadius());
+            boolean loaded = DevastatorFlight.loaded(level, area);
+            var wall = loaded ? Rac1ExplosiveHits.captureBlast(level, damageSources().explosion(this, shooter),
+                    point, sightOrigin, blastRadius()) : null;
+            List<LivingEntity> splash = loaded ? splashTargets(level, area, point, sightOrigin) : List.of();
             var delivered = new HashSet<UUID>();
             if (contact instanceof EntityHitResult hit && hit.getEntity() instanceof LivingEntity direct) {
                 damage(level, direct, delivered, true);
@@ -297,6 +302,8 @@ public final class Rac1DevastatorMissile extends Projectile {
             }
             // Keep the crate in place for the existing living splash visibility checks.
             crateContact.run();
+            if (wall != null) wall.commit(() -> acceptedContactOwner(point) == shooter
+                    && DevastatorFlight.loaded(level, area));
             continuing = isGold() && (contact != null || normal != null) && blastIndex < MAX_GOLD_BLASTS
                     && ++flightTicks < DevastatorFlight.LIFE_TICKS && acceptedContactOwner(point) == shooter
                     && ricochet(level, contact, velocity, normal);
@@ -326,9 +333,7 @@ public final class Rac1DevastatorMissile extends Projectile {
         return true;
     }
 
-    private List<LivingEntity> splashTargets(ServerLevel level, Vec3 point, Vec3 sightOrigin) {
-        var area = new AABB(point, point).inflate(blastRadius());
-        if (!DevastatorFlight.loaded(level, area)) return List.of();
+    private List<LivingEntity> splashTargets(ServerLevel level, AABB area, Vec3 point, Vec3 sightOrigin) {
         return level.getEntitiesOfClass(LivingEntity.class, area, receiver -> inSplash(level, receiver, point, sightOrigin))
                 .stream().sorted(Comparator.comparingInt(Entity::getId)).toList();
     }

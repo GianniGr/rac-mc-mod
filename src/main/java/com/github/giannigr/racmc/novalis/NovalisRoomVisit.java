@@ -398,6 +398,56 @@ public final class NovalisRoomVisit {
         }
     }
 
+    /** Operator shortcut to an admitted ship landing, without boarding or moving a ship. */
+    static Result requestPlanetEntry(ServerPlayer player, ResourceLocation id, Consumer<Result> complete) {
+        var route = shipRoute(id);
+        var source = player.serverLevel();
+        if (route != ARIDIA_SHIP && route != KERWAN_SHIP || !player.server.isSameThread()
+                || source != player.server.overworld() || !player.hasPermissions(2) || !canStand(player)) {
+            return Result.ENTRY_DENIED;
+        }
+        if (awaitingRecovery(player)) return Result.RECOVERY_PENDING;
+        if (BUSY.contains(player) || PENDING_PREPARATIONS.containsKey(player)) return Result.BUSY;
+        var target = player.server.getLevel(route.phase.level);
+        if (target == null || NovalisCollisionWorld.activeOriginal(target).isEmpty()) return Result.ROOM_UNAVAILABLE;
+        // These phases already persist a prepared Overworld berth, including after logout or death.
+        var origin = new NovalisReturnAnchor(player.position(), player.getYRot(), player.getXRot(), true);
+        if (!origin.isValid() || !route.clearBerth.test(player, source, origin)) return Result.UNSAFE_ORIGIN;
+        var before = anchor(player);
+        var landing = route.landing;
+        return queuePreparation(player, target, landing.feet(), ready -> complete.accept(ready
+                ? completePlanetEntry(player, route, target, origin, before) : Result.ROOM_UNAVAILABLE))
+                ? Result.OK : Result.ROOM_UNAVAILABLE;
+    }
+
+    private static Result completePlanetEntry(ServerPlayer player, ShipRoute route, ServerLevel target,
+                                             NovalisReturnAnchor origin, @Nullable NovalisVisitAnchor before) {
+        if (!BUSY.add(player)) return Result.BUSY;
+        try {
+            var landing = route.landing;
+            var body = standingBody(player, landing.feet());
+            // Aridia already reserves its destination inside transfer().
+            try (var reservation = route == KERWAN_SHIP ? ArrivalOccupancy.reserve(target, player, body) : null) {
+                if (route == KERWAN_SHIP && reservation == null) return Result.BLOCKED_LANDING;
+                return transfer(player, target, landing.feet(), landing.yaw(), 0, before,
+                        new NovalisVisitAnchor(origin, route.phase), null, () -> {
+                            var source = player.serverLevel();
+                            if (source != player.server.overworld() || !player.hasPermissions(2) || !canStand(player)
+                                    || !body.equals(standingBody(player, landing.feet()))) return Result.ENTRY_DENIED;
+                            if (!player.position().equals(origin.feet()) || !route.clearBerth.test(player, source, origin)) {
+                                return Result.UNSAFE_ORIGIN;
+                            }
+                            if (player.server.getLevel(route.phase.level) != target
+                                    || NovalisCollisionWorld.activeOriginal(target).isEmpty()) return Result.ROOM_UNAVAILABLE;
+                            if (!ArrivalOccupancy.clear(target, player, body)) return Result.BLOCKED_LANDING;
+                            return route.checkArrival(player, target);
+                        });
+            }
+        } finally {
+            BUSY.remove(player);
+        }
+    }
+
     /** Legacy operator shortcut; it deliberately creates a direct-to-room Overworld return. */
     public static Result tryEnter(ServerPlayer player) {
         ServerLevel source = player.serverLevel();

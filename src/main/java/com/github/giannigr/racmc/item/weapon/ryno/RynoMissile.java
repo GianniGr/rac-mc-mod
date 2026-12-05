@@ -1,13 +1,16 @@
 package com.github.giannigr.racmc.item.weapon.ryno;
 
+import com.github.giannigr.racmc.collision.Rac1ExplosiveHits;
 import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.Projectile;
@@ -79,7 +82,7 @@ public final class RynoMissile extends Projectile {
         RynoPayload.flight(RynoPayload.Kind.LAUNCH, level, shooter, this, position(), launch.bearing(), Vec3.ZERO);
         if (launch.obstruction() != null) {
             var obstruction = launch.obstruction();
-            impact(level, obstruction, launch.bearing(), launchCrate, () ->
+            impact(level, obstruction, launch.bearing(), launchCrate, shooter, launchEye, launch.muzzle(), () ->
                     launchEye.equals(shooter.getEyePosition())
                     && RynoAim.loaded(level, launchEye, launch.muzzle())
                     && RangedCrateHits.sameHit(obstruction,
@@ -158,7 +161,7 @@ public final class RynoMissile extends Projectile {
             var contact = RynoAim.contact(level, this, from, to, true);
             if (contact.getType() != HitResult.Type.MISS) {
                 var endpoint = to;
-                impact(level, contact, heading, RangedCrateHits.capture(level, contact),
+                impact(level, contact, heading, RangedCrateHits.capture(level, contact), this, from, endpoint,
                         () -> RynoAim.loaded(level, from, endpoint) && RangedCrateHits.sameHit(contact,
                                 RynoAim.contact(level, this, from, endpoint, true)));
                 return;
@@ -196,7 +199,8 @@ public final class RynoMissile extends Projectile {
     }
 
     private void impact(ServerLevel level, HitResult contact, Vec3 direction,
-                        @Nullable RangedCrateHits.Contact crate, java.util.function.BooleanSupplier visible) {
+                         @Nullable RangedCrateHits.Contact crate, Entity rayActor, Vec3 from, Vec3 to,
+                         BooleanSupplier visible) {
         terminal = true;
         Vec3 before = position();
         Vec3 motion = getDeltaMovement();
@@ -215,6 +219,10 @@ public final class RynoMissile extends Projectile {
                 living.hurt(damageSources().thrown(this, shooter), RynoBallistics.DAMAGE);
             } else if (crate != null) {
                 crate.commit(shooter, RangedCrateHits.Fuse.IMPACT,
+                        () -> currentContact(level, point) && visible.getAsBoolean());
+            } else if (contact instanceof TriangleRays.MeshHit mesh) {
+                // R.Y.N.O.'s terminal explosion has zero splash; only this exact impact can affect the receiver.
+                Rac1ExplosiveHits.impact(level, damageSources().explosion(this, shooter), rayActor, from, to, mesh,
                         () -> currentContact(level, point) && visible.getAsBoolean());
             }
             if (currentContact(level, point)) {

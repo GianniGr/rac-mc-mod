@@ -14,6 +14,7 @@ final class RaceProgress {
     private record Contact(int gate, double tick, boolean forward, boolean withinBounds) {}
 
     private final RaceRoute route;
+    private final double halfWidth;
     private final int[] approachSides;
     private Vec3 previousEnd;
     private double previousEndTick;
@@ -25,7 +26,12 @@ final class RaceProgress {
     private Notice notice = Notice.NONE;
 
     RaceProgress(RaceRoute route) {
+        this(route, 0);
+    }
+
+    RaceProgress(RaceRoute route, double halfWidth) {
         this.route = route;
+        this.halfWidth = halfWidth;
         this.approachSides = new int[route.gates().size()];
         this.started = !route.startBehindLine();
     }
@@ -83,7 +89,7 @@ final class RaceProgress {
             // tick. Cancel that pair even if one of its intersections was outside the opening.
             contacts[i] = contacts[i] == null
                     ? new Contact(i, Mth.lerp(fraction, fromTick, toTick), departure > 0,
-                            gate.withinBounds(from.lerp(to, fraction)))
+                            gate.withinBounds(from.lerp(to, fraction), halfWidth))
                     : null;
         }
         return true;

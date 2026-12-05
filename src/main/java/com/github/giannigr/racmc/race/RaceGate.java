@@ -15,8 +15,8 @@ record RaceGate(Vec3 center, Vec3 forward, Opening road,
             }
         }
 
-        boolean contains(double lateral, double y) {
-            return lateral >= minLateral && lateral <= maxLateral && y >= minY && y <= maxY;
+        boolean intersects(double lateral, double reach, double y) {
+            return lateral + reach >= minLateral && lateral - reach <= maxLateral && y >= minY && y <= maxY;
         }
     }
 
@@ -32,8 +32,14 @@ record RaceGate(Vec3 center, Vec3 forward, Opening road,
     }
 
     boolean withinBounds(Vec3 point) {
+        return withinBounds(point, 0);
+    }
+
+    boolean withinBounds(Vec3 point, double halfWidth) {
         double lateral = (point.x - center.x) * forward.z - (point.z - center.z) * forward.x;
-        return road.contains(lateral, point.y) || (alternate != null && alternate.contains(lateral, point.y));
+        double reach = halfWidth * (Math.abs(forward.x) + Math.abs(forward.z));
+        return road.intersects(lateral, reach, point.y)
+                || (alternate != null && alternate.intersects(lateral, reach, point.y));
     }
 
     double signedDistance(Vec3 point) {

@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.item.weapon.visibomb;
 
+import com.github.giannigr.racmc.collision.Rac1ExplosiveHits;
 import com.github.giannigr.racmc.collision.TriangleRays;
 import com.github.giannigr.racmc.item.weapon.RangedCrateHits;
 import com.github.giannigr.racmc.item.weapon.visibomb.VisibombNetwork.Kind;
@@ -196,7 +197,12 @@ public final class VisibombMissile extends Projectile {
         try {
             var bounds = new AABB(point, point).inflate(VisibombMotion.BLAST_RADIUS);
             // A partial/unknown blast volume cannot authorize contact beyond a chunk boundary.
-            if (loaded(level, bounds)) deliverBlast(level, point, bounds, contact, directCrate, currentDirect);
+            if (loaded(level, bounds)) {
+                var wall = Rac1ExplosiveHits.captureBlast(level, damageSources().explosion(this, flight.owner),
+                        point, point, VisibombMotion.BLAST_RADIUS);
+                deliverBlast(level, point, bounds, contact, directCrate, currentDirect);
+                if (wall != null) wall.commit(() -> blastCurrent(level, point, bounds));
+            }
             if (flight.active() && position().equals(point)) VisibombNetwork.nearby(flight.owner, level, this, Kind.BLAST, point);
         } finally {
             VisibombServer.end(flight);

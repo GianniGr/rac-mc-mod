@@ -36,7 +36,7 @@ final class SwingshotTargetRendering<T extends BlockEntity> implements BlockEnti
             Rac1ImportedItemDrawing.textures("swingshot_pull_target");
     static final Rac1ItemTextureLease<ResourceLocation> SWING =
             Rac1ImportedItemDrawing.textures("swingshot_swing_target");
-    private static final Map<BlockEntity, Facing> FACINGS = new WeakHashMap<>();
+    private static final Map<BlockEntity, SwingshotTargetFacing> FACINGS = new WeakHashMap<>();
 
     private final Function<T, SwingshotPresentation.Target> transform;
 
@@ -85,8 +85,9 @@ final class SwingshotTargetRendering<T extends BlockEntity> implements BlockEnti
                 var player = client.player;
                 float yaw = 0;
                 if (player != null) {
-                    var facing = FACINGS.computeIfAbsent(block, key -> new Facing());
-                    yaw = facing.yaw(player.position().subtract(anchor), tick, partial);
+                    var facing = FACINGS.computeIfAbsent(block, key -> new SwingshotTargetFacing(0));
+                    var direction = player.position().subtract(anchor);
+                    yaw = facing.yaw(direction.x, -direction.z, tick, partial);
                 }
                 var art = media.swingTarget();
                 var textures = SWING.get(art, Rac1ImportedItemDrawing.epoch(), art.textures())
@@ -142,30 +143,6 @@ final class SwingshotTargetRendering<T extends BlockEntity> implements BlockEnti
         @Override public List<BakedQuad> getQuads(BlockState state, Direction side, RandomSource random,
                                                   ModelData data, RenderType type) {
             return List.of();
-        }
-    }
-
-    /** Convert the source yaw (facing +X at zero) and bounded turn to the client tick rate. */
-    private static final class Facing {
-        private float angle, previous, velocity;
-        private long updated = Long.MIN_VALUE;
-
-        float yaw(Vec3 direction, long tick, float partial) {
-            if (tick != updated) {
-                updated = tick;
-                previous = angle;
-                float target = (float) Math.toDegrees(Math.atan2(-direction.z, direction.x));
-                float remaining = Mth.wrapDegrees(target - angle);
-                float desired = Math.copySign(Math.min(36, (float) Math.sqrt(1.8 * Math.abs(remaining))), remaining);
-                velocity += Math.clamp(desired - velocity, -.9f, .9f);
-                if (Math.signum(remaining) == Math.signum(velocity) && Math.abs(remaining) < Math.abs(velocity)) {
-                    angle = target;
-                    velocity = 0;
-                } else {
-                    angle = Mth.wrapDegrees(angle + velocity);
-                }
-            }
-            return Mth.rotLerp(partial, previous, angle);
         }
     }
 }

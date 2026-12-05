@@ -135,6 +135,13 @@ public final class RilgarTaxiHull {
         return new AABB(interval.from().pivot(), interval.to().pivot()).inflate(radius + 1e-7);
     }
 
+    /** Enclose the continuous yaw arc for native boxes and entity occupancy queries. */
+    AABB sweptEnvelope(Segment interval) {
+        double halfTurn = Math.toRadians(interval.signedTurn()) * .5;
+        double margin = radius * (1 - Math.cos(halfTurn));
+        return pose(interval.from()).bounds().minmax(pose(interval.to()).bounds()).inflate(margin + 1e-7, 0, margin + 1e-7);
+    }
+
     record Sweep(int cabFace, TriangleSweep.Result baked) {}
 
     /** The shared segment's linear pivot and signed yaw, not a reconstruction of stock bob or bank. */

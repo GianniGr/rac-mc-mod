@@ -16,12 +16,21 @@ import org.jetbrains.annotations.Nullable;
 /** Read-only water supplied by an admitted level, in Minecraft world coordinates. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class AuthoredWater {
-    /** Depth offered to native water integration, with any profile-specific limit already applied. */
+    /** Depth in blocks above the body bottom, with any profile limit applied; current is a per-tick push. */
     public record Contact(double depth, Vec3 current) {}
 
+    /** A swimmable region, excluding decorative surfaces and other liquids. */
     public interface Volume {
+        /** Body overlap may come from the edge of the footprint or straddle the bed. */
         @Nullable Contact contact(AABB body);
+
+        /** Point occupancy between the bed and surface; excludes the air and space below the bed. */
         boolean contains(Vec3 point);
+
+        default boolean containsFeet(Entity entity) {
+            // Match the native body inset so feet resting flush on a submerged bed still count.
+            return contains(entity.position().add(0, .001, 0));
+        }
     }
 
     private record Binding(Volume volume, Predicate<Entity> suppress) {}
@@ -42,9 +51,14 @@ public final class AuthoredWater {
         return LEVELS.get(level);
     }
 
+    /** Geometry before any actor-specific travel arbitration. */
     public static @Nullable Volume volume(Level level) {
         var binding = binding(level);
         return binding == null ? null : binding.volume();
+    }
+
+    public static @Nullable Volume volume(Entity entity) {
+        return forActor(entity.level(), entity);
     }
 
     public static @Nullable Contact contact(Level level, AABB body) {
@@ -53,7 +67,7 @@ public final class AuthoredWater {
     }
 
     public static @Nullable Contact contact(Entity entity, AABB body) {
-        var volume = forActor(entity.level(), entity);
+        var volume = volume(entity);
         return volume == null ? null : volume.contact(body);
     }
 
@@ -63,10 +77,8 @@ public final class AuthoredWater {
     }
 
     public static boolean containsFeetAndEyes(Entity entity) {
-        var volume = forActor(entity.level(), entity);
-        // Match the native body inset so feet resting flush on a submerged bed still count.
-        return volume != null && volume.contains(entity.position().add(0, .001, 0))
-                && volume.contains(entity.getEyePosition());
+        var volume = volume(entity);
+        return volume != null && volume.containsFeet(entity) && volume.contains(entity.getEyePosition());
     }
 
     private static @Nullable Volume forActor(Level level, @Nullable Entity actor) {

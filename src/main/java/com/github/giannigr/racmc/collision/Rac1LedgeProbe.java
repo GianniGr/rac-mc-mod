@@ -5,12 +5,16 @@ import com.github.giannigr.racmc.novalis.collision.NovalisCollisionMedia;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionWorld;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
+import com.github.giannigr.racmc.novalis.waterworks.WaterworksStones;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.function.IntUnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -111,7 +115,7 @@ public final class Rac1LedgeProbe {
         return findBaked(player, sample, false);
     }
 
-    /** One accepted descending native move. Probe the actual feet without source-clock extrapolation. */
+    /** One accepted native move. Probe the actual feet without source-clock extrapolation. */
     static Result findNative(ServerPlayer player, Sample sample) {
         return findBaked(player, sample, true);
     }
@@ -122,7 +126,6 @@ public final class Rac1LedgeProbe {
         var original = NovalisCollisionWorld.activeOriginal(level).orElse(null);
         if (original == null) return failure(Phase.ADMISSION, Status.UNAVAILABLE);
         var collision = original.collision();
-        var mesh = collision.mesh();
         var body = player.getBoundingBox();
         if (collision.bakedSolidCount() == 0 || !observedNow(player, sample.pose())
                 || player.onGround() || player.noPhysics || player.hurtTime > 0) {
@@ -130,34 +133,31 @@ public final class Rac1LedgeProbe {
         }
         // Vanilla's block collision iterator examines adjacent cells for shapes that cross cell bounds.
         if (!loaded(level, body.inflate(1))) return failure(Phase.ADMISSION, Status.UNAVAILABLE);
+        var physical = MovingTriangleViews.movement(level, body.inflate(1e-4));
+        if (!physical.ready() || physical.mesh() == null) return failure(Phase.ADMISSION, Status.UNAVAILABLE);
         if (!Rac1ClankNativeCollision.compatible(player)
-                || TriangleMovement.supported(mesh, body) || TriangleMovement.supportedByVanilla(player, body)
+                || TriangleMovement.supported(physical.mesh(), body) || TriangleMovement.supportedByVanilla(player, body)
                 || TriangleMovement.supportedByReceiver(player, body)) {
             return failure(Phase.ADMISSION, Status.REJECTED);
         }
         var result = find(sample, collision.blocksPerSourceUnit(), collision.solidSurfaceTypes()::get,
-                (from, to, mode) -> clipLoaded(player, mesh, collision.bakedSolidCount(), from, to, mode),
+                (from, to, mode) -> clipLoaded(player, collision.bakedSolidCount(), from, to, mode),
                 new Binding(player, level, original), nativeMove);
         if (result.contact() == null) return result;
         var hang = body.move(result.contact().geometry().hangFeet().subtract(sample.feet()));
-        var space = space(player, mesh, hang);
+        var space = space(player, hang);
         return space == Status.HIT ? result : failure(Phase.HANG_SPACE, space);
     }
 
     /** Read actual centre-line ground beneath the sampled feet. An edit or receiver cannot supply original footing. */
     static Ground ground(ServerPlayer player, NovalisCollisionMedia.Prepared original, Vec3 feet, long sourceStep) {
-        return ground(player, original, feet, sourceStep, false);
-    }
-
-    private static Ground ground(ServerPlayer player, NovalisCollisionMedia.Prepared original, Vec3 feet,
-                                 long sourceStep, boolean dry) {
         var collision = original.collision();
         var from = feet.add(0, HIT_TIE, 0);
         var to = feet.add(0, -4 * collision.blocksPerSourceUnit(), 0);
-        var floor = clipLoaded(player, collision.mesh(), collision.bakedSolidCount(), from, to, RayMode.CANDIDATE);
+        var floor = clipLoaded(player, collision.bakedSolidCount(), from, to, RayMode.CANDIDATE);
         if (floor.status() == Status.UNAVAILABLE) return MissingFloor.UNAVAILABLE;
         if (floor.status() != Status.HIT || floor.hit().normal().y <= 0
-                || dry && !drySurface(collision.solidSurfaceTypes().get(floor.hit().triangleId()))) {
+                || !drySurface(collision.solidSurfaceTypes().get(floor.hit().triangleId()))) {
             return MissingFloor.LOADED_MISS;
         }
         return new Floor(sourceStep, player.level().getGameTime(), floor.hit().point(), floor.hit().normal());
@@ -172,10 +172,10 @@ public final class Rac1LedgeProbe {
             return Status.REJECTED;
         }
         var result = recheck(anchor, feet, current.radius(), floor, collision.solidSurfaceTypes()::get,
-                (from, to, mode) -> clipLoaded(player, collision.mesh(), collision.bakedSolidCount(), from, to, mode));
+                 (from, to, mode) -> clipLoaded(player, collision.bakedSolidCount(), from, to, mode));
         if (result != Status.HIT) return result;
         var hang = player.getBoundingBox().move(anchor.geometry().hangFeet().subtract(current.feet()));
-        return space(player, collision.mesh(), hang);
+        return space(player, hang);
     }
 
     static Status recheck(Contact anchor, Vec3 feet, double radius, Ground ground,
@@ -188,16 +188,17 @@ public final class Rac1LedgeProbe {
         var geometry = anchor.geometry();
         // The hang controller faces the wall; looking around does not transfer the held edge.
         var facing = geometry.outward().reverse();
-        var top = topAhead(lines, feet, facing, radius, scale, surfaceType, false);
+        var top = topAhead(lines, feet, facing, radius, scale, surfaceType);
         if (top.status() != Status.HIT) return top.status();
         var point = top.hit().point();
-        if (point.y - feet.y > 1.5 * scale || point.y - floor.point().y < 1.8 * scale
+        if (point.y - feet.y > 1.65 * scale || point.y - floor.point().y < 1.8 * scale
                 || Math.abs(point.y - geometry.top().hit().point().y) > RECHECK_STEP * scale) return Status.REJECTED;
         var above = point.add(0, .05 * scale, 0);
         var clearance = lines.clip(atHeight(feet, above.y), above, RayMode.PHYSICAL);
         if (clearance.status() != Status.MISS) return obstruction(clearance);
         var wall = wallBelow(lines, feet, point, radius, scale);
         if (wall.status() != Status.HIT) return wall.status();
+        if (!drySurface(surfaceType.applyAsInt(wall.hit().triangleId()))) return Status.REJECTED;
         var outward = horizontal(wall.hit().normal());
         var wallOffset = wall.hit().point().subtract(geometry.wall().hit().point());
         if (outward.dot(geometry.outward()) < MIN_HANG_FACING
@@ -224,17 +225,17 @@ public final class Rac1LedgeProbe {
                 || !lateralSegment(anchor, offset, Rac1LedgeShimmy.LOOK_AHEAD)) return null;
         var collision = original.collision();
         var mesh = collision.mesh();
-        if (!clearTravel(player, mesh, player.getBoundingBox(), offset)) return null;
+        if (!clearTravel(player, player.getBoundingBox(), offset)) return null;
         int samples = Math.max(1, (int) Math.ceil(offset.length() / (EDGE_STEP * anchor.blocksPerUnit())));
         Vec3 step = offset.scale(1.0 / samples);
         Contact renewed = anchor;
         for (int i = 0; i < samples; i++) {
             var feet = renewed.geometry().hangFeet().add(step);
-            var ground = ground(player, original, feet, current.sourceStep(), true);
+            var ground = ground(player, original, feet, current.sourceStep());
             if (!(ground instanceof Floor floor) || floor.sourceStep() != current.sourceStep()
                     || floor.gameTime() != current.gameTime()) return null;
             renewed = reprobeLateral(renewed, step, current.radius(), floor, mesh, collision.solidSurfaceTypes()::get,
-                    (from, to, mode) -> clipLoaded(player, mesh, collision.bakedSolidCount(), from, to, mode));
+                     (from, to, mode) -> clipLoaded(player, collision.bakedSolidCount(), from, to, mode));
             if (renewed == null) return null;
         }
         return renewed;
@@ -251,8 +252,7 @@ public final class Rac1LedgeProbe {
         var top = lines.clip(expectedTop.add(0, RECHECK_STEP * scale, 0), expectedTop.add(0, -RECHECK_STEP * scale, 0),
                 RayMode.CANDIDATE);
         if (top.status() != Status.HIT || !TriangleMovement.reaches(top.hit().point(), expectedTop)
-                || !eligibleTop(top.hit(), surfaceType, true) || !mesh.followsSurface(geometry.top().hit(), top.hit())
-                || !drySurface(surfaceType.applyAsInt(top.hit().triangleId()))
+                 || !eligibleTop(top.hit(), surfaceType) || !mesh.followsSurface(geometry.top().hit(), top.hit())
                 || expectedTop.y - floor.point().y < 1.8 * scale) return null;
         var above = expectedTop.add(0, .05 * scale, 0);
         if (lines.clip(atHeight(feet, above.y), above, RayMode.PHYSICAL).status() != Status.MISS) return null;
@@ -260,8 +260,16 @@ public final class Rac1LedgeProbe {
         var wall = wallBelow(lines, feet, expectedTop, radius, scale);
         if (wall.status() != Status.HIT || !mesh.followsSurface(geometry.wall().hit(), wall.hit())
                 || !drySurface(surfaceType.applyAsInt(wall.hit().triangleId()))
-                || horizontal(wall.hit().normal()).dot(geometry.outward()) < MIN_HANG_FACING
-                || !TriangleMovement.reaches(wall.hit().point(), geometry.wall().hit().point().add(offset))) return null;
+                || horizontal(wall.hit().normal()).dot(geometry.outward()) < MIN_HANG_FACING) return null;
+        var wallDrift = wall.hit().point().subtract(geometry.wall().hit().point().add(offset));
+        // The approach ray may have struck obliquely. Rebase at the held feet on the same wall
+        // before requiring the wall contact to translate with each subsequent lateral step.
+        if (offset.equals(Vec3.ZERO)) {
+            if (Math.abs(wallDrift.dot(geometry.outward())) > HIT_TIE || Math.abs(wallDrift.y) > HIT_TIE
+                    || wallDrift.horizontalDistance() > radius) return null;
+        } else if (!TriangleMovement.reaches(wallDrift, Vec3.ZERO)) {
+            return null;
+        }
         var supported = geometry.lastSupported().add(offset);
         var free = geometry.firstFree().add(offset);
         var oldLip = edgeColumn(lines, geometry.lastSupported(), scale);
@@ -294,38 +302,49 @@ public final class Rac1LedgeProbe {
         var geometry = anchor.geometry();
         double scale = anchor.blocksPerUnit();
         var centre = geometry.lastSupported().subtract(geometry.outward().scale(.10 * scale));
-        var ray = clipLoaded(player, collision.mesh(), collision.bakedSolidCount(),
+        var ray = clipLoaded(player, collision.bakedSolidCount(),
                 centre.add(0, .07 * scale, 0), centre.add(0, -.07 * scale, 0), RayMode.CANDIDATE);
-        if (ray.status() != Status.HIT || !eligibleTop(ray.hit(), collision.solidSurfaceTypes()::get, true)) return null;
+        if (ray.status() != Status.HIT || !eligibleTop(ray.hit(), collision.solidSurfaceTypes()::get)) return null;
         var floor = ray.hit().point();
         var body = player.getBoundingBox().move(floor.subtract(player.position()));
-        return space(player, collision.mesh(), body) == Status.HIT && TriangleMovement.supported(collision.mesh(), body)
+        return space(player, body) == Status.HIT && TriangleMovement.supported(collision.mesh(), body)
                 ? floor : null;
     }
 
-    static Status space(ServerPlayer player, TriangleMesh mesh, AABB bounds) {
+    static Status space(ServerPlayer player, AABB bounds) {
         if (!loaded(player.serverLevel(), bounds.inflate(1))) return Status.UNAVAILABLE;
-        if (mesh.overlaps(bounds) || !player.level().noCollision(player, bounds)
-                || player.level().containsAnyLiquid(bounds.deflate(HIT_TIE))
-                || NovalisMechanismCollision.pieces(player.level(), bounds).stream().anyMatch(piece -> piece.overlaps(bounds))) {
-            return Status.OBSTRUCTED;
-        }
-        return Status.HIT;
+        var collision = MovingTriangleViews.movement(player.level(), bounds.inflate(1e-4));
+        if (!collision.ready() || collision.mesh() == null) return Status.UNAVAILABLE;
+        var moving = WaterworksStones.nativeTops(player.level(), bounds);
+        return clearBody(player, collision.mesh(), moving, bounds) ? Status.HIT : Status.OBSTRUCTED;
     }
 
-    static boolean clearTravel(ServerPlayer player, TriangleMesh mesh, AABB start, Vec3 request) {
-        var level = player.serverLevel();
+    private static boolean clearBody(Player player, TriangleMesh mesh, List<TriangleMesh.Placed> moving, AABB bounds) {
+        return !mesh.overlaps(bounds) && player.level().noCollision(player, bounds)
+                && !player.level().containsAnyLiquid(bounds.deflate(HIT_TIE))
+                && moving.stream().noneMatch(top -> top.overlaps(bounds))
+                && NovalisMechanismCollision.pieces(player.level(), bounds).stream().noneMatch(piece -> piece.overlaps(bounds));
+    }
+
+    /** Same live body/path gate for authoritative steps and playback of accepted endpoints. */
+    public static boolean clearTravel(Player player, AABB start, Vec3 request) {
+        var level = player.level();
         var route = start.expandTowards(request);
         if (!loaded(level, route.inflate(1, 1 + player.maxUpStep(), 1))
-                || space(player, mesh, start) != Status.HIT || space(player, mesh, start.move(request)) != Status.HIT) {
+                || !level.getWorldBorder().isWithinBounds(route)) return false;
+        var collision = MovingTriangleViews.movement(level, route.inflate(1e-4));
+        var mesh = collision.mesh();
+        if (!collision.ready() || mesh == null) return false;
+        var moving = WaterworksStones.nativeTops(level, route);
+        if (!clearBody(player, mesh, moving, start)) return false;
+        if (request.equals(Vec3.ZERO)) return true;
+        if (!clearBody(player, mesh, moving, start.move(request)) || level.containsAnyLiquid(route.deflate(HIT_TIE))) {
             return false;
         }
-        if (request.equals(Vec3.ZERO)) return true;
-        if (!level.getWorldBorder().isWithinBounds(route) || level.containsAnyLiquid(route.deflate(HIT_TIE))) return false;
         var shapes = new ArrayList<>(level.getEntityCollisions(player, route));
         level.getBlockCollisions(player, route).forEach(shapes::add);
         var pieces = NovalisMechanismCollision.pieces(level, route);
-        return TriangleMovement.reaches(TriangleMovement.resolve(mesh, pieces, start, request, shapes, false, 0)
+        return TriangleMovement.reaches(TriangleMovement.resolve(mesh, pieces, moving, start, request, shapes, false, 0)
                 .displacement(), request);
     }
 
@@ -333,11 +352,13 @@ public final class Rac1LedgeProbe {
         return pose.gameTime() == player.level().getGameTime() && player.position().equals(pose.feet());
     }
 
-    private static Ray clipLoaded(ServerPlayer player, TriangleMesh mesh, int bakedCount,
+    private static Ray clipLoaded(ServerPlayer player, int bakedCount,
                                   Vec3 from, Vec3 to, RayMode mode) {
         var level = player.serverLevel();
         var bounds = new AABB(from, to);
         if (!loaded(level, bounds)) return Ray.UNAVAILABLE;
+        var mesh = LevelTriangleMeshes.get(level).orElse(null);
+        if (mesh == null) return Ray.UNAVAILABLE;
         var ray = clipMesh(mesh, bakedCount, from, to, mode);
         double length = from.distanceTo(to);
         double distance = ray.hit() == null ? length : ray.hit().fraction() * length;
@@ -348,6 +369,15 @@ public final class Rac1LedgeProbe {
         }
         for (var receiver : NovalisMechanismCollision.pieces(level, bounds.inflate(HIT_TIE))) {
             if (receiver.clip(from, to) * length <= distance + HIT_TIE) return Ray.BLOCKED;
+        }
+        for (var top : WaterworksStones.nativeTops(level, bounds.inflate(HIT_TIE))) {
+            var hit = top.mesh().clip(from.subtract(top.origin()), to.subtract(top.origin())).orElse(null);
+            if (hit != null && hit.fraction() * length <= distance + HIT_TIE) return Ray.BLOCKED;
+        }
+        for (var surface : MovingTriangleViews.candidates(level, bounds.inflate(HIT_TIE))) {
+            if (surface.mesh() == null) return Ray.UNAVAILABLE;
+            var hit = surface.mesh().clip(from, to).orElse(null);
+            if (hit != null && hit.fraction() * length <= distance + HIT_TIE) return Ray.BLOCKED;
         }
         for (var shape : level.getEntityCollisions(player, bounds.inflate(HIT_TIE))) {
             var hit = shape.clip(from, to, BlockPos.ZERO);
@@ -368,7 +398,7 @@ public final class Rac1LedgeProbe {
         return baked == null ? Ray.MISS : new Ray(Status.HIT, baked);
     }
 
-    static boolean loaded(ServerLevel level, AABB bounds) {
+    static boolean loaded(Level level, AABB bounds) {
         var chunks = NovalisTerrainSupport.requiredChunks(bounds.inflate(HIT_TIE));
         return !chunks.isEmpty() && chunks.stream().allMatch(chunk -> level.getChunkForCollisions(chunk.x, chunk.z) != null);
     }
@@ -381,11 +411,16 @@ public final class Rac1LedgeProbe {
         return find(sample, scale, surfaceType, lines, null, true);
     }
 
+    /** Same vertical speed limit expressed per source step or per accepted Minecraft tick. */
+    public static boolean slowEnoughToCatch(double rise, double scale, int sourceSteps) {
+        return rise < 3.5 * scale * sourceSteps / SOURCE_RATE;
+    }
+
     private static Result find(Sample sample, double scale, IntUnaryOperator surfaceType,
                                 Lines lines, @Nullable Binding binding, boolean nativeMove) {
         if (!validMovement(sample) || sample.airborne() == null || sample.airborne() == Airborne.INELIGIBLE
-                || nativeMove && !(sample.resolvedStep().y < 0 && sample.airborne() == Airborne.FALLING)
-                || sample.airborne() == Airborne.JUMPING && sample.resolvedStep().y >= 3.5 * scale / SOURCE_RATE) {
+                || nativeMove && sample.resolvedStep().equals(Vec3.ZERO)
+                || !slowEnoughToCatch(sample.resolvedStep().y, scale, nativeMove ? 3 : 1)) {
             return failure(Phase.ADMISSION, Status.REJECTED);
         }
         if (!(sample.ground() instanceof Floor floor)) {
@@ -398,10 +433,10 @@ public final class Rac1LedgeProbe {
         Vec3 facing = horizontal(sample.facing());
         Vec3 feet = sample.feet();
         Vec3 predicted = nativeMove ? feet : feet.add(sample.resolvedStep().scale(2)).add(0, -3 * sample.gravityStep(), 0);
-        var top = topAhead(lines, predicted, facing, sample.radius(), scale, surfaceType, true);
+        var top = topAhead(lines, predicted, facing, sample.radius(), scale, surfaceType);
         if (top.status() != Status.HIT) return failure(Phase.TOP, top.status());
         var topHit = top.hit();
-        if (topHit.point().y - feet.y > 1.5 * scale || topHit.point().y - floor.point().y < 1.8 * scale) {
+        if (topHit.point().y - feet.y > 1.65 * scale || topHit.point().y - floor.point().y < 1.8 * scale) {
             return failure(Phase.GROUND, Status.REJECTED);
         }
         var above = topHit.point().add(0, .05 * scale, 0);
@@ -412,7 +447,9 @@ public final class Rac1LedgeProbe {
         if (wall.status() != Status.HIT) return failure(Phase.WALL, wall.status());
         var wallHit = wall.hit();
         var outward = horizontal(wallHit.normal());
-        if (-outward.dot(facing) <= MIN_FACING) return failure(Phase.WALL, Status.REJECTED);
+        if (-outward.dot(facing) <= MIN_FACING || !drySurface(surfaceType.applyAsInt(wallHit.triangleId()))) {
+            return failure(Phase.WALL, Status.REJECTED);
+        }
 
         var edge = scanEdge(lines, topHit.point(), outward, scale, EDGE_STEP);
         if (edge.status() != Status.HIT) return failure(Phase.EDGE, edge.status());
@@ -443,22 +480,23 @@ public final class Rac1LedgeProbe {
     }
 
     private static Ray topAhead(Lines lines, Vec3 predicted, Vec3 facing, double radius, double scale,
-                                IntUnaryOperator surfaceType, boolean noWater) {
+                                 IntUnaryOperator surfaceType) {
         Ray rejected = Ray.MISS;
         for (int look = 1; look <= 4; look++) {
             var column = predicted.add(facing.scale(radius + look * .075 * scale));
-            var ray = lines.clip(column.add(0, 1.65 * scale, 0), column.add(0, 1.15 * scale, 0), RayMode.CANDIDATE);
+            var ray = lines.clip(column.add(0, 1.75 * scale, 0), column.add(0, .95 * scale, 0), RayMode.CANDIDATE);
             if (ray.status() == Status.MISS) continue;
             if (ray.status() != Status.HIT) return ray;
-            if (eligibleTop(ray.hit(), surfaceType, noWater)) return ray;
+            if (eligibleTop(ray.hit(), surfaceType)) return ray;
             rejected = new Ray(Status.REJECTED, ray.hit());
         }
         return rejected;
     }
 
-    private static boolean eligibleTop(TriangleMesh.RayHit hit, IntUnaryOperator surfaceType, boolean noWater) {
-        int type = surfaceType.applyAsInt(hit.triangleId()) & 31;
-        return (!noWater || type != 0) && type != 9 && type != 12 && hit.normal().y > MIN_TOP_NORMAL;
+    private static boolean eligibleTop(TriangleMesh.RayHit hit, IntUnaryOperator surfaceType) {
+        int type = surfaceType.applyAsInt(hit.triangleId());
+        int surface = type & 31;
+        return drySurface(type) && surface != 9 && surface != 12 && hit.normal().y > MIN_TOP_NORMAL;
     }
 
     private static Ray wallBelow(Lines lines, Vec3 from, Vec3 top, double radius, double scale) {

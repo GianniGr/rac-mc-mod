@@ -78,10 +78,10 @@ public final class BigAlRenderer extends EntityRenderer<BigAl> {
             float lookPitch = actor.visualLookPitch(partialTick);
             poses.pushPose();
             try {
+                applyFacing(poses, facing, prepared != null);
                 if (prepared != null) {
-                    drawOriginal(actor, partialTick, poses, buffers, light, facing, lookYaw, lookPitch, prepared);
+                    drawOriginal(actor, partialTick, poses, buffers, light, lookYaw, lookPitch, prepared);
                 } else {
-                    poses.mulPose(Axis.YP.rotationDegrees(180 - facing));
                     poses.scale(-1.35f, -1, 1.35f);
                     poses.translate(0, -1.501, 0);
                     fallback.setupAnim(actor, 0, 0, 0, lookYaw, lookPitch);
@@ -95,8 +95,13 @@ public final class BigAlRenderer extends EntityRenderer<BigAl> {
         super.render(actor, yaw, partialTick, poses, buffers, light);
     }
 
+    static void applyFacing(PoseStack poses, float facing, boolean original) {
+        // The extracted actor's +X and the villager's -Z both map to Minecraft yaw zero (+Z).
+        poses.mulPose(Axis.YP.rotationDegrees((original ? -90 : 180) - facing));
+    }
+
     private void drawOriginal(BigAl actor, float partialTick, PoseStack poses, MultiBufferSource buffers,
-                              int light, float facing, float yaw, float pitch, BigAlResources.Prepared prepared) {
+                              int light, float yaw, float pitch, BigAlResources.Prepared prepared) {
         var art = prepared.art();
         var mesh = art.actor().mesh();
         if (positions.length != mesh.positions().length) {
@@ -107,8 +112,6 @@ public final class BigAlRenderer extends EntityRenderer<BigAl> {
         double duration = idle.times()[idle.keyCount() - 1];
         float time = (float) (((actor.level().getGameTime() + (double) partialTick) / 20) % duration);
         Rac1AnimationEvaluator.pose(mesh, art.skin(time, yaw, pitch), positions, normals);
-        // The imported world actor faces +X; Minecraft's zero yaw faces +Z.
-        poses.mulPose(Axis.YP.rotationDegrees(-90 - facing));
         Rac1MeshRenderer.render(poses, buffers, mesh, positions, normals, prepared.textures(), light, false);
     }
 

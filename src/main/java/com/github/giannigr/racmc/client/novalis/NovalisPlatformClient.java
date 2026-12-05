@@ -5,18 +5,21 @@ import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatformEntity;
 import com.github.giannigr.racmc.novalis.platform.NovalisPlatforms;
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryNetwork;
+import com.github.giannigr.racmc.novalis.platform.PlatformCarryNetwork.Ack;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksStoneEntity;
 import java.util.Set;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
+import org.jetbrains.annotations.Nullable;
 
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
 public final class NovalisPlatformClient {
@@ -59,18 +62,28 @@ public final class NovalisPlatformClient {
     }
 
     private static void receive(Player recipient, PlatformCarryNetwork.Carry frame) {
+        var ack = applyAcceptedCarry(recipient, frame);
+        if (ack != null) PacketDistributor.sendToServer(ack);
+    }
+
+    private static @Nullable Ack applyAcceptedCarry(Player recipient, PlatformCarryNetwork.Carry frame) {
         if (!(recipient instanceof LocalPlayer player) || !NovalisPlatforms.supportsLevel(player.level())) {
-            return;
+            return null;
         }
         var step = frame.displacement();
-        if (frame.entityId() == PlatformCarryNetwork.GROUND_FLOW) {
-            WaterworksSlide.acceptLocalFrame(player);
-        } else if (player.level().getEntity(frame.entityId()) instanceof NovalisPlatformEntity platform) {
+        if (frame.entityId() >= 0
+                && player.level().getEntity(frame.entityId()) instanceof NovalisPlatformEntity platform) {
             platform.alignLocalRider(frame.top(), step);
         }
-        // Keep local walking/jumping input; this applies only the displacement accepted by the server.
+        // The displacement is already in the server's movement baseline. Consume it once even if
+        // the tracked deck is missing; a later entity update owns only the deck pose.
         player.setPos(player.position().add(step));
         player.resetFallDistance();
-        PacketDistributor.sendToServer(new PlatformCarryNetwork.Ack(frame.sequence()));
+        if (frame.entityId() == PlatformCarryNetwork.WATERWORKS_FLOW
+                || frame.entityId() == PlatformCarryNetwork.WATERWORKS_CORRECTION) {
+            WaterworksSlide.updateLocalFrame(player, frame.entityId() == PlatformCarryNetwork.WATERWORKS_FLOW
+                    && !step.equals(Vec3.ZERO));
+        }
+        return new Ack(frame.sequence());
     }
 }

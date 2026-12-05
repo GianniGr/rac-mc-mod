@@ -7,6 +7,7 @@ import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.mechanism.MechanismBox;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisMechanismCollision;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksStones;
+import com.github.giannigr.racmc.rilgar.taxi.RilgarStandingRide;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -73,10 +74,10 @@ abstract class EntityTriangleMovementMixin {
             Vec3 groundMove = racmc$resolve(entity, mesh, receivers, moving, start,
                     new Vec3(request.x, 0, request.z), shapes, maxStep);
             if (TriangleMovement.reaches(groundMove, request)) {
-                return groundMove;
+                return RilgarStandingRide.keepOnDeck(entity, groundMove);
             }
         }
-        return movement;
+        return RilgarStandingRide.keepOnDeck(entity, movement);
     }
 
     @Unique

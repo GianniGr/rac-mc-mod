@@ -1,41 +1,85 @@
 package com.github.giannigr.racmc.novalis.traversal;
 
 import com.github.giannigr.racmc.RacMcConstants;
+import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.MovingTriangleViews;
 import com.github.giannigr.racmc.collision.TriangleMesh;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionMedia.Prepared;
+import com.github.giannigr.racmc.novalis.collision.NovalisCollisionWorld;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.function.Predicate;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.jetbrains.annotations.Nullable;
 
-/** Level-owned enrollment of exact triangle IDs on the collision mesh already admitted for this instance. */
+/** The player move uses typed collision already admitted for this level instance. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class WallJumpRoutes {
-    public record Face(int id, Vec3 inward, Set<Integer> triangles) {
-        public Face {
-            triangles = Set.copyOf(triangles);
-            if (id < 0 || id > 255 || inward.y != 0 || !Double.isFinite(inward.lengthSqr())
-                    || Math.abs(inward.lengthSqr() - 1) > 1e-5 || triangles.isEmpty()) {
-                throw new IllegalArgumentException("Invalid wall-jump face");
+    private static final int MOVER_TRIANGLE_BASE = 1 << 20;
+    private static final int MOVER_TRIANGLE_STRIDE = 1024;
+
+    public record Mover(int placement, TriangleMesh hull, List<Integer> surfaceTypes) {
+        public Mover {
+            surfaceTypes = List.copyOf(surfaceTypes);
+            if (placement < 0 || placement > 8191 || hull.size() > MOVER_TRIANGLE_STRIDE
+                    || hull.size() != surfaceTypes.size()) {
+                throw new IllegalArgumentException("Invalid authored wall mover");
             }
         }
     }
 
-    record Route(TriangleMesh mesh, int sourceLevel, AABB area, List<NovalisWallContact.Surface> surfaces,
-                 Predicate<Player> competing) {
+    record Route(Rac1StaticCollision.Result collision, Predicate<Player> competing, List<Mover> movers) {
+        Route(Rac1StaticCollision.Result collision, Predicate<Player> competing) {
+            this(collision, competing, List.of());
+        }
+
+        TriangleMesh mesh() { return collision.mesh(); }
+
+        boolean admits(MovingTriangleViews.Surface surface) {
+            return movers.stream().anyMatch(mover -> mover.placement() == surface.identity().placement());
+        }
+
+        int moverTriangle(MovingTriangleViews.Surface surface, int localTriangle) {
+            return admits(surface)
+                    ? MOVER_TRIANGLE_BASE + surface.identity().placement() * MOVER_TRIANGLE_STRIDE + localTriangle
+                    : -1;
+        }
+
         @Nullable NovalisWallJump.Face face(int id) {
-            for (var surface : surfaces) if (surface.face().id() == id) return surface.face();
+            if (id < 0) return null;
+            int triangleId = id >>> 1;
+            if (triangleId < collision.bakedSolidCount()) {
+                return typedFace(id, mesh().triangle(triangleId), collision.solidSurfaceTypes().get(triangleId));
+            }
+            if (triangleId < MOVER_TRIANGLE_BASE) return null;
+            int moverIndex = (triangleId - MOVER_TRIANGLE_BASE) / MOVER_TRIANGLE_STRIDE;
+            int local = (triangleId - MOVER_TRIANGLE_BASE) % MOVER_TRIANGLE_STRIDE;
+            for (var mover : movers) {
+                if (mover.placement() == moverIndex && local < mover.hull().size()) {
+                    return typedFace(id, mover.hull().triangle(local), mover.surfaceTypes().get(local));
+                }
+            }
             return null;
+        }
+
+        private static @Nullable NovalisWallJump.Face typedFace(int id, TriangleMesh.Triangle triangle, int type) {
+            int surface = type & 31;
+            if (surface == 10 || surface == 12) return null;
+            Vec3 normal = triangle.b().subtract(triangle.a()).cross(triangle.c().subtract(triangle.a())).normalize();
+            if (Math.abs(normal.y) > Math.cos(Math.toRadians(75))) return null;
+            Vec3 horizontal = new Vec3(normal.x, 0, normal.z).normalize();
+            if (horizontal.lengthSqr() == 0) return null;
+            // Both sides of the baked triangle are solid; the low bit records the contacted side.
+            return new NovalisWallJump.Face(id, (id & 1) == 0 ? horizontal : horizontal.reverse());
         }
     }
 
@@ -43,33 +87,31 @@ public final class WallJumpRoutes {
 
     private WallJumpRoutes() {}
 
-    /**
-     * Called on both logical sides after attachment of the final admitted mesh. The competing
-     * predicate is level-owned (for example an active cable); it must support players on either side.
-     * Enroll only measured complete authored routes.
-     */
-    public static synchronized void attach(Level level, TriangleMesh admittedMesh, int sourceLevel, AABB area,
-                                           List<Face> faces, Predicate<Player> competing) {
-        if (LevelTriangleMeshes.get(level).orElse(null) != admittedMesh || sourceLevel < 0 || sourceLevel >= 19
-                || !Double.isFinite(area.getSize()) || area.getXsize() <= 0 || area.getYsize() <= 0
-                || area.getZsize() <= 0 || faces.size() < 2
-                || faces.stream().map(Face::id).distinct().count() != faces.size()
-                || faces.stream().flatMap(face -> face.triangles().stream()).anyMatch(id -> id < 0 || id >= admittedMesh.size())
-                || faces.stream().flatMap(face -> face.triangles().stream()).distinct().count()
-                        != faces.stream().mapToLong(face -> face.triangles().size()).sum()) {
-            throw new IllegalArgumentException("Invalid or unadmitted wall-jump route");
+    /** Called on both logical sides after verified Original collision attachment. */
+    public static synchronized void attach(Level level, Rac1StaticCollision.Result collision,
+                                            Predicate<Player> competing) {
+        attach(level, collision, competing, List.of());
+    }
+
+    public static synchronized void attach(Level level, Rac1StaticCollision.Result collision,
+                                           Predicate<Player> competing, List<Mover> movers) {
+        if (LevelTriangleMeshes.baked(level) != collision.mesh()) {
+            throw new IllegalArgumentException("Wall jump requires the level's admitted baked collision");
         }
-        var surfaces = faces.stream().map(face -> new NovalisWallContact.Surface(
-                new NovalisWallJump.Face(face.id(), face.inward()), face.triangles())).toList();
-        if (ROUTES.putIfAbsent(level, new Route(admittedMesh, sourceLevel, area, surfaces,
-                Objects.requireNonNull(competing))) != null) {
-            throw new IllegalStateException("Wall-jump route already attached");
+        if (ROUTES.putIfAbsent(level, new Route(collision,
+                Objects.requireNonNull(competing), List.copyOf(movers))) != null) {
+            throw new IllegalStateException("Wall jump already attached");
         }
     }
 
     static synchronized @Nullable Route get(Level level) {
         var route = ROUTES.get(level);
-        return route != null && LevelTriangleMeshes.get(level).orElse(null) == route.mesh() ? route : null;
+        if (route == null) return null;
+        if (level instanceof ServerLevel server) {
+            return NovalisCollisionWorld.activeOriginal(server).map(Prepared::collision).orElse(null) == route.collision()
+                    ? route : null;
+        }
+        return LevelTriangleMeshes.baked(level) == route.mesh() ? route : null;
     }
 
     @SubscribeEvent

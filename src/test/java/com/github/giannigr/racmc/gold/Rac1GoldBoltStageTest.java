@@ -2,9 +2,14 @@ package com.github.giannigr.racmc.gold;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.collision.MovingTriangleViews;
+import com.github.giannigr.racmc.collision.TriangleMesh;
+import com.github.giannigr.racmc.novalis.NovalisGoldBoltSites;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -42,6 +47,24 @@ class Rac1GoldBoltStageTest {
         assertFalse(Rac1GoldBoltStage.stableMotion(new Vec3(2, 0, 0), 0));
         assertFalse(Rac1GoldBoltStage.stableMotion(new Vec3(Double.NaN, 0, 0), 0));
         assertFalse(Rac1GoldBoltStage.stableMotion(Vec3.ZERO, Float.NaN));
+    }
+
+    @Test
+    void cavePickupCanStageOnOriginalFloorWithoutNativeSupport() {
+        var site = NovalisGoldBoltSites.SITES.getFirst();
+        assertEquals(958, site.row());
+        // Synthetic triangle at the documented cave floor height. No disc, native blocks or gameplay.
+        var feet = new Vec3(site.pickupPoint().x, 62.726563, site.pickupPoint().z);
+        var body = new AABB(feet.add(-.3, 0, -.3), feet.add(.3, 1.8, .3));
+        var floor = new TriangleMesh(List.of(new TriangleMesh.Triangle(
+                feet.add(-2, 0, -2), feet.add(0, 0, 2), feet.add(2, 0, -2))));
+        assertTrue(Rac1GoldBoltPlacement.inRange(site.pickupPoint(), feet));
+        assertFalse(floor.overlaps(site.clearance()));
+        assertTrue(floor.clip(feet.add(0, 1.62, 0), site.pickupPoint()).isEmpty());
+        var query = new MovingTriangleViews.Query(true, floor);
+        assertTrue(Rac1GoldBoltStage.supportedByAuthoredMesh(query, body));
+        assertFalse(Rac1GoldBoltStage.supportedByAuthoredMesh(query, body.move(0, .01, 0)));
+        assertFalse(Rac1GoldBoltStage.supportedByAuthoredMesh(new MovingTriangleViews.Query(false, null), body));
     }
 
     @Test

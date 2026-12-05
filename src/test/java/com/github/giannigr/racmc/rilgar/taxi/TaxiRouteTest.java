@@ -3,10 +3,38 @@ package com.github.giannigr.racmc.rilgar.taxi;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.giannigr.racmc.taxi.TaxiRoute.Pose;
+import com.github.giannigr.racmc.taxi.TaxiRoute.Stop;
 import net.minecraft.util.Mth;
 import org.junit.jupiter.api.Test;
 
 final class TaxiRouteTest {
+    @Test
+    void standingRouteUsesTheSeatedCadenceAndSamplesBetweenExactDocks() {
+        for (var seated : new TaxiRoute[]{TaxiRoute.OUTBOUND, TaxiRoute.RETURN}) {
+            var start = seated.pose(0);
+            var end = seated.pose(seated.length);
+            var from = new Stop(2, new Pose(start.pivot().add(.0001, 0, 0), start.yaw()));
+            var to = new Stop(4, new Pose(end.pivot().add(0, .0003, 0), end.yaw()));
+            var standing = RilgarStandingRoute.rail(seated, from, to);
+            assertEquals(from.pose(), standing.ticks().getFirst().from());
+            assertEquals(to.pose(), standing.ticks().getLast().to());
+            double distance = 0;
+            for (var tick : standing.ticks()) {
+                double next = seated.advance(distance);
+                assertEquals(TaxiRoute.SWEEP_STEPS, tick.segments().size());
+                for (int step = 1; step <= TaxiRoute.SWEEP_STEPS; step++) {
+                    var target = seated.pose(TaxiRoute.sweepDistance(distance, next, step));
+                    var expected = next == seated.length && step == TaxiRoute.SWEEP_STEPS
+                            ? to.pose() : new Pose(target.pivot(), target.yaw());
+                    assertEquals(expected, tick.segments().get(step - 1).to());
+                }
+                distance = next;
+            }
+            assertEquals(seated.length, distance);
+        }
+    }
+
     @Test
     void directedRoutesKeepTheirDifferentLandmarksAndExactParkedPoses() {
         var outbound = TaxiRoute.OUTBOUND;

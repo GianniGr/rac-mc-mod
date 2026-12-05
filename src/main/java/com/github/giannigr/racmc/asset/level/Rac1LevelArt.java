@@ -60,7 +60,7 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
 
     public enum SceneryKind { TIE, SHRUB, MOBY }
 
-    public enum Alpha { OPAQUE, CUTOUT, BLEND }
+    public enum Alpha { OPAQUE, CUTOUT, ENTITY_CUTOUT, BLEND }
 
     public record TextureKey(TextureTable table, int id) {}
 
@@ -99,7 +99,7 @@ public record Rac1LevelArt(Rac1ArtLevel level, long generation, Rac1DiscRevision
         }
     }
 
-    /** Sampled source keys for the non-colliding Novalis plants and the Waterworks decorative loop. */
+    /** Sampled local mesh poses for level scenery without gameplay motion. */
     public record DryMotion(boolean reactsToRunning, List<DryPose> poses, float duration) {
         public DryMotion {
             poses = List.copyOf(poses);

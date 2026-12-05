@@ -34,14 +34,14 @@ final class RilgarTaxiCollision implements Deck, AutoCloseable {
     private static final String NTSC_BAKED = "a0226a173625fe984499a950411b09a7680ad9985c8d01e0d82049ef3ca2aca9";
     private static final String PAL_BAKED = "10576504f52732850b2ec61444078262263a07b6cc2902ad4505f475c303ecc1";
 
-    private record Frame(Entity cab, Pose pose, long revision, RilgarTaxiHull.Posed geometry) {}
+    private record Frame(int placement, long incarnation, Entity cab, Pose pose, long revision,
+                         RilgarTaxiHull.Posed geometry) {}
 
     private final Level level;
     private final RilgarTaxiHull hull;
     private final Rac1StaticCollision.Result baked;
     private final long generation;
-    // Keep retired placement identities until the generation ends so revision zero cannot be reused.
-    private final Map<Integer, Frame> frames = new LinkedHashMap<>();
+    private final Map<Entity, Frame> frames = new LinkedHashMap<>();
     private final Supplier<List<Surface>> provider = this::surfaces;
     private boolean closed;
 
@@ -63,28 +63,28 @@ final class RilgarTaxiCollision implements Deck, AutoCloseable {
     long generation() { return generation; }
 
     /** Accept only an aligned, tracked view. The authored placement stays with the cab, not the stop. */
-    boolean publish(int placement, Entity cab, Accepted accepted) {
-        if (closed || !tracked(cab) || !aligned(cab, accepted.pose()) || accepted.revision() < 0
-                || accepted.phase() == Phase.RETIRED || placement != WATERFRONT_CAB && placement != PLAZA_CAB) return false;
-        var old = frames.get(placement);
-        if (frames.containsKey(placement)) {
-            if (old == null || old.cab() != cab || accepted.revision() < old.revision()) return false;
-            if (accepted.revision() == old.revision()) return old.pose().equals(accepted.pose());
-        } else if (frames.values().stream().anyMatch(frame -> frame != null && frame.cab() == cab)) {
-            return false;
+    boolean publish(int placement, long incarnation, Entity cab, Accepted accepted) {
+        return accepted.phase() != Phase.RETIRED && publish(placement, incarnation, cab, accepted.revision(), accepted.pose());
+    }
+
+    boolean publish(int placement, long incarnation, Entity cab, long revision, Pose pose) {
+        if (closed || !tracked(cab) || !aligned(cab, pose) || revision < 0 || incarnation <= 0
+                || placement != WATERFRONT_CAB && placement != PLAZA_CAB) return false;
+        var old = frames.get(cab);
+        if (old != null) {
+            if (old.incarnation() != incarnation || old.placement() != placement || revision < old.revision()) return false;
+            if (revision == old.revision()) return old.pose().equals(pose);
         }
-        frames.put(placement, new Frame(cab, accepted.pose(), accepted.revision(), hull.pose(accepted.pose())));
+        frames.put(cab, new Frame(placement, incarnation, cab, pose, revision, hull.pose(pose)));
         return true;
     }
 
-    void withdraw(int placement, Entity cab) {
-        var frame = frames.get(placement);
-        if (frame != null && frame.cab() == cab) frames.put(placement, null);
-    }
+    void withdraw(Entity cab) { frames.remove(cab); }
 
-    boolean published(int placement, Entity cab, Accepted accepted) {
-        var frame = frames.get(placement);
-        return !closed && frame != null && frame.cab() == cab && frame.revision() == accepted.revision()
+    boolean published(int placement, long incarnation, Entity cab, Accepted accepted) {
+        var frame = frames.get(cab);
+        return !closed && frame != null && frame.placement() == placement && frame.incarnation() == incarnation
+                && frame.revision() == accepted.revision()
                 && frame.pose().equals(accepted.pose()) && tracked(cab) && aligned(cab, frame.pose())
                 && LevelTriangleMeshes.get(level).orElse(null) == baked.mesh();
     }
@@ -113,6 +113,8 @@ final class RilgarTaxiCollision implements Deck, AutoCloseable {
         return Status.READY;
     }
 
+    RilgarTaxiHull hull() { return hull; }
+
     private RilgarTaxiHull.Posed geometry(Pose pose) {
         for (var frame : frames.values()) {
             if (frame != null && frame.pose().equals(pose)) return frame.geometry();
@@ -124,10 +126,11 @@ final class RilgarTaxiCollision implements Deck, AutoCloseable {
     private List<Surface> surfaces() {
         var result = new ArrayList<Surface>(frames.size());
         boolean bakedReady = LevelTriangleMeshes.get(level).orElse(null) == baked.mesh();
-        frames.forEach((placement, frame) -> {
-            if (frame == null || !tracked(frame.cab())) return;
+        if (level.isClientSide) frames.keySet().removeIf(cab -> cab.isRemoved());
+        frames.forEach((cab, frame) -> {
+            if (!tracked(cab)) return;
             var geometry = frame.geometry();
-            var identity = new Identity(placement, generation, frame.revision());
+            var identity = new Identity(frame.placement(), frame.incarnation(), frame.revision());
             result.add(new Surface(identity, geometry.bounds(),
                     bakedReady && aligned(frame.cab(), frame.pose()) ? geometry.solid() : null));
         });

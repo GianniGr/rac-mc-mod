@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames;
 import com.github.giannigr.racmc.novalis.platform.PlatformCarryFrames.Scope;
 import com.github.giannigr.racmc.novalis.platform.PlatformMovement;
 import com.github.giannigr.racmc.rilgar.lift.RilgarLiftDistrict;
+import com.github.giannigr.racmc.rilgar.taxi.RilgarStandingRide;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerPlayer;
@@ -117,8 +118,11 @@ abstract class PlatformMovePlayerMixin implements PlatformMovement {
 
     @Unique
     private boolean racmc$isCurrentCarryScope(Scope scope) {
-        // Lift is the only enrolled scoped producer. Future producers need their own live-owner check here.
-        return RilgarLiftDistrict.hasCurrentCarryScope(player, scope);
+        return switch (scope.source()) {
+            case LIFT -> RilgarLiftDistrict.hasCurrentCarryScope(player, scope);
+            case TAXI -> RilgarStandingRide.hasCurrentScope(player, scope);
+            case FLOAT -> false;
+        };
     }
 
     @Unique

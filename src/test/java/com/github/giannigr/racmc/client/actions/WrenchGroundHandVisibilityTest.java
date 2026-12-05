@@ -29,14 +29,16 @@ import net.minecraft.resources.ResourceLocation;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class WrenchGroundHandVisibilityTest {
     private static final ResourceLocation SHAFT = ResourceLocation.fromNamespaceAndPath("racmc", "test_shaft");
     private static final ResourceLocation HEAD = ResourceLocation.fromNamespaceAndPath("racmc", "test_head");
 
-    @Test
-    void bakedSleevesLeaveTheSubmittedShaftAndHeadReadable() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void bakedSleevesLeaveTheShaftAndHeadReadable(boolean doubled) {
         var fixture = wrench();
         var rendering = new WrenchGroundRendering(null, fixture);
         float[][] lenses = {{60, 1}, {70, 16F / 9}, {70, 2000F / 736}, {85, 2000F / 736}};
@@ -62,7 +64,7 @@ class WrenchGroundHandVisibilityTest {
                                 var hand = new Matrix4f().translation(stride, -.06F * Math.abs(stride / .07F), 0)
                                         .rotateX(stride * .57F).rotateY(stride * -.65F);
                                 var mesh = new DepthFrame(lens[1]);
-                                submitWrench(fixture, pose, hand, projection, mesh);
+                                submitWrench(fixture, pose, hand, projection, mesh, doubled);
                                 int shaft = mesh.count(2);
                                 int head = mesh.count(3);
                                 submitArm(left ? model.leftArm : model.rightArm,
@@ -84,13 +86,17 @@ class WrenchGroundHandVisibilityTest {
             }
         }
         System.out.printf(Locale.ROOT,
-                "Visible shaft %.3f (%d pixels), head %.3f (%d pixels), jaw gap %d pixels, arm coverage %.3f%n",
-                minShaft, minShaftPixels, minHead, minHeadPixels, minJawOpening, maxArms);
+                "%s: visible shaft %.3f (%d pixels), head %.3f (%d pixels), jaw gap %d pixels, arm coverage %.3f%n",
+                doubled ? "2x submission" : "Camera fit", minShaft, minShaftPixels, minHead, minHeadPixels,
+                minJawOpening, maxArms);
         assertTrue(minShaft > .55F && minShaftPixels >= 15, "sleeves swallow the shaft");
         assertTrue(minHead > .90F && minHeadPixels >= 20, "head loses its silhouette");
-        assertTrue(minJawOpening >= 2, "wrench head is edge-on");
         assertTrue(maxArms < .10F, "sleeves dominate the hand pass");
-        WrenchGroundProjectionTest.assertViewmodelMotion(rendering, fixture);
+        if (!doubled) {
+            // These are pre-enlargement framing bounds. Doubling about the fixed palm can crop the jaw opening.
+            assertTrue(minJawOpening >= 2, "wrench head is edge-on");
+            WrenchGroundProjectionTest.assertViewmodelMotion(rendering, fixture);
+        }
     }
 
     private static void assertPalm(WrenchGroundViewmodel.Pose pose, boolean left, boolean slim) {
@@ -104,9 +110,13 @@ class WrenchGroundHandVisibilityTest {
     }
 
     private static void submitWrench(Rac1AnimatedAsset fixture, WrenchGroundViewmodel.Pose pose,
-            Matrix4fc hand, Matrix4fc projection, DepthFrame frame) {
+            Matrix4fc hand, Matrix4fc projection, DepthFrame frame, boolean doubled) {
         var stack = new PoseStack();
-        stack.mulPose(new Matrix4f(hand).mul(pose.item()).scale(WrenchActionGeometry.STEVE_MESH_SCALE));
+        stack.mulPose(new Matrix4f(hand));
+        if (doubled) pose.placeWrench(stack);
+        else stack.mulPose(pose.item());
+        float scale = WrenchActionGeometry.STEVE_MESH_SCALE;
+        stack.scale(scale, scale, scale);
         var shaft = new QuadSink(projection, frame, 2);
         var head = new QuadSink(projection, frame, 3);
         var sample = pose.wrench().sample();

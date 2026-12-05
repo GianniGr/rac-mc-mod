@@ -21,6 +21,8 @@ public record SwingshotMedia(Rac1AnimatedAsset item, Rac1AnimatedAsset hook, Rac
                              Rac1StaticAsset swingTarget, Rac1Texture cable, List<Rac1AudioCatalog.Clip> cues,
                              List<String> unavailable) {
     public static final int ITEM = 0xd0, HOOK = 0xd1, PULL_TARGET = 758, SWING_TARGET = 803;
+    public static final int PULL_TARGET_TRIANGLES = 264, SWING_TARGET_TRIANGLES = 528;
+    public static final int PULL_TARGET_KEYS = 9, PULL_TARGET_LOOP_FRAMES = 36;
     private static final int GADGET_LEVEL = 1, TARGET_LEVEL = 2, CABLE_FX = 0x0f;
     private static final String[] ADPCM = {
             "d4f253336d1867a2a549248f6ec9d39defe39b375e6f74b7ac2962f57f8c2901",
@@ -66,12 +68,13 @@ public record SwingshotMedia(Rac1AnimatedAsset item, Rac1AnimatedAsset hook, Rac
         if (targets != null) {
             pull = local.read("pull target", () -> {
                 checkMoby(targets, PULL_TARGET, pal ? 0xda2240 : 0xda0e40, 5696);
-                return validate(Rac1AssetExtractor.readAnimatedAsset(targets, PULL_TARGET), 1, 264, 9);
+                return validate(Rac1AssetExtractor.readAnimatedAsset(targets, PULL_TARGET),
+                        1, PULL_TARGET_TRIANGLES, PULL_TARGET_KEYS);
             });
             swing = local.read("swing target", () -> {
                 checkMoby(targets, SWING_TARGET, pal ? 0xe80b80 : 0xe7f780, 10176);
                 var art = Rac1AssetExtractor.readJointlessMoby(targets, SWING_TARGET);
-                if (art.mesh().triangleCount() != 528 || art.textures().length != 1) {
+                if (art.mesh().triangleCount() != SWING_TARGET_TRIANGLES || art.textures().length != 1) {
                     throw new AssetFormatException("Swing target shape: " + art.mesh().triangleCount()
                             + " triangles, " + art.textures().length + " textures");
                 }

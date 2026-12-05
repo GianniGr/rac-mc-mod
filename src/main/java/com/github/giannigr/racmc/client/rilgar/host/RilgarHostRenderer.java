@@ -46,7 +46,7 @@ public final class RilgarHostRenderer extends EntityRenderer<RilgarRaceHost> {
     @Override public ResourceLocation getTextureLocation(RilgarRaceHost actor) { return FALLBACK; }
 
     @Override protected boolean shouldShowName(RilgarRaceHost actor) {
-        return !actor.isInvisible() && entityRenderDispatcher.distanceToSqr(actor) < 144;
+        return !actor.isInvisible() && actor.hasCustomName() && super.shouldShowName(actor);
     }
 
     @Override public void render(RilgarRaceHost actor, float yaw, float partialTick, PoseStack poses,

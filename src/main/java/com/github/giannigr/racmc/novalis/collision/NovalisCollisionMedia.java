@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.novalis.collision;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.level.KerwanCableMedia;
+import com.github.giannigr.racmc.asset.level.KerwanTowerMedia;
 import com.github.giannigr.racmc.asset.level.NovalisCaveWallMedia;
 import com.github.giannigr.racmc.asset.level.NovalisChairmanBridgeMedia;
 import com.github.giannigr.racmc.asset.level.NovalisWaterworksMedia;
@@ -12,17 +13,19 @@ import com.github.giannigr.racmc.asset.level.RilgarLiftMedia;
 import com.github.giannigr.racmc.asset.level.RilgarRacerMedia;
 import com.github.giannigr.racmc.asset.level.RilgarSewerMedia;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.Rac1ExplosiveHits;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
-import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.disc.DiscFormatException;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.kerwan.KerwanCableLayout;
+import com.github.giannigr.racmc.kerwan.KerwanCablePose;
 import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
-import com.github.giannigr.racmc.kerwan.KerwanWallJumpEnrollment;
+import com.github.giannigr.racmc.kerwan.KerwanTowerPreview;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisChairmanBridge;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
+import com.github.giannigr.racmc.novalis.traversal.WallJumpRoutes;
 import com.github.giannigr.racmc.rilgar.RilgarCollisionProfile;
 import com.github.giannigr.racmc.rilgar.lift.RilgarLiftDistrict;
 import com.github.giannigr.racmc.rilgar.taxi.RilgarTaxiMedia;
@@ -41,6 +44,7 @@ import java.util.concurrent.TimeUnit;
 import net.minecraft.Util;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 
@@ -51,15 +55,17 @@ public final class NovalisCollisionMedia {
                            List<KerwanCableLayout.Route> cables,
                            List<RilgarLiftMedia.Definition> rilgarLifts,
                            @Nullable RilgarRacerMedia.Routes rilgarRacers,
-                           @Nullable NovalisCaveWall.Geometry caveWall,
-                           @Nullable NovalisChairmanBridgeMedia.Geometry chairmanBridge,
+                           @Nullable Rac1ExplosiveHits.Geometry caveWall,
+                           @Nullable NovalisChairmanBridgeMedia.Endpoint chairmanBridge,
                            @Nullable AuthoredVersaTargets rilgarSewerTargets,
-                           Optional<RilgarButtonGeometry.Prepared> rilgarButtons,
-                           @Nullable RilgarTaxiMedia rilgarStandingTaxi,
-                           @Nullable RilgarFloatMedia.Definition rilgarFloat) {
+                            Optional<RilgarButtonGeometry.Prepared> rilgarButtons,
+                            @Nullable RilgarTaxiMedia rilgarStandingTaxi,
+                            @Nullable RilgarFloatMedia.Definition rilgarFloat,
+                            List<KerwanTowerMedia.Route> kerwanTower) {
         public Prepared {
             cables = List.copyOf(cables);
             rilgarLifts = List.copyOf(rilgarLifts);
+            kerwanTower = List.copyOf(kerwanTower);
             boolean bridgeProfile = NovalisExteriorProfile.hasChairmanBridge(identity);
             if (bridgeProfile != (profile == NovalisExteriorProfile.CHAIRMAN_BRIDGE)
                     || bridgeProfile != (chairmanBridge != null)) {
@@ -87,7 +93,7 @@ public final class NovalisCollisionMedia {
                         Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
                         List<KerwanCableLayout.Route> cables) {
             this(profile, identity, collision, waterworks, cables, List.of(),
-                    null, null, null, null, Optional.empty(), null, null);
+                    null, null, null, null, Optional.empty(), null, null, List.of());
         }
 
         public TriangleMesh mesh() {
@@ -99,27 +105,30 @@ public final class NovalisCollisionMedia {
         }
 
         public void attach(Level level, boolean wallOpenedForClient) {
-            attach(level, wallOpenedForClient, 0);
+            attach(level, wallOpenedForClient, false);
         }
 
-        public void attach(Level level, boolean wallOpenedForClient, int bridgeTicks) {
+        public void attach(Level level, boolean wallOpenedForClient, boolean bridgeDeployedForClient) {
             if (caveWall == null) LevelTriangleMeshes.register(level, mesh());
             else NovalisCaveWall.attach(level, identity, caveWall, wallOpenedForClient);
             RilgarCollisionProfile.attach(level, profile, mesh());
+            if (rilgarStandingTaxi != null) rilgarStandingTaxi.attachParkedPreview(level);
             if (profile == RilgarCollisionProfile.DISTRICT && level instanceof ServerLevel serverLevel) {
                 RilgarLiftDistrict.attach(serverLevel, identity, rilgarLifts);
             }
             NovalisExteriorProfile.attach(level, profile, collision, waterworks);
             if (!cables.isEmpty()) KerwanCableTravel.attach(level, mesh(), cables);
-            KerwanWallJumpEnrollment.attach(level, profile, identity, mesh());
-            if (level instanceof ServerLevel serverLevel
-                    && KerwanWallJumpEnrollment.matches(level.dimension(), profile, identity)) {
-                Rac1LedgeTraversal.enroll(serverLevel, mesh(), identity, null, KerwanCableTravel::ownsTravel);
-            }
+            KerwanTowerPreview.attach(level, kerwanTower);
+            WallJumpRoutes.attach(level, collision, player -> !cables.isEmpty()
+                    && (player instanceof ServerPlayer server ? KerwanCableTravel.ownsTravel(server)
+                            : KerwanCablePose.of(player) != KerwanCablePose.IDLE),
+                    kerwanTower.stream().filter(route -> KerwanTowerMedia.isWallPanel(route.row()))
+                            .map(route -> new WallJumpRoutes.Mover(route.row(), route.hull(), route.surfaceTypes()))
+                            .toList());
             var targets = profile == RilgarCollisionProfile.DISTRICT
                     ? rilgarSewerTargets : AuthoredVersaTargets.forProfile(profile);
             if (targets != null) SwingshotTargets.attach(level, mesh(), targets);
-            if (chairmanBridge != null) NovalisChairmanBridge.attach(level, identity, chairmanBridge, bridgeTicks);
+            if (chairmanBridge != null) NovalisChairmanBridge.attach(level, identity, chairmanBridge, bridgeDeployedForClient);
         }
     }
 
@@ -173,21 +182,34 @@ public final class NovalisCollisionMedia {
                 }
                 var identity = new NovalisCollisionIdentity(profile.version(), digest);
                 var caveWall = prepareCaveWall(profile,
-                        () -> NovalisCaveWall.Geometry.prepare(collision.mesh(), NovalisCaveWallMedia.read(lease)));
-                var bridge = NovalisExteriorProfile.hasChairmanBridge(identity) ? NovalisChairmanBridgeMedia.read(lease) : null;
+                        () -> Rac1ExplosiveHits.Geometry.prepare(collision.mesh(), NovalisCaveWallMedia.read(lease)));
+                var bridge = NovalisExteriorProfile.hasChairmanBridge(identity)
+                        ? NovalisChairmanBridgeMedia.readEndpoint(lease, collision, caveWall) : null;
                 prepared.put(profile.level(), new Prepared(profile, identity, collision,
                         NovalisExteriorProfile.prepare(profile, identity, lease),
                         KerwanCableMedia.prepare(profile, collision, lease),
                         RilgarCollisionProfile.prepareLifts(profile, collision, lease),
                          includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall, bridge,
                          prepareSewerTargets(profile, collision, lease),
-                         Optional.empty(), // Door preparation stays dormant pending complete late-join admission.
-                         prepareStandingTaxi(profile, collision, lease),
-                         prepareFloat(profile, collision, lease)));
+                          Optional.empty(), // Door preparation stays dormant pending complete late-join admission.
+                          prepareStandingTaxi(profile, collision, lease),
+                          prepareFloat(profile, collision, lease),
+                          prepareKerwanTower(profile, collision, lease)));
             }
             lease.checkValid();
         }
         return Map.copyOf(prepared);
+    }
+
+    private static List<KerwanTowerMedia.Route> prepareKerwanTower(OriginalCollisionProfile profile,
+            Rac1StaticCollision.Result collision, Rac1MediaLease lease) throws Exception {
+        try {
+            return KerwanTowerMedia.prepare(profile, collision, lease);
+        } catch (AssetFormatException | DiscFormatException | WadFormatException | IOException failure) {
+            lease.checkValid();
+            LogUtils.getLogger().warn("Kerwan preview platforms could not be verified.", failure);
+            return List.of();
+        }
     }
 
     private static @Nullable RilgarTaxiMedia prepareStandingTaxi(OriginalCollisionProfile profile,
@@ -236,8 +258,8 @@ public final class NovalisCollisionMedia {
         }
     }
 
-    static NovalisCaveWall.Geometry prepareCaveWall(OriginalCollisionProfile profile,
-            Callable<NovalisCaveWall.Geometry> load) throws Exception {
+    static Rac1ExplosiveHits.Geometry prepareCaveWall(OriginalCollisionProfile profile,
+            Callable<Rac1ExplosiveHits.Geometry> load) throws Exception {
         // Earlier saved identities never depended on this media section.
         if (!NovalisExteriorProfile.hasCaveWall(profile)) return null;
         var wall = load.call();

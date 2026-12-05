@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.collision;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.Channel;
 import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.Frame;
 import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.Input;
 import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.Phase;
@@ -9,6 +10,7 @@ import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.ShimmyFrame;
 import com.github.giannigr.racmc.collision.Rac1LedgeNetwork.ShimmyInput;
 import com.github.giannigr.racmc.novalis.collision.NovalisCollisionIdentity;
 import io.netty.buffer.Unpooled;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
@@ -19,6 +21,20 @@ class Rac1LedgeNetworkTest {
     private static final UUID ACTOR = new UUID(0, 1);
     private static final ResourceLocation DIMENSION = ResourceLocation.parse("racmc:novalis");
     private static final NovalisCollisionIdentity GEOMETRY = new NovalisCollisionIdentity(2, "a".repeat(64));
+
+    @Test
+    void optionalShimmyRequiresBothSidesOfTheChannelAndAppliedHold() {
+        var partial = Set.of(Input.TYPE, Frame.TYPE, ShimmyFrame.TYPE);
+        assertNull(Channel.negotiate(true, type -> type != Frame.TYPE));
+        assertEquals(Channel.BASE, Channel.negotiate(true, partial::contains));
+        assertEquals(Channel.BASE, Channel.negotiate(false, type -> true));
+        assertEquals(Channel.SHIMMY, Channel.negotiate(true, type -> true));
+
+        var base = new Input(12, 1, false, false, false);
+        assertSame(base, Channel.BASE.encode(base, 20, true, true, false));
+        assertSame(base, Channel.SHIMMY.encode(base, -1, true, true, false));
+        assertEquals(new ShimmyInput(base, 20, true, true, false), Channel.SHIMMY.encode(base, 20, true, true, false));
+    }
 
     @Test
     void wrongEpochReplayAndTooFarAheadCannotRefreshControls() {

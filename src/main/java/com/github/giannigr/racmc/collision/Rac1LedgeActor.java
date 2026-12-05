@@ -84,7 +84,7 @@ public final class Rac1LedgeActor {
 
     boolean endpointStillLive() {
         if (!admitted() || competing() || !compatible()
-                || Rac1LedgeProbe.space(player, original.mesh(), player.getBoundingBox()) != Rac1LedgeProbe.Status.HIT) {
+                || Rac1LedgeProbe.space(player, player.getBoundingBox()) != Rac1LedgeProbe.Status.HIT) {
             return false;
         }
         if (heldBox == null) return true;
@@ -99,7 +99,9 @@ public final class Rac1LedgeActor {
 
     /** Observe the result of vanilla's accepted move. Never replay it or synthesize 60 Hz samples. */
     void observeNativeMove(long sourceStep, Vec3 actual, Rac1LedgeHang.Controls controls) {
-        if (heldBox != null || player.onGround() || actual.y >= 0) return;
+        if (heldBox != null || player.onGround() || actual.equals(Vec3.ZERO)
+                || !Rac1LedgeProbe.slowEnoughToCatch(actual.y, original.collision().blocksPerSourceUnit(),
+                        SOURCE_STEPS_PER_TICK)) return;
         advance(sourceStep, actual, 0, controls, true);
     }
 
@@ -202,7 +204,7 @@ public final class Rac1LedgeActor {
     }
 
     private @Nullable Step shimmy(Rac1LedgeProbe.Pose pose, Rac1LedgeProbe.Contact anchor, Rac1LedgeHang.Controls controls) {
-        Vec3 side = shimmy.direction(controls, player.getYRot(), anchor.geometry().outward());
+        Vec3 side = shimmy.direction(controls, anchor.geometry().outward());
         if (side.equals(Vec3.ZERO)) return null;
         var current = Rac1LedgeProbe.reprobeLateral(player, original, anchor, pose, Vec3.ZERO);
         var beside = current == null ? null : Rac1LedgeProbe.reprobeLateral(player, original, current, pose,
@@ -252,7 +254,7 @@ public final class Rac1LedgeActor {
 
     private Step ownedMove(Vec3 request, Action action) {
         var start = player.getBoundingBox();
-        if (!Rac1LedgeProbe.clearTravel(player, original.mesh(), start, request)) {
+        if (!Rac1LedgeProbe.clearTravel(player, start, request)) {
             return stop(Action.DROP);
         }
         var actual = request.equals(Vec3.ZERO) ? Vec3.ZERO : move(request);

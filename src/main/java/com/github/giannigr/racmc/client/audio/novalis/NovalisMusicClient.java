@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.client.audio.novalis;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.RacMcMod;
+import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.cache.Rac1DiscIdentity;
 import com.github.giannigr.racmc.client.RacMcClient;
 import com.github.giannigr.racmc.client.audio.OriginalMusicHandoff;
@@ -11,9 +12,11 @@ import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
@@ -40,16 +43,35 @@ public final class NovalisMusicClient {
     private static final long CHECK_INTERVAL = TimeUnit.SECONDS.toNanos(5);
     private static final AtomicLong ENGINE_GENERATION = new AtomicLong();
     private static final OriginalMusicHandoff HANDOFF = new OriginalMusicHandoff();
-    private static final ResourceLocation KERWAN_SOUND = ResourceLocation.fromNamespaceAndPath(
-            RacMcConstants.MOD_ID, "kerwan_music");
     private static Visit visit;
     private static Job job;
     private static boolean closed;
 
+    private enum ScoreSource {
+        NOVALIS(NovalisMusicSound.ID),
+        KERWAN("kerwan_music"),
+        ARIDIA("aridia_music"),
+        RILGAR("rilgar_music");
+
+        private static final Map<ResourceKey<Level>, ScoreSource> EXTERIORS = Map.of(
+                NovalisLevel.LEVEL, NOVALIS, KerwanLevel.LEVEL, KERWAN,
+                AridiaLevel.KEY, ARIDIA, RilgarRaceCourse.LEVEL, RILGAR);
+
+        final ResourceLocation soundId;
+
+        ScoreSource(String soundPath) {
+            this(ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, soundPath));
+        }
+
+        ScoreSource(ResourceLocation soundId) {
+            this.soundId = soundId;
+        }
+    }
+
     record Scope(Object level, Object player, ResourceKey<Level> dimension) {
         static Scope exterior(Object level, Object player, ResourceKey<Level> dimension, boolean playerReady) {
-            boolean supported = NovalisLevel.LEVEL.equals(dimension) || KerwanLevel.LEVEL.equals(dimension);
-            return level != null && player != null && playerReady && supported ? new Scope(level, player, dimension) : null;
+            return level != null && player != null && playerReady && dimension != null
+                    && ScoreSource.EXTERIORS.containsKey(dimension) ? new Scope(level, player, dimension) : null;
         }
 
         boolean matches(Scope current) {
@@ -57,12 +79,12 @@ public final class NovalisMusicClient {
                     && dimension.equals(current.dimension);
         }
 
-        boolean kerwan() {
-            return KerwanLevel.LEVEL.equals(dimension);
+        private ScoreSource scoreSource() {
+            return ScoreSource.EXTERIORS.get(dimension);
         }
 
         ResourceLocation soundId() {
-            return kerwan() ? KERWAN_SOUND : NovalisMusicSound.ID;
+            return scoreSource().soundId;
         }
     }
 
@@ -159,7 +181,7 @@ public final class NovalisMusicClient {
         poll(mc, media);
         if (visit == null || visit.selection == null || visit.unavailable) return;
         if (job == null && (visit.playback == null || System.nanoTime() - visit.nextCheck >= 0)) {
-            startJob(media, visit.selection, visit.playback == null ? null : visit.discKey, visit.scope.kerwan());
+            startJob(media, visit.selection, visit.playback == null ? null : visit.discKey, visit.scope.scoreSource());
         }
         if (visit.playback != null && !visit.blocked && !mc.isPaused()) {
             visit.playback.tick(visit.activeNanos, visit.route.sample(mc.player.position()));
@@ -272,7 +294,7 @@ public final class NovalisMusicClient {
         }
     }
 
-    private static void startJob(Rac1MediaManager media, Selection owner, String verifyKey, boolean kerwan) {
+    private static void startJob(Rac1MediaManager media, Selection owner, String verifyKey, ScoreSource source) {
         var result = new CompletableFuture<Prepared>();
         Thread worker = new Thread(() -> {
             try {
@@ -282,12 +304,15 @@ public final class NovalisMusicClient {
                     NovalisMusicScore score = null;
                     List<NovalisDryAmbience.Emitter> ambience = List.of();
                     if (verifyKey == null) {
-                        if (kerwan) {
-                            score = KerwanMusicMedia.read(lease);
-                        } else {
-                            var visit = NovalisMusicMedia.readVisit(lease);
-                            score = visit.music();
-                            ambience = visit.ambience();
+                        switch (source) {
+                            case NOVALIS -> {
+                                var novalis = NovalisMusicMedia.readVisit(lease);
+                                score = novalis.music();
+                                ambience = novalis.ambience();
+                            }
+                            case KERWAN -> score = KerwanMusicMedia.read(lease);
+                            case ARIDIA -> score = PlanetMusicMedia.ARIDIA.read(lease);
+                            case RILGAR -> score = PlanetMusicMedia.RILGAR.read(lease);
                         }
                     }
                     lease.checkValid();

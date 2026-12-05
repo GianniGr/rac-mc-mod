@@ -3,30 +3,25 @@ package com.github.giannigr.racmc.novalis.collision;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.asset.level.NovalisCaveWallMedia;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.collision.Rac1ExplosiveHits;
+import com.github.giannigr.racmc.collision.Rac1ExplosiveHits.Geometry;
 import com.github.giannigr.racmc.collision.TriangleMesh;
-import com.github.giannigr.racmc.collision.TriangleRays;
-import com.github.giannigr.racmc.item.weapon.bomb.Rac1Bomb;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisChairmanBridge;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
-import com.github.giannigr.racmc.worldgen.Rac1AuthoredObjects;
 import java.util.Collections;
 import java.util.IdentityHashMap;
-import java.util.List;
 import java.util.Map;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.saveddata.SavedData;
-import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.LevelEvent;
+import org.jetbrains.annotations.Nullable;
 
 /** Level 01, class 729, placement 857. Only the wall-bearing exterior profile admits this receiver. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
@@ -37,23 +32,6 @@ public final class NovalisCaveWall {
 
     public static boolean supports(NovalisCollisionIdentity identity) {
         return NovalisExteriorProfile.hasCaveWall(identity);
-    }
-
-    record Geometry(TriangleMesh baked, TriangleMesh intact, AABB bounds) {
-        static Geometry prepare(TriangleMesh baked, List<TriangleMesh.Triangle> faces) {
-            Vec3 first = faces.getFirst().a();
-            var bounds = new AABB(first, first);
-            for (var face : faces) {
-                for (Vec3 point : List.of(face.a(), face.b(), face.c())) {
-                    bounds = bounds.minmax(new AABB(point, point));
-                }
-            }
-            return new Geometry(baked, baked.withAdditionalTriangles(faces), bounds);
-        }
-
-        boolean owns(TriangleMesh.RayHit hit) {
-            return hit.triangleId() >= baked.size() && hit.triangleId() < intact.size();
-        }
     }
 
     private static final class State {
@@ -85,9 +63,13 @@ public final class NovalisCaveWall {
             LevelTriangleMeshes.register(level, geometry.baked(), state::mesh, geometry.bounds());
         }
         ACTIVE.put(level, state);
+        if (level instanceof ServerLevel server) {
+            Rac1ExplosiveHits.bind(server, geometry, () -> ACTIVE.get(level) == state && !state.opened,
+                    () -> open(server, state));
+        }
     }
 
-    public static TriangleMesh terrainWithoutBridge(ServerLevel level) {
+    public static @Nullable TriangleMesh terrainWithoutBridge(Level level) {
         var state = ACTIVE.get(level);
         return state == null ? null : state.mesh();
     }
@@ -109,26 +91,10 @@ public final class NovalisCaveWall {
         if (event.getLevel() instanceof Level level) ACTIVE.remove(level);
     }
 
-    /** Called only for a normal, paid Bomb Glove projectile's terminal mesh impact. */
-    public static boolean strike(ServerLevel level, Rac1Bomb bomb, Vec3 from, Vec3 to, TriangleRays.MeshHit expected) {
-        var state = ACTIVE.get(level);
-        if (state == null || state.opened || !level.getServer().isSameThread() || bomb.level() != level
-                || !state.geometry.owns(expected.triangle())
-                || !Rac1AuthoredObjects.loadedArea(level, state.geometry.bounds())
-                || !Rac1AuthoredObjects.loadedArea(level, new AABB(from, to))) return false;
-        var player = bomb.acceptedOwner();
-        var pos = BlockPos.containing(expected.getLocation());
-        if (player == null || !level.mayInteract(player, pos)
-                || player.blockActionRestricted(level, pos, player.gameMode.getGameModeForPlayer())) return false;
-
-        var ray = new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, bomb);
-        if (!(TriangleRays.clip(level, ray) instanceof TriangleRays.MeshHit found)
-                || !found.triangle().equals(expected.triangle()) || !Receipt.get(level).record(state.identity)) {
-            return false;
-        }
+    private static void open(ServerLevel level, State state) {
+        if (!Receipt.get(level).record(state.identity)) return;
         state.opened = true;
         NovalisCollisionNetwork.wallOpened(level, state.identity);
-        return true;
     }
 
     static final class Receipt extends SavedData {

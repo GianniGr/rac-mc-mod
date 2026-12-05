@@ -6,10 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.client.audio.OriginalMusicHandoff;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
+import com.github.giannigr.racmc.rilgar.RilgarRaceCourse;
 import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.util.List;
@@ -62,6 +64,23 @@ class KerwanMusicLifecycleTest {
             assertTrue(sound.isStopped());
             assertTrue(sound.getStream(null, null, false).isCompletedExceptionally());
         }
+    }
+
+    @Test
+    void aridiaAndRilgarUseDistinctLocalVisitsAndReleaseMusicOnDeparture() throws Exception {
+        Object world = new Object(), player = new Object();
+        var aridia = NovalisMusicClient.Scope.exterior(world, player, AridiaLevel.KEY, true);
+        var rilgar = NovalisMusicClient.Scope.exterior(world, player, RilgarRaceCourse.LEVEL, true);
+        assertEquals("racmc:aridia_music", aridia.soundId().toString());
+        assertEquals("racmc:rilgar_music", rilgar.soundId().toString());
+        assertNull(NovalisMusicClient.Scope.exterior(world, player, AridiaLevel.KEY, false));
+        assertNull(NovalisMusicClient.Scope.exterior(world, player, RilgarRaceCourse.LEVEL, false));
+        assertFalse(rilgar.matches(NovalisMusicClient.Scope.exterior(world, new Object(), rilgar.dimension(), true)));
+        assertFalse(aridia.matches(NovalisMusicClient.Scope.exterior(new Object(), player, aridia.dimension(), true)));
+        assertRetiredOn(aridia, null);
+        assertRetiredOn(rilgar, null);
+        assertRetiredOn(aridia, rilgar);
+        assertRetiredOn(rilgar, aridia);
     }
 
     private static void assertRetiredOn(NovalisMusicClient.Scope oldScope, NovalisMusicClient.Scope next)

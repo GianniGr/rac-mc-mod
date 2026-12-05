@@ -481,6 +481,7 @@ public final class Rac1ShopPreviewScreen extends Screen {
             mouseConfirmation.presented(reviewed,net.minecraft.Util.getMillis());
             if (!usableLogged) {
                 usableLogged=true;
+                triggerImmediateNarration(true);
                 LOGGER.info("Gadgetron click-to-first-usable submitted ms={} source-observed={} GPU-start={} GPU-panels-ready={} texture-ready={} CPU-prepared-at-open={}; unfold unchanged; not GPU-present timing",
                         (System.nanoTime()-clickNanos)/1e6,(sourceReadyNanos-clickNanos)/1e6,
                         (gpuPreparationNanos-clickNanos)/1e6,(gpuPanelsReadyNanos-clickNanos)/1e6,
@@ -499,19 +500,33 @@ public final class Rac1ShopPreviewScreen extends Screen {
             case WAIT_BUY -> "Waiting for purchase confirmation. Esc: close.";
             case UNCERTAIN -> "Purchase result unknown. Check your inventory and balance before buying again. Esc: close.";
             case DENIED, MAXED, FAILURE -> Rac1CommerceScreenText.failure(flow.outcome());
-            case BROWSE, CONFIRM -> {
+            case BROWSE -> drawnCatalog.selected().stock()==catalog.offer() && catalog.purchased()
+                    ? Rac1CommerceScreenText.purchased("") : "";
+            case CONFIRM -> {
                 var row=drawnCatalog.selected();
                 var quote=flow.quote();
-                if (flow.mode()==Rac1ShopClientFlow.Mode.CONFIRM && !quantity.matches(quote)) {
+                if (!quantity.matches(quote)) {
                     yield "Updating the quote. Backspace: browse. Esc: close.";
                 }
-                var terms=Rac1CommerceScreenText.terms(row.stock(),row.ammo(),quote);
-                yield switchable() && row.stock()==catalog.offer() && catalog.purchased()
-                        ? Rac1CommerceScreenText.purchased(terms) : terms;
+                yield Rac1CommerceScreenText.terms(row.stock(),row.ammo(),quote);
             }
             default -> "";
         };
     }
+
+    @Override public Component getNarrationMessage() {
+        var message=getTitle().copy();
+        var status=screenText();
+        if (!status.isEmpty()) message.append(". ").append(status);
+        // Keep the ammo limits available to the narrator without a permanent browse footer.
+        if (compositionVisible() && switchable()) {
+            var row=drawnCatalog.selected();
+            var terms=Rac1CommerceScreenText.terms(row.stock(),row.ammo(),null);
+            if (!terms.isEmpty()) message.append(status.isEmpty() ? ". " : " ").append(terms);
+        }
+        return message;
+    }
+
     private void renderStockPulse(GuiGraphics graphics,int sceneX,int sceneY,double scaleX,double scaleY) {
         // Draw only the two-pixel edge at the same projected monitor-5 pixels as the icon RTT.
         var strip=scene.monitor(5);

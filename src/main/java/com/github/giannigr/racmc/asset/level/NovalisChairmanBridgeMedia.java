@@ -6,7 +6,10 @@ import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.slice;
 import static com.github.giannigr.racmc.asset.level.Rac1LevelBytes.u8;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
+import com.github.giannigr.racmc.collision.Rac1ExplosiveHits;
+import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMesh.Triangle;
+import com.github.giannigr.racmc.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import java.nio.ByteBuffer;
@@ -16,11 +19,16 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /** Level 01 class 746. Source collision is separate from the decoded render shell. */
 public final class NovalisChairmanBridgeMedia {
     public static final String COLLIDER_DIGEST = "f1d72974ccfb34fe98b57119bc7243b0da5ffa929f1a250646a92244446c3799";
+    public static final String ENDPOINT_RECEIVER_DIGEST = "19db5c63910bc90b7996db15e0df9c8bc9b711a19d9c99c6beb16eb83f6ae752";
+    private static final String FIRST_ROW_DIGEST = "6db67772e1092b18a76226eaf53b897df449177ee4f0c7f75d4aae35a4d79c8d";
+    private static final String SECOND_ROW_DIGEST = "a0f2fb0d7687b3761fce8a98e1e7dd5698e3f6784e4041bad1b99e5c27ae006d";
     private static final int CLASS_ID = NovalisChairmanBridgePose.MOBY_CLASS;
     private static final int COLLISION_OFFSET = 0x10;
     private static final int HEADER_BYTES = 16;
@@ -34,7 +42,28 @@ public final class NovalisChairmanBridgeMedia {
 
     public static Geometry read(Rac1MediaLease lease) throws Exception {
         var source = Rac1LevelMedia.read(lease, Rac1ArtLevel.NOVALIS);
-        var halves = NovalisChairmanBridgePose.readPair(Rac1MobyPlacement.table(source));
+        return read(lease, source, Rac1MobyPlacement.table(source));
+    }
+
+    public static Endpoint readEndpoint(Rac1MediaLease lease, Rac1StaticCollision.Result baked,
+                                        Rac1ExplosiveHits.Geometry cave) throws Exception {
+        require(lease.revision() == Rac1DiscRevision.NTSC_U_V1_00 || lease.revision() == Rac1DiscRevision.PAL_V2_00,
+                "Unverified Chairman bridge edition");
+        require(cave.baked() == baked.mesh() && baked.mesh().size() == 73857 && cave.intact().size() == 74189
+                        && ENDPOINT_RECEIVER_DIGEST.equals(receiverDigest(cave.intact(), baked.solidSurfaceTypes())),
+                "Unverified Chairman bridge endpoint terrain");
+        var source = Rac1LevelMedia.read(lease, Rac1ArtLevel.NOVALIS);
+        var rows = Rac1MobyPlacement.table(source);
+        require(FIRST_ROW_DIGEST.equals(rowDigest(rows, NovalisChairmanBridgePose.FIRST_HALF))
+                        && SECOND_ROW_DIGEST.equals(rowDigest(rows, NovalisChairmanBridgePose.SECOND_HALF)),
+                "Unverified Chairman bridge endpoint placements");
+        var endpoint = new Endpoint(read(lease, source, rows).frame(0), cave);
+        lease.checkValid();
+        return endpoint;
+    }
+
+    private static Geometry read(Rac1MediaLease lease, Rac1LevelMedia source, ByteBuffer rows) throws Exception {
+        var halves = NovalisChairmanBridgePose.readPair(rows);
         var scenery = new Rac1LevelScenery(source, new Rac1LevelTextures(source), new Rac1LevelLights(source));
         var blob = scenery.blob(source.coreIndex().mobyClass(CLASS_ID));
         var shell = Rac1LevelMobys.reader(blob);
@@ -52,6 +81,60 @@ public final class NovalisChairmanBridgeMedia {
         var geometry = new Geometry(halves, decodeFaces(collision, shell.scale()));
         lease.checkValid();
         return geometry;
+    }
+
+    private static String rowDigest(ByteBuffer rows, int row) throws Exception {
+        var digest = MessageDigest.getInstance("SHA-256");
+        digest.update(slice(rows, row * Rac1LevelMobys.STRIDE, Rac1LevelMobys.STRIDE));
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    static String receiverDigest(TriangleMesh receiver, List<Integer> sourceTypes) throws Exception {
+        var digest = MessageDigest.getInstance("SHA-256");
+        var bytes = ByteBuffer.allocate(9 * Double.BYTES + Integer.BYTES);
+        for (int id = 0; id < receiver.size(); id++) {
+            var face = receiver.triangle(id);
+            bytes.clear();
+            for (var point : List.of(face.a(), face.b(), face.c())) {
+                bytes.putDouble(point.x).putDouble(point.y).putDouble(point.z);
+            }
+            bytes.putInt(id < sourceTypes.size() ? sourceTypes.get(id) : -1);
+            digest.update(bytes.array());
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    /** Verified source endpoint; its bounds gate deployment and never participate in player collision. */
+    public static final class Endpoint {
+        private final Frame frame;
+        private final Rac1ExplosiveHits.Geometry receiver;
+        private final AABB area;
+
+        Endpoint(Frame frame, Rac1ExplosiveHits.Geometry receiver) throws AssetFormatException {
+            this.frame = frame;
+            this.receiver = receiver;
+            require(frame.faces().size() == 2 * FACES && frame.poses().size() == 2
+                            && frame.poses().containsKey(NovalisChairmanBridgePose.FIRST_HALF)
+                            && frame.poses().containsKey(NovalisChairmanBridgePose.SECOND_HALF),
+                    "Incomplete Chairman bridge endpoint");
+            // Contains the verified lane and bank support, including the upright head band
+            // during the fixture's step-up and settling segments, and both endpoint colliders.
+            var bounds = new AABB(5.2, 49.35, -35.3, 10.3, 56.0, -22.0);
+            for (var face : frame.faces()) {
+                bounds = bounds.minmax(new AABB(face.a(), face.b()).minmax(new AABB(face.c(), face.c())));
+            }
+            area = bounds.inflate(.02);
+            // Opening the independently owned cave may not remove support from the deployment area.
+            require(receiver.intact().nearby(area).triangleIds().stream().noneMatch(id -> id >= receiver.baked().size()),
+                    "Cave wall overlaps Chairman bridge endpoint");
+        }
+
+        public Frame frame() { return frame; }
+        public AABB area() { return area; }
+
+        public boolean supports(@Nullable TriangleMesh terrain) {
+            return terrain == receiver.baked() || terrain == receiver.intact();
+        }
     }
 
     static List<Triangle> decodeFaces(ByteBuffer collision, double classScale) throws AssetFormatException {

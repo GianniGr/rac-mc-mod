@@ -224,8 +224,6 @@ public final class SuckCannonShot extends Projectile {
         var first = firstContact(level, owner, from, stop);
         var current = first != null && (!solid || first.getLocation().distanceToSqr(from) < stop.distanceToSqr(from))
                 ? first : wall;
-        if (original instanceof TriangleRays.MeshHit mesh)
-            return current instanceof TriangleRays.MeshHit other && mesh.triangle().equals(other.triangle());
         return RangedCrateHits.sameHit(original, current);
     }
 

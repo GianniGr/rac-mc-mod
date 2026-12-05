@@ -5,6 +5,8 @@ import com.github.giannigr.racmc.RacMcMod;
 import com.github.giannigr.racmc.actions.WrenchActions;
 import com.github.giannigr.racmc.clank.Rac1ClankConnectionAccess;
 import com.github.giannigr.racmc.clank.Rac1ClankRuntime;
+import com.github.giannigr.racmc.collision.MovingTriangleViews;
+import com.github.giannigr.racmc.collision.TriangleMovement;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltNetwork.StagedPickup;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltObserverNetwork.End;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltObserverNetwork.Key;
@@ -12,11 +14,14 @@ import com.github.giannigr.racmc.gold.Rac1GoldBoltObserverNetwork.Start;
 import com.github.giannigr.racmc.item.Rac1BlasterServer;
 import com.github.giannigr.racmc.item.weapon.RangedFireSessions;
 import com.github.giannigr.racmc.item.weapon.bomb.BombGloveThrows;
+import com.github.giannigr.racmc.worldgen.Rac1AuthoredObjects;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -63,10 +68,10 @@ public final class Rac1GoldBoltStage {
     }
 
     private record Active(ServerPlayer player, ServerLevel level, ServerGamePacketListenerImpl connection,
-                          StagedPickup event) {
+                          StagedPickup event, boolean authored) {
         boolean valid() {
             return present(player, level) && player.connection == connection
-                    && canStand(player) && atAnchor(player.position(), event.feet()) && hasSupport(player);
+                    && canStand(player) && atAnchor(player.position(), event.feet()) && hasSupport(player, authored);
         }
 
         @Nullable Start observerStart() {
@@ -104,27 +109,46 @@ public final class Rac1GoldBoltStage {
         return slot != null && slot.server == player.server && !slot.window.canRestart(player.server.getTickCount());
     }
 
+    /** Called only after the block or personal-site receipt is durably accepted. */
+    static void presentPickup(ServerPlayer player, ServerLevel level, long count, BlockPos pos, UUID receipt,
+                              BooleanSupplier eligible) {
+        if (!present(player, level)) return;
+        StagedPickup stage = null;
+        try {
+            if (eligible.getAsBoolean() && present(player, level)) stage = begin(player, level, pos, receipt);
+        } catch (RuntimeException failure) {
+            RacMcMod.LOGGER.error("Gold Bolt stage admission failed at {}", pos, failure);
+        }
+        if (!present(player, level)) return;
+        Rac1GoldBoltNetwork.pickup(player, count, level.dimension().location(), stage);
+        if (stage != null) {
+            cancelHeldActions(player, stage);
+            publish(player, stage);
+        }
+    }
+
     @Nullable
-    static StagedPickup begin(ServerPlayer player, Rac1GoldBoltPlacement placement) {
+    private static StagedPickup begin(ServerPlayer player, ServerLevel level, BlockPos pos, UUID receipt) {
         int now = player.server.getTickCount();
         var prior = SLOTS.get(player.getUUID());
         if (defersPickup(player)) return null;
-        var level = player.serverLevel();
-        if (!present(player, level) || !onFoot(player) || Rac1ClankRuntime.ownsTravel(player)
+        var dimension = level.dimension().location();
+        boolean authored = Rac1AuthoredGoldBoltSites.matchingSite(dimension, pos, receipt) != null;
+        if (!present(player, level) || !onFoot(player, authored) || Rac1ClankRuntime.ownsTravel(player)
                 || !(player.gameMode instanceof Rac1GoldBoltMiningAccess)) return null;
         if (!stableMotion(player.getDeltaMovement(), player.getYRot())) return null;
         if (!present(player, level) || SLOTS.get(player.getUUID()) != prior) return null;
 
-        var event = new StagedPickup(++nextToken, placement.dimension(), placement.pos(), placement.id(),
+        var event = new StagedPickup(++nextToken, dimension, pos, receipt,
                 level.getGameTime(), Rac1GoldBoltNetwork.STAGE_TICKS, player.position(), player.getYRot());
-        var active = new Active(player, level, player.connection, event);
+        var active = new Active(player, level, player.connection, event, authored);
         SLOTS.put(player.getUUID(), new Slot(player.server, now, active));
         // Establish both native movement baselines once, without a teleport or a client ack.
         player.connection.resetPosition();
         return event;
     }
 
-    static void cancelHeldActions(ServerPlayer player, StagedPickup event) {
+    private static void cancelHeldActions(ServerPlayer player, StagedPickup event) {
         var slot = SLOTS.get(player.getUUID());
         if (slot == null || slot.active == null || slot.active.player() != player
                 || slot.active.event() != event || !blocks(player)) return;
@@ -144,7 +168,7 @@ public final class Rac1GoldBoltStage {
         }
     }
 
-    static void publish(ServerPlayer player, StagedPickup event) {
+    private static void publish(ServerPlayer player, StagedPickup event) {
         var slot = SLOTS.get(player.getUUID());
         var active = slot == null ? null : slot.active;
         // cancelHeldActions has already retired any stage it invalidated.
@@ -155,11 +179,11 @@ public final class Rac1GoldBoltStage {
         Rac1GoldBoltObserverNetwork.tracking(active.level, player, start);
     }
 
-    private static boolean onFoot(ServerPlayer player) {
+    private static boolean onFoot(ServerPlayer player, boolean authored) {
         return canStand(player) && player.onGround()
                 && (player.getPose() == Pose.STANDING || player.getPose() == Pose.CROUCHING)
                 // Native onGround alone can be claimed by the movement packet. Require real support.
-                && hasSupport(player);
+                && hasSupport(player, authored);
     }
 
     private static boolean canStand(ServerPlayer player) {
@@ -178,10 +202,21 @@ public final class Rac1GoldBoltStage {
         return position.x == feet.x && position.y == feet.y && position.z == feet.z;
     }
 
-    private static boolean hasSupport(ServerPlayer player) {
+    private static boolean hasSupport(ServerPlayer player, boolean authored) {
         var box = player.getBoundingBox();
-        return player.level().findSupportingBlock(player, new AABB(box.minX, box.minY - 1.0E-6,
-                box.minZ, box.maxX, box.minY, box.maxZ)).isPresent();
+        if (player.level().findSupportingBlock(player, new AABB(box.minX, box.minY - 1.0E-6,
+                box.minZ, box.maxX, box.minY, box.maxZ)).isPresent()) return true;
+        if (!authored) return false;
+        var area = box.inflate(1e-4);
+        var level = player.serverLevel();
+        if (!Rac1AuthoredObjects.loadedArea(level, area)) return false;
+        var surface = MovingTriangleViews.movement(level, area);
+        return supportedByAuthoredMesh(surface, box)
+                || surface.ready() && TriangleMovement.supportedByReceiver(player, box);
+    }
+
+    static boolean supportedByAuthoredMesh(MovingTriangleViews.Query surface, AABB body) {
+        return surface.ready() && surface.mesh() != null && TriangleMovement.supported(surface.mesh(), body);
     }
 
     static boolean stableMotion(Vec3 velocity, float yaw) {

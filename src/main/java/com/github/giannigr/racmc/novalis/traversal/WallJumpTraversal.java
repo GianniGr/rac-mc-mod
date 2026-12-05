@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.novalis.traversal;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.clank.Rac1ClankConnectionAccess;
 import com.github.giannigr.racmc.clank.Rac1ClankRuntime;
+import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.crank.CrankServer;
 import com.github.giannigr.racmc.gold.Rac1GoldBoltStage;
 import com.github.giannigr.racmc.novalis.waterworks.WaterworksSlide;
@@ -12,6 +13,7 @@ import java.util.function.BiPredicate;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -19,7 +21,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import org.jetbrains.annotations.Nullable;
 
-/** Server ownership and the client prediction seam for route-scoped wall jumps. */
+/** Server ownership and client prediction for the shared Original wall jump. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class WallJumpTraversal {
     static final int INPUT_TIMEOUT = 4;
@@ -30,17 +32,19 @@ public final class WallJumpTraversal {
 
     static final class Session {
         final WallJumpRoutes.Route route;
-        final NovalisWallJump controller = new NovalisWallJump();
+        final NovalisWallJump controller;
         final long epoch;
         long serial = INITIAL_SERIAL;
         long received = Long.MIN_VALUE;
         long controlled = Long.MIN_VALUE;
+        long ledgeHandoff = Long.MIN_VALUE;
         boolean jump = true;
         boolean enabled;
 
         Session(WallJumpRoutes.Route route, long epoch) {
             this.route = route;
             this.epoch = epoch;
+            controller = route == null ? new NovalisWallJump() : new NovalisWallJump(route.collision().blocksPerSourceUnit());
         }
 
         boolean offer(WallJumpNetwork.Input input, long tick) {
@@ -56,13 +60,24 @@ public final class WallJumpTraversal {
 
         boolean step(Player player, long tick, boolean blocked, @Nullable KerwanWallJumpTrace.Sample trace) {
             boolean fresh = freshInput(tick);
-            boolean inRoute = !blocked && fresh && route.area().intersects(player.getBoundingBox());
+            boolean inRoute = !blocked && fresh;
             boolean routeCompeting = inRoute && route.competing().test(player);
             if (trace != null) {
                 trace.admission("blocked=" + blocked + " routeEligible=" + inRoute + " routeCompeting=" + routeCompeting);
             }
-            boolean moved = NovalisWallJumpActor.step(player, controller, route.surfaces(), !fresh || jump,
+            Vec3 start = player.position();
+            var level = player.level();
+            boolean moved = NovalisWallJumpActor.step(player, controller, route, !fresh || jump,
                     !inRoute || routeCompeting, trace);
+            if (moved && player instanceof ServerPlayer server && server.level() == level
+                    && SESSIONS.get(server) == this && server.isAlive() && !server.onGround()) {
+                var accepted = server.position().subtract(start);
+                if (controller.canCatchLedge(accepted) && Rac1LedgeTraversal.acceptedWallJump(server, accepted)) {
+                    controller.handoffToLedge();
+                    server.setDeltaMovement(Vec3.ZERO);
+                    ledgeHandoff = tick;
+                }
+            }
             if (moved) controlled = tick;
             return moved;
         }
@@ -117,7 +132,8 @@ public final class WallJumpTraversal {
         long tick = player.level().getGameTime();
         boolean wasActive = session.controller.active();
         if (trace != null) trace.input(session, tick);
-        boolean moved = session.step(player, tick, !player.level().tickRateManager().runsNormally() || competing(player), trace);
+        boolean moved = session.step(player, tick, !player.level().tickRateManager().runsNormally()
+                || competing(player) || Rac1LedgeTraversal.hasGrip(player), trace);
         if (trace != null) trace.finish(session.controller.state(), moved);
         if (moved && SESSIONS.get(player) == session) {
             player.connection.resetPosition();
@@ -143,15 +159,21 @@ public final class WallJumpTraversal {
         return session != null && session.route == WallJumpRoutes.get(player.level())
                 && session.controlled == player.level().getGameTime()
                 && player.level().tickRateManager().runsNormally() && !competing(player)
+                && (session.ledgeHandoff == session.controlled || !Rac1LedgeTraversal.hasGrip(player))
                 && !session.route.competing().test(player);
+    }
+
+    public static boolean handedOffThisTick(ServerPlayer player) {
+        var session = SESSIONS.get(player);
+        return session != null && session.ledgeHandoff == player.level().getGameTime() && ownsTravel(player);
     }
 
     /** A negotiated, loaded airborne face contact gets first refusal before the next Jump edge. */
     public static boolean hasContactPriority(ServerPlayer player) {
         var session = SESSIONS.get(player);
         return session != null && session.route == WallJumpRoutes.get(player.level())
-                && session.freshInput(player.level().getGameTime()) && !competing(player)
-                && NovalisWallJumpActor.hasEligibleContact(player, session.route);
+                && session.freshInput(player.level().getGameTime()) && !competing(player) && !Rac1LedgeTraversal.hasGrip(player)
+                && NovalisWallJumpActor.hasEligibleContact(player, session.route, session.controller.chained());
     }
 
     public static ServerboundMovePlayerPacket authoritativePacket(ServerPlayer player, ServerboundMovePlayerPacket input) {

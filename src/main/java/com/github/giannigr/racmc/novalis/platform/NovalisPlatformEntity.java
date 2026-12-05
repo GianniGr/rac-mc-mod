@@ -28,9 +28,9 @@ public final class NovalisPlatformEntity extends Entity {
             ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "novalis_platform");
     private static final EntityDataAccessor<Integer> PLACEMENT =
             SynchedEntityData.defineId(NovalisPlatformEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<CompoundTag> ACCEPTED_TOP =
+            SynchedEntityData.defineId(NovalisPlatformEntity.class, EntityDataSerializers.COMPOUND_TAG);
     private static EntityType<NovalisPlatformEntity> type;
-    private Vec3 target;
-    private int steps;
 
     @SubscribeEvent
     public static void register(RegisterEvent event) {
@@ -52,14 +52,22 @@ public final class NovalisPlatformEntity extends Entity {
     }
 
     static NovalisPlatformEntity create(Level level, PlatformRoute route, Vec3 top) {
+        return createTracked(level, route.placement(), top);
+    }
+
+    public static NovalisPlatformEntity createTracked(Level level, int placement, Vec3 top) {
         var entity = new NovalisPlatformEntity(type, level);
-        entity.getEntityData().set(PLACEMENT, route.placement());
-        entity.setPos(top);
+        entity.getEntityData().set(PLACEMENT, placement);
+        entity.setAcceptedTop(top);
         return entity;
     }
 
+    public int placement() {
+        return getEntityData().get(PLACEMENT);
+    }
+
     public @Nullable PlatformRoute route() {
-        return NovalisPlatforms.route(level(), getEntityData().get(PLACEMENT));
+        return NovalisPlatforms.route(level(), placement());
     }
 
     @Override
@@ -71,12 +79,18 @@ public final class NovalisPlatformEntity extends Entity {
     @Override
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
         builder.define(PLACEMENT, 0);
+        builder.define(ACCEPTED_TOP, new CompoundTag());
     }
 
     @Override
     public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
         super.onSyncedDataUpdated(key);
         if (PLACEMENT.equals(key)) reapplyPosition();
+        if (ACCEPTED_TOP.equals(key) && level().isClientSide) {
+            var coordinates = getEntityData().get(ACCEPTED_TOP);
+            applyClientTop(new Vec3(coordinates.getDouble("X"), coordinates.getDouble("Y"),
+                    coordinates.getDouble("Z")), position());
+        }
     }
 
     @Override public boolean canBeCollidedWith() { return route() != null && !isRemoved(); }
@@ -86,21 +100,25 @@ public final class NovalisPlatformEntity extends Entity {
 
     @Override
     public void lerpTo(double x, double y, double z, float yaw, float pitch, int steps) {
-        target = new Vec3(x, y, z);
-        this.steps = 2;
+        // Tracking still supplies the spawn position. Relative updates round to 1/4096 block
+        // and must not overwrite the exact solid cap used by carriage and packet replay.
     }
 
     @Override
-    public void tick() {
-        if (level().isClientSide && steps > 0) {
-            setPos(position().lerp(target, 1.0 / steps));
-            steps--;
-        }
+    public void tick() {} // The level's accepted steps own all simulation.
+
+    private void setAcceptedTop(Vec3 top) {
+        setPos(top);
+        var coordinates = new CompoundTag();
+        coordinates.putDouble("X", top.x);
+        coordinates.putDouble("Y", top.y);
+        coordinates.putDouble("Z", top.z);
+        getEntityData().set(ACCEPTED_TOP, coordinates);
     }
 
     /** Publish the admitted deck and carry each accepted rider in the same server tick. */
-    void publishAcceptedPose(Vec3 top, Vec3 step, List<Entity> riders) {
-        setPos(top);
+    public void publishAcceptedPose(Vec3 top, Vec3 step, List<Entity> riders) {
+        setAcceptedTop(top);
         for (var rider : riders) {
             rider.setPos(rider.position().add(step));
             rider.setOnGround(true);
@@ -112,11 +130,14 @@ public final class NovalisPlatformEntity extends Entity {
     /** A local rider sees the exact collision pose associated with the accepted carriage frame. */
     public void alignLocalRider(Vec3 top, Vec3 displacement) {
         if (!level().isClientSide) return;
-        Vec3 previous = top.subtract(displacement);
+        applyClientTop(top, top.subtract(displacement));
+    }
+
+    private void applyClientTop(Vec3 top, Vec3 previous) {
+        if (top.equals(position())) return;
         xo = previous.x;
         yo = previous.y;
         zo = previous.z;
         setPos(top);
-        steps = 0;
     }
 }

@@ -1,25 +1,36 @@
 package com.github.giannigr.racmc.water;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.giannigr.racmc.clank.Rac1HydroWater;
 import com.mojang.authlib.GameProfile;
 import it.unimi.dsi.fastutil.objects.Object2DoubleArrayMap;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Collection;
 import java.util.HashSet;
+import java.util.List;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.NeoForgeMod;
 import net.neoforged.neoforge.event.level.LevelEvent;
@@ -40,6 +51,7 @@ class AuthoredWaterSwimmingTest {
     void setUp() throws ReflectiveOperationException {
         level = allocate(ProbeLevel.class);
         level.footBlock = Blocks.AIR.defaultBlockState();
+        level.border = new WorldBorder();
         player = allocate(ProbePlayer.class);
         field(Entity.class, "level").set(player, level);
         field(Entity.class, "fluidHeight").set(player, new Object2DoubleArrayMap<>());
@@ -158,6 +170,36 @@ class AuthoredWaterSwimmingTest {
         assertFalse(player.isSwimming());
     }
 
+    @Test
+    void clientLevelHydroObservationRequiresActualImmersionAndPreservesNativeWater() throws ReflectiveOperationException {
+        sample(DEEP);
+        assertTrue(Rac1HydroWater.observe(player).propulsion());
+        sample(new Vec3(DEEP.x, BASIN.minY - .25, DEEP.z));
+        assertTrue(player.isInWater() && player.isEyeInFluid(FluidTags.WATER));
+        assertEquals(Rac1HydroWater.Mode.WADING, Rac1HydroWater.observe(player).mode());
+        assertFalse(Rac1HydroWater.observe(player).propulsion());
+
+        suppressed = true;
+        sample(DEEP);
+        assertEquals(Rac1HydroWater.Mode.DRY, Rac1HydroWater.observe(player).mode());
+        level.nativeWater = true;
+        // The offline test loader has no world datapack tag reload; supply the vanilla tag for this probe.
+        var holder = Fluids.WATER.builtInRegistryHolder();
+        var originalTags = holder.tags().toList();
+        var tags = new HashSet<>(originalTags);
+        tags.add(FluidTags.WATER);
+        var bindTags = Holder.Reference.class.getDeclaredMethod("bindTags", Collection.class);
+        bindTags.setAccessible(true);
+        try {
+            bindTags.invoke(holder, tags);
+            sample(DEEP);
+            assertTrue(player.canStartSwimming());
+            assertTrue(Rac1HydroWater.observe(player).propulsion());
+        } finally {
+            bindTags.invoke(holder, originalTags);
+        }
+    }
+
     private void sample(Vec3 feet) throws ReflectiveOperationException {
         field(Entity.class, "position").set(player, feet);
         field(Entity.class, "blockPosition").set(player, BlockPos.containing(feet));
@@ -182,6 +224,7 @@ class AuthoredWaterSwimmingTest {
     private static final class ProbeLevel extends ClientLevel {
         private BlockState footBlock;
         private boolean nativeWater;
+        private WorldBorder border;
 
         private ProbeLevel() {
             super(null, null, null, null, 0, 0, null, null, false, 0);
@@ -193,6 +236,9 @@ class AuthoredWaterSwimmingTest {
         }
 
         @Override public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
+        @Override public WorldBorder getWorldBorder() { return border; }
+        @Override public List<VoxelShape> getEntityCollisions(Entity entity, AABB area) { return List.of(); }
+        @Override public Iterable<VoxelShape> getBlockCollisions(Entity entity, AABB area) { return List.of(); }
     }
 
     private static final class ProbePlayer extends Player {
@@ -215,5 +261,13 @@ class AuthoredWaterSwimmingTest {
         @Override public boolean isSpectator() { return spectator; }
         @Override public boolean isCreative() { return false; }
         @Override public boolean isFallFlying() { return fallFlying; }
+        @Override public boolean isAlive() { return true; }
+        @Override public boolean isSleeping() { return false; }
+        @Override public boolean isAutoSpinAttack() { return false; }
+        @Override public boolean onClimbable() { return false; }
+        @Override public Pose getPose() { return Pose.STANDING; }
+        @Override public boolean hasEffect(Holder<MobEffect> effect) { return false; }
+        @Override public double getAttributeValue(Holder<Attribute> attribute) { return 0; }
+        @Override public int getAirSupply() { return getMaxAirSupply(); }
     }
 }

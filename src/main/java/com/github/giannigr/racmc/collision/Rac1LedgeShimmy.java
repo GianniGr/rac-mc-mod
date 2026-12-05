@@ -5,34 +5,18 @@ import net.minecraft.world.phys.Vec3;
 /** Source-clock lateral intent and planar motion, independent of player animation. */
 final class Rac1LedgeShimmy {
     static final double LOOK_AHEAD = .30;
-    private static final double MIN_SIDE_ALIGNMENT = Math.sqrt(.5);
     private static final int CYCLE_STEPS = 24;
     private int side;
     private int key;
 
-    /**
-     * Minecraft's keys have full magnitude after opposing keys cancel. Resolve their world direction
-     * from the view yaw, then compare it to the sides of the actual wall-facing grip.
-     */
-    Vec3 direction(Rac1LedgeHang.Controls controls, float viewYaw, Vec3 outward) {
-        double yaw = Math.toRadians(viewYaw);
-        var view = new Vec3(-Math.sin(yaw), 0, Math.cos(yaw));
-        var forward = view.scale(axis(controls.forwardDown(), controls.backIntent()));
-        var across = rightOf(view).scale(axis(controls.rightDown(), controls.leftDown()));
-        var intent = forward.add(across);
-        var right = rightOf(outward.reverse());
-        double alignment = intent.normalize().dot(right);
-        // Account for normalization roundoff at exactly 45 degrees.
-        double magnitude = Math.abs(alignment);
-        int next = alignment > 0 ? 1 : -1;
-        boolean aligned = side == 0 ? magnitude > MIN_SIDE_ALIGNMENT + 1e-10
-                : magnitude >= MIN_SIDE_ALIGNMENT - 1e-10 && next == side;
-        if (intent.horizontalDistanceSqr() <= .25 || !aligned) {
-            end();
-            return Vec3.ZERO;
+    /** Left and right belong to Ratchet's wall-facing grip; camera yaw is free while hanging. */
+    Vec3 direction(Rac1LedgeHang.Controls controls, Vec3 outward) {
+        int next = (controls.rightDown() ? 1 : 0) - (controls.leftDown() ? 1 : 0);
+        if (next != side) {
+            key = 0;
+            side = next;
         }
-        side = next;
-        return right.scale(side);
+        return next == 0 ? Vec3.ZERO : new Vec3(outward.z, 0, -outward.x).scale(next);
     }
 
     Vec3 displacement(Vec3 from, Vec3 beside, double scale) {
@@ -64,11 +48,4 @@ final class Rac1LedgeShimmy {
         };
     }
 
-    private static int axis(boolean positive, boolean negative) {
-        return (positive ? 1 : 0) - (negative ? 1 : 0);
-    }
-
-    private static Vec3 rightOf(Vec3 heading) {
-        return new Vec3(-heading.z, 0, heading.x);
-    }
 }

@@ -30,6 +30,25 @@ class NovalisLevelImporterTest {
     @TempDir Path temp;
 
     @Test
+    void teleporterArmsStayOnTheirOwnRadialAxesInTheFoldedAndExtendedPoses() {
+        double x = 158.973312, y = 139.313293, z = 60; // Exterior pad #961.
+        double radius = 1.2 * Math.cos(Math.toRadians(20));
+        double rise = 1.2 * Math.sin(Math.toRadians(20));
+        for (int arm = 0; arm < 3; arm++) {
+            double yaw = arm * (2 * Math.PI / 3);
+            var folded = NovalisLevelExtras.armTransform(x, y, z, 0, arm, 0, 0);
+            var extended = NovalisLevelExtras.armTransform(x, y, z, 0, arm, 1, 1);
+            assertEquals(x - radius * Math.cos(yaw), folded.x(), 1e-8);
+            assertEquals(y - radius * Math.sin(yaw), folded.y(), 1e-8);
+            assertEquals(z - .4 - rise, folded.z(), 1e-8);
+            assertEquals(x + radius * Math.cos(yaw), extended.x(), 1e-8);
+            assertEquals(y + radius * Math.sin(yaw), extended.y(), 1e-8);
+            assertEquals(z - .4 + rise, extended.z(), 1e-8);
+            assertEquals(Math.sin(Math.toRadians(80)), extended.zx(), 1e-8);
+        }
+    }
+
+    @Test
     void rippleMasksReadTheLowHalfOfEachFourByteEntry() {
         var masks = view(new byte[12]).putInt(0, 0xffff0123).putInt(4, 0x12340000).putInt(8, 0x8000);
         assertEquals(0x0123, Rac1LevelWater.rippleMask(masks, 0));

@@ -5,10 +5,12 @@ import com.github.giannigr.racmc.asset.level.RilgarButtonGeometry;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.OriginalCollisionGenerator;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
+import com.github.giannigr.racmc.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.NovalisCrankWorld;
+import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainGenerator;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -112,7 +114,10 @@ public final class NovalisCollisionWorld {
                 if (fresh && NovalisCollisionStorage.hasRegionStorage(world, dimension)) fresh = false;
             }
             boolean required = !requested.isEmpty();
+            boolean freshChairman = fresh && integrated != null && OriginalCollisionProfiles.CHAIRMAN_PREVIEW
+                    && !requested.containsKey(NovalisLevel.LEVEL);
             if (fresh) {
+                if (freshChairman) requested.put(NovalisLevel.LEVEL, NovalisExteriorProfile.CHAIRMAN_BRIDGE);
                 OriginalCollisionProfiles.BY_LEVEL.forEach((level, versions) ->
                         requested.putIfAbsent(level, versions.getFirst()));
             }
@@ -120,6 +125,9 @@ public final class NovalisCollisionWorld {
             if (!requested.isEmpty()) {
                 prepared = integrated == null ? dedicatedMedia(required, requested.values())
                         : NovalisCollisionMedia.await(integrated, requested.values());
+                if (freshChairman && !prepared.containsKey(NovalisLevel.LEVEL)) {
+                    throw new IOException("Chairman bridge preview requires verified Original media");
+                }
                 for (var entry : saved.entrySet()) {
                     if (!entry.getValue().original()) continue;
                     var local = prepared.get(entry.getKey());
@@ -232,7 +240,10 @@ public final class NovalisCollisionWorld {
     public static void loaded(LevelEvent.Load event) {
         if (event.getLevel() instanceof ServerLevel level) {
             var prepared = ACTIVE.getOrDefault(level.getServer(), Map.of()).get(level.dimension());
-            if (prepared != null) prepared.attach(level);
+            if (prepared != null) {
+                prepared.attach(level);
+                Rac1LedgeTraversal.enroll(level, prepared.mesh(), prepared.identity(), null, player -> false);
+            }
         }
     }
 
