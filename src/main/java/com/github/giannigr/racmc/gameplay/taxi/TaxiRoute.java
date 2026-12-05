@@ -1,13 +1,19 @@
 package com.github.giannigr.racmc.gameplay.taxi;
 
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Objects;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /** One authored shuttle link. Positions are block-space pivots; yaw follows Minecraft's convention. */
 public record TaxiRoute(Rail outbound, Rail inbound, Deck deck) {
+    private static final double CARRY_REACH = 1;
+    // Leave room for roundoff when the rigid transform subtracts world-space coordinates.
+    private static final double CARRY_BUDGET = CARRY_REACH - 1E-6;
+
     public TaxiRoute {
         Objects.requireNonNull(deck);
         if (!outbound.source().equals(inbound.destination()) || !outbound.destination().equals(inbound.source())) {
@@ -19,6 +25,10 @@ public record TaxiRoute(Rail outbound, Rail inbound, Deck deck) {
         if (outbound.source().equals(stop)) return outbound;
         if (inbound.source().equals(stop)) return inbound;
         throw new IllegalArgumentException("Stop is outside this taxi link");
+    }
+
+    public static boolean withinCarryReach(Vec3 displacement) {
+        return displacement.lengthSqr() <= CARRY_REACH * CARRY_REACH;
     }
 
     public record Stop(int id, Pose pose) {
@@ -80,7 +90,45 @@ public record TaxiRoute(Rail outbound, Rail inbound, Deck deck) {
 
         public Pose from() { return segments.getFirst().from(); }
         public Pose to() { return segments.getLast().to(); }
+
+        /** Bound the net rigid displacement; the actual swept intervals still need collision checks. */
+        boolean withinCarryBudget(double radius) {
+            double turn = Math.toRadians((double) to().yaw() - from().yaw());
+            double chord = 2 * radius * Math.abs(Math.sin(turn / 2));
+            return from().pivot().distanceTo(to().pivot()) + chord <= CARRY_BUDGET;
+        }
+
+        /** Keep the authored cadence when safe; retain the exact rest of the sweep for later ticks. */
+        @Nullable CarryStep carryStep(double radius) {
+            if (!Double.isFinite(radius)) return null;
+            Motion head = this;
+            var tail = new ArrayDeque<Segment>();
+            while (!head.withinCarryBudget(radius)) {
+                var halves = head.bisect();
+                if (halves.isEmpty()) return null;
+                for (var segment : halves.getLast().segments().reversed()) tail.addFirst(segment);
+                head = halves.getFirst();
+            }
+            return new CarryStep(head, tail.isEmpty() ? null : new Motion(List.copyOf(tail)));
+        }
+
+        /** Split at an existing sweep sample, or bisect one linear/signed-turn interval. */
+        private List<Motion> bisect() {
+            if (segments.size() > 1) {
+                int middle = segments.size() / 2;
+                return List.of(new Motion(segments.subList(0, middle)), new Motion(segments.subList(middle, segments.size())));
+            }
+            var segment = segments.getFirst();
+            double turn = segment.signedTurn()
+                    + Mth.wrapDegrees((double) to().yaw() - from().yaw() - segment.signedTurn());
+            var middle = new Pose(from().pivot().lerp(to().pivot(), .5), (float) (from().yaw() + turn / 2));
+            if (middle.equals(from()) || middle.equals(to())) return List.of();
+            return List.of(new Motion(List.of(new Segment(from(), middle, Mth.wrapDegrees(middle.yaw() - from().yaw())))),
+                    new Motion(List.of(new Segment(middle, to(), Mth.wrapDegrees(to().yaw() - middle.yaw())))));
+        }
     }
+
+    record CarryStep(Motion head, @Nullable Motion tail) {}
 
     public record Rail(Stop source, Stop destination, List<Motion> ticks) {
         public Rail {
@@ -101,5 +149,14 @@ public record TaxiRoute(Rail outbound, Rail inbound, Deck deck) {
     public interface Deck {
         AABB bounds(Pose pose);
         boolean supports(Pose pose, AABB uprightBody);
+
+        default double horizontalRadius(Pose pose) {
+            // Use the cab's local axes so yaw alone does not inflate the radius of its bounds.
+            var pivot = pose.pivot();
+            var box = bounds(new Pose(pivot, 0));
+            double x = Math.max(Math.abs(box.minX - pivot.x), Math.abs(box.maxX - pivot.x));
+            double z = Math.max(Math.abs(box.minZ - pivot.z), Math.abs(box.maxZ - pivot.z));
+            return Math.hypot(x, z);
+        }
     }
 }
