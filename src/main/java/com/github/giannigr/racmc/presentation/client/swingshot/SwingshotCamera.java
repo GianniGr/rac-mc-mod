@@ -26,6 +26,8 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import org.jetbrains.annotations.Nullable;
 
 /** A bounded render pivot for steady local checkpoints. It never writes to the player. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
@@ -41,6 +43,7 @@ public final class SwingshotCamera {
     private static final History HISTORY = new History();
     private static LocalPlayer owner;
     private static ClientLevel world;
+    private static boolean rendering;
 
     private SwingshotCamera() {}
 
@@ -65,13 +68,14 @@ public final class SwingshotCamera {
 
     public static Vec3 pivot(Camera camera, float zoom) {
         Vec3 stock = camera.getPosition();
+        if (!rendering || owner == null) return stock;
         var client = Minecraft.getInstance();
-        if (camera != client.gameRenderer.getMainCamera() || owner == null) return stock;
+        if (camera != client.gameRenderer.getMainCamera()) return stock;
         if (!current(client) || camera.getEntity() != owner || !Float.isFinite(zoom) || zoom < 0 || zoom > MAX_BOOM) {
             clear();
             return stock;
         }
-        if (HISTORY.previous == null) return stock;
+        if (HISTORY.blend == null) return stock;
         float partial = camera.getPartialTickTime();
         Vec3 oldFeet = new Vec3(owner.xo, owner.yo, owner.zo);
         Vec3 boom = new Vec3(camera.getLookVector()).scale(-zoom);
@@ -102,6 +106,24 @@ public final class SwingshotCamera {
     }
 
     @SubscribeEvent
+    public static void beforeRender(RenderFrameEvent.Pre event) {
+        rendering = true;
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void afterRender(RenderFrameEvent.Post event) {
+        rendering = false;
+        // runTick snapshots the listener from the main camera before the next render.
+        if (Minecraft.getInstance().gameRenderer.getMainCamera() instanceof FramePosition position) {
+            position.racmc$restoreStockPosition();
+        }
+    }
+
+    public interface FramePosition {
+        void racmc$restoreStockPosition();
+    }
+
+    @SubscribeEvent
     public static void respawn(ClientPlayerNetworkEvent.Clone event) {
         clear();
     }
@@ -119,9 +141,11 @@ public final class SwingshotCamera {
 
     private record Checkpoint(SwingshotFrame frame, long receipt) {}
 
+    private record Blend(Vec3 from, Vec3 previousFeet, @Nullable Vec3 carriedOldFeet) {}
+
     static final class History {
         private Checkpoint latest;
-        private Checkpoint previous;
+        private Blend blend;
         private CameraType perspective;
 
         void accept(SwingshotFrame frame, CameraType type, long now) {
@@ -130,36 +154,47 @@ public final class SwingshotCamera {
                 return;
             }
             long interval = latest == null ? 0 : now - latest.receipt;
-            // An early receipt must not rewind a blend still in flight.
-            previous = type == perspective && interval >= MIN_INTERVAL_NS && interval <= MAX_INTERVAL_NS
-                    && (previous == null || interval >= TICK_NS) && continuous(latest.frame, frame) ? latest : null;
+            if (type == perspective && interval >= MIN_INTERVAL_NS && interval <= MAX_INTERVAL_NS
+                    && continuous(latest.frame, frame)) {
+                Vec3 previousFeet = latest.frame.feet();
+                // Continue from the old blend's position at receipt, without queuing an extra checkpoint.
+                // At most the last tenth of the old blend carries into the next 50 ms span.
+                blend = blend != null && interval < TICK_NS
+                        ? new Blend(blend.from.lerp(previousFeet, (double) interval / TICK_NS), previousFeet,
+                                blend.previousFeet)
+                        : new Blend(previousFeet, previousFeet, null);
+            } else {
+                blend = null;
+            }
             latest = new Checkpoint(frame, now);
             perspective = type;
         }
 
         Vec3 pivot(Vec3 stock, Vec3 oldFeet, float partial, long now, Vec3 boom, double margin,
                    Predicate<AABB> clearVolume) {
-            if (previous == null) return stock;
+            if (blend == null) return stock;
             long age = now - latest.receipt;
             if (age >= TICK_NS) {
                 if (age > MAX_INTERVAL_NS) clear();
                 return stock;
             }
-            Vec3 from = previous.frame.feet();
             Vec3 to = latest.frame.feet();
             if (age < 0 || !(partial >= 0 && partial <= 1) || !(margin > 0 && margin <= .5)
                     || !(boom.lengthSqr() <= MAX_BOOM * MAX_BOOM + 1e-4)
-                    || !oldFeet.equals(from) && !oldFeet.equals(to)) {
+                    || !oldFeet.equals(to) && !oldFeet.equals(blend.previousFeet)
+                        && !oldFeet.equals(blend.carriedOldFeet)) {
                 clear();
                 return stock;
             }
             // Preserve Camera's interpolated eye height, even when it differs from Entity's eye height.
             double eyeHeight = stock.y - oldFeet.lerp(to, partial).y;
-            Vec3 olderEye = from.add(0, eyeHeight, 0);
+            Vec3 olderEye = blend.from.add(0, eyeHeight, 0);
+            Vec3 previousEye = blend.previousFeet.add(0, eyeHeight, 0);
             Vec3 latestEye = to.add(0, eyeHeight, 0);
             // Check the whole translated boom/probe envelope, including the newest accepted eye.
             // Clear endpoints or a few connecting rays alone can miss a wall between probes.
             AABB area = new AABB(olderEye, latestEye).minmax(new AABB(stock, stock))
+                    .minmax(new AABB(previousEye, previousEye))
                     .expandTowards(boom).inflate(margin);
             if (!clearVolume.test(area)) {
                 clear();
@@ -169,7 +204,7 @@ public final class SwingshotCamera {
         }
 
         void clear() {
-            previous = null;
+            blend = null;
             latest = null;
             perspective = null;
         }
