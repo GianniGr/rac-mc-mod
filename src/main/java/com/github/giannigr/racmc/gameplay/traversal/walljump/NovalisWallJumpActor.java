@@ -70,6 +70,13 @@ final class NovalisWallJumpActor {
                 && contact(player, mesh, box, route, chained, null) != null && !supported(player, mesh, box);
     }
 
+    static boolean canContinue(Player player, WallJumpRoutes.Route route) {
+        var body = player.getBoundingBox();
+        var mesh = LevelTriangleMeshes.get(player.level()).orElse(null);
+        return mesh != null && !route.competing().test(player) && !player.onGround()
+                && compatible(player, body) && !supported(player, mesh, body);
+    }
+
     private static boolean compatible(Player player, AABB box) {
         return !player.noPhysics && player.hurtTime == 0 && loaded(player, box)
                 && Rac1ClankNativeCollision.compatible(player);

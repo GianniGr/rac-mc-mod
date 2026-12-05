@@ -216,6 +216,15 @@ public final class Rac1LedgeTraversal {
                 && NovalisCollisionWorld.activeOriginal(level).orElse(null) == session.enrollment.geometry;
     }
 
+    /** Read the last accepted native approach; only the real movement driver may take a grip. */
+    public static boolean hasGlidePriority(ServerPlayer player, Vec3 actual) {
+        var session = session(player, false);
+        if (session == null || !available(player, session.enrollment, true)) return false;
+        long tick = player.level().getGameTime();
+        return session.input.at(tick) != null && (session.actor.holding() && session.actor.endpointStillLive()
+                || session.sampled != tick && session.actor.canCatchNative(tick * 3 + 2, actual));
+    }
+
     static void accept(ServerPlayer player, Rac1LedgeNetwork.Input input) {
         var session = session(player, false);
         if (session != null) session.input.offer(input, player.level().getGameTime());

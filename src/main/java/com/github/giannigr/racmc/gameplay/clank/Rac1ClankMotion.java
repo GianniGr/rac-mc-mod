@@ -49,6 +49,7 @@ public final class Rac1ClankMotion {
     private long sourceClock, jumpPressed = Long.MIN_VALUE / 2;
     private int crouchSteps, phase;
     private boolean previousJump, spentAirJump, awaitingCollision, airborne;
+    private boolean heliGlideReady;
     private double hopHeight, appliedHop, windupSpeed, gravity, facingX, facingZ = 1;
     private Parameters parameters;
     private Rac1ClankLiftCurve lift;
@@ -56,9 +57,29 @@ public final class Rac1ClankMotion {
     public Rac1ClankMotion(Profile profile) { this.profile = java.util.Objects.requireNonNull(profile); }
     /** Once per input sample / MC tick, not once per source substep. */
     public void input(Rac1ClankInput sample) {
+        input(sample, false);
+    }
+    public void input(Rac1ClankInput sample, boolean heliGlideReady) {
         if (sample.jumpHeld() && !previousJump) jumpPressed = sourceClock;
         previousJump = sample.jumpHeld();
         input = sample;
+        this.heliGlideReady = heliGlideReady;
+    }
+    public boolean eligibleGlideHold(Rac1ClankEquipment equipment, Observation observation) {
+        return observation.compatible() && !observation.hurt() && !observation.grounded()
+                && observation.groundDistance() > .6
+                && (action == Action.GLIDE || action == Action.IDLE && observation.nativeStepVelocity().y() <= 0
+                    || action != Action.IDLE && canTransitionToGlide())
+                && Rac1ClankCapability.permits(equipment, new Rac1ClankCapability.Context(
+                        true, true, observation.slotState(), equipment.selected().sourceId()), Action.GLIDE);
+    }
+    private boolean requestsGlide(Module selected) {
+        return input.jumpHeld() && (selected != Module.HELI || heliGlideReady);
+    }
+    private boolean canTransitionToGlide() {
+        return phase > profile.ticks(module == Module.THRUSTER && action == Action.LONG_JUMP ? 8 : 20)
+                && phase > profile.ticks(module == Module.HELI
+                        ? action == Action.HIGH_JUMP ? 85 : 70 : 0);
     }
     public Step step(Rac1ClankEquipment equipment, Observation observation) {
         if (awaitingCollision) throw new IllegalStateException("Unresolved previous source step");
@@ -88,7 +109,7 @@ public final class Rac1ClankMotion {
                     jumpPressed = Long.MIN_VALUE / 2;
                     started = true;
                 }
-            } else if (!observation.grounded() && input.jumpHeld() && velocity.y() <= 0
+            } else if (!observation.grounded() && requestsGlide(equipment.selected()) && velocity.y() <= 0
                     && observation.groundDistance() > .6
                     && Rac1ClankCapability.permits(equipment, context, Action.GLIDE)) {
                 begin(equipment.selected(), Action.GLIDE);
@@ -97,11 +118,9 @@ public final class Rac1ClankMotion {
         }
         if (action == Action.IDLE) return idleStep();
         if (!Rac1ClankCapability.permits(equipment, context, action)) { cancel(); return idleStep(); }
-        if (action != Action.GLIDE && !observation.grounded() && input.jumpHeld()
+        if (action != Action.GLIDE && !observation.grounded() && requestsGlide(module)
                 && observation.groundDistance() > .6
-                && phase > profile.ticks(module == Module.THRUSTER && action == Action.LONG_JUMP ? 8 : 20)
-                && phase > profile.ticks(module == Module.HELI
-                        ? action == Action.HIGH_JUMP ? 85 : 70 : 0)
+                && canTransitionToGlide()
                 && Rac1ClankCapability.permits(equipment, context, Action.GLIDE)) {
             begin(module, Action.GLIDE);
             started = true;
@@ -232,6 +251,7 @@ public final class Rac1ClankMotion {
     public void cancel() { action = Action.IDLE; phase = 0; lift = null; awaitingCollision = false; }
     public void discardBufferedInput() {
         input=Rac1ClankInput.RELEASED;previousJump=false;
+        heliGlideReady=false;
         jumpPressed=Long.MIN_VALUE/2;crouchSteps=0;
     }
     public Action action() { return action; }
@@ -284,6 +304,7 @@ public final class Rac1ClankMotion {
         spentAirJump=s.spentAir(); airborne=s.airborne(); hopHeight=s.hopHeight();
         appliedHop=s.appliedHop(); windupSpeed=s.windupSpeed(); gravity=s.gravity();
         facingX=s.facingX(); facingZ=s.facingZ(); input=s.input(); awaitingCollision=false;
+        heliGlideReady=false;
         lift=null;
         if (action != Action.IDLE && action != Action.GLIDE) {
             parameters=parameters(module,action);
@@ -296,6 +317,7 @@ public final class Rac1ClankMotion {
     public Rac1ClankMotion copy() {
         var result=new Rac1ClankMotion(profile);
         result.restore(state());
+        result.heliGlideReady = heliGlideReady;
         return result;
     }
 }

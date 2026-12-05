@@ -4,6 +4,10 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.gameplay.clank.Rac1ClankConnectionAccess;
+import com.github.giannigr.racmc.gameplay.clank.Rac1ClankEquipment;
+import com.github.giannigr.racmc.gameplay.clank.Rac1ClankInput;
+import com.github.giannigr.racmc.gameplay.clank.Rac1ClankMovementWire;
+import com.github.giannigr.racmc.gameplay.clank.Rac1ClankRuntime;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Channel;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Frame;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Input;
@@ -60,7 +64,8 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class Rac1LedgeTraversalTest {
     private static final ResourceKey<Level> IMPORT = ResourceKey.create(Registries.DIMENSION,
@@ -68,9 +73,10 @@ class Rac1LedgeTraversalTest {
     private static final Vec3 APPROACH = new Vec3(-.38, 64.55, .50);
     private static final String DIGEST = "b".repeat(64);
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = {"unequipped", "tap", "hold", "release", "delayed", "obstructed", "facingAway", "openAir"})
     @SuppressWarnings("unchecked")
-    void defaultOriginalLoadArbitratesWallKickAndLedgeGripThenShimmiesAndClimbs() throws Exception {
+    void defaultOriginalLoadArbitratesWallKickAndLedgeGripThenShimmiesAndClimbs(String scenario) throws Exception {
         var server = allocate(DedicatedServer.class);
         field(MinecraftServer.class, "serverThread").set(server, Thread.currentThread());
         var level = allocate(ProbeLevel.class);
@@ -93,6 +99,7 @@ class Rac1LedgeTraversalTest {
         player.setPos(APPROACH);
         player.setDeltaMovement(Vec3.ZERO);
         player.setYRot(-75); // Catch from an oblique approach.
+        if (!scenario.equals("unequipped") && !scenario.equals("facingAway")) transport.equipHeli(player);
 
         var active = (Map<MinecraftServer, Map<ResourceKey<Level>, Prepared>>)
                 field(NovalisCollisionWorld.class, "ACTIVE").get(null);
@@ -117,6 +124,21 @@ class Rac1LedgeTraversalTest {
             assertEquals(Channel.SHIMMY, transport.channel);
             assertEquals(identity, transport.frame.geometry());
 
+            if (scenario.equals("openAir")) {
+                player.setPos(-3, 66.5, .5);
+                player.setYRot(0);
+                for (int i = 1; i <= 3; i++) {
+                    level.tick++;
+                    transport.clankTick(player, true);
+                    assertEquals(i == 3, Rac1ClankRuntime.ownsTravel(player), "Deliberate Glide starts on tick three");
+                }
+                assertTrue(player.getY() < 66.5, "Glide used an actual accepted descent");
+                level.tick++;
+                transport.clankTick(player, false);
+                assertTrue(Rac1ClankRuntime.graceDiagnostics(player).covers(), "An admitted release still grants landing grace");
+                return;
+            }
+
             player.setYRot(90);
             level.tick++;
             transport.wallInput(player, 0, false);
@@ -135,40 +157,76 @@ class Rac1LedgeTraversalTest {
 
             level.tick++;
             transport.wallInput(player, 2, true);
+            transport.clankTick(player, true);
+            assertFalse(Rac1ClankRuntime.ownsTravel(player), "Glide must yield to the kick");
             WallJumpTraversal.before(new PlayerTickEvent.Pre(player));
             assertTrue(WallJumpTraversal.ownsTravel(player), "Fresh Jump must authorize the baked-face kick");
-            assertFalse(Rac1LedgeTraversal.travel(player, false));
+            assertFalse(Rac1LedgeTraversal.travel(player, true));
             assertFalse(Rac1LedgeTraversal.ownsPacket(player));
             active.remove(server);
             assertFalse(WallJumpTraversal.ownsTravel(player), "The old baked mesh cannot outlive exact admission");
             active.put(server, admitted);
 
-            level.tick++;
-            WallJumpTraversal.invalidate(player);
-            player.setPos(APPROACH);
-            player.setDeltaMovement(Vec3.ZERO);
-            player.setYRot(-75);
-            WallJumpTraversal.before(new PlayerTickEvent.Pre(player));
-            Rac1LedgeTraversal.acceptedOrdinary(player, new Vec3(0, -.01, 0));
-            assertTrue(Rac1LedgeTraversal.hasGrip(player));
+            player.setYRot(scenario.equals("facingAway") ? 0 : -90);
+            int serial = 1;
+            for (; serial <= 25 && !Rac1LedgeTraversal.hasGrip(player); serial++) {
+                level.tick++;
+                boolean jump = scenario.equals("hold") || scenario.equals("release") && serial < 4;
+                transport.wallInput(player, serial + 2, jump);
+                if (!scenario.equals("delayed") || serial >= 8) {
+                    transport.press(player, serial, jump, false, false);
+                }
+                transport.clankTick(player, jump);
+                assertFalse(Rac1ClankRuntime.ownsTravel(player), "Glide must yield to the wall arc");
+                WallJumpTraversal.before(new PlayerTickEvent.Pre(player));
+                if (scenario.equals("facingAway") && !WallJumpTraversal.ownsTravel(player)) break;
+                assertTrue(WallJumpTraversal.ownsTravel(player), "The accepted arc must reach the shelf");
+                assertFalse(Rac1LedgeTraversal.travel(player, true));
+            }
+            if (scenario.equals("facingAway")) {
+                assertFalse(Rac1LedgeTraversal.hasGrip(player));
+                assertFalse(WallJumpTraversal.ownsTravel(player), "An ineligible ledge must not extend the wall arc");
+                assertEquals(Phase.IDLE, transport.frame.phase());
+                return;
+            }
+            assertTrue(Rac1LedgeTraversal.hasGrip(player), "Only the accepted wall move can establish this grip");
+            assertTrue(WallJumpTraversal.handedOffThisTick(player));
+            assertEquals(Phase.IDLE, transport.frame.phase(), "Observation alone has not yet applied a HOLD");
+            var handoff = player.position();
+            assertFalse(Rac1LedgeTraversal.travel(player, true));
+            assertEquals(handoff, player.position(), "Same-tick travel cannot pull a second time");
 
+            if (scenario.equals("obstructed")) {
+                // A body obstruction introduced after the grip must stop the first pull.
+                level.nativeWall = player.getBoundingBox();
+                level.tick++;
+                transport.press(player, serial, false, false, false);
+                WallJumpTraversal.before(new PlayerTickEvent.Pre(player));
+                assertFalse(Rac1LedgeTraversal.travel(player, false));
+                assertFalse(Rac1LedgeTraversal.hasGrip(player));
+                assertEquals(Phase.IDLE, transport.frame.phase(), "An obstructed grip must never publish HOLD");
+                return;
+            }
             // After accepting the grip, looking across the wall must not turn A/D into forward/back.
             player.setYRot(0);
-            for (int serial = 1; serial <= 6; serial++) advance(level, player, transport, serial, false, false, false);
+            boolean hold = scenario.equals("hold");
+            advance(level, player, transport, serial++, hold, false, false);
+            assertEquals(Phase.HOLD, transport.frame.phase(), "The grip survived to the first applied HOLD");
+            for (int i = 0; i < 5; i++) advance(level, player, transport, serial++, hold, false, false);
             assertEquals(Phase.HOLD, transport.frame.phase());
             var center = player.position();
 
             player.setYRot(90); // The accepted grip keeps ownership even when looking at the tall wall.
-            for (int serial = 7; serial <= 10; serial++) advance(level, player, transport, serial, false, true, false);
+            for (int i = 0; i < 4; i++) advance(level, player, transport, serial++, false, true, false);
             var afterLeft = player.position();
             assertTrue(afterLeft.z < center.z - .1, "A did not traverse the admitted lip");
             assertEquals(center.y, afterLeft.y, 1e-8);
             assertEquals(center.x, afterLeft.x, 1e-8);
-            assertEquals(10, transport.frame.acknowledged());
+            assertEquals(serial - 1, transport.frame.acknowledged());
             assertEquals(afterLeft, transport.frame.feet());
             assertTrue(Rac1LedgeTraversal.ownsPacket(player));
 
-            for (int serial = 11; serial <= 14; serial++) advance(level, player, transport, serial, false, false, true);
+            for (int i = 0; i < 4; i++) advance(level, player, transport, serial++, false, false, true);
             var afterRight = player.position();
             assertTrue(afterRight.z > afterLeft.z + .1, "D did not reverse along the admitted lip");
             assertEquals(afterRight, transport.frame.feet());
@@ -184,18 +242,20 @@ class Rac1LedgeTraversalTest {
                 MovingTriangleViews.detach(level, view);
             }
 
-            for (int serial = 15; serial <= 40 && transport.frame.phase() == Phase.HOLD; serial++) {
-                advance(level, player, transport, serial, serial == 15, false, false);
+            for (int i = 0; i < 26 && transport.frame.phase() == Phase.HOLD; i++) {
+                advance(level, player, transport, serial++, i == 0, false, false);
             }
             assertEquals(Phase.RELEASE, transport.frame.phase());
             assertTrue(transport.frame.onGround(), "Climb did not land on the baked top");
-            assertEquals(65.5, transport.frame.feet().y, 1e-8);
+            assertEquals(67.4, transport.frame.feet().y, 1e-8);
             assertFalse(Rac1LedgeTraversal.hasGrip(player));
 
             active.remove(server);
             assertFalse(Rac1LedgeTraversal.ownsPacket(player), "Revoked admission kept packet authority");
         } finally {
             active.remove(server);
+            Rac1ClankRuntime.invalidate(player);
+            transport.clearEquipment(player);
             WallJumpTraversal.invalidate(player);
             NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));
         }
@@ -205,7 +265,9 @@ class Rac1LedgeTraversalTest {
                                 boolean jump, boolean left, boolean right) throws ReflectiveOperationException {
         level.tick++;
         transport.press(player, serial, jump, left, right);
-        transport.wallInput(player, serial - 1, jump);
+        transport.wallInput(player, serial + 2, jump);
+        transport.clankTick(player, jump);
+        assertFalse(Rac1ClankRuntime.ownsTravel(player), "Glide must yield to the grip");
         WallJumpTraversal.before(new PlayerTickEvent.Pre(player));
         assertFalse(WallJumpTraversal.ownsTravel(player), "Wall travel must yield to the existing grip");
         assertTrue(Rac1LedgeTraversal.travel(player, false), "Ledge travel did not run at input " + serial);
@@ -214,8 +276,8 @@ class Rac1LedgeTraversalTest {
     private static Rac1StaticCollision.Result shelf() {
         var a = new Vec3(0, 64, -3);
         var b = new Vec3(0, 64, 3);
-        var c = a.add(0, 1.5, 0);
-        var d = b.add(0, 1.5, 0);
+        var c = a.add(0, 3.4, 0);
+        var d = b.add(0, 3.4, 0);
         var west = a.add(-1.04, 0, 0);
         var westFar = b.add(-1.04, 0, 0);
         var westTop = west.add(0, 5, 0);
@@ -273,6 +335,7 @@ class Rac1LedgeTraversalTest {
         ProbeChunks() { super(null, null, null, null, null, null, 0, 0, false, null, null, null); }
         @Override public boolean hasChunk(int x, int z) { return true; }
         @Override public void move(ServerPlayer player) {}
+        @Override public void broadcastAndSend(Entity entity, Packet<?> packet) {}
     }
 
     private static final class ProbePlayer extends ServerPlayer {
@@ -294,6 +357,7 @@ class Rac1LedgeTraversalTest {
 
         @Override public boolean isAlive() { return true; }
         @Override public boolean isSpectator() { return false; }
+        @Override public boolean isCreative() { return false; }
         @Override public boolean isSleeping() { return false; }
         @Override public boolean isSwimming() { return false; }
         @Override public boolean isFallFlying() { return false; }
@@ -314,10 +378,13 @@ class Rac1LedgeTraversalTest {
         Frame frame;
         Channel channel;
         Object wallFrame;
+        long clankSerial;
+        long clankEpoch = -1;
 
         ProbeConnection() { super(null, null, null, null); }
 
         @Override public boolean hasChannel(CustomPacketPayload.Type<?> type) { return true; }
+        @Override public boolean isAcceptingMessages() { return true; }
         @Override public boolean racmc$clankAwaitingTeleport() { return false; }
         public boolean hasPendingPlatformCarry() { return false; } // Overrides the transformed connection method.
         @Override public void resetPosition() {}
@@ -327,9 +394,36 @@ class Rac1LedgeTraversalTest {
                 switch (custom.payload()) {
                     case Frame update -> { frame = update; channel = Channel.BASE; }
                     case ShimmyFrame update -> { frame = update.base(); channel = Channel.SHIMMY; }
-                    default -> wallFrame = custom.payload();
+                    default -> {
+                        if (custom.payload().type().id().getPath().equals("wall_jump_owner_frame_v2")) {
+                            wallFrame = custom.payload();
+                        }
+                    }
                 }
             }
+        }
+
+        void equipHeli(ProbePlayer player) throws ReflectiveOperationException {
+            var server = Class.forName("com.github.giannigr.racmc.gameplay.clank.Rac1ClankServer");
+            var session = server.getDeclaredMethod("session", ServerPlayer.class);
+            session.setAccessible(true);
+            var state = session.invoke(null, player);
+            var equip = state.getClass().getDeclaredMethod("testEquipment", Rac1ClankEquipment.Module.class);
+            equip.setAccessible(true);
+            equip.invoke(state, Rac1ClankEquipment.Module.HELI);
+            clankEpoch = field(state.getClass(), "epoch").getLong(state);
+        }
+
+        void clearEquipment(ProbePlayer player) throws ReflectiveOperationException {
+            var server = Class.forName("com.github.giannigr.racmc.gameplay.clank.Rac1ClankServer");
+            ((Map<?, ?>) field(server, "SESSIONS").get(null)).remove(player.getUUID());
+        }
+
+        void clankTick(ProbePlayer player, boolean jump) {
+            if (clankEpoch < 0) return;
+            Rac1ClankRuntime.input(player, new Rac1ClankMovementWire.Input(clankEpoch, ++clankSerial,
+                    Rac1ClankInput.digital(jump, jump, false, false, false, false, false, player.getYRot())));
+            Rac1ClankRuntime.stepTick(player);
         }
 
         void wallInput(ProbePlayer player, long serial, boolean jump) throws ReflectiveOperationException {

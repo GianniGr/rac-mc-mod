@@ -18,10 +18,11 @@ abstract class ClankPlayerTravelMixin {
     private void racmc$clankTravel(Vec3 input, CallbackInfo callback) {
         var player = (Player)(Object)this;
         var result = Rac1ClankTravel.replace(player);
-        boolean ledge = Rac1LedgeTraversal.travel(player, result != Rac1ClankTravel.Result.VANILLA);
+        boolean ledge = (!player.level().isClientSide() || result == Rac1ClankTravel.Result.OTHER_REPLACEMENT)
+                && Rac1LedgeTraversal.travel(player, result != Rac1ClankTravel.Result.VANILLA);
         if (result == Rac1ClankTravel.Result.VANILLA && !ledge) return;
 
-        if ((ledge || result == Rac1ClankTravel.Result.LOCAL_CLANK_PREDICTION) && player.isLocalPlayer()
+        if ((ledge || result == Rac1ClankTravel.Result.LOCAL_PREDICTION) && player.isLocalPlayer()
                 && racmc$lastClankAnimationTick != player.tickCount) {
             racmc$lastClankAnimationTick = player.tickCount;
             // Replace the skipped LivingEntity.travel tail after live movement, outside replay.

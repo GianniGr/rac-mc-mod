@@ -17,7 +17,7 @@ class Rac1ClankMotionTest {
     @Test void exactGroundContactRetainsUnblockedHorizontalButNeverDownwardMomentum() {
         for(Module module:new Module[]{Module.HELI,Module.THRUSTER})for(boolean wall:new boolean[]{false,true}) {
             var motion=new Rac1ClankMotion(Profile.ORIGINAL_60);
-            motion.input(input(true,false,true));
+            motion.input(input(true,false,true),true);
             var step=motion.step(equipment(module),new Observation(false,2,false,true,false,2,
                     new Vector(0,-.04,.06)));
             assertEquals(Action.GLIDE,step.action());
@@ -35,7 +35,7 @@ class Rac1ClankMotionTest {
         assertEquals(nativeVelocity,motion.state().velocity());
         var copy=motion.copy();assertEquals(nativeVelocity,copy.velocity());
         assertThrows(IllegalStateException.class,()->motion.nativeIdleVelocity(new Vector(2,0,0)));
-        motion.input(input(true,false,true));
+        motion.input(input(true,false,true),true);
         motion.step(equipment(Module.HELI),new Observation(false,2,false,true,false,2,new Vector(0,-.04,.06)));
         assertThrows(IllegalStateException.class,()->motion.nativeIdleVelocity(nativeVelocity));
     }
@@ -137,7 +137,7 @@ class Rac1ClankMotionTest {
         assertEquals(Action.HIGH_JUMP, accepted.action());
         motion.resolved(Vector.ZERO, true);
         // Repeating the same held sample must not produce a second edge.
-        motion.input(input(true,true,false));
+        motion.input(input(true,true,false),true);
         motion.cancel();
         assertEquals(Action.GLIDE, motion.step(equipment(Module.HELI),
                 new Observation(false,2,false,true,false,2,Vector.ZERO)).action(),
@@ -250,7 +250,7 @@ class Rac1ClankMotionTest {
             var pack=equipment(module);
             var motion=new Rac1ClankMotion(profile);
             var obs=new Observation(false,10,false,true,false,3,new Vector(0,-5.0/profile.hz(),0));
-            motion.input(new Rac1ClankInput(false,true,false,0,1,0));
+            motion.input(new Rac1ClankInput(false,true,false,0,1,0),true);
             var first=motion.step(pack,obs);
             assertEquals(Action.GLIDE,first.action());
             double descentSpeed=module==Module.HELI ? -2.16 : -3.60;
@@ -263,6 +263,46 @@ class Rac1ClankMotionTest {
                 motion.resolved(step.displacement(),false);
             }
             assertFalse(motion.step(pack,obs).controlled());
+        }
+    }
+    @Test void bothHeliEntryBranchesRequireTheTickGate() {
+        var pack=equipment(Module.HELI);
+        var air=new Observation(false,10,false,true,false,2,new Vector(0,-.04,0));
+        var idle=new Rac1ClankMotion(Profile.ORIGINAL_60);
+        var hold=new Rac1ClankInput.GlideHold();
+        for(int tick=1;tick<=3;tick++) {
+            idle.input(input(true,false,false),hold.sample(tick,idle.eligibleGlideHold(pack,air),false));
+            for(int substep=0;substep<3;substep++) {
+                var step=idle.step(pack,air);
+                assertEquals(tick==3?Action.GLIDE:Action.IDLE,step.action());
+                if(step.controlled())idle.resolved(step.displacement(),false);
+            }
+        }
+
+        for(var jump:List.of(Action.HIGH_JUMP,Action.LONG_JUMP)) {
+            var motion=new Rac1ClankMotion(Profile.ORIGINAL_60);
+            var crouch=new Observation(true,0,false,true,false,2,new Vector(0,0,.05));
+            motion.input(input(false,true,false));
+            for(int i=0;i<9;i++)motion.step(pack,crouch);
+            motion.input(input(true,true,jump==Action.LONG_JUMP));
+            var takeoff=motion.step(pack,crouch);
+            assertEquals(jump,takeoff.action());
+            motion.resolved(takeoff.displacement(),false);
+            motion.input(Rac1ClankInput.RELEASED);
+            while(motion.sourceTime()<90) {
+                var step=motion.step(pack,air);
+                assertEquals(jump,step.action());
+                motion.resolved(step.displacement(),false);
+            }
+            var jumpHold=new Rac1ClankInput.GlideHold();
+            for(int tick=4;tick<=6;tick++) {
+                motion.input(input(true,false,false),jumpHold.sample(tick,motion.eligibleGlideHold(pack,air),false));
+                for(int substep=0;substep<3;substep++) {
+                    var step=motion.step(pack,air);
+                    assertEquals(tick==6?Action.GLIDE:jump,step.action());
+                    motion.resolved(step.displacement(),false);
+                }
+            }
         }
     }
     @Test void cancellationAndEquipmentTogglesCannotCreateAirJumpOrRefillUnresolvedBudget() {

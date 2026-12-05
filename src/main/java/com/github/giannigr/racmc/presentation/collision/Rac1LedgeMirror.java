@@ -80,8 +80,7 @@ public final class Rac1LedgeMirror {
         var current = playback.current();
         boolean opensEpoch = current == null || frame.epoch() != current.epoch();
         if (!opensEpoch && offered != channel) return;
-        playback.arbitrate(!compatible());
-        if (!playback.receive(frame, serial)) return;
+        if (!playback.receive(frame, serial, !compatible() || wallBlocks(frame))) return;
         if (opensEpoch) {
             serial = -1;
             channel = offered;
@@ -93,7 +92,7 @@ public final class Rac1LedgeMirror {
         sync();
         if (player != local) return false;
         boolean ready = ready();
-        boolean blocked = replaced || ready && !compatible();
+        boolean blocked = replaced || ready && (!compatible() || wallBlocks(playback.current()));
         playback.arbitrate(blocked);
         if (blocked) return false;
         if (!ready || age() < 0 || age() > Rac1LedgeNetwork.TIMEOUT) {
@@ -102,12 +101,25 @@ public final class Rac1LedgeMirror {
         }
         var endpoint = playback.endpoint(local.position());
         if (endpoint == null) return false;
+        if (WallJumpClient.movedThisTick(local)) return true;
         if (!apply(endpoint)) {
             playback.retire();
             return false;
         }
         playback.applied(endpoint);
+        WallJumpClient.yieldToLedge(local, endpoint.tick());
         return true;
+    }
+
+    public static boolean hasGlidePriority(LocalPlayer player) {
+        sync();
+        return player == local && ready() && compatible() && age() >= 0 && age() <= Rac1LedgeNetwork.TIMEOUT
+                && playback.current().phase() == Rac1LedgeNetwork.Phase.HOLD && !wallBlocks(playback.current())
+                && playback.usable();
+    }
+
+    private static boolean wallBlocks(Frame frame) {
+        return Rac1LedgePlayback.wallBlocks(frame, WallJumpClient.activeFrameTick(local));
     }
 
     private static boolean apply(Frame endpoint) {
@@ -128,7 +140,6 @@ public final class Rac1LedgeMirror {
                 && Rac1ClankNativeCollision.compatible(local)
                 && !SwingshotNetwork.ownsClientTravel(local) && !CrankNetwork.ownsClientTravel(local)
                 && KerwanCablePose.of(local) == KerwanCablePose.IDLE
-                && !WallJumpClient.hasCurrentMirror(local)
                 && !Rac1GoldBoltClient.movementLocked(local) && !WaterworksSlide.suppressBasinContact(local);
     }
 
