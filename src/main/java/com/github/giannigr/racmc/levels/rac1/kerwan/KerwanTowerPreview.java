@@ -5,6 +5,8 @@ import com.github.giannigr.racmc.games.rac1.asset.level.KerwanTowerMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.KerwanTowerMedia.Route;
 import com.github.giannigr.racmc.gameplay.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.gameplay.collision.MovingTriangleViews;
+import com.github.giannigr.racmc.gameplay.collision.Rac1MovingLedge;
+import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.gameplay.collision.TriangleMesh;
 import com.github.giannigr.racmc.gameplay.collision.TriangleMovement;
 import com.github.giannigr.racmc.gameplay.collision.TriangleSweep;
@@ -23,6 +25,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -44,6 +47,8 @@ import org.jetbrains.annotations.Nullable;
 public final class KerwanTowerPreview {
     private static final double SOLE = .0025;
     private static final Vec3 DOWN = new Vec3(0, -SOLE, 0);
+    private static final ResourceLocation LEDGE_PROVIDER =
+            ResourceLocation.fromNamespaceAndPath(RacMcConstants.MOD_ID, "kerwan_tower");
     private static final AtomicLong NEXT_VISIT = new AtomicLong();
     private static final Map<Level, District> DISTRICTS = Collections.synchronizedMap(new WeakHashMap<>());
 
@@ -58,7 +63,9 @@ public final class KerwanTowerPreview {
     private static final class Deck {
         final Route route;
         final AABB track;
+        final Rac1MovingLedge.Hull hull;
         @Nullable NovalisPlatformEntity view;
+        @Nullable Rac1MovingLedge.Snapshot accepted;
         @Nullable MovingTriangleViews.Surface surface;
         @Nullable Vec3 surfacePivot;
         int tick;
@@ -67,8 +74,20 @@ public final class KerwanTowerPreview {
 
         Deck(Route route) {
             this.route = route;
+            hull = new Rac1MovingLedge.Hull(route.hull(), route.surfaceTypes(), route.bounds());
             track = new AABB(route.first(), route.last()).inflate(.01);
             tick = -route.startDelayTicks();
+        }
+
+        void completePost(ServerLevel level, NovalisPlatformEntity installed) {
+            var previous = accepted;
+            var key = new Rac1MovingLedge.Key(LEDGE_PROVIDER, route.row(), installed.getUUID());
+            var prior = previous != null && previous.stamp().key().equals(key) ? previous.stamp() : null;
+            var pivot = installed.position();
+            long revision = prior == null ? 0
+                    : pivot.equals(prior.pivot()) ? prior.revision() : Math.incrementExact(prior.revision());
+            accepted = new Rac1MovingLedge.Snapshot(level, hull, new Rac1MovingLedge.Stamp(key, revision, pivot),
+                    level.getGameTime(), previous != null && previous.postTick() == level.getGameTime() - 1 ? prior : null);
         }
 
         MovingTriangleViews.Surface surface(Vec3 pivot) {
@@ -135,7 +154,12 @@ public final class KerwanTowerPreview {
             if (level instanceof ServerLevel server) {
                 var view = deck.view;
                 if (view != null && !view.isRemoved() && server.getEntity(view.getUUID()) == view) {
-                    result.add(deck.surface(view.position()));
+                    var surface = deck.surface(view.position());
+                    var pose = deck.accepted;
+                    if (pose != null && pose.stamp().pivot().equals(view.position()) && installed(server, deck) == view) {
+                        surface = new MovingTriangleViews.Surface(surface.identity(), surface.bounds(), surface.mesh(), pose);
+                    }
+                    result.add(surface);
                 }
                 continue;
             }
@@ -158,10 +182,22 @@ public final class KerwanTowerPreview {
     }
 
     private static @Nullable Vec3 trackedPose(Level level, Deck deck) {
+        var view = uniqueView(level, deck);
+        return view == null ? null : view.position();
+    }
+
+    private static @Nullable NovalisPlatformEntity uniqueView(Level level, Deck deck) {
         var views = level.getEntitiesOfClass(NovalisPlatformEntity.class, deck.track, view ->
                 view.placement() == deck.route.row() && !view.isRemoved() && view.hasAcceptedTop()
                         && deck.track.contains(view.position()));
-        return views.size() == 1 ? views.getFirst().position() : null;
+        return views.size() == 1 ? views.getFirst() : null;
+    }
+
+    private static @Nullable NovalisPlatformEntity installed(ServerLevel level, Deck deck) {
+        var view = deck.view;
+        return view != null && !view.isRemoved() && level.getEntity(view.getUUID()) == view
+                && Rac1MovingLedge.covered(level, deck.route.bounds().move(view.position()).inflate(1))
+                && uniqueView(level, deck) == view ? view : null;
     }
 
     @SubscribeEvent
@@ -185,6 +221,10 @@ public final class KerwanTowerPreview {
             if (viewers.entrySet().stream().noneMatch(entry -> !entry.getValue().ready
                     && occupies(entry.getKey()) && approach.intersects(entry.getKey().getBoundingBox()))) {
                 advance(level, baked, district, deck);
+            }
+            var installed = installed(level, deck);
+            if (installed != null && installed.position().equals(deck.route.pivot(deck.tick))) {
+                deck.completePost(level, installed);
             }
         }
     }
@@ -250,9 +290,19 @@ public final class KerwanTowerPreview {
             deck.hold("actor clearance");
             return;
         }
+        var accepted = deck.accepted;
+        if (accepted != null && accepted.stamp().pivot().equals(pivot)
+                && moved.stream().anyMatch(actor -> gripWouldMove(actor, accepted))) {
+            deck.hold("ledge grip clearance");
+            return;
+        }
         deck.held = null;
         deck.tick = nextTick;
         view.publishAcceptedPose(next, step, riders, pushed);
+    }
+
+    private static boolean gripWouldMove(Entity actor, Rac1MovingLedge.Snapshot pose) {
+        return actor instanceof ServerPlayer player && Rac1LedgeTraversal.vetoMoverCarry(player, pose);
     }
 
     private static boolean anotherDeckAt(District district, Deck deck, TriangleMesh.Placed from, Vec3 step) {

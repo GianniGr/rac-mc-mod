@@ -42,6 +42,13 @@ final class Rac1LedgeHandoff {
         return epoch;
     }
 
+    void followed(Pose current) {
+        if (current.tick() <= tick || !scope.matches(current.scope())) return;
+        enterTick(current.tick());
+        accepted = current;
+        moved = true;
+    }
+
     void observe(Pose current, long sourceStep, Step step) {
         if (current.tick() < tick || sourceStep <= lastStep) return;
         enterTick(current.tick());
