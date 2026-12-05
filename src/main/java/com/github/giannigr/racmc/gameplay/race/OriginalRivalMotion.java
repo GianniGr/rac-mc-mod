@@ -9,7 +9,9 @@ import com.github.giannigr.racmc.gameplay.collision.TriangleMesh.Triangle;
 import com.github.giannigr.racmc.gameplay.hoverboard.Rac1Hoverboard;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import net.minecraft.util.Mth;
@@ -32,6 +34,10 @@ final class OriginalRivalMotion {
     private static final double LANDING_REACH = .08;
     private static final double SKIN = 1e-4;
     private static final double CONTACT_EPSILON = 1e-7;
+    // Leave room for densely tiled soles while refusing ambiguous piles of overlapping faces.
+    private static final int MAX_DECK_CANDIDATES = 4096;
+    private static final int MAX_EDGE_CANDIDATES = 96;
+    private static final int MAX_DECK_QUERY_WORK = 1_000_000;
     private static final double FLOOR_NORMAL_Y = .5;
     private static final double MAX_TURN = 400.0 / 60;
 
@@ -291,47 +297,73 @@ final class OriginalRivalMotion {
     }
 
     private List<Triangle> deckFaces(AABB area) {
-        return mesh.triangles(new AABB(area.minX, area.minY - CONTACT_EPSILON, area.minZ,
-                area.maxX, area.minY + CONTACT_EPSILON, area.maxZ));
+        return mesh.triangles(soleBounds(area));
+    }
+
+    private static AABB soleBounds(AABB area) {
+        return new AABB(area.minX, area.minY - CONTACT_EPSILON, area.minZ,
+                area.maxX, area.minY + CONTACT_EPSILON, area.maxZ);
     }
 
     private List<Triangle> connectedDeckAtEnd(AABB body, Vec3 stride, List<Triangle> departure) {
-        var spans = new ArrayList<SupportSpan>();
-        var reachable = new ArrayDeque<Integer>();
-        for (var face : deckFaces(body.expandTowards(stride))) {
-            var span = supportSpan(face, body, stride);
+        var area = soleBounds(body.expandTowards(stride));
+        var local = mesh.nearby(area);
+        if (local.triangleIds().size() > MAX_DECK_CANDIDATES) return List.of();
+        long queryWork = (long) local.nodesVisited() + local.triangleBoundsTested();
+        if (queryWork > MAX_DECK_QUERY_WORK) return List.of();
+        var seeds = Set.copyOf(departure);
+        var unreached = new HashMap<Integer, SupportSpan>();
+        var reachable = new ArrayDeque<SupportSpan>();
+        for (int id : local.triangleIds()) {
+            var span = supportSpan(mesh.triangle(id), body, stride);
             if (span == null) continue;
-            if (span.start() < 0 && departure.contains(face)) reachable.add(spans.size());
-            spans.add(span);
+            if (span.start() < 0 && seeds.contains(span.face())) reachable.addLast(span);
+            else unreached.put(id, span);
         }
-        var visited = new boolean[spans.size()];
-        for (int i : reachable) visited[i] = true;
-        // The chain must overlap in time and cross real shared edges. Seed it with the deck
-        // actually carried from the previous step so one footprint cannot join two decks.
+        // Join only time-overlapping spans connected to the departure deck. Query along each
+        // reached edge inside the swept sole, so a long edge cannot search the entire course.
+        // Each face is visited once, with at most three bounded neighborhood queries.
         var connected = new ArrayList<Triangle>();
         while (!reachable.isEmpty()) {
-            var current = spans.get(reachable.removeFirst());
+            var current = reachable.removeFirst();
             if (current.end() > 1) connected.add(current.face());
-            for (int i = 0; i < spans.size(); i++) {
-                var next = spans.get(i);
-                if (!visited[i] && current.start() < next.end() && next.start() < current.end()
-                        && sharesDeckEdge(current.face(), next.face())) {
-                    visited[i] = true;
-                    reachable.addLast(i);
+            var vertices = List.of(current.face().a(), current.face().b(), current.face().c());
+            for (int edge = 0; edge < 3 && !unreached.isEmpty(); edge++) {
+                var from = vertices.get(edge);
+                var to = vertices.get((edge + 1) % 3);
+                var bounds = localEdgeBounds(from, to, area);
+                if (bounds == null) continue;
+                var near = mesh.nearby(bounds);
+                queryWork += (long) near.nodesVisited() + near.triangleBoundsTested();
+                if (near.triangleIds().size() > MAX_EDGE_CANDIDATES || queryWork > MAX_DECK_QUERY_WORK) return List.of();
+                for (int id : near.triangleIds()) {
+                    var next = unreached.get(id);
+                    if (next != null && current.start() < next.end() && next.start() < current.end()
+                            && sharesDeckEdge(from, to, next.face())) {
+                        unreached.remove(id);
+                        reachable.addLast(next);
+                    }
                 }
             }
         }
         return connected;
     }
 
+    private static @Nullable AABB localEdgeBounds(Vec3 from, Vec3 to, AABB area) {
+        double minX = Math.max(area.minX, Math.min(from.x, to.x));
+        double minZ = Math.max(area.minZ, Math.min(from.z, to.z));
+        double maxX = Math.min(area.maxX, Math.max(from.x, to.x));
+        double maxZ = Math.min(area.maxZ, Math.max(from.z, to.z));
+        return minX <= maxX && minZ <= maxZ ? new AABB(minX, from.y, minZ, maxX, to.y, maxZ) : null;
+    }
+
     /** Open time interval for positive-area overlap of the translating sole and a flat triangle. */
     private static @Nullable SupportSpan supportSpan(Triangle face, AABB body, Vec3 stride) {
-        if (Math.abs(face.a().y - body.minY) > CONTACT_EPSILON || Math.abs(face.b().y - body.minY) > CONTACT_EPSILON
-                || Math.abs(face.c().y - body.minY) > CONTACT_EPSILON) return null;
+        double y = face.a().y;
+        double heightRounding = 8 * Math.ulp(Math.max(1, Math.abs(y)));
+        if (face.b().y != y || face.c().y != y || Math.abs(y - body.minY) > heightRounding) return null;
         var ab = face.b().subtract(face.a());
         var ac = face.c().subtract(face.a());
-        var normal = ab.cross(ac);
-        if (normal.y == 0 || Math.abs(normal.y) < (1 - CONTACT_EPSILON) * normal.length()) return null;
         var center = body.getCenter().subtract(face.a());
         double start = Double.NEGATIVE_INFINITY;
         double end = Double.POSITIVE_INFINITY;
@@ -359,16 +391,34 @@ final class OriginalRivalMotion {
         return new Vec3(edge.z, 0, -edge.x);
     }
 
-    private static boolean sharesDeckEdge(Triangle first, Triangle second) {
-        var vertices = List.of(second.a(), second.b(), second.c());
-        Vec3 shared = null;
-        double epsilonSquared = CONTACT_EPSILON * CONTACT_EPSILON;
-        for (var point : List.of(first.a(), first.b(), first.c())) {
-            if (vertices.stream().noneMatch(vertex -> vertex.distanceToSqr(point) <= epsilonSquared)) continue;
-            if (shared == null) shared = point;
-            else if (shared.distanceToSqr(point) > 4 * epsilonSquared) return true;
-        }
-        return false;
+    private static boolean sharesDeckEdge(Vec3 from, Vec3 to, Triangle other) {
+        // Flat support spans already require all three vertices at the sole height. Do not
+        // join distinct layers even if their heights are inside the collision tolerance.
+        if (from.y != other.a().y) return false;
+        var edge = to.subtract(from);
+        double length = edge.horizontalDistance();
+        if (length <= CONTACT_EPSILON) return false;
+        var axis = edge.scale(1 / length);
+        return overlapsEdge(from, axis, length, other.a(), other.b())
+                || overlapsEdge(from, axis, length, other.b(), other.c())
+                || overlapsEdge(from, axis, length, other.c(), other.a());
+    }
+
+    private static boolean overlapsEdge(Vec3 origin, Vec3 axis, double length, Vec3 from, Vec3 to) {
+        double scale = Math.max(length, Math.max(planarMagnitude(origin),
+                Math.max(planarMagnitude(from), planarMagnitude(to))));
+        double rounding = 8 * Math.ulp(Math.max(1, scale));
+        var first = from.subtract(origin);
+        var second = to.subtract(origin);
+        if (Math.abs(axis.x * first.z - axis.z * first.x) > rounding
+                || Math.abs(axis.x * second.z - axis.z * second.x) > rounding) return false;
+        double a = first.dot(axis);
+        double b = second.dot(axis);
+        return Math.min(length, Math.max(a, b)) - Math.max(0, Math.min(a, b)) > CONTACT_EPSILON;
+    }
+
+    private static double planarMagnitude(Vec3 point) {
+        return Math.max(Math.abs(point.x), Math.abs(point.z));
     }
 
     private boolean clearBodyPath(AABB body, Vec3 step) {
