@@ -209,7 +209,19 @@ class Rac1CrankSourcesTest {
 
     /** Public L01 reference literals from the incumbent; all other rows/cuboids are synthetic padding. */
     private static Fixture novalis() {
-        var fixture = new Fixture(687, 8, 6, 56);
+        return novalis(687);
+    }
+
+    static ByteBuffer novalisGameplay(int rows, boolean crowded) {
+        var fixture = novalis(rows);
+        if (crowded) {
+            for (int row = 10; row < 30; row++) fixture.placementWord(row, 0x18, Rac1CrankSources.CRANK);
+        }
+        return fixture.bytes;
+    }
+
+    private static Fixture novalis(int rows) {
+        var fixture = new Fixture(rows, 8, 6, 56);
         fixture.crank(296, 1, 172.849899f, 90.588112f, 62, -1.005348f, 1, 0, -1, 0);
         fixture.crank(297, 4, 109.812523f, 93.463760f, 57, 1.226804f, 1, 1, 55, 0);
         fixture.slider(683, 0, 296, 174.561996f, 87.790001f, 62, .610865f, 1.1f, 173, 87);

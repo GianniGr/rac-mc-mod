@@ -6,10 +6,12 @@ import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.games.rac1.wad.WadFormatException;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.LevelId;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Slice;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.SourceIdentity;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.Optional;
 
-/** Selects the measured archive and shares one lazy gameplay decode for a preparation. */
+/** Selects the measured archive and shares one transient gameplay read for a preparation. */
 public final class Rac1LevelReader {
     private Rac1LevelReader() {}
 
@@ -26,6 +28,8 @@ public final class Rac1LevelReader {
         private final Slice slice;
         private final Rac1MediaLease lease;
         private Rac1Gameplay gameplay;
+        private Optional<Rac1GrindPathSource.Table> grindPaths;
+        private ByteBuffer kerwanGameplay;
 
         private Source(Rac1ArtLevel level, Slice slice, Rac1MediaLease lease) {
             this.level = level;
@@ -39,19 +43,46 @@ public final class Rac1LevelReader {
 
         public Rac1MediaLease lease() { return lease; }
 
+        public SourceIdentity identity() {
+            return new SourceIdentity(LevelId.rac1(level), lease.revision(), lease.discKey(), lease.generation());
+        }
+
         public Rac1Gameplay gameplay()
                 throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
             if (slice == Slice.CLIENT_AUDIO) throw new IllegalStateException("Audio cannot request gameplay data");
-            if (gameplay == null) gameplay = Rac1Gameplay.read(lease, level);
+            lease.checkValid();
+            if (gameplay == null) {
+                gameplay = kerwanGameplay == null ? Rac1Gameplay.read(lease, level)
+                        : Rac1Gameplay.decode(kerwanGameplay, Rac1LevelProfile.of(level).mobys());
+            }
+            lease.checkValid();
             return gameplay;
         }
 
-        /** Typed geometry for a gameplay consumer's explicit cable or grind binding. */
+        /** Typed geometry for the collision census or a consumer's explicit cable or grind binding. */
         public Optional<Rac1GrindPathSource.Table> grindPaths()
                 throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
-            if (slice != Slice.SERVER_GAMEPLAY) throw new IllegalStateException("Expected server gameplay preparation");
-            var archive = new Rac1GrindPathSource.Archive(LevelId.rac1(level), lease.discKey());
-            return gameplay().grindPaths(archive);
+            if (slice != Slice.SERVER_GAMEPLAY && slice != Slice.SERVER_COLLISION && slice != Slice.CLIENT_COLLISION) {
+                throw new IllegalStateException("Expected collision or server gameplay preparation");
+            }
+            lease.checkValid();
+            if (grindPaths == null) {
+                var archive = new Rac1GrindPathSource.Archive(LevelId.rac1(level), lease.discKey());
+                // Kerwan cables have always depended on verified art and their own table, independently of MOBYs.
+                grindPaths = kerwanGameplay == null ? gameplay().grindPaths(archive)
+                        : Rac1GrindPathSource.decode(archive, kerwanGameplay);
+            }
+            lease.checkValid();
+            return grindPaths;
+        }
+
+        void verifyKerwanCableSource()
+                throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
+            if (level != Rac1ArtLevel.KERWAN) throw new AssetFormatException("Not the Kerwan cable archive");
+            if (kerwanGameplay == null) {
+                kerwanGameplay = Rac1LevelMedia.read(lease, level).gameplay();
+                grindPaths = null;
+            }
         }
     }
 }

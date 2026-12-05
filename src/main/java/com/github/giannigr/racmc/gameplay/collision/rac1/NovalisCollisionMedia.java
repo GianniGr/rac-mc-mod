@@ -34,6 +34,7 @@ import com.github.giannigr.racmc.levels.loading.LevelLoader.Game;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.LevelId;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.MediaMatch;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Slice;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.SourceIdentity;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Support;
 import com.github.giannigr.racmc.levels.rac1.aridia.AridiaLevel;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCableLayout;
@@ -45,6 +46,7 @@ import com.github.giannigr.racmc.levels.rac1.novalis.NovalisLevel;
 import com.github.giannigr.racmc.levels.rac1.novalis.NovalisGoldRoom;
 import com.github.giannigr.racmc.gameplay.collision.rac1.NovalisCollisionNetwork.Movers;
 import com.github.giannigr.racmc.levels.rac1.novalis.mechanism.NovalisChairmanBridge;
+import com.github.giannigr.racmc.levels.rac1.novalis.mechanism.NovalisCrankSourceFit;
 import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.gameplay.traversal.walljump.WallJumpRoutes;
 import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCollisionProfile;
@@ -77,6 +79,8 @@ import org.jetbrains.annotations.Nullable;
 public final class NovalisCollisionMedia {
     public static final long LOAD_TIMEOUT_SECONDS = 90;
     private static final int TAXI_DISCOVERY_REPORT_LIMIT = 16;
+    private static final int CRANK_DISCOVERY_REPORT_LIMIT = 16;
+    private static final String GRIND_SCOPE = "traversal/0x74";
     // Neither factory binding has an independently proven exact fit and equivalent authored controls.
     private static final List<ControlledLiftInstall.Approval> APPROVED_LIFTS = List.of();
     private static final RilgarTaxiDiscovery.Inputs UNVERIFIED_TAXI_VISIT = new RilgarTaxiDiscovery.Inputs() {
@@ -84,6 +88,32 @@ public final class NovalisCollisionMedia {
         @Override public Optional<Point> initializedPose(Moby placement) { return Optional.empty(); }
         @Override public OptionalInt missionByte(ServiceId service, int operand) { return OptionalInt.empty(); }
     };
+
+    /** Static parity evidence tied to the source and retained with its prepared collision. */
+    public static final class CrankEvidence {
+        private final SourceIdentity source;
+        private final NovalisCrankSourceFit.Staged staged;
+        private final OriginalCollisionProfile profile;
+        private final NovalisCollisionIdentity identity;
+        private final Rac1StaticCollision.Result collision;
+
+        private CrankEvidence(SourceIdentity source, NovalisCrankSourceFit.Staged staged,
+                OriginalCollisionProfile profile, NovalisCollisionIdentity identity, Rac1StaticCollision.Result collision) {
+            this.source = source;
+            this.staged = staged;
+            this.profile = profile;
+            this.identity = identity;
+            this.collision = collision;
+        }
+
+        public SourceIdentity source() { return source; }
+        public NovalisCrankSourceFit.Staged staged() { return staged; }
+
+        private boolean matches(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
+                Rac1StaticCollision.Result collision) {
+            return this.profile == profile && this.identity.equals(identity) && this.collision == collision;
+        }
+    }
 
     public record Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
                            Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
@@ -96,8 +126,8 @@ public final class NovalisCollisionMedia {
                             Optional<RilgarButtonGeometry.Prepared> rilgarButtons,
                             @Nullable RilgarTaxiMedia rilgarStandingTaxi,
                             @Nullable RilgarFloatMedia.Definition rilgarFloat,
-                              List<KerwanTowerMedia.Route> kerwanTower, ControlledLiftInstall.Staged controlledLifts,
-                              List<Coverage> coverage) {
+                               List<KerwanTowerMedia.Route> kerwanTower, ControlledLiftInstall.Staged controlledLifts,
+                               Optional<CrankEvidence> cranks, List<Coverage> coverage) {
         public Prepared {
             cables = List.copyOf(cables);
             rilgarLifts = List.copyOf(rilgarLifts);
@@ -122,6 +152,23 @@ public final class NovalisCollisionMedia {
             if (!controlledLifts.matches(profile, identity, collision)) {
                 throw new IllegalArgumentException("Controlled lifts do not match the prepared collision");
             }
+            if (cranks.filter(evidence -> !evidence.matches(profile, identity, collision)).isPresent()) {
+                throw new IllegalArgumentException("Crank evidence does not match the prepared collision");
+            }
+        }
+
+        public Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
+                Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
+                List<KerwanCableLayout.Route> cables, List<RilgarLiftMedia.Definition> rilgarLifts,
+                @Nullable RilgarRacerMedia.Routes rilgarRacers, @Nullable Rac1ExplosiveHits.Geometry caveWall,
+                @Nullable NovalisChairmanBridgeMedia.Endpoint chairmanBridge,
+                @Nullable AuthoredVersaTargets rilgarSewerTargets, Optional<RilgarButtonGeometry.Prepared> rilgarButtons,
+                @Nullable RilgarTaxiMedia rilgarStandingTaxi, @Nullable RilgarFloatMedia.Definition rilgarFloat,
+                List<KerwanTowerMedia.Route> kerwanTower, ControlledLiftInstall.Staged controlledLifts,
+                List<Coverage> coverage) {
+            this(profile, identity, collision, waterworks, cables, rilgarLifts, rilgarRacers, caveWall, chairmanBridge,
+                    rilgarSewerTargets, rilgarButtons, rilgarStandingTaxi, rilgarFloat, kerwanTower, controlledLifts,
+                    Optional.empty(), coverage);
         }
 
         public Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
@@ -134,7 +181,7 @@ public final class NovalisCollisionMedia {
                         List<KerwanCableLayout.Route> cables) {
             this(profile, identity, collision, waterworks, cables, List.of(),
                     null, null, null, null, Optional.empty(), null, null, List.of(),
-                    ControlledLiftInstall.Staged.EMPTY, List.of());
+                    ControlledLiftInstall.Staged.EMPTY, Optional.empty(), List.of());
         }
 
         public TriangleMesh mesh() {
@@ -250,7 +297,7 @@ public final class NovalisCollisionMedia {
     }
 
     /** Assemble the existing collision and gameplay adapters on the same staged source. */
-    private static Data<Prepared> prepare(Rac1LevelReader.Source source, OriginalCollisionProfile profile,
+    static Data<Prepared> prepare(Rac1LevelReader.Source source, OriginalCollisionProfile profile,
             NovalisCollisionIdentity expected, boolean includeRaceSimulation, boolean includeKerwanTower,
             boolean standingTaxiEnabled) throws Exception {
         var lease = source.lease();
@@ -272,9 +319,18 @@ public final class NovalisCollisionMedia {
                 ? prepareDistrictDiscovery(source, profile, collision) : Data.of(Optional.<AuthoredVersaTargets>empty());
         var standing = prepareStandingTaxi(profile, collision, lease);
         var coverage = new ArrayList<>(rilgar.coverage());
+        // Kerwan's mandatory cable gate seeds the shared gameplay before optional source reads.
+        var cables = KerwanCableMedia.prepareFromSource(profile, collision, source);
         coverage.addAll(prepareEncounterCoverage(source, profile));
         var lifts = prepareLifts(source, profile, identity, collision);
         coverage.addAll(lifts.coverage());
+        var cranks = prepareCranks(source, profile, identity, collision);
+        coverage.addAll(cranks.coverage());
+        coverage.add(prepareGrindCoverage(source, !cables.isEmpty()));
+        if (!cables.isEmpty()) {
+            coverage.add(new Coverage("traversal/kerwan-cables", Support.PLAYABLE,
+                    "Existing cable routes passed the exact fit and retain their runtime checks"));
+        }
         if (profile == RilgarCollisionProfile.DISTRICT) {
             coverage.add(new Coverage("rilgar-taxi/legacy-seated", Support.PLAYABLE,
                     "Existing seated service retains its world and dock checks"));
@@ -282,15 +338,59 @@ public final class NovalisCollisionMedia {
         }
         var prepared = new Prepared(profile, identity, collision,
                 NovalisExteriorProfile.prepare(profile, identity, lease),
-                KerwanCableMedia.prepare(profile, collision, lease),
+                cables,
                 RilgarCollisionProfile.prepareLifts(profile, collision, lease),
                 includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall, bridge,
                 rilgar.value().orElse(null),
                 Optional.empty(), // Door preparation stays dormant pending complete late-join admission.
                 standing,
                 prepareFloat(profile, collision, lease),
-                 includeKerwanTower ? prepareKerwanTower(profile, collision, lease) : List.of(), lifts.value(), coverage);
+                includeKerwanTower ? prepareKerwanTower(profile, collision, lease) : List.of(),
+                lifts.value(), cranks.value(), coverage);
         return new Data<>(prepared, prepared.coverage());
+    }
+
+    private static Data<Optional<CrankEvidence>> prepareCranks(Rac1LevelReader.Source source,
+            OriginalCollisionProfile profile, NovalisCollisionIdentity identity, Rac1StaticCollision.Result collision)
+            throws IOException {
+        if (source.slice() != Slice.SERVER_COLLISION || source.level() != Rac1ArtLevel.NOVALIS
+                || !profile.level().equals(NovalisLevel.LEVEL)
+                || !profile.footprint().equals(NovalisExteriorProfile.LEGACY.footprint())
+                || collision.blocksPerSourceUnit() != NovalisLevel.BLOCKS_PER_SOURCE_UNIT) {
+            return Data.of(Optional.empty());
+        }
+        return prepareOptional(() -> {
+            var staged = NovalisCrankSourceFit.stage(source.gameplay());
+            var report = staged.coverage();
+            if (report.size() > CRANK_DISCOVERY_REPORT_LIMIT + 1) {
+                var bounded = new ArrayList<>(report.subList(0, CRANK_DISCOVERY_REPORT_LIMIT));
+                bounded.add(new Coverage("novalis-cranks/more", Support.UNRESOLVED,
+                        (report.size() - CRANK_DISCOVERY_REPORT_LIMIT - 1) + " additional crank entries omitted"));
+                bounded.add(report.getLast()); // Keep the summary of the admission limits.
+                report = bounded;
+            }
+            var evidence = new CrankEvidence(source.identity(), staged.value(), profile, identity, collision);
+            return new Data<>(Optional.of(evidence), report);
+        }, source.lease()::checkValid, new Data<>(Optional.empty(), List.of(
+                new Coverage("novalis-cranks/source", Support.UNRESOLVED, "Crank source could not be decoded"))));
+    }
+
+    private static Coverage prepareGrindCoverage(Rac1LevelReader.Source source, boolean haveFittedCables)
+            throws IOException {
+        return prepareOptional(() -> {
+            var paths = source.grindPaths();
+            if (paths.isEmpty()) {
+                return new Coverage(GRIND_SCOPE, Support.UNRESOLVED, "Archive grind path pointer absent");
+            }
+            int count = paths.orElseThrow().paths().size();
+            if (count == 0) {
+                return new Coverage(GRIND_SCOPE, Support.SCENERY_ONLY, "Verified empty archive grind path table");
+            }
+            return new Coverage(GRIND_SCOPE, haveFittedCables ? Support.SCENERY_ONLY : Support.UNSUPPORTED,
+                    "Verified archive grind paths: " + count + "; " + (haveFittedCables
+                            ? "existing cable fit reported separately" : "no traversal binding admitted for this profile"));
+        }, source.lease()::checkValid,
+                new Coverage(GRIND_SCOPE, Support.UNRESOLVED, "Archive grind path source could not be decoded"));
     }
 
     private static Data<ControlledLiftInstall.Staged> prepareLifts(Rac1LevelReader.Source source,
@@ -319,26 +419,33 @@ public final class NovalisCollisionMedia {
     }
 
     @FunctionalInterface
-    interface LiftData {
-        ControlledLiftInstall.Staged read() throws AssetFormatException, DiscFormatException, WadFormatException, IOException;
+    interface VerifiedRead<T> {
+        T read() throws AssetFormatException, DiscFormatException, WadFormatException, IOException;
     }
 
     @FunctionalInterface
-    interface VerifyLiftLease {
+    interface VerifyLease {
         void verify() throws IOException;
     }
 
-    static Data<ControlledLiftInstall.Staged> prepareLiftData(LiftData read, VerifyLiftLease verify) throws IOException {
-        verify.verify();
-        Data<ControlledLiftInstall.Staged> result;
-        try {
+    static Data<ControlledLiftInstall.Staged> prepareLiftData(VerifiedRead<ControlledLiftInstall.Staged> read,
+            VerifyLease verify) throws IOException {
+        return prepareOptional(() -> {
             var staged = read.read();
-            result = new Data<>(staged, staged.coverage());
+            return new Data<>(staged, staged.coverage());
+        }, verify, new Data<>(ControlledLiftInstall.Staged.EMPTY, List.of(
+                new Coverage("lifts/source", Support.UNRESOLVED, "AUTHORED_LIFT_SOURCE_UNAVAILABLE"))));
+    }
+
+    private static <T> T prepareOptional(VerifiedRead<T> read, VerifyLease verify, T unavailable) throws IOException {
+        verify.verify();
+        T result;
+        try {
+            result = read.read();
         } catch (InterruptedIOException cancelled) {
             throw cancelled;
         } catch (AssetFormatException | DiscFormatException | WadFormatException | IOException failure) {
-            result = new Data<>(ControlledLiftInstall.Staged.EMPTY, List.of(
-                    new Coverage("lifts/source", Support.UNRESOLVED, "AUTHORED_LIFT_SOURCE_UNAVAILABLE")));
+            result = unavailable;
         }
         verify.verify();
         return result;

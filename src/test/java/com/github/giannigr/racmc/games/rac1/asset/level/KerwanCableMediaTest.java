@@ -1,7 +1,9 @@
 package com.github.giannigr.racmc.games.rac1.asset.level;
 
 import static com.github.giannigr.racmc.games.rac1.asset.level.Rac1GrindPathSourceTest.gameplay;
+import static com.github.giannigr.racmc.levels.loading.LevelLoader.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,15 +13,27 @@ import com.github.giannigr.racmc.gameplay.collision.TriangleMovement;
 import com.github.giannigr.racmc.games.rac1.asset.AssetFormatException;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1Gameplay.Point;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1GrindPathSourceTest.Rail;
+import com.github.giannigr.racmc.games.rac1.iso.DiscProfile;
+import com.github.giannigr.racmc.games.rac1.iso.Rac1DiscCatalog;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCableLayout;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanLevel;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class KerwanCableMediaTest {
+    @TempDir Path temp;
+
     @Test
     void fitsAllThreeInSourceOrderWithOriginalReleaseConditions() throws Exception {
         var rails = cables();
@@ -68,6 +82,88 @@ class KerwanCableMediaTest {
     @Test
     void nonOriginalProfileStillSkipsBeforeMediaAccess() throws Exception {
         assertEquals(List.of(), KerwanCableMedia.prepare(KerwanLevel.BAKED_COLLISION, null, null));
+        assertEquals(List.of(), KerwanCableMedia.prepareFromSource(KerwanLevel.BAKED_COLLISION, null, null));
+    }
+
+    @Test
+    void sharesTheMandatoryVerifiedCableTableWithTheCensusWithoutDependingOnMobys() throws Exception {
+        var rails = cables();
+        var mesh = mesh(rails, true);
+        var collision = collision(mesh);
+        var level = LevelId.rac1(Rac1ArtLevel.KERWAN);
+        for (var disc : Rac1DiscCatalog.supported().profiles()) {
+            var image = archive(disc, gameplay(rails));
+            var live = new AtomicBoolean(true);
+            try (var lease = image.lease(52, live::get)) {
+                var match = new MediaMatch(Optional.of(lease.discKey()), 52);
+                var loaded = loadLevel(level, Game.RAC1, Slice.SERVER_COLLISION, lease, match, live::get, source -> {
+                    var routes = KerwanCableMedia.prepareFromSource(KerwanLevel.ORIGINAL_COLLISION, collision, source);
+                    var census = source.grindPaths().orElseThrow();
+                    assertEquals(level, census.archive().level());
+                    assertEquals(lease.discKey(), census.archive().verifiedEdition());
+                    assertEquals(3, census.paths().size());
+                    assertSame(census, source.grindPaths().orElseThrow());
+                    assertThrows(AssetFormatException.class, source::gameplay);
+                    return Data.of(routes);
+                });
+                assertEquals(KerwanCableMedia.fit(KerwanLevel.ORIGINAL_COLLISION, mesh, gameplay(rails), lease.discKey()),
+                        loaded.data().value());
+                assertEquals(1, image.gameplayReads);
+                assertEquals(1, image.indexReads);
+                assertEquals(1, image.bootReads);
+            }
+        }
+    }
+
+    @Test
+    void missingCableTableBootFailureReleaseFailureAndRevocationStayMandatory() throws Exception {
+        var rails = cables();
+        var collision = collision(mesh(rails, true));
+        var profile = KerwanLevel.ORIGINAL_COLLISION;
+        var level = LevelId.rac1(Rac1ArtLevel.KERWAN);
+        for (var disc : Rac1DiscCatalog.supported().profiles()) {
+            for (var bytes : List.of(ByteBuffer.allocate(0), gameplay(), gameplay(rails[0], rails[1]))) {
+                var image = archive(disc, bytes);
+                try (var lease = image.lease(52, () -> true)) {
+                    assertThrows(AssetFormatException.class, () -> KerwanCableMedia.prepare(profile, collision, lease));
+                }
+            }
+            var image = archive(disc, gameplay(rails));
+            image.invalidBoot = true;
+            try (var lease = image.lease(52, () -> true)) {
+                assertThrows(AssetFormatException.class, () -> KerwanCableMedia.prepare(profile, collision, lease));
+                assertEquals(1, image.bootReads);
+            }
+            image.invalidBoot = false;
+            var live = new AtomicBoolean(true);
+            try (var lease = image.lease(52, live::get)) {
+                var noClip = collision(mesh(rails, false));
+                assertThrows(IOException.class, () -> KerwanCableMedia.prepare(profile, noClip, lease));
+                assertThrows(IOException.class, () -> loadLevel(level, Game.RAC1, Slice.CLIENT_COLLISION, lease,
+                        new MediaMatch(Optional.empty(), 52), () -> true, source -> {
+                            KerwanCableMedia.prepareFromSource(profile, collision, source);
+                            try {
+                                Thread.currentThread().interrupt();
+                                assertThrows(InterruptedIOException.class, source::grindPaths);
+                            } finally {
+                                Thread.interrupted();
+                            }
+                            live.set(false);
+                            assertThrows(IOException.class, source::grindPaths);
+                            return Data.of(Boolean.TRUE);
+                        }));
+            }
+        }
+    }
+
+    private SyntheticGameplayArchive archive(DiscProfile disc, ByteBuffer rails) throws Exception {
+        return new SyntheticGameplayArchive(Files.createTempFile(temp, "kerwan", ".stamp"), disc, rails, false);
+    }
+
+    private static Rac1StaticCollision.Result collision(TriangleMesh mesh) {
+        return new Rac1StaticCollision.Result(mesh, java.util.Collections.nCopies(mesh.size(), 0), List.of(), List.of(),
+                Optional.empty(), KerwanLevel.ORIGINAL_COLLISION.digests().iterator().next(),
+                new Rac1StaticCollision.Census(0, 0, 0, 0, 0, 0, Map.of()), mesh.size(), KerwanLevel.BLOCKS_PER_SOURCE_UNIT);
     }
 
     private static Rail[] cables() {
