@@ -95,7 +95,7 @@ class ReferenceCollisionLoadingTest {
             reportCoverage.invoke(null, level, data.coverage(), report);
             assertEquals(List.of("Original collision coverage for racmc:rilgar_race_course: "
                     + "UNRESOLVED rilgar-sewer/versa-targets: Exact District target catalog could not be verified; "
-                    + "UNRESOLVED rilgar-taxi/class-998: PAL class-998 callback and owner-list equivalence are unproven"),
+                     + "UNRESOLVED rilgar-taxi/class-998: Authored taxi services could not be read"),
                     messages);
         }
         messages.clear();

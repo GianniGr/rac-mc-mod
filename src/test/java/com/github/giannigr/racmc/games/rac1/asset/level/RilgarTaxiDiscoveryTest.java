@@ -35,7 +35,13 @@ final class RilgarTaxiDiscoveryTest {
 
     @Test
     void discoversIndependentOwnerListsEvenWhenStopsAndPvarsAreIdentical() throws Exception {
-        var result = new Fixture().resolve(COMPLETE_FIRST);
+        var fixture = new Fixture();
+        var owners = RilgarTaxiDiscovery.censusOwners(Rac1Gameplay.decode(fixture.bytes, Fixture.ROWS));
+        assertEquals(List.of(0, 1, 2, 3), owners.services().stream().map(service -> service.id().ownerGroup()).toList());
+        assertTrue(owners.services().stream().allMatch(service -> service.scenario().isEmpty()));
+        assertEquals(List.of(4, 5, 6), owners.services().get(2).members().stream().map(Moby::row).toList());
+
+        var result = fixture.resolve(COMPLETE_FIRST);
         assertEquals(List.of(0, 1, 2, 3), result.services().stream().map(service -> service.id().ownerGroup()).toList());
         var first = scenario(result, 0);
         var second = scenario(result, 1);

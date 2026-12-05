@@ -18,7 +18,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 
-/** Class 998 semantics evidenced for NTSC-U archive 05. No world poses or cab occupancy are inferred here. */
+/** Structural class-998 census and NTSC-U archive-05 route resolution. Owns no live taxis. */
 public final class RilgarTaxiDiscovery {
     public static final int CLASS_ID = 998;
     private static final int BRANCH_STOP = 2;
@@ -64,9 +64,17 @@ public final class RilgarTaxiDiscovery {
 
     private RilgarTaxiDiscovery() {}
 
+    /** Serialized owner lists can be checked before either edition's visit and route behavior is admitted. */
+    public static Result censusOwners(Rac1Gameplay gameplay) {
+        return discover(gameplay, Optional.empty());
+    }
+
     // Lombyte 5497cf4: L05 taxi.c:204–222,248–353 and taxi_path.c:72–91 provide the class semantics.
-    // The structural reader owns the serialized owner list; spawn filtering precedes runtime row lookup.
     public static Result resolveNtsc(Rac1Gameplay gameplay, Inputs inputs) {
+        return discover(gameplay, Optional.of(inputs));
+    }
+
+    private static Result discover(Rac1Gameplay gameplay, Optional<Inputs> inputs) {
         var candidates = new LinkedHashMap<Integer, List<Integer>>();
         var unlinked = new ArrayList<Unlinked>();
         for (Moby moby : gameplay.mobys()) {
@@ -85,7 +93,12 @@ public final class RilgarTaxiDiscovery {
             List<Moby> members = List.of();
             try {
                 members = members(gameplay, id, entry.getValue());
-                var scenario = resolve(gameplay, id, members, inputs);
+                if (inputs.isEmpty()) {
+                    services.add(new Service(id, members, Optional.empty(),
+                            "Serialized owner list verified; callback and live visit evidence still required"));
+                    continue;
+                }
+                var scenario = resolve(gameplay, id, members, inputs.orElseThrow());
                 services.add(new Service(id, members, Optional.of(scenario), scenario.departures().isEmpty()
                         ? "No departures in this placement/mission scenario" : "Source departures resolved for this scenario"));
             } catch (AssetFormatException invalid) {
