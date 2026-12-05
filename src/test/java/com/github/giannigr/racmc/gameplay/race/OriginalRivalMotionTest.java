@@ -15,12 +15,34 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntSupplier;
+import java.util.function.Predicate;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.CollisionGetter;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import org.jetbrains.annotations.Nullable;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 class OriginalRivalMotionTest {
     private static final double SPEED = .26;
     private static final Path LANE = path(point(-10), point(-8), point(-6), point(-4), point(-2));
+
+    @BeforeAll
+    static void bootstrap() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
 
     @Test
     void launchAndRampUseNearbyTriangleGroundEvenWhenRailHeightIsWrong() {
@@ -115,6 +137,187 @@ class OriginalRivalMotionTest {
         assertTrue(sweptRise);
         assertEquals(.12, rival.feet().y, 1e-8);
         assertFalse(rival.airborne());
+    }
+
+    @Test
+    void stepDownCarriesMeasuredFootprintSupportThenPublishesAcrossAndDownInOrder() {
+        var blocks = new StepDownBlocks();
+        var motion = atStepDown(new TriangleMesh(stepDown(3)), RilgarRacers.nativeClearance(bounds -> blocks));
+        double paceStep = .24 * OriginalRivalMotion.STEPS;
+        var pace = new RaceRival.Pace(paceStep, paceStep, paceStep, 0, 0, 0, 0, 0, paceStep, paceStep, paceStep);
+        var rival = new RaceRival(0, pace, motion, new RilgarRaceInstallation().route());
+        rival.tick(1, false, List.of());
+        var from = rival.position();
+        var pieces = rival.tick(2, false, List.of());
+        assertEquals(4, pieces.size());
+        assertEquals(from, pieces.getFirst().from());
+        assertEquals(3.20, pieces.get(0).to().x, 1e-8);
+        assertEquals(.12, pieces.get(0).to().y, 1e-8);
+        assertEquals(3.44, pieces.get(1).to().x, 1e-8);
+        assertEquals(.12, pieces.get(1).to().y, 1e-8);
+        assertEquals(3.44, pieces.get(2).to().x, 1e-8);
+        assertEquals(0, pieces.get(2).to().y, 1e-8);
+        double time = 0;
+        for (var piece : pieces) {
+            assertEquals(from, piece.from());
+            assertEquals(time, piece.startFraction());
+            from = piece.to();
+            time = piece.endFraction();
+        }
+        assertEquals(1, time);
+        assertEquals(rival.position(), from);
+        assertEquals(3.68, from.x, 1e-8);
+        assertFalse(motion.airborne());
+    }
+
+    @Test
+    void slowerPaceMeasuresUpperSupportForAsManySubstepsAsNeeded() {
+        var motion = atStepDown(new TriangleMesh(stepDown(3)), bounds -> true);
+        for (int step = 1; step <= 8; step++) {
+            var seam = motion.step(.05);
+            assertEquals(2.96 + step * .05, motion.feet().x, 1e-8);
+            assertEquals(.12, motion.feet().y, 1e-8);
+            assertNull(seam);
+        }
+        var across = motion.step(.05);
+        assertNotNull(across);
+        assertEquals(3.41, across.x, 1e-8);
+        assertEquals(.12, across.y, 1e-8);
+        assertEquals(0, motion.feet().y, 1e-8);
+        assertFalse(motion.airborne());
+    }
+
+    @Test
+    void authoredTakeoffCanLeaveTheMeasuredUpperSupport() {
+        var mesh = new TriangleMesh(stepDown(15, 15));
+        var branch = path(point(13), point(16.6), point(18.9, 0, 0, 1),
+                point(22), point(25, .12, 0, 2), point(29), point(33));
+        var motion = new OriginalRivalMotion(new Routes(line(), List.of(branch), List.of(LANE)),
+                0, mesh, OriginalRivalMotion.launchFeet(LANE, mesh), () -> 99, bounds -> true);
+        for (int step = 0; step < 105; step++) {
+            assertNull(motion.step(.24));
+            assertFalse(motion.airborne());
+        }
+        assertEquals(15.20, motion.feet().x, 1e-8);
+        assertEquals(.12, motion.feet().y, 1e-8);
+        assertNull(motion.step(.24));
+        assertEquals(15.44, motion.feet().x, 1e-8);
+        assertTrue(motion.airborne());
+        assertTrue(motion.feet().y > .12);
+    }
+
+    @Test
+    void stepDownRechecksLoadedNativeShapesBeforeBothAcrossAndDescent() {
+        var blocks = new StepDownBlocks();
+        var motion = atStepDown(new TriangleMesh(stepDown(3)),
+                RilgarRacers.nativeClearance(bounds -> blocks.loaded ? blocks : null));
+        blocks.loaded = false;
+        assertNull(motion.step(.24));
+        assertTrue(motion.feet().x < 3);
+        blocks.loaded = true;
+        assertNull(motion.step(.24));
+        var across = motion.feet();
+        assertTrue(across.x > 3);
+        assertEquals(.12, across.y, 1e-8);
+
+        blocks.loaded = false;
+        assertNull(motion.step(.24));
+        assertEquals(across, motion.feet());
+        blocks.loaded = true;
+        blocks.edited = true;
+        assertNull(motion.step(.24));
+        assertEquals(across, motion.feet());
+        blocks.edited = false;
+        blocks.rejectDescent = true;
+        assertNull(motion.step(.24));
+        assertEquals(across, motion.feet());
+        blocks.rejectDescent = false;
+        assertNotNull(motion.step(.24));
+        assertEquals(0, motion.feet().y, 1e-8);
+    }
+
+    @Test
+    void stepDownWithoutALiveClearanceDependencyKeepsTheStockContact() {
+        var motion = atStepDown(new TriangleMesh(stepDown(3)), null);
+        for (int step = 0; step < 20; step++) {
+            assertNull(motion.step(.24));
+            assertFalse(motion.airborne());
+        }
+        assertEquals(2.964, motion.feet().x, 1e-8);
+        assertEquals(.12, motion.feet().y, 1e-8);
+    }
+
+    @Test
+    void stepDownCannotUseAGapOrPassABakedWallOrLowCeiling() {
+        var gap = atStepDown(new TriangleMesh(stepDown(3.8)), bounds -> true);
+        assertNull(gap.step(.24));
+        assertTrue(gap.airborne());
+
+        var walled = stepDown(3);
+        wall(walled, 3.46);
+        var overhead = stepDown(3);
+        surface(overhead, 3.46, 4, .9, .9);
+        for (var triangles : List.of(walled, overhead)) {
+            var motion = atStepDown(new TriangleMesh(triangles), bounds -> true);
+            assertNull(motion.step(.24));
+            assertTrue(motion.feet().x < 3);
+        }
+    }
+
+    @Test
+    void stepDownDoesNotReuseThePriorReceivingSupportAcrossAGap() {
+        var triangles = stepDown(3.8);
+        surface(triangles, 3, 3.3, 0, 0);
+        var motion = atStepDown(new TriangleMesh(triangles), bounds -> true);
+        assertNull(motion.step(.24));
+        var supportedByUpperDeck = motion.feet();
+        assertEquals(3.20, supportedByUpperDeck.x, 1e-8);
+        assertEquals(.12, supportedByUpperDeck.y, 1e-8);
+        assertNull(motion.step(.24));
+        assertEquals(supportedByUpperDeck, motion.feet());
+    }
+
+    private static OriginalRivalMotion atStepDown(TriangleMesh mesh, @Nullable Predicate<AABB> clear) {
+        var lane = path(point(2.96), point(8), point(10), point(12));
+        return new OriginalRivalMotion(new Routes(line(), List.of(gapJump()), List.of(lane)),
+                0, mesh, new Vec3(2.96, .12, 0), () -> 0, clear);
+    }
+
+    private static List<Triangle> stepDown(double receivingStart) {
+        return stepDown(3, receivingStart);
+    }
+
+    private static List<Triangle> stepDown(double edge, double receivingStart) {
+        var triangles = new ArrayList<Triangle>();
+        surface(triangles, -15, edge, .12, .12);
+        surface(triangles, receivingStart, 60, 0, 0);
+        var low = new Vec3(edge, -.2, -10);
+        var high = new Vec3(edge, .12, 10);
+        triangles.add(new Triangle(low, new Vec3(edge, .12, -10), high));
+        triangles.add(new Triangle(low, high, new Vec3(edge, -.2, 10)));
+        return triangles;
+    }
+
+    private static final class StepDownBlocks implements CollisionGetter {
+        private final WorldBorder border = new WorldBorder();
+        private boolean loaded = true;
+        private boolean edited;
+        private boolean rejectDescent;
+
+        @Override public WorldBorder getWorldBorder() { return border; }
+        @Override public BlockGetter getChunkForCollisions(int x, int z) { return this; }
+        @Override public List<VoxelShape> getEntityCollisions(Entity entity, AABB area) { return List.of(); }
+        @Override public BlockState getBlockState(BlockPos pos) {
+            return edited && pos.equals(new BlockPos(3, 1, 0)) ? Blocks.STONE.defaultBlockState()
+                    : Blocks.AIR.defaultBlockState();
+        }
+        @Override public boolean noBlockCollision(Entity entity, AABB area) {
+            return (!rejectDescent || area.minY > .1) && CollisionGetter.super.noBlockCollision(entity, area);
+        }
+        @Override public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
+        @Override public BlockEntity getBlockEntity(BlockPos pos) { return null; }
+        @Override public int getHeight() { return 384; }
+        @Override public int getMinBuildHeight() { return -64; }
     }
 
     @Test
@@ -257,7 +460,8 @@ class OriginalRivalMotionTest {
     private static OriginalRivalMotion rival(TriangleMesh mesh, Path branch, IntSupplier roll) {
         var feet = OriginalRivalMotion.launchFeet(LANE, mesh);
         assertNotNull(feet);
-        return new OriginalRivalMotion(new Routes(line(), List.of(branch), List.of(LANE)), 0, mesh, feet, roll);
+        return new OriginalRivalMotion(new Routes(line(), List.of(branch), List.of(LANE)), 0, mesh, feet, roll,
+                bounds -> true);
     }
 
     private static Path line() {

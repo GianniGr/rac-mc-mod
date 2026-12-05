@@ -5,8 +5,12 @@ import static com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCourseTransform
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarRacerMedia.Path;
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarRacerMedia.Routes;
 import com.github.giannigr.racmc.gameplay.collision.TriangleMesh;
+import com.github.giannigr.racmc.gameplay.hoverboard.Rac1Hoverboard;
 import java.util.function.IntSupplier;
+import java.util.function.Predicate;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -19,15 +23,18 @@ final class OriginalRivalMotion {
     private static final double GRAVITY = 21 * BLOCKS_PER_SOURCE_UNIT / (60 * 60);
     private static final double JUMP_ACCELERATION = 110 * BLOCKS_PER_SOURCE_UNIT / (60 * 60);
     private static final double PROBE = .5 * BLOCKS_PER_SOURCE_UNIT;
+    private static final double GROUND_DROP = .2 * BLOCKS_PER_SOURCE_UNIT;
     private static final double CURB_RISE = .35;
     private static final double LANDING_REACH = .08;
     private static final double SKIN = 1e-4;
+    private static final double CONTACT_EPSILON = 1e-7;
     private static final double FLOOR_NORMAL_Y = .5;
     private static final double MAX_TURN = 400.0 / 60;
 
     private final Routes routes;
     private final TriangleMesh mesh;
     private final IntSupplier branchRoll;
+    private final @Nullable Predicate<AABB> liveClear;
     private Path path;
     private int waypoint;
     private int landing = -1;
@@ -38,13 +45,16 @@ final class OriginalRivalMotion {
     private double yaw;
     private double yawSpeed;
     private Vec3 feet;
+    private double stepDownTravel;
 
     private record SupportedStep(Vec3 end, @Nullable Vec3 seam) {}
 
-    OriginalRivalMotion(Routes routes, int number, TriangleMesh mesh, Vec3 start, IntSupplier branchRoll) {
+    OriginalRivalMotion(Routes routes, int number, TriangleMesh mesh, Vec3 start, IntSupplier branchRoll,
+                        @Nullable Predicate<AABB> liveClear) {
         this.routes = routes;
         this.mesh = mesh;
         this.branchRoll = branchRoll;
+        this.liveClear = liveClear;
         path = routes.lanes().get(number);
         feet = start;
         yaw = heading(path.points().get(1).position().subtract(path.points().getFirst().position()));
@@ -83,6 +93,22 @@ final class OriginalRivalMotion {
         }
         verticalSpeed -= GRAVITY;
         Vec3 end = next.add(0, verticalSpeed, 0);
+        if (stepDownTravel > 0) {
+            // An authored launch can interrupt the descent. Its first flight segment still has
+            // to leave the footprint-supported pose without crossing anything.
+            var body = bodyAt(feet);
+            if (measuredSupport(body, 0) == null || !clearBodyPath(body, end.subtract(feet))) {
+                if (verticalSpeed <= 0) {
+                    verticalSpeed = 0;
+                    landing = -1;
+                }
+                return null;
+            }
+            airborne = true;
+            stepDownTravel = 0;
+            feet = end;
+            return null;
+        }
         var hit = clipStep(end);
         if (!airborne && verticalSpeed > 0 && hit != null && hit.normal().y >= FLOOR_NORMAL_Y) {
             var supported = supportedTakeoff(next, end.y, hit);
@@ -145,6 +171,7 @@ final class OriginalRivalMotion {
         verticalSpeed = 0;
         airborne = false;
         landing = -1;
+        stepDownTravel = 0;
         return true;
     }
 
@@ -152,8 +179,14 @@ final class OriginalRivalMotion {
         // Stay in a narrow band around the current deck. When there is no support, step off
         // horizontally before applying gravity so the down-sweep cannot catch on the old edge.
         double top = feet.y + PROBE;
-        double bottom = feet.y - .2 * BLOCKS_PER_SOURCE_UNIT;
+        double bottom = feet.y - GROUND_DROP;
         var support = floorHit(mesh, next, top, bottom);
+        if (stepDownTravel > 0) {
+            var accepted = supportedStepDown(next, support);
+            if (accepted == null) return null;
+            feet = accepted.end();
+            return accepted.seam();
+        }
         Vec3 end = support != null ? support.point() : next;
         var hit = clipStep(end);
         if (hit == null) {
@@ -167,6 +200,14 @@ final class OriginalRivalMotion {
                     feet = end;
                     return seam;
                 }
+                if (liveClear != null && hit.triangleId() == start.triangleId()
+                        && start.normal().y >= 1 - CONTACT_EPSILON && end.y < feet.y - SKIN) {
+                    var accepted = supportedStepDown(next, support);
+                    if (accepted != null) {
+                        feet = accepted.end();
+                        return accepted.seam();
+                    }
+                }
             }
             feet = hit.point();
         } else {
@@ -177,6 +218,59 @@ final class OriginalRivalMotion {
             if (approach != null && clipStep(approach) == null) feet = approach;
         }
         return null;
+    }
+
+    private @Nullable SupportedStep supportedStepDown(Vec3 next, @Nullable TriangleMesh.RayHit support) {
+        var clearance = liveClear;
+        if (clearance == null || support == null || support.normal().y < 1 - CONTACT_EPSILON) return null;
+        var end = support.point();
+        double drop = feet.y - end.y;
+        if (drop < -CONTACT_EPSILON || drop > GROUND_DROP + CONTACT_EPSILON) return null;
+        var across = new Vec3(next.x, feet.y, next.z);
+        var stride = across.subtract(feet);
+        if (stride.horizontalDistanceSqr() == 0) return null;
+        var body = bodyAt(feet);
+        var startSupport = measuredSupport(body, 0);
+        if (startSupport == null || !clearBodyPath(body, stride)) return null;
+
+        var acrossBody = body.move(stride);
+        var upper = measuredSupport(acrossBody, 0);
+        if (upper != null) {
+            // Contact on the same flat face at both ends proves support along the segment:
+            // the footprint and triangle are convex. Re-measure it on every substep.
+            if (upper.triangleId() != startSupport.triangleId()) return null;
+            double travel = stepDownTravel + stride.horizontalDistance();
+            if (drop > SKIN && travel >= Math.hypot(body.getXsize(), body.getZsize())) return null;
+            stepDownTravel = drop > SKIN ? travel : 0;
+            return new SupportedStep(across, null);
+        }
+        if (drop <= SKIN || measuredSupport(acrossBody, drop) == null) return null;
+        var down = end.subtract(across);
+        if (mesh.overlaps(acrossBody.move(down)) || !clearance.test(acrossBody.expandTowards(down))) return null;
+        stepDownTravel = 0;
+        return new SupportedStep(end, across);
+    }
+
+    private @Nullable TriangleMesh.Contact measuredSupport(AABB body, double depth) {
+        var sweep = mesh.sweep(body, new Vec3(0, -depth - SKIN, 0));
+        if (sweep.embedded()) return null;
+        return sweep.contact().filter(hit -> hit.normal().y >= 1 - CONTACT_EPSILON
+                && Math.abs(hit.fraction() * (depth + SKIN) - depth) <= CONTACT_EPSILON).orElse(null);
+    }
+
+    private boolean clearBodyPath(AABB body, Vec3 step) {
+        if (liveClear == null) return false;
+        var sweep = mesh.sweep(body, step);
+        return !sweep.embedded() && sweep.contact().isEmpty() && liveClear.test(body.expandTowards(step));
+    }
+
+    private static AABB bodyAt(Vec3 feet) {
+        // Rivals use the same board pose as players. Enclose the standard board and upright
+        // rider above its deck in a yaw-independent gameplay footprint.
+        var rider = EntityType.PLAYER.getDimensions();
+        double half = Math.max(Rac1Hoverboard.BOARD_WIDTH, rider.width()) / 2.0;
+        double height = Math.max(Rac1Hoverboard.BOARD_HEIGHT, Rac1Hoverboard.DECK_HEIGHT + rider.height());
+        return new AABB(feet.x - half, feet.y, feet.z - half, feet.x + half, feet.y + height, feet.z + half);
     }
 
     private @Nullable Vec3 stepOntoCurb(@Nullable TriangleMesh.RayHit support, double floorReach) {
