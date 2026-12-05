@@ -4,8 +4,10 @@ import com.github.giannigr.racmc.games.rac1.asset.AssetFormatException;
 import com.github.giannigr.racmc.games.rac1.disc.DiscFormatException;
 import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.games.rac1.wad.WadFormatException;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.LevelId;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Slice;
 import java.io.IOException;
+import java.util.Optional;
 
 /** Selects the measured archive and shares one lazy gameplay decode for a preparation. */
 public final class Rac1LevelReader {
@@ -42,6 +44,14 @@ public final class Rac1LevelReader {
             if (slice == Slice.CLIENT_AUDIO) throw new IllegalStateException("Audio cannot request gameplay data");
             if (gameplay == null) gameplay = Rac1Gameplay.read(lease, level);
             return gameplay;
+        }
+
+        /** Typed geometry for a gameplay consumer's explicit cable or grind binding. */
+        public Optional<Rac1GrindPathSource.Table> grindPaths()
+                throws AssetFormatException, DiscFormatException, WadFormatException, IOException {
+            if (slice != Slice.SERVER_GAMEPLAY) throw new IllegalStateException("Expected server gameplay preparation");
+            var archive = new Rac1GrindPathSource.Archive(LevelId.rac1(level), lease.discKey());
+            return gameplay().grindPaths(archive);
         }
     }
 }

@@ -127,6 +127,10 @@ public final class Rac1Gameplay {
 
     public List<Moby> mobys() { return mobys; }
 
+    Optional<Rac1GrindPathSource.Table> grindPaths(Rac1GrindPathSource.Archive archive) throws AssetFormatException {
+        return Rac1GrindPathSource.decode(archive, bytes);
+    }
+
     public SpawnOperands spawnOperands(int row) {
         var moby = mobys.get(row);
         int at = bytes.getInt(0x44) + 0x10 + row * MOBY_BYTES;

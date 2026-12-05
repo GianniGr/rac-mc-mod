@@ -65,7 +65,8 @@ public record Rac1CollisionProfile(Transform transform, Set<Integer> solidSurfac
             return new Vec3(cosine * x - sine * y, z, -sine * x - cosine * y);
         }
 
-        double scale() {
+        /** World blocks per source unit, for distances that do not need a coordinate transform. */
+        public double scale() {
             return scale;
         }
 
