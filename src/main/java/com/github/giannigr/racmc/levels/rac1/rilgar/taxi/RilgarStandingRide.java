@@ -254,9 +254,17 @@ public final class RilgarStandingRide implements RilgarStandingLink.Geometry, Au
         var watch = watches.get(player);
         long now = level.getGameTime();
         if (watch != null && !watch.retired && watch.cab == cab && watch.incarnation == frame.incarnation()
-                && watch.teleport == movement.platformTeleportId() && !watch.rejected) {
+                && watch.connection == player.connection && watch.teleport == movement.platformTeleportId() && !watch.rejected) {
             if (watch.revision == frame.revision()) return;
-            if (watch.pending != null && (watch.pending.sequence() != 0 || now < watch.refresh)) return;
+            if (watch.pending != null) {
+                if (watch.pending.sequence() != 0 || now < watch.refresh) return;
+                if (watch.revision >= 0) {
+                    // Retry a frame-only advance on the same watch, just as a carry keeps its watch.
+                    watch.refresh = now + 20;
+                    PacketDistributor.sendToPlayer(player, watch.pending);
+                    return;
+                }
+            }
         }
         if (!movement.canCarryOnPlatform() || movement.hasPendingPlatformCarry()) return;
         var scope = new Scope(level.dimension(), Source.TAXI, collision.generation(), NEXT_WATCH.incrementAndGet());
@@ -269,18 +277,31 @@ public final class RilgarStandingRide implements RilgarStandingLink.Geometry, Au
 
     @Override public @Nullable Scope carryScope(Entity cab, ServerPlayer player, Accepted predecessor) {
         var watch = watches.get(player);
+        var frame = ((RilgarTaxiEntity) cab).standingFrame();
         return watch != null && watch.cab == cab && !watch.rejected && !watch.retired && watch.pending == null
                 && watch.connection == player.connection && watch.revision == predecessor.revision()
+                && player.serverLevel() == level && !cab.isRemoved() && cab.level() == level
+                && level.getEntity(cab.getId()) == cab && frame != null && frame.incarnation() == watch.incarnation
+                && frame.revision() == predecessor.revision() && frame.pose().equals(predecessor.pose())
                 && RilgarTaxiRideNetwork.available(player)
                 && player.connection instanceof PlatformMovement movement
                 && watch.teleport == movement.platformTeleportId() ? watch.scope : null;
     }
 
+    @Override public boolean validCarry(Entity cab, Scope scope, Accepted predecessor, Accepted next, Vec3 displacement) {
+        boolean frameOnly = displacement.equals(Vec3.ZERO);
+        return next.revision() - 1 == predecessor.revision()
+                && Update.validFields(scope.generation(), scope.watch(), cab.getId(), next.revision(),
+                        frameOnly ? -1 : predecessor.revision(), frameOnly, displacement);
+    }
+
     @Override public void carry(Entity cab, ServerPlayer player, Carry carry) {
         var watch = watches.get(player);
         var frame = ((RilgarTaxiEntity) cab).standingFrame();
+        // A rider at a fixed anchor needs the new frame but no movement offset or carry receipt.
+        if (carry.sequence() == 0) watch.refresh = level.getGameTime() + 20;
         watch.pending = new Update(carry.scope().generation(), carry.scope().watch(), cab.getId(), frame,
-                carry.predecessor().revision(), carry.sequence(), carry.displacement());
+                carry.sequence() == 0 ? -1 : carry.predecessor().revision(), carry.sequence(), carry.displacement());
         PacketDistributor.sendToPlayer(player, watch.pending);
     }
 
