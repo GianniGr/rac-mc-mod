@@ -6,6 +6,8 @@ import com.github.giannigr.racmc.games.rac1.asset.level.KerwanTowerMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.NovalisCaveWallMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.NovalisChairmanBridgeMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.NovalisWaterworksMedia;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1Gameplay.Moby;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1Gameplay.Point;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelReader;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1StaticCollision;
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarButtonGeometry;
@@ -13,16 +15,20 @@ import com.github.giannigr.racmc.games.rac1.asset.level.RilgarFloatMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarLiftMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarRacerMedia;
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarSewerMedia;
+import com.github.giannigr.racmc.games.rac1.asset.level.RilgarTaxiDiscovery;
+import com.github.giannigr.racmc.games.rac1.asset.level.RilgarTaxiDiscovery.ServiceId;
 import com.github.giannigr.racmc.gameplay.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.gameplay.collision.Rac1ExplosiveHits;
 import com.github.giannigr.racmc.gameplay.collision.TriangleMesh;
 import com.github.giannigr.racmc.games.rac1.disc.DiscFormatException;
 import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.levels.loading.LevelLoader;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Coverage;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Data;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Game;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.MediaMatch;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Slice;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Support;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCableLayout;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCablePose;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCableTravel;
@@ -37,16 +43,20 @@ import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCollisionProfile;
 import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarRaceCourse;
 import com.github.giannigr.racmc.levels.rac1.rilgar.lift.RilgarLiftDistrict;
 import com.github.giannigr.racmc.levels.rac1.rilgar.taxi.RilgarTaxiMedia;
+import com.github.giannigr.racmc.levels.rac1.rilgar.taxi.RilgarTaxiServices;
 import com.github.giannigr.racmc.gameplay.swingshot.AuthoredVersaTargets;
 import com.github.giannigr.racmc.gameplay.swingshot.SwingshotTargets;
 import com.github.giannigr.racmc.games.rac1.wad.WadFormatException;
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.Util;
@@ -58,6 +68,13 @@ import org.jetbrains.annotations.Nullable;
 
 public final class NovalisCollisionMedia {
     public static final long LOAD_TIMEOUT_SECONDS = 90;
+    private static final int TAXI_DISCOVERY_REPORT_LIMIT = 16;
+    private static final RilgarTaxiDiscovery.Inputs UNVERIFIED_TAXI_VISIT = new RilgarTaxiDiscovery.Inputs() {
+        @Override public Optional<Boolean> spawned(Moby placement) { return Optional.empty(); }
+        @Override public Optional<Point> initializedPose(Moby placement) { return Optional.empty(); }
+        @Override public OptionalInt missionByte(ServiceId service, int operand) { return OptionalInt.empty(); }
+    };
+
     public record Prepared(OriginalCollisionProfile profile, NovalisCollisionIdentity identity,
                            Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
                            List<KerwanCableLayout.Route> cables,
@@ -69,11 +86,12 @@ public final class NovalisCollisionMedia {
                             Optional<RilgarButtonGeometry.Prepared> rilgarButtons,
                             @Nullable RilgarTaxiMedia rilgarStandingTaxi,
                             @Nullable RilgarFloatMedia.Definition rilgarFloat,
-                            List<KerwanTowerMedia.Route> kerwanTower) {
+                             List<KerwanTowerMedia.Route> kerwanTower, List<Coverage> coverage) {
         public Prepared {
             cables = List.copyOf(cables);
             rilgarLifts = List.copyOf(rilgarLifts);
             kerwanTower = List.copyOf(kerwanTower);
+            coverage = List.copyOf(coverage);
             boolean bridgeProfile = NovalisExteriorProfile.hasChairmanBridge(identity);
             if (bridgeProfile != (profile == NovalisExteriorProfile.CHAIRMAN_BRIDGE)
                     || bridgeProfile != (chairmanBridge != null)) {
@@ -101,7 +119,7 @@ public final class NovalisCollisionMedia {
                         Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
                         List<KerwanCableLayout.Route> cables) {
             this(profile, identity, collision, waterworks, cables, List.of(),
-                    null, null, null, null, Optional.empty(), null, null, List.of());
+                    null, null, null, null, Optional.empty(), null, null, List.of(), List.of());
         }
 
         public TriangleMesh mesh() {
@@ -153,7 +171,7 @@ public final class NovalisCollisionMedia {
 
     public static Prepared load(Source source) throws Exception {
         var profile = OriginalCollisionProfiles.NOVALIS;
-        return load(source, List.of(profile), Map.of(), Slice.SERVER_COLLISION, false, false).get(profile.level());
+        return load(source, List.of(profile), Map.of(), Slice.SERVER_COLLISION, false, false, false).get(profile.level());
     }
 
     public static Map<ResourceKey<Level>, Prepared> loadMatching(Source source,
@@ -165,7 +183,8 @@ public final class NovalisCollisionMedia {
             Map<ResourceKey<Level>, NovalisCollisionIdentity> expected, Movers movers) throws Exception {
         var profiles = new java.util.ArrayList<OriginalCollisionProfile>();
         for (var entry : expected.entrySet()) profiles.add(OriginalCollisionProfiles.require(entry.getKey(), entry.getValue()));
-        var prepared = load(source, profiles, expected, Slice.CLIENT_COLLISION, false, !movers.kerwanDigest().isEmpty());
+        var prepared = load(source, profiles, expected, Slice.CLIENT_COLLISION,
+                false, !movers.kerwanDigest().isEmpty(), movers.standingTaxi());
         if (!movers.equals(movers(prepared, movers.standingTaxi()))) {
             throw new IOException("Verified local mover geometry does not match the server");
         }
@@ -190,7 +209,7 @@ public final class NovalisCollisionMedia {
 
     private static Map<ResourceKey<Level>, Prepared> load(Source source, Collection<OriginalCollisionProfile> profiles,
             Map<ResourceKey<Level>, NovalisCollisionIdentity> expected, Slice slice,
-            boolean includeRaceSimulation, boolean includeKerwanTower) throws Exception {
+            boolean includeRaceSimulation, boolean includeKerwanTower, boolean standingTaxiEnabled) throws Exception {
         if (profiles.isEmpty()) return Map.of();
         Map<ResourceKey<Level>, Prepared> prepared = new LinkedHashMap<>();
         try (var lease = source.lease()) {
@@ -205,7 +224,8 @@ public final class NovalisCollisionMedia {
                 var identity = expected.getOrDefault(profile.level(), NovalisCollisionIdentity.NATIVE);
                 var loaded = LevelLoader.loadLevel(OriginalCollisionProfiles.archive(profile), Game.RAC1, slice,
                         lease, match, () -> true,
-                        level -> Data.of(prepare(level, profile, identity, includeRaceSimulation, includeKerwanTower)));
+                        level -> prepare(level, profile, identity, includeRaceSimulation, includeKerwanTower,
+                                standingTaxiEnabled));
                 prepared.put(profile.level(), loaded.data().value());
             }
             lease.checkValid();
@@ -214,8 +234,9 @@ public final class NovalisCollisionMedia {
     }
 
     /** Assemble the existing collision and gameplay adapters on the same staged source. */
-    private static Prepared prepare(Rac1LevelReader.Source source, OriginalCollisionProfile profile,
-            NovalisCollisionIdentity expected, boolean includeRaceSimulation, boolean includeKerwanTower) throws Exception {
+    private static Data<Prepared> prepare(Rac1LevelReader.Source source, OriginalCollisionProfile profile,
+            NovalisCollisionIdentity expected, boolean includeRaceSimulation, boolean includeKerwanTower,
+            boolean standingTaxiEnabled) throws Exception {
         var lease = source.lease();
         var collision = profile.loader().load(lease);
         var digest = collision.geometrySha256();
@@ -231,22 +252,76 @@ public final class NovalisCollisionMedia {
                 () -> Rac1ExplosiveHits.Geometry.prepare(collision.mesh(), NovalisCaveWallMedia.read(lease)));
         var bridge = NovalisExteriorProfile.hasChairmanBridge(identity)
                 ? NovalisChairmanBridgeMedia.readEndpoint(lease, collision, caveWall) : null;
-        return new Prepared(profile, identity, collision,
+        var rilgar = profile == RilgarCollisionProfile.DISTRICT
+                ? prepareDistrictDiscovery(source, profile, collision) : Data.of(Optional.<AuthoredVersaTargets>empty());
+        var standing = prepareStandingTaxi(profile, collision, lease);
+        var coverage = new ArrayList<>(rilgar.coverage());
+        if (profile == RilgarCollisionProfile.DISTRICT) {
+            coverage.add(new Coverage("rilgar-taxi/legacy-seated", Support.PLAYABLE,
+                    "Existing seated service retains its world and dock checks"));
+            coverage.add(standingCoverage(standing != null, standingTaxiEnabled));
+        }
+        var prepared = new Prepared(profile, identity, collision,
                 NovalisExteriorProfile.prepare(profile, identity, lease),
                 KerwanCableMedia.prepare(profile, collision, lease),
                 RilgarCollisionProfile.prepareLifts(profile, collision, lease),
                 includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall, bridge,
-                prepareSewerTargets(profile, collision, lease),
+                rilgar.value().orElse(null),
                 Optional.empty(), // Door preparation stays dormant pending complete late-join admission.
-                prepareStandingTaxi(profile, collision, lease),
+                standing,
                 prepareFloat(profile, collision, lease),
-                includeKerwanTower ? prepareKerwanTower(profile, collision, lease) : List.of());
+                includeKerwanTower ? prepareKerwanTower(profile, collision, lease) : List.of(), coverage);
+        return new Data<>(prepared, prepared.coverage());
+    }
+
+    private static Coverage standingCoverage(boolean verified, boolean enabled) {
+        String scope = "rilgar-taxi/legacy-standing";
+        if (!verified) return new Coverage(scope, Support.UNRESOLVED, "Existing standing hull or rails could not be verified");
+        if (!enabled) return new Coverage(scope, Support.SCENERY_ONLY, "Existing hull and rails verified; standing gated off");
+        return new Coverage(scope, Support.PLAYABLE, "Existing standing service retains its runtime checks");
+    }
+
+    private static Data<Optional<AuthoredVersaTargets>> prepareDistrictDiscovery(Rac1LevelReader.Source source,
+            OriginalCollisionProfile profile, Rac1StaticCollision.Result collision) throws IOException {
+        var coverage = new ArrayList<Coverage>();
+        var sewer = Optional.<AuthoredVersaTargets>empty();
+        try {
+            var targets = RilgarSewerMedia.prepareTargets(source, profile, collision);
+            sewer = Optional.of(targets.value());
+            for (var item : targets.coverage()) {
+                coverage.add(new Coverage("rilgar-sewer/" + item.scope(), item.support(), item.detail()));
+            }
+        } catch (AssetFormatException | DiscFormatException | WadFormatException failure) {
+            source.lease().checkValid();
+            coverage.add(new Coverage("rilgar-sewer/versa-targets", Support.UNRESOLVED,
+                    "Exact District target catalog could not be verified"));
+        }
+        try {
+            var taxis = RilgarTaxiServices.stage(source, profile, UNVERIFIED_TAXI_VISIT);
+            var items = taxis.coverage();
+            for (var item : items.subList(0, Math.min(items.size(), TAXI_DISCOVERY_REPORT_LIMIT))) {
+                coverage.add(new Coverage("rilgar-taxi/" + item.scope(), item.support(), item.detail()));
+            }
+            if (items.size() > TAXI_DISCOVERY_REPORT_LIMIT) {
+                coverage.add(new Coverage("rilgar-taxi/more", Support.UNRESOLVED,
+                        (items.size() - TAXI_DISCOVERY_REPORT_LIMIT) + " additional discovery entries omitted"));
+            }
+        } catch (InterruptedIOException cancelled) {
+            throw cancelled;
+        } catch (AssetFormatException | DiscFormatException | WadFormatException | IOException failure) {
+            source.lease().checkValid();
+            coverage.add(new Coverage("rilgar-taxi/class-998", Support.UNRESOLVED,
+                    "Authored taxi services could not be read"));
+        }
+        return new Data<>(sewer, coverage);
     }
 
     private static List<KerwanTowerMedia.Route> prepareKerwanTower(OriginalCollisionProfile profile,
             Rac1StaticCollision.Result collision, Rac1MediaLease lease) throws Exception {
         try {
             return KerwanTowerMedia.prepare(profile, collision, lease);
+        } catch (InterruptedIOException cancelled) {
+            throw cancelled;
         } catch (AssetFormatException | DiscFormatException | WadFormatException | IOException failure) {
             lease.checkValid();
             LogUtils.getLogger().warn("Kerwan preview platforms could not be verified.", failure);
@@ -255,11 +330,14 @@ public final class NovalisCollisionMedia {
     }
 
     private static @Nullable RilgarTaxiMedia prepareStandingTaxi(OriginalCollisionProfile profile,
-            Rac1StaticCollision.Result collision, Rac1MediaLease lease) {
+            Rac1StaticCollision.Result collision, Rac1MediaLease lease) throws IOException {
         if (profile != RilgarCollisionProfile.DISTRICT) return null;
         try {
             return RilgarTaxiMedia.prepare(lease, collision);
+        } catch (InterruptedIOException cancelled) {
+            throw cancelled;
         } catch (AssetFormatException | DiscFormatException | WadFormatException | IOException failure) {
+            lease.checkValid();
             LogUtils.getLogger().warn("Standing Rilgar taxi hull or rails could not be verified; seated service remains available",
                     failure);
             return null;
@@ -267,11 +345,14 @@ public final class NovalisCollisionMedia {
     }
 
     private static @Nullable RilgarFloatMedia.Definition prepareFloat(OriginalCollisionProfile profile,
-            Rac1StaticCollision.Result collision, Rac1MediaLease lease) {
+            Rac1StaticCollision.Result collision, Rac1MediaLease lease) throws IOException {
         if (profile != RilgarCollisionProfile.DISTRICT) return null;
         try {
             return RilgarFloatMedia.prepare(lease, collision);
+        } catch (InterruptedIOException cancelled) {
+            throw cancelled;
         } catch (AssetFormatException | DiscFormatException | WadFormatException | IOException failure) {
+            lease.checkValid();
             LogUtils.getLogger().warn("Original Rilgar row-1041 float geometry could not be verified", failure);
             return null;
         }
@@ -289,17 +370,6 @@ public final class NovalisCollisionMedia {
         }
     }
 
-    private static @Nullable AuthoredVersaTargets prepareSewerTargets(OriginalCollisionProfile profile,
-            Rac1StaticCollision.Result collision, Rac1MediaLease lease) throws IOException {
-        if (profile != RilgarCollisionProfile.DISTRICT) return null;
-        try {
-            return RilgarSewerMedia.prepareTargets(lease, collision);
-        } catch (AssetFormatException | DiscFormatException | WadFormatException failure) {
-            LogUtils.getLogger().warn("Original Rilgar sewer targets could not be verified", failure);
-            return null;
-        }
-    }
-
     static Rac1ExplosiveHits.Geometry prepareCaveWall(OriginalCollisionProfile profile,
             Callable<Rac1ExplosiveHits.Geometry> load) throws Exception {
         // Earlier saved identities never depended on this media section.
@@ -313,7 +383,7 @@ public final class NovalisCollisionMedia {
             Map<ResourceKey<Level>, NovalisCollisionIdentity> saved, boolean integrated)
             throws Exception {
         var load = Util.backgroundExecutor().submit(() -> load(source, profiles, saved, Slice.SERVER_COLLISION, true,
-                integrated && KerwanTowerMedia.ENABLED));
+                integrated && KerwanTowerMedia.ENABLED, integrated && RilgarTaxiMedia.standingEnabled()));
         try {
             return load.get(LOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } finally {

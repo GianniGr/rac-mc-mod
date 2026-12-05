@@ -6,22 +6,39 @@ import com.github.giannigr.racmc.gameplay.collision.rac1.NovalisCollisionIdentit
 import com.github.giannigr.racmc.gameplay.collision.rac1.NovalisCollisionMedia;
 import com.github.giannigr.racmc.gameplay.collision.rac1.NovalisCollisionWorld;
 import com.github.giannigr.racmc.gameplay.collision.rac1.OriginalCollisionProfile;
+import com.github.giannigr.racmc.gameplay.collision.TriangleMesh;
+import com.github.giannigr.racmc.gameplay.swingshot.AuthoredVersaTargets;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelReader;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1StaticCollision;
+import com.github.giannigr.racmc.games.rac1.cache.Rac1DiscIdentity;
+import com.github.giannigr.racmc.levels.loading.LevelLoader;
 import com.github.giannigr.racmc.levels.rac1.aridia.AridiaLevel;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCollisionProfile;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.world.level.storage.LevelStorageSource;
+import net.minecraft.world.phys.AABB;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ReferenceCollisionLoadingTest {
+    private static final String PAL_DISTRICT_DIGEST =
+            "10576504f52732850b2ec61444078262263a07b6cc2902ad4505f475c303ecc1";
+    private static final LevelLoader.LevelId RILGAR = LevelLoader.LevelId.rac1(Rac1ArtLevel.RILGAR_RACE_COURSE);
+
     @TempDir Path root;
 
     @Test
@@ -53,5 +70,96 @@ class ReferenceCollisionLoadingTest {
             }
             assertEquals(1 + profiles.size(), opens.get());
         }
+    }
+
+    @Test
+    void districtDiscoveryFailsClosedAndReportsEachConsumerWithoutSourcePaths() throws Exception {
+        var pal = Rac1DiscRevision.PAL_V2_00;
+        try (var lease = discoveryLease(pal, new AtomicBoolean(true), count -> new byte[count])) {
+            var data = discoverDistrict(lease, LevelLoader.Slice.CLIENT_COLLISION);
+            assertTrue(data.value().isEmpty()); // Malformed synthetic gameplay cannot enroll any targets.
+            assertEquals(List.of("rilgar-sewer/versa-targets", "rilgar-taxi/class-998"),
+                    data.coverage().stream().map(LevelLoader.Coverage::scope).toList());
+            assertTrue(data.coverage().getLast().detail().startsWith("PAL"));
+            assertTrue(data.coverage().stream().allMatch(item -> item.support() == LevelLoader.Support.UNRESOLVED));
+        }
+        try (var lease = discoveryLease(Rac1DiscRevision.NTSC_U_V1_00, new AtomicBoolean(true), count -> {
+            throw new IOException("Synthetic read error containing a private path: " + root);
+        })) {
+            // PAL collision digest with NTSC source: sewer verification rejects the edition before any read.
+            // The taxi discovery I/O error is optional and its diagnostic exposes no raw exception message.
+            var data = discoverDistrict(lease, LevelLoader.Slice.SERVER_COLLISION);
+            assertTrue(data.value().isEmpty());
+            assertEquals("Authored taxi services could not be read", data.coverage().getLast().detail());
+        }
+    }
+
+    @Test
+    void optionalTaxiFailureDoesNotHideCancellationOrGenerationRevocation() throws Exception {
+        var ntsc = Rac1DiscRevision.NTSC_U_V1_00;
+        var cancelled = new InterruptedIOException("Synthetic discovery cancellation");
+        try (var lease = discoveryLease(ntsc, new AtomicBoolean(true), count -> { throw cancelled; })) {
+            assertSame(cancelled, assertThrows(InterruptedIOException.class,
+                    () -> discoverDistrict(lease, LevelLoader.Slice.SERVER_COLLISION)));
+        }
+        var current = new AtomicBoolean(true);
+        try (var lease = discoveryLease(ntsc, current, count -> {
+            current.set(false);
+            throw new IOException("Synthetic discovery read failed while selection retired");
+        })) {
+            var failure = assertThrows(IOException.class,
+                    () -> discoverDistrict(lease, LevelLoader.Slice.CLIENT_COLLISION));
+            assertTrue(failure.getMessage().contains("generation expired"));
+        }
+    }
+
+    private static LevelLoader.Data<Optional<AuthoredVersaTargets>> discoverDistrict(Rac1MediaLease lease,
+            LevelLoader.Slice slice) throws Exception {
+        var collision = new Rac1StaticCollision.Result(new TriangleMesh(List.of()), List.of(), List.of(),
+                List.of(), Optional.of(new AABB(0, 60, 0, 1, 61, 1)), PAL_DISTRICT_DIGEST,
+                new Rac1StaticCollision.Census(0, 0, 0, 0, 0, 0, Map.of()), 0, 1);
+        var prepare = NovalisCollisionMedia.class.getDeclaredMethod("prepareDistrictDiscovery",
+                Rac1LevelReader.Source.class, OriginalCollisionProfile.class, Rac1StaticCollision.Result.class);
+        prepare.setAccessible(true);
+        return LevelLoader.loadLevel(RILGAR, LevelLoader.Game.RAC1, slice, lease,
+                new LevelLoader.MediaMatch(Optional.empty(), lease.generation()), () -> true, source -> {
+                    try {
+                        @SuppressWarnings("unchecked")
+                        var data = (LevelLoader.Data<Optional<AuthoredVersaTargets>>) prepare.invoke(null, source,
+                                RilgarCollisionProfile.DISTRICT, collision);
+                        return data;
+                    } catch (InvocationTargetException failure) {
+                        if (failure.getCause() instanceof Exception cause) throw cause;
+                        throw (Error) failure.getCause();
+                    }
+                }).data();
+    }
+
+    private Rac1MediaLease discoveryLease(Rac1DiscRevision revision, AtomicBoolean current, SectorRead read)
+            throws IOException {
+        var profile = Rac1DiscCatalog.supported().profiles().stream()
+                .filter(item -> item.revision() == revision).findFirst().orElseThrow();
+        var marker = Files.createTempFile(root, "selection", ".stamp");
+        var image = new DiscoveryImage(marker, profile, read);
+        var owner = new Rac1MediaLease.Retained(image, Rac1DiscIdentity.key(revision, profile),
+                Rac1MediaLease.Stamp.read(marker), () -> {});
+        return new Rac1MediaLease(owner, 12, current::get);
+    }
+
+    @FunctionalInterface
+    private interface SectorRead {
+        byte[] read(int count) throws IOException;
+    }
+
+    /** Metadata and synthetic sector reads only; it has no disc image to open. */
+    private record DiscoveryImage(Path sourcePath, DiscProfile profile, SectorRead read) implements Rac1DiscImage {
+        @Override public Rac1DiscRevision revision() { return profile.revision(); }
+        @Override public long imageSizeBytes() { return profile.imageSize(); }
+        @Override public List<String> listFilePaths() { return fail("No test filesystem"); }
+        @Override public byte[] readFile(String path, long limit) { return fail("No test filesystem"); }
+        @Override public InputStream openFile(String path) { return fail("No test filesystem"); }
+        @Override public byte[] readBytes(long offset, int length) throws IOException { return read.read(length); }
+        @Override public byte[] readSectors(long sector, int length) { return fail("Lease owns sector translation"); }
+        @Override public void close() {}
     }
 }
