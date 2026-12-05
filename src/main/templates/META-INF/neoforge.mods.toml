@@ -65,6 +65,9 @@ config="racmc.novalis-platform.mixins.json"
 config="racmc.novalis-collision.mixins.json"
 
 [[mixins]]
+config="racmc.level-sky.mixins.json"
+
+[[mixins]]
 config="racmc.planet-respawn.mixins.json"
 
 [[mixins]]

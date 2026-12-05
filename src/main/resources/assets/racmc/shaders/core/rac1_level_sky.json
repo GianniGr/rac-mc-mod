@@ -1,0 +1,10 @@
+{
+  "vertex": "racmc:rac1_level_sky",
+  "fragment": "racmc:rac1_level_sky",
+  "attributes": ["Position", "UV0", "Color"],
+  "samplers": [{"name": "Sampler0"}],
+  "uniforms": [
+    {"name": "SkyViewProjection", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]},
+    {"name": "Textured", "type": "int", "count": 1, "values": [0]}
+  ]
+}

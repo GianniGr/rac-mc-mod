@@ -1,0 +1,7 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.github.giannigr.racmc.presentation.level.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["Rac1LevelSkyMixin"]
+}

@@ -1,0 +1,173 @@
+package com.github.giannigr.racmc.presentation.level;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelSky;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelSky.*;
+import com.github.giannigr.racmc.games.rac1.asset.level.SyntheticSkyTexture;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.List;
+import java.util.OptionalInt;
+import org.joml.Matrix4f;
+import org.joml.Vector4f;
+import org.junit.jupiter.api.Test;
+
+final class Rac1SkyPlanTest {
+    private static final Fx NO_FX = new Fx(List.of(), 0, 0, OptionalInt.empty());
+    private static final int BACKDROP = 0x124986;
+    private static final Sphere SPHERE = new Sphere(0, 0, 0, 20);
+    private static final List<Vertex> VERTICES = List.of(new Vertex((short) 4, (short) 8, (short) -2, (short) -128),
+            new Vertex((short) 2, (short) 13, (short) 4, (short) 128),
+            new Vertex((short) 19, (short) 3, (short) 4, (short) 64));
+    private static final List<Texture> TEXTURES = List.of(SyntheticSkyTexture.pixel(0x8023469a),
+            SyntheticSkyTexture.pixel(0x7f85acde));
+
+    @Test
+    void preservesRunsClustersFaceWindingAndRawDirections() {
+        var first = textured(List.of(new Face(1, 2, 0, 1)));
+        var second = textured(List.of(new Face(0, 2, 1, 1), new Face(2, 1, 0, 0), new Face(1, 0, 2, 1)));
+        var sky = new Rac1LevelSky(BACKDROP, false, List.of(gouraud(64), new Shell(0, 131072, List.of(first, second))),
+                TEXTURES, NO_FX);
+        var plan = Rac1SkyPlan.prepare(Rac1ArtLevel.NOVALIS, sky);
+        assertTrue(plan.complete());
+        assertEquals(List.of(new Rac1SkyPlan.Run(0, 0, -1, 0, 3), new Rac1SkyPlan.Run(1, 131072, 1, 3, 6),
+                new Rac1SkyPlan.Run(1, 131072, 0, 9, 3), new Rac1SkyPlan.Run(1, 131072, 1, 12, 3)), plan.passes());
+        assertArrayEquals(new byte[]{0x23, 0x46, (byte) 0x9a, (byte) 0x80}, plan.textures().get(0).rgba());
+        var data = ByteBuffer.wrap(plan.vertices()).order(ByteOrder.nativeOrder());
+        assertEquals(255, Byte.toUnsignedInt(data.get(20)));
+        assertEquals(64, Byte.toUnsignedInt(data.get(23)));
+        int firstVertex = 3 * Rac1SkyPlan.VERTEX_BYTES;
+        assertEquals(2f, data.getFloat(firstVertex));
+        assertEquals(4f, data.getFloat(firstVertex + 4));
+        assertEquals(-13f, data.getFloat(firstVertex + 8));
+        assertEquals(1.25f, data.getFloat(firstVertex + 12));
+        assertEquals(0.5f, data.getFloat(firstVertex + 16));
+        assertEquals(128, Byte.toUnsignedInt(data.get(firstVertex + 23)));
+        assertEquals(128, Byte.toUnsignedInt(data.get(firstVertex + 2 * Rac1SkyPlan.VERTEX_BYTES + 23)));
+    }
+
+    @Test
+    void usesFrameProjectionAndRotationOnlyWithSourceUpAxis() {
+        var rotation = new Matrix4f().rotateX(0.32f).rotateY(0.28f);
+        var translated = new Matrix4f(rotation).setTranslation(1000, -250, 380);
+        var projection = new Matrix4f().translation(0.13f, -0.07f, 0).perspective(0.92f, 1.8f, 0.05f, 144);
+        var direction = new Vector4f(4, -2, -8, 1);
+        var worldRotated = new Vector4f(-8, -2, -4, 1); // Source (4,8,-2) rotated +90° about +Z.
+        var expected = projection.transform(rotation.transform(worldRotated));
+        var actual = Rac1SkyPlan.viewProjection(translated, projection, Math.PI / 2).transform(direction);
+        assertTrue(actual.equals(expected, 1e-5f));
+        assertFalse(actual.equals(Rac1SkyPlan.viewProjection(translated, new Matrix4f(projection).scale(0.9f),
+                Math.PI / 2).transform(direction), 1e-5f));
+        assertEquals(1000f, translated.m30());
+    }
+
+    @Test
+    void retainsAuthoredPeriodsAndStartsAtOnePerVisit() {
+        var level = new Object();
+        var visit = new Rac1SkyVisit(level, 85);
+        assertEquals(1, visit.counter(0, false));
+        visit.tick(true);
+        assertEquals(6, visit.counter(0.8f, false));
+        visit.tick(false);
+        assertEquals(6, visit.counter(0, true));
+        visit.tick(true);
+        assertEquals(7, visit.counter(0, false));
+        for (int period : new int[]{65536, 131072, 262144, 50000}) {
+            var run = new Rac1SkyPlan.Run(1, period, 0, 0, 3);
+            assertEquals(-Math.PI, run.angle(period), 1e-12);
+            assertEquals(0, run.angle(period / 2), 1e-12);
+            assertEquals(Math.PI / 2, run.angle(period + 3L * period / 4), 1e-12);
+        }
+        assertEquals(1, new Rac1SkyVisit(new Object(), 85).counter(0, false));
+    }
+
+    @Test
+    void keepsRilgarBackdropAndAridiaStarSlotWithoutAdmittingPartialSky() {
+        var tex = new Shell(0, 50000, List.of(textured(List.of(new Face(0, 1, 2, 0)))));
+        var rilgarStars = new Fx(List.of(1), 0, 128, OptionalInt.of(1));
+        var rilgar = Rac1SkyPlan.prepare(Rac1ArtLevel.RILGAR_RACE_COURSE,
+                new Rac1LevelSky(BACKDROP, true, List.of(tex, tex), TEXTURES, rilgarStars));
+        assertEquals(BACKDROP, rilgar.backdropRgb());
+        assertTrue(rilgar.backdrop(false));
+        assertFalse(rilgar.complete());
+        assertEquals(List.of(new Rac1SkyPlan.Run(0, 50000, 0, 0, 3), new Rac1SkyPlan.Stars(rilgarStars),
+                new Rac1SkyPlan.Run(1, 50000, 0, 3, 3)), rilgar.passes());
+        var aridiaStars = new Fx(List.of(1), 0, 256, OptionalInt.of(2));
+        var aridia = Rac1SkyPlan.prepare(Rac1ArtLevel.ARIDIA,
+                new Rac1LevelSky(BACKDROP, false, List.of(gouraud(64), tex), TEXTURES, aridiaStars));
+        assertEquals(new Rac1SkyPlan.Stars(aridiaStars), aridia.passes().getLast());
+        assertTrue(aridia.backdrop(true));
+        assertFalse(aridia.backdrop(false));
+        var visit = new Rac1SkyVisit(new Object(), 2);
+        visit.preparation().complete(rilgar);
+        assertNull(visit.resident());
+        assertNull(Rac1SkyPlan.prepare(Rac1ArtLevel.ARIDIA,
+                new Rac1LevelSky(BACKDROP, false, List.of(tex), TEXTURES, NO_FX)));
+    }
+
+    @Test
+    void rejectsUnsupportedGsWeightAndEmptySky() {
+        assertNull(Rac1SkyPlan.prepare(Rac1ArtLevel.NOVALIS, new Rac1LevelSky(BACKDROP, false,
+                List.of(gouraud(129)), List.of(), NO_FX)));
+        var tex = new Shell(0, 0, List.of(textured(List.of(new Face(0, 1, 2, 0)))));
+        assertNull(Rac1SkyPlan.prepare(Rac1ArtLevel.NOVALIS, new Rac1LevelSky(BACKDROP, false, List.of(tex),
+                List.of(SyntheticSkyTexture.pixel(0xae012345)), NO_FX)));
+        assertNull(Rac1SkyPlan.prepare(Rac1ArtLevel.NOVALIS, new Rac1LevelSky(BACKDROP, false,
+                List.of(), List.of(), NO_FX)));
+    }
+
+    @Test
+    void exactScopeAndResourceEpochKeepStaleAndFailedResultsOut() {
+        var level = new Object();
+        var visit = new Rac1SkyVisit(level, 12);
+        assertTrue(visit.matches(level, 12));
+        assertFalse(visit.matches(new Object(), 12));
+        assertFalse(visit.matches(level, 13));
+        assertNull(visit.resident());
+        var stale = visit.preparation();
+        visit.tick(true);
+        visit.reload();
+        var plan = Rac1SkyPlan.prepare(Rac1ArtLevel.NOVALIS, new Rac1LevelSky(BACKDROP, false,
+                List.of(gouraud(128)), List.of(), NO_FX));
+        stale.complete(plan);
+        assertNull(visit.resident(), "a late result from before reload cannot publish");
+        assertEquals(4, visit.counter(0, false));
+        visit.preparation().complete(plan);
+        var resident = visit.resident();
+        assertNotNull(resident);
+        assertSame(resident, visit.resident());
+        assertTrue(visit.firstFrame());
+        visit.drawn();
+        assertFalse(visit.firstFrame());
+        visit.gpuFailed();
+        assertNull(visit.resident());
+        visit.reload();
+        assertTrue(visit.firstFrame());
+        visit.preparation().complete(plan);
+        assertNotSame(resident, visit.resident());
+        visit.close();
+        assertNull(new Rac1SkyVisit(level, 13).resident());
+    }
+
+    @Test
+    void onlyFullPositiveViewportIsSupported() {
+        assertTrue(Rac1SkyRender.fullViewport(1920, 1080, 1920, 1080));
+        assertFalse(Rac1SkyRender.fullViewport(1920, 1080, 960, 540));
+        assertFalse(Rac1SkyRender.fullViewport(0, 1080, 0, 1080));
+        assertFalse(Rac1SkyRender.fullViewport(1920, 0, 1920, 0));
+    }
+
+    private static Shell gouraud(int alpha) {
+        var color = new Rgba(255, 25, 173, alpha);
+        var cluster = new Cluster(SPHERE, VERTICES, new GouraudColors(List.of(color, color, color)),
+                List.of(new Face(0, 1, 2, 90)));
+        return new Shell(1, 0, List.of(cluster));
+    }
+
+    private static Cluster textured(List<Face> faces) {
+        var st = new TextureCoordinates(List.of(new ST(1024, 4096), new ST(5120, 2048), new ST(2048, 8192)));
+        return new Cluster(SPHERE, VERTICES, st, faces);
+    }
+}

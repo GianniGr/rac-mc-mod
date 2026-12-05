@@ -3,10 +3,12 @@ package com.github.giannigr.racmc.presentation.level;
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.games.rac1.asset.level.NovalisCrankArt;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelArt;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LevelImporter;
 import com.github.giannigr.racmc.platform.neoforge.client.RacMcClient;
 import com.github.giannigr.racmc.presentation.level.NovalisLevelDisplay.Status;
 import com.github.giannigr.racmc.presentation.client.render.Rac1WrenchItemRenderer;
+import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaManager;
 import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisExteriorWater;
 import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisWaterVolume;
@@ -17,17 +19,23 @@ import com.github.giannigr.racmc.levels.loading.LevelLoader.Game;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.LevelId;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.MediaMatch;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Slice;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
@@ -35,6 +43,7 @@ import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
@@ -45,6 +54,7 @@ import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix4f;
 
 /** Owns the one original exterior scene for the exact attached client level and verified selection. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
@@ -57,6 +67,7 @@ public final class Rac1LevelDisplay {
                     AridiaLevelPresentation.PROFILE, RilgarLevelPresentation.PROFILE)
                     .collect(Collectors.toUnmodifiableMap(Rac1LevelPresentation::dimension, Function.identity()));
     private static NovalisLevelRender render;
+    private static Rac1SkyVisit skyVisit;
 
     private Rac1LevelDisplay() {}
 
@@ -113,8 +124,14 @@ public final class Rac1LevelDisplay {
             return;
         }
         long generation = media.generation();
+        if (skyVisit == null || !skyVisit.matches(level, generation)) {
+            releaseSky();
+            skyVisit = new Rac1SkyVisit(level, generation);
+        } else {
+            skyVisit.tick(!client.isPaused() && level.tickRateManager().runsNormally());
+        }
         if (!LOAD.matches(level, generation)) {
-            retire();
+            releaseRender();
             startLoad(level, media, generation, presentation);
         }
     }
@@ -122,8 +139,46 @@ public final class Rac1LevelDisplay {
     private static void startLoad(ClientLevel level, Rac1MediaManager media, long generation,
                                   Rac1LevelPresentation presentation) {
         var liquid = NovalisExteriorWater.volume(level);
+        var sky = skyVisit.preparation();
         media.configuredPath().ifPresent(path ->
-                LOAD.start(level, generation, () -> prepare(presentation, media, path, generation, liquid)));
+                LOAD.start(level, generation, () -> {
+                    try {
+                        return prepare(presentation, media, path, generation, liquid, sky);
+                    } finally {
+                        sky.complete(null);
+                    }
+                }));
+    }
+
+    /** Called only from the guarded NORMAL branch of the client LevelRenderer. */
+    public static boolean replaceVanillaSky(LevelRenderer renderer, ClientLevel level, Camera camera,
+                                            Matrix4f view, Matrix4f projection, float partialTick) {
+        var visit = skyVisit;
+        if (visit == null || LOAD.isClosed()) return false;
+        var client = Minecraft.getInstance();
+        var media = RacMcClient.media();
+        long generation = media.generation();
+        if (renderer != client.levelRenderer || camera != client.gameRenderer.getMainCamera()
+                || client.level != level || !visit.matches(level, generation) || !mediaAvailable(media)
+                || presentation(level) == null) return false;
+        var shader = Rac1SkyShader.program();
+        var vanilla = GameRenderer.getPositionShader();
+        // Only the stock rendering path is supported. Preserve an installed shader-pack renderer's sky.
+        if (shader == null || vanilla == null || RenderSystem.getShader() != vanilla
+                || ModList.get().isLoaded("iris") || ModList.get().isLoaded("oculus")) return false;
+        var resident = visit.resident();
+        if (resident == null) return false;
+        try {
+            long counter = visit.counter(partialTick, client.isPaused() || !level.tickRateManager().runsNormally());
+            if (resident.draw(client.getMainRenderTarget(), shader, vanilla, view, projection, counter, visit.firstFrame())) {
+                visit.drawn();
+                return true;
+            }
+        } catch (RuntimeException failure) {
+            visit.gpuFailed();
+            LogUtils.getLogger().warn("Original sky for {} is unavailable.", level.dimension().location(), failure);
+        }
+        return false;
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -171,8 +226,12 @@ public final class Rac1LevelDisplay {
         var media = RacMcClient.media();
         long generation = media.generation();
         var presentation = presentation(level);
-        if (presentation == null || !current(level, media, generation)) {
+        if (presentation == null || !mediaAvailable(media)) {
             retire();
+            return;
+        }
+        if (!current(level, media, generation)) {
+            releaseRender();
             return;
         }
         var renderer = event.getLevelRenderer();
@@ -184,6 +243,8 @@ public final class Rac1LevelDisplay {
         }
         var shader = NovalisLevelShader.program();
         if (shader == null) {
+            // #126 may cancel and restart terrain work; let this visit's independent sky result settle first.
+            if (skyVisit != null && !skyVisit.preparation().isDone()) return;
             if (LOAD.programMissing(level, generation)) {
                 releaseRender();
             }
@@ -247,7 +308,11 @@ public final class Rac1LevelDisplay {
             RETURN.clear();
             LOAD.close();
         } finally {
-            releaseRender();
+            try {
+                releaseSky();
+            } finally {
+                releaseRender();
+            }
         }
     }
 
@@ -258,6 +323,7 @@ public final class Rac1LevelDisplay {
         @SubscribeEvent public static void shaders(RegisterShadersEvent event) {
             if (!LOAD.isClosed()) {
                 NovalisLevelShader.register(event);
+                Rac1SkyShader.register(event);
             }
         }
 
@@ -270,7 +336,12 @@ public final class Rac1LevelDisplay {
 
         @SubscribeEvent public static void reload(RegisterClientReloadListenersEvent event) {
             if (!LOAD.isClosed()) {
-                event.registerReloadListener((ResourceManagerReloadListener) resources -> logout(null));
+                event.registerReloadListener((ResourceManagerReloadListener) resources -> {
+                    RETURN.clear();
+                    LOAD.invalidate();
+                    if (skyVisit != null) skyVisit.reload();
+                    releaseRender();
+                });
             }
         }
     }
@@ -286,14 +357,17 @@ public final class Rac1LevelDisplay {
 
     static NovalisLevelScene prepare(Rac1LevelPresentation presentation, Rac1MediaManager media,
                                      Path path, long generation) throws Exception {
-        return prepare(presentation, media, path, generation, null);
+        return prepare(presentation, media, path, generation, null, null);
     }
 
+    private record ImportedArt(Rac1LevelArt art, @Nullable NovalisCrankArt cranks, @Nullable NovalisCrankAudio cues) {}
+
     private static NovalisLevelScene prepare(Rac1LevelPresentation presentation, Rac1MediaManager media,
-            Path path, long generation, @Nullable NovalisWaterVolume liquid) throws Exception {
+            Path path, long generation, @Nullable NovalisWaterVolume liquid,
+            @Nullable CompletableFuture<Rac1SkyPlan> sky) throws Exception {
         var match = new MediaMatch(Optional.empty(), generation);
         try (var lease = LevelLoader.openRac1(media, path, match)) {
-            return LevelLoader.loadLevel(LevelId.rac1(presentation.artLevel()), Game.RAC1, Slice.CLIENT_ART,
+            var imported = LevelLoader.loadLevel(LevelId.rac1(presentation.artLevel()), Game.RAC1, Slice.CLIENT_ART,
                     lease, match, () -> generation == media.generation() && mediaAvailable(media), source -> {
                         var novalis = source.level() == Rac1ArtLevel.NOVALIS
                                 ? Rac1LevelImporter.loadNovalisVisit(source.lease()) : null;
@@ -302,10 +376,33 @@ public final class Rac1LevelDisplay {
                                 || art.generation() != generation) {
                             throw new IOException("Level scene identity does not match the request.");
                         }
-                        return Data.of(NovalisLevelScene.prepare(presentation.hooks().selectArt(art),
-                                presentation.sourceToWorld(), presentation.blocksPerUnit(), presentation.hooks(),
-                                novalis == null ? null : novalis.cranks(), novalis == null ? null : novalis.cues(), liquid));
+                        return Data.of(new ImportedArt(art, novalis == null ? null : novalis.cranks(),
+                                novalis == null ? null : novalis.cues()));
                     }).data().value();
+            if (sky != null && !sky.isDone()) {
+                Rac1SkyPlan plan = null;
+                try {
+                    var sourceSky = imported.art().sky().orElse(null);
+                    if (sourceSky != null) plan = Rac1SkyPlan.prepare(imported.art().level(), sourceSky);
+                } catch (RuntimeException failure) {
+                    LogUtils.getLogger().warn("Could not prepare original level sky for {}.",
+                            presentation.dimension().location(), failure);
+                }
+                checkPrepared(lease, media, generation);
+                sky.complete(plan);
+            }
+            var scene = NovalisLevelScene.prepare(presentation.hooks().selectArt(imported.art()),
+                    presentation.sourceToWorld(), presentation.blocksPerUnit(), presentation.hooks(),
+                    imported.cranks(), imported.cues(), liquid);
+            checkPrepared(lease, media, generation);
+            return scene;
+        }
+    }
+
+    private static void checkPrepared(Rac1MediaLease lease, Rac1MediaManager media, long generation) throws IOException {
+        lease.checkValid();
+        if (Thread.currentThread().isInterrupted() || generation != media.generation() || !mediaAvailable(media)) {
+            throw new InterruptedIOException("Level load request retired or cancelled");
         }
     }
 
@@ -314,7 +411,17 @@ public final class Rac1LevelDisplay {
             return;
         }
         LOAD.invalidate();
-        releaseRender();
+        try {
+            releaseSky();
+        } finally {
+            releaseRender();
+        }
+    }
+
+    private static void releaseSky() {
+        try (var retired = skyVisit) {
+            skyVisit = null;
+        }
     }
 
     private static void releaseRender() {
