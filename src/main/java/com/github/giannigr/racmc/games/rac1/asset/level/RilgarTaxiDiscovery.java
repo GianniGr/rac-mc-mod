@@ -18,7 +18,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 
-/** Structural class-998 census and NTSC-U archive-05 route resolution. Owns no live taxis. */
+/** Structural class-998 census and verified RaC1 archive-05 route resolution. Owns no live taxis. */
 public final class RilgarTaxiDiscovery {
     public static final int CLASS_ID = 998;
     private static final int BRANCH_STOP = 2;
@@ -70,7 +70,8 @@ public final class RilgarTaxiDiscovery {
     }
 
     // Lombyte 5497cf4: L05 taxi.c:204–222,248–353 and taxi_path.c:72–91 provide the class semantics.
-    public static Result resolveNtsc(Rac1Gameplay gameplay, Inputs inputs) {
+    // OpenRAC 84bd565 matches the US and PAL route callbacks; verified L05 tables bind class 998 in both.
+    public static Result resolve(Rac1Gameplay gameplay, Inputs inputs) {
         return discover(gameplay, Optional.of(inputs));
     }
 

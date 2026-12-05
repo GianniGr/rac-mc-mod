@@ -13,7 +13,6 @@ import com.github.giannigr.racmc.games.rac1.asset.level.RilgarTaxiDiscovery.Serv
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarTaxiDiscovery.ServiceId;
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarTaxiRailSource;
 import com.github.giannigr.racmc.games.rac1.disc.DiscFormatException;
-import com.github.giannigr.racmc.games.rac1.iso.Rac1DiscRevision;
 import com.github.giannigr.racmc.games.rac1.wad.WadFormatException;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Coverage;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Data;
@@ -86,20 +85,11 @@ public final class RilgarTaxiServices {
         if (source.level() != Rac1ArtLevel.RILGAR_RACE_COURSE || !profile.level().equals(RilgarRaceCourse.LEVEL)) {
             throw new IllegalArgumentException("Rilgar taxi discovery requires the Rilgar source and profile");
         }
-        var gameplay = source.gameplay();
-        boolean ntsc = source.lease().revision() == Rac1DiscRevision.NTSC_U_V1_00;
-        var discovery = ntsc ? RilgarTaxiDiscovery.resolveNtsc(gameplay, inputs)
-                : RilgarTaxiDiscovery.censusOwners(gameplay);
-        String scopeDetail = ntsc ? "Visit/mission mapping and runtime admission are unproven"
-                : "PAL owner lists are staged structurally; callback and visit equivalence remain unproven";
-        return stage(discovery, profile, scopeDetail);
-    }
-
-    private static Data<Staged> stage(RilgarTaxiDiscovery.Result discovery, OriginalCollisionProfile profile,
-                                      String scopeDetail) {
+        var discovery = RilgarTaxiDiscovery.resolve(source.gameplay(), inputs);
         var services = new LinkedHashMap<ServiceKey, Service>();
         var coverage = new ArrayList<Coverage>();
-        coverage.add(new Coverage("class-998", Support.UNRESOLVED, scopeDetail));
+        coverage.add(new Coverage("class-998", Support.UNRESOLVED,
+                "Visit/mission mapping and runtime admission are unproven"));
         for (var service : discovery.services()) {
             String scope = "class-998/group/" + service.id().ownerGroup();
             services.put(new ServiceKey(profile.level().location(), profile.version(), service.id()), service);

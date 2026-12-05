@@ -332,7 +332,7 @@ final class RilgarTaxiDiscoveryTest {
         }
 
         private RilgarTaxiDiscovery.Result resolve(Inputs inputs) throws AssetFormatException {
-            return RilgarTaxiDiscovery.resolveNtsc(Rac1Gameplay.decode(bytes, ROWS), inputs);
+            return RilgarTaxiDiscovery.resolve(Rac1Gameplay.decode(bytes, ROWS), inputs);
         }
     }
 }
