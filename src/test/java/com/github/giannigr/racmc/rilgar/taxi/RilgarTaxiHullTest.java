@@ -84,6 +84,34 @@ final class RilgarTaxiHullTest {
         assertEquals(TriangleSweep.Status.CONTACT, result.baked().status());
     }
 
+    @Test
+    void actorWithinTheCabEnvelopeOnlyBlocksWhenTheMovingHullReachesIt() throws Exception {
+        var source = fixture();
+        var hull = RilgarTaxiHull.decode(source.array(), digest(source));
+        var from = new Pose(new Vec3(-.25, 0, 0), 0);
+        var to = new Pose(new Vec3(.25, 0, 0), 0);
+        var step = new Segment(from, to, 0);
+        var besideDeck = new AABB(-.2, .15, -.2, .2, .85, .2);
+        var inFrontOfFace = new AABB(1, .2, -.2, 1.1, .8, .2);
+        assertTrue(hull.sweptEnvelope(step).intersects(besideDeck));
+        assertFalse(hull.hitsActor(step, besideDeck));
+        assertTrue(hull.hitsActor(step, inFrontOfFace));
+        assertFalse(hull.hitsActor(new Segment(from, from, 0), inFrontOfFace));
+    }
+
+    @Test
+    void rotatingCabStillChecksContactBetweenItsAcceptedEndpoints() throws Exception {
+        var source = fixture();
+        var hull = RilgarTaxiHull.decode(source.array(), digest(source));
+        var from = new Pose(Vec3.ZERO, 0);
+        var to = new Pose(Vec3.ZERO, 90);
+        var body = new AABB(.67, .2, .67, .73, .8, .73);
+        assertFalse(hull.pose(from).solid().overlaps(body));
+        assertFalse(hull.pose(to).solid().overlaps(body));
+        assertTrue(hull.pose(new Pose(Vec3.ZERO, 45)).solid().overlaps(body));
+        assertTrue(hull.hitsActor(new Segment(from, to, 90), body));
+    }
+
     /** Synthetic triangles only. IDs 24/42 mimic a distinct walkable face and non-deck blocker. */
     private static ByteBuffer fixture() {
         var buffer = ByteBuffer.allocate(FACES + 48 * 4).order(ByteOrder.LITTLE_ENDIAN);

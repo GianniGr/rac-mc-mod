@@ -142,14 +142,38 @@ public final class RilgarTaxiHull {
         return pose(interval.from()).bounds().minmax(pose(interval.to()).bounds()).inflate(margin + 1e-7, 0, margin + 1e-7);
     }
 
+    /** Test an actor against the moving hull after the wide swept-envelope query. */
+    boolean hitsActor(Segment interval, AABB body) {
+        var from = interval.from();
+        var to = interval.to();
+        double turn = signedTurn(interval);
+        double mid = from.yaw() + turn * .5;
+        var middleYaw = (float) mid;
+        var startOrientation = pose(new Pose(from.pivot(), middleYaw));
+        // Every yaw sample stays within this distance of the midpoint orientation.
+        // Sweep with the exact pivot translation, using that bound to cover the continuous turn.
+        double halfArc = Math.toRadians(Math.abs(turn) * .5 + Math.abs(mid - middleYaw));
+        double margin = 2 * radius * Math.sin(halfArc * .5);
+        var relativeStep = from.pivot().subtract(to.pivot());
+        var contact = startOrientation.solid().sweep(body.inflate(margin, 0, margin), relativeStep);
+        if (contact.embedded() || contact.contact().filter(hit -> hit.fraction() < 1).isPresent()) return true;
+
+        // The surface query cannot see a body that started wholly inside a closed shell.
+        if (turn != 0) startOrientation = pose(from);
+        if (!startOrientation.bounds().minmax(body).equals(startOrientation.bounds())) return false;
+        var center = body.getCenter();
+        double height = startOrientation.bounds().getYsize() + 1;
+        return startOrientation.solid().clip(center, center.add(0, height, 0)).isPresent()
+                && startOrientation.solid().clip(center, center.add(0, -height, 0)).isPresent();
+    }
+
     record Sweep(int cabFace, TriangleSweep.Result baked) {}
 
     /** The shared segment's linear pivot and signed yaw, not a reconstruction of stock bob or bank. */
     Sweep sweep(TriangleSweep baked, Segment interval) {
         var from = interval.from();
         var to = interval.to();
-        double correction = Mth.wrapDegrees((double) to.yaw() - from.yaw() - interval.signedTurn());
-        double turn = Math.toRadians(interval.signedTurn() + correction);
+        double turn = Math.toRadians(signedTurn(interval));
         double start = Math.toRadians(from.yaw());
         double speed = to.pivot().distanceTo(from.pivot()) + radius * Math.abs(turn);
         Sweep unresolved = null;
@@ -162,6 +186,11 @@ public final class RilgarTaxiHull {
             }
         }
         return unresolved;
+    }
+
+    private static double signedTurn(Segment interval) {
+        return interval.signedTurn() + Mth.wrapDegrees(
+                (double) interval.to().yaw() - interval.from().yaw() - interval.signedTurn());
     }
 
     private static Triangle rotate(Triangle face, Vec3 pivot, double angle) {

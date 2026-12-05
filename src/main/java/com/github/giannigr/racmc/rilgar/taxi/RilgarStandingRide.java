@@ -191,9 +191,10 @@ public final class RilgarStandingRide implements RilgarStandingLink.Geometry, Au
             if (BlockPos.betweenClosedStream(envelope.deflate(1e-7))
                     .anyMatch(pos -> !level.getFluidState(pos).isEmpty())) return Status.BLOCKED;
             if (!level.getEntities(cab, envelope, actor -> actor != counterpart && TaxiRiders.occupant(actor)
-                    && !riders.contains(actor)).isEmpty()
+                    && !riders.contains(actor) && hull.hitsActor(segment, actor.getBoundingBox())).isEmpty()
                     || level.players().stream().anyMatch(player -> TaxiRiders.occupant(player) && !riders.contains(player)
-                            && player.getBoundingBox().intersects(envelope))) return Status.BLOCKED;
+                            && player.getBoundingBox().intersects(envelope)
+                            && hull.hitsActor(segment, player.getBoundingBox()))) return Status.BLOCKED;
             for (var surface : MovingTriangleViews.candidates(level, envelope)) {
                 if (ownSurface(surface, cab) || ownSurface(surface, counterpart)) continue;
                 if (surface.mesh() == null) return Status.UNAVAILABLE;

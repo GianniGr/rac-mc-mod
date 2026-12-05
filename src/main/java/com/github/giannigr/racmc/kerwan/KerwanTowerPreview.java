@@ -235,15 +235,24 @@ public final class KerwanTowerPreview {
         }
         var nearby = level.getEntities(view, sweep.inflate(1, .2, 1), KerwanTowerPreview::occupies);
         var riders = nearby.stream().filter(actor -> rider(level, baked, current, actor)).toList();
-        if (nearby.stream().anyMatch(actor -> !riders.contains(actor)
-                && hullBlocks(current, actor.getBoundingBox(), step))
-                || riders.stream().anyMatch(actor -> !clearCarry(level, baked, district, deck, actor, step))) {
+        var contacts = nearby.stream().filter(actor -> !riders.contains(actor)
+                && hullBlocks(current, actor.getBoundingBox(), step)).toList();
+        var pushed = PlatformSweep.sidePushes(level, view, step, contacts, riders,
+                body -> hullBlocks(current, body, Vec3.ZERO), KerwanTowerPreview::occupies,
+                surface -> surface.identity().placement() == route.row());
+        if (pushed == null || pushed.stream().anyMatch(player -> !readyToCarry(district, player))) {
+            deck.hold("actor clearance");
+            return;
+        }
+        var moved = new ArrayList<>(riders);
+        moved.addAll(pushed);
+        if (riders.stream().anyMatch(actor -> !clearCarry(level, baked, district, deck, (ServerPlayer) actor, step, moved))) {
             deck.hold("actor clearance");
             return;
         }
         deck.held = null;
         deck.tick = nextTick;
-        view.publishAcceptedPose(next, step, riders);
+        view.publishAcceptedPose(next, step, riders, pushed);
     }
 
     private static boolean anotherDeckAt(District district, Deck deck, TriangleMesh.Placed from, Vec3 step) {
@@ -331,12 +340,15 @@ public final class KerwanTowerPreview {
                 .allMatch(chunk -> level.areEntitiesLoaded(chunk.toLong()));
     }
 
-    private static boolean clearCarry(ServerLevel level, TriangleMesh baked, District district, Deck own,
-                                      Entity actor, Vec3 step) {
-        var player = (ServerPlayer) actor;
+    private static boolean readyToCarry(District district, ServerPlayer player) {
         var viewer = district.viewers().get(player);
-        if (viewer == null || !viewer.ready || !(player.connection instanceof PlatformMovement movement)
-                || !player.connection.isAcceptingMessages() || !movement.canCarryOnPlatform()) return false;
+        return viewer != null && viewer.ready && player.connection instanceof PlatformMovement movement
+                && player.connection.isAcceptingMessages() && movement.canCarryOnPlatform();
+    }
+
+    private static boolean clearCarry(ServerLevel level, TriangleMesh baked, District district, Deck own,
+                                      ServerPlayer player, Vec3 step, List<Entity> moved) {
+        if (!readyToCarry(district, player)) return false;
         var body = player.getBoundingBox().minmax(player.getDimensions(Pose.STANDING).makeBoundingBox(player.position()));
         var area = body.expandTowards(step);
         var blocks = NovalisTerrainSupport.loadedBlocks(level, area.inflate(1));
@@ -347,7 +359,7 @@ public final class KerwanTowerPreview {
             if (shape.toAabbs().stream().anyMatch(box -> PlatformSweep.hits(body, step, box))) return false;
         }
         if (level.getEntities(player, area, KerwanTowerPreview::occupies).stream()
-                .anyMatch(other -> PlatformSweep.hits(body, step, other.getBoundingBox()))) return false;
+                .anyMatch(other -> !moved.contains(other) && PlatformSweep.hits(body, step, other.getBoundingBox()))) return false;
         return district.decks().stream().noneMatch(other -> other != own && other.view != null
                 && !other.view.isRemoved() && blocked(other.route.at(other.view.position()).sweep(body, step)));
     }
