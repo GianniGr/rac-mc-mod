@@ -13,6 +13,9 @@ import com.github.giannigr.racmc.levels.loading.LevelLoader.Support;
 import com.github.giannigr.racmc.levels.loading.LiftImportSpec;
 import com.github.giannigr.racmc.levels.loading.LiftImportSpec.Extent;
 import com.github.giannigr.racmc.levels.loading.LiftImportSpec.Point;
+import com.google.common.hash.HashCode;
+import com.google.common.hash.Hasher;
+import com.google.common.hash.Hashing;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -81,7 +84,7 @@ public final class Rac1LiftSources {
 
     /** Raw PVAR operands and bounded link evidence; native rider work words are not world state. */
     public record CylinderControl(int cylinderWord, int startupWord, List<Integer> riderWords,
-                                  LinkState linkState, Optional<Cylinder> cylinder) {
+                                  LinkState linkState, Optional<Cylinder> cylinder, String parameterDigest) {
         public CylinderControl { riderWords = List.copyOf(riderWords); }
     }
 
@@ -134,7 +137,8 @@ public final class Rac1LiftSources {
         }
 
         /**
-         * Offer only the exact selected row/class/identity and scan area to the owner's fit check.
+         * Offer only the exact selected row/class/identity and scan area to the owner's fit check,
+         * with the immutable authored evidence from this scan.
          * The exact source sweep must enclose both dock pivots and stay in the selected area.
          */
         public <T> Optional<T> admit(MemberSpec selected, Extent selectedArea, Extent exactSweep,
@@ -180,6 +184,7 @@ public final class Rac1LiftSources {
                                Family family) {
         var source = member(namespace, placement);
         var spawn = data.spawnOperands(placement.row());
+        int rootedOperand = data.rootedOperand(placement.row());
         var pivot = point(placement.pivot());
         var witnesses = new ArrayList<Extent>();
         witnesses.add(new Extent(pivot, pivot));
@@ -196,7 +201,8 @@ public final class Rac1LiftSources {
         } else if (family == Family.CYLINDER_651) {
             checkTransform(placement, problems);
             control = cylinderControl(data, placement.parameterIndex(), problems);
-            candidate = control.flatMap(value -> vertical(source, pivot, value, witnesses, problems));
+            candidate = control.flatMap(value -> vertical(source, placement, spawn, rootedOperand,
+                    value, witnesses, problems));
         } else if (family.minimumBytes != 0) {
             var collector = new Witnesses(data, witnesses, links);
             inspectOtherControl(data, placement, family, collector, problems);
@@ -209,7 +215,7 @@ public final class Rac1LiftSources {
         }
         var observed = witnesses.stream().reduce(Extent::union).orElseThrow();
         if (!problems.isEmpty()) candidate = Optional.empty();
-        return new Row(source, family, placement, spawn, data.rootedOperand(placement.row()), group, control, links,
+        return new Row(source, family, placement, spawn, rootedOperand, group, control, links,
                 observed, problems, candidate);
     }
 
@@ -268,14 +274,15 @@ public final class Rac1LiftSources {
             }
             if (cylinder.isEmpty()) problems.add(Problem.CYLINDER_UNRESOLVED);
             if (startup == 0) problems.add(Problem.SPECIAL_START_CONTROL);
-            return Optional.of(new CylinderControl(link, startup, rider, state, cylinder));
+            return Optional.of(new CylinderControl(link, startup, rider, state, cylinder, pvar.sha256()));
         } catch (AssetFormatException invalid) {
             problems.add(Problem.PARAMETERS_UNRESOLVED);
             return Optional.empty();
         }
     }
 
-    private static Optional<LiftImportSpec> vertical(MemberSpec source, Point pivot, CylinderControl control,
+    private static Optional<LiftImportSpec> vertical(MemberSpec source, Moby placement, SpawnOperands spawn,
+                                                      int rootedOperand, CylinderControl control,
                                                       List<Extent> witnesses, List<Problem> problems) {
         if (control.cylinder().isEmpty()) return Optional.empty();
         var cylinder = control.cylinder().orElseThrow();
@@ -309,12 +316,33 @@ public final class Rac1LiftSources {
             problems.add(Problem.CYLINDER_SHAPE_UNSUPPORTED);
             return Optional.empty();
         }
-        var lower = new Point(pivot.x(), pivot.y(), lowZ);
-        var upper = new Point(pivot.x(), pivot.y(), highZ);
+        var lower = new Point(placement.pivot().x(), placement.pivot().y(), lowZ);
+        var upper = new Point(placement.pivot().x(), placement.pivot().y(), highZ);
         witnesses.add(new Extent(lower, upper));
         var observed = witnesses.stream().reduce(Extent::union).orElseThrow();
         return Optional.of(new LiftImportSpec(source, lower, upper, LiftImportSpec.Dock.UPPER,
-                LiftImportSpec.Departure.RIDER_OR_OPPOSITE_DOCK, observed));
+                LiftImportSpec.Departure.RIDER_OR_OPPOSITE_DOCK, observed,
+                authoredFitDigest(placement, spawn, rootedOperand, control, cylinder)));
+    }
+
+    private static String authoredFitDigest(Moby placement, SpawnOperands spawn, int rootedOperand,
+                                            CylinderControl control, Cylinder cylinder) {
+        var hash = Hashing.sha256().newHasher().putUnencodedChars("rac1-lift-651-authored-v1")
+                .putFloat(placement.scale()).putInt(placement.mode()).putInt(placement.rootedWord())
+                .putInt(rootedOperand).putInt(placement.groupIndex()).putInt(placement.parameterIndex())
+                .putInt(spawn.missionWord()).putInt(spawn.flags()).putInt(spawn.beforeBranchWord())
+                .putInt(spawn.afterBranchWord());
+        hashPoint(hash, placement.pivot());
+        hashPoint(hash, placement.rotation());
+        // Bind the index even when both referenced records have identical bytes. PVAR bytes
+        // include all serialized control operands; they are evidence, never runtime rider state.
+        return hash.putInt(control.cylinderWord()).putInt(control.startupWord())
+                .putBytes(HashCode.fromString(control.parameterDigest()).asBytes())
+                .putBytes(HashCode.fromString(cylinder.sha256()).asBytes()).hash().toString();
+    }
+
+    private static void hashPoint(Hasher hash, Rac1Gameplay.Point point) {
+        hash.putFloat(point.x()).putFloat(point.y()).putFloat(point.z());
     }
 
     private static boolean nonsingular(Rac1Gameplay.Axes axes) {

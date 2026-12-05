@@ -26,6 +26,28 @@ public class Rac1LiftSourcesTest {
         return gameplay(fixture());
     }
 
+    public enum AuthoredChange { YAW, SCALE, PIVOT_Z, CYLINDER_LINK, CYLINDER_RECORD, STARTUP, BRANCH, PARAMETERS }
+
+    public static Rac1Gameplay alteredFirstLift(AuthoredChange change) throws Exception {
+        var fixture = fixture();
+        int first = placement(17);
+        switch (change) {
+            case YAW -> fixture.putFloat(first + 0x44, 1);
+            case SCALE -> fixture.putFloat(first + 0x1c, 1.5f);
+            case PIVOT_Z -> fixture.putFloat(first + 0x38, 33.125f);
+            case CYLINDER_LINK -> {
+                fixture.putInt(CYLINDERS, 4);
+                volume(fixture, 3, 10, 11, 30, 3);
+                fixture.putInt(pvar(0) + 0xa0, 3); // A different record with identical bytes.
+            }
+            case CYLINDER_RECORD -> fixture.putFloat(cylinder(1) + 0x78, .5f);
+            case STARTUP -> fixture.putInt(pvar(0) + 0xa4, 9);
+            case BRANCH -> fixture.putInt(first + 0x14, 457);
+            case PARAMETERS -> fixture.putInt(pvar(0) + 4, 1);
+        }
+        return gameplay(fixture);
+    }
+
     public static Rac1Gameplay denseLiftCensus() throws Exception {
         var fixture = fixture();
         for (int row = 0; row < ROW_COUNT; row++) {
@@ -292,7 +314,8 @@ public class Rac1LiftSourcesTest {
     @Test
     void fitAdmissionRequiresTheSelectedSourceAndExactAreaAndSweepBeforeCallingOwner() throws Exception {
         var scan = scan(fixture());
-        var source = scan.candidates().getFirst().source();
+        var expected = scan.candidates().getFirst();
+        var source = expected.source();
         var sweep = area(9, 10, 27, 11, 12, 34);
         LiftImportSpec.ExactFit<String> shouldNotCall = (candidate, extent) -> fail("fit called for a denied request");
         assertTrue(scan.admit(source, area(0, 0, 20, 49, 50, 70), sweep, shouldNotCall).isEmpty());
@@ -304,7 +327,7 @@ public class Rac1LiftSourcesTest {
         assertTrue(scan.admit(row(scan, 4).source(), AREA, sweep, shouldNotCall).isEmpty());
         assertTrue(scan.admit(source, AREA, sweep, (candidate, extent) -> Optional.empty()).isEmpty());
         assertEquals(Optional.of("verified"), scan.admit(source, AREA, sweep, (candidate, extent) -> {
-            assertEquals(source, candidate.source());
+            assertSame(expected, candidate);
             assertEquals(sweep, extent);
             return Optional.of("verified");
         }));

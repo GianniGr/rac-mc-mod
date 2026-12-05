@@ -15,8 +15,9 @@ import com.github.giannigr.racmc.levels.loading.LiftImportSpec;
 import com.github.giannigr.racmc.levels.loading.LiftImportSpec.Extent;
 import com.github.giannigr.racmc.levels.loading.LiftImportSpec.Point;
 import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisMeshContacts;
+import com.google.common.hash.HashCode;
+import com.google.common.hash.Hasher;
 import com.google.common.hash.Hashing;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -80,7 +81,7 @@ public final class ControlledLiftInstall {
         }
     }
 
-    /** Independently fitted cap, adjacent grounded dock witnesses and cadence, all bound to one source row. */
+    /** Independently fitted cap, adjacent grounded docks and cadence. Both proofs bind the scan's authored evidence. */
     public record Approval(MemberSpec source, NovalisCollisionIdentity collision, Extent area, Extent sweep,
                            double capHalfWidth, double capDepth, double capAbovePivot,
                            Point lowerFooting, Point upperFooting, int travelTicks, int rampTicks,
@@ -253,13 +254,45 @@ public final class ControlledLiftInstall {
 
     /** Stable proof identity; no lease, Level instance, entity UUID, or other transient view state. */
     static String layoutDigest(LiftImportSpec source, Approval approval, Layout layout, OriginalCollisionProfile profile) {
-        return Hashing.sha256().hashString(String.join("\n", "racmc-controlled-lift-v1", profile.level().location().toString(),
-                Integer.toString(approval.collision().profile()), approval.collision().digest(),
-                layout.archive.toString(), layout.worldAtSourceZero.toString(), Double.toHexString(layout.scale),
-                source.toString(), approval.area().toString(), approval.sweep().toString(),
-                Double.toHexString(approval.capHalfWidth()), Double.toHexString(approval.capDepth()),
-                Double.toHexString(approval.capAbovePivot()), approval.lowerFooting().toString(), approval.upperFooting().toString(),
-                Integer.toString(approval.travelTicks()), Integer.toString(approval.rampTicks())), StandardCharsets.UTF_8)
-                .toString();
+        var key = source.source().source();
+        var namespace = key.namespace();
+        var hash = Hashing.sha256().newHasher().putUnencodedChars("racmc-controlled-lift-v2");
+        hashText(hash, profile.level().location().toString());
+        hash.putInt(approval.collision().profile())
+                .putBytes(HashCode.fromString(approval.collision().digest()).asBytes());
+        hashArchive(hash, layout.archive);
+        hashArchive(hash, namespace.level());
+        hashText(hash, namespace.verifiedEdition());
+        hash.putInt(key.version()).putInt(key.row()).putInt(source.source().classId())
+                .putInt(source.source().spawnIdentityWord())
+                .putBytes(HashCode.fromString(source.authoredFitDigest()).asBytes())
+                .putDouble(layout.worldAtSourceZero.x).putDouble(layout.worldAtSourceZero.y)
+                .putDouble(layout.worldAtSourceZero.z).putDouble(layout.scale);
+        hashPoint(hash, source.lower());
+        hashPoint(hash, source.upper());
+        hashText(hash, source.initialDock().name());
+        hashText(hash, source.departure().name());
+        hash.putDouble(source.departure().horizontalRange()).putDouble(source.departure().heightTolerance());
+        for (var extent : List.of(source.witnessExtent(), approval.area(), approval.sweep())) {
+            hashPoint(hash, extent.min());
+            hashPoint(hash, extent.max());
+        }
+        hashPoint(hash, approval.lowerFooting());
+        hashPoint(hash, approval.upperFooting());
+        return hash.putDouble(approval.capHalfWidth()).putDouble(approval.capDepth()).putDouble(approval.capAbovePivot())
+                .putInt(approval.travelTicks()).putInt(approval.rampTicks()).hash().toString();
+    }
+
+    private static void hashText(Hasher hash, String value) {
+        hash.putInt(value.length()).putUnencodedChars(value);
+    }
+
+    private static void hashArchive(Hasher hash, LevelId archive) {
+        hashText(hash, archive.game().name());
+        hash.putInt(archive.number());
+    }
+
+    private static void hashPoint(Hasher hash, Point point) {
+        hash.putDouble(point.x()).putDouble(point.y()).putDouble(point.z());
     }
 }

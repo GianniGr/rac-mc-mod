@@ -19,7 +19,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.SectionPos;
@@ -279,32 +278,51 @@ public final class NovalisPlatforms extends SavedData {
             views.remove(id);
             view.discard();
         }
+        if (chunk == null || fit != null && (!level.isPositionEntityTicking(BlockPos.containing(top))
+                || !initialClear(level, fit))) return null;
         var deck = route.deck(top);
-        if (chunk == null || !PlatformSweep.loaded(level, deck) || !level.noBlockCollision(null, deck)
+        if ((fit == null && !PlatformSweep.loaded(level, deck)) || !level.noBlockCollision(null, deck)
                 || !NovalisMeshContacts.clear(level, deck)
                 || !level.getEntities((Entity) null, deck, NovalisPlatforms::body).isEmpty()) {
             return null;
         }
-        if (fit != null && (!level.isPositionEntityTicking(BlockPos.containing(top))
-                || !initialClear(fit, area -> PlatformSweep.loaded(level, area),
-                    area -> PlatformSweep.clear(level, null, area, Vec3.ZERO,
-                            obstacles(level, null, area, Vec3.ZERO, List.of()))))) return null;
         view = NovalisPlatformEntity.create(level, route, top);
         if (!level.addFreshEntity(view)) return null;
         views.put(id, view);
         return view;
     }
 
-    static boolean initialClear(ControlledLiftInstall.Fit fit, Predicate<AABB> loaded, Predicate<AABB> clear) {
-        return loaded.test(fit.sweep().minmax(fit.lowerDock()).minmax(fit.upperDock()))
-                && clear.test(fit.sweep()) && clear.test(fit.lowerDock()) && clear.test(fit.upperDock());
+    private static boolean initialClear(ServerLevel level, ControlledLiftInstall.Fit fit) {
+        var volumes = List.of(fit.sweep(), fit.lowerDock(), fit.upperDock());
+        return volumes.stream().allMatch(area -> controlledVolumeLoaded(level, area))
+                && volumes.stream().allMatch(area -> clearLoadedVolume(level, null, area, Vec3.ZERO, area,
+                        obstacles(level, null, area, Vec3.ZERO, List.of())));
+    }
+
+    private static boolean controlledVolumeLoaded(ServerLevel level, AABB area) {
+        if (area.minY < level.getMinBuildHeight() || area.maxY > level.getMaxBuildHeight()
+                || !level.getWorldBorder().isWithinBounds(area)) return false;
+        // A shaft spans chunk sections vertically, but chunk and entity-data availability are
+        // column-wide. Reuse the bounded X/Z check and native shape halo for each actual volume.
+        return PlatformSweep.loaded(level, new AABB(area.minX, 0, area.minZ, area.maxX, 1, area.maxZ));
+    }
+
+    private static boolean clearLoadedVolume(ServerLevel level, @Nullable Entity mover, AABB start, Vec3 step,
+                                             AABB swept, List<AABB> occupied) {
+        for (var shape : level.getBlockCollisions(mover, swept)) {
+            for (AABB obstacle : shape.toAabbs()) {
+                if (PlatformSweep.hits(start, step, obstacle)) return false;
+            }
+        }
+        return NovalisMeshContacts.clearSweep(level, start, step)
+                && occupied.stream().noneMatch(body -> PlatformSweep.hits(start, step, body));
     }
 
     private static PlatformMotion tickPlatform(ServerLevel level, PlatformRoute route, PlatformMotion state,
                                                 NovalisPlatformEntity view, @Nullable ControlledLiftInstall.Fit fit) {
         var top = view.position();
         var deck = view.getBoundingBox();
-        if (!PlatformSweep.loaded(level, deck)) return state;
+        if (!(fit == null ? PlatformSweep.loaded(level, deck) : controlledVolumeLoaded(level, deck))) return state;
         var riders = level.getEntities(view, deck.inflate(0, CONTACT, 0),
                 entity -> rider(entity, deck) && !staticFooting(level, entity));
         boolean boarding = riders.stream().anyMatch(ServerPlayer.class::isInstance);
@@ -364,9 +382,13 @@ public final class NovalisPlatforms extends SavedData {
         if (pushed == null) return false;
         var moved = new ArrayList<>(riders);
         moved.addAll(pushed);
-        if (!clearBodies(deck, riders, Entity::getBoundingBox, (entity, box) ->
-                PlatformSweep.clear(level, entity == null ? view : entity, box, step,
-                        obstacles(level, view, box, step, moved)))) return false;
+        if (!clearBodies(deck, riders, Entity::getBoundingBox, (entity, box) -> {
+            var mover = entity == null ? view : entity;
+            var occupied = obstacles(level, view, box, step, moved);
+            if (!controlled) return PlatformSweep.clear(level, mover, box, step, occupied);
+            var swept = box.expandTowards(step);
+            return controlledVolumeLoaded(level, swept) && clearLoadedVolume(level, mover, box, step, swept, occupied);
+        })) return false;
         view.publishAcceptedPose(nextTop, step, riders, pushed);
         return true;
     }

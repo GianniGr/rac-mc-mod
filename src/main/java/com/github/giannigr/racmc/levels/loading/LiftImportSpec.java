@@ -3,14 +3,20 @@ package com.github.giannigr.racmc.levels.loading;
 import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.MemberSpec;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
-/** Source-space motion for the supported nonrotating, rider-driven two-dock lift. */
+/** Source-space motion and authored fit evidence for a nonrotating, rider-driven two-dock lift. */
 public record LiftImportSpec(MemberSpec source, Point lower, Point upper, Dock initialDock,
-                             Departure departure, Extent witnessExtent) {
+                             Departure departure, Extent witnessExtent, String authoredFitDigest) {
+    private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
+
     public LiftImportSpec {
         Objects.requireNonNull(source);
         Objects.requireNonNull(initialDock);
         Objects.requireNonNull(departure);
+        if (!SHA256.matcher(authoredFitDigest).matches()) {
+            throw new IllegalArgumentException("Invalid authored lift fit digest");
+        }
         if (lower.x != upper.x || lower.y != upper.y || lower.z >= upper.z
                 || !witnessExtent.contains(lower) || !witnessExtent.contains(upper)) {
             throw new IllegalArgumentException("Invalid vertical lift travel");

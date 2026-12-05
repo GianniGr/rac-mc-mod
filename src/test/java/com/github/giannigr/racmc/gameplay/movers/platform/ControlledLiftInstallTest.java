@@ -13,6 +13,7 @@ import com.github.giannigr.racmc.gameplay.movers.platform.ControlledLiftInstall.
 import com.github.giannigr.racmc.gameplay.movers.platform.ControlledLiftInstall.Layout;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LiftSources;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LiftSourcesTest;
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1LiftSourcesTest.AuthoredChange;
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1StaticCollision.Result;
 import com.github.giannigr.racmc.levels.loading.EnemyEncounterContract.SourceNamespace;
 import com.github.giannigr.racmc.levels.loading.LevelLoader.Game;
@@ -22,22 +23,41 @@ import com.github.giannigr.racmc.levels.loading.LiftImportSpec;
 import com.github.giannigr.racmc.levels.loading.LiftImportSpec.Extent;
 import com.github.giannigr.racmc.levels.loading.LiftImportSpec.Point;
 import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisMeshContacts;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.UUID;
+import java.util.function.Predicate;
+import net.minecraft.SharedConstants;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.level.FullChunkStatus;
+import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.TickRateManager;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Abilities;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.storage.DimensionDataStorage;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import org.junit.jupiter.api.Test;
 
 class ControlledLiftInstallTest {
@@ -161,6 +181,155 @@ class ControlledLiftInstallTest {
     }
 
     @Test
+    void exactAuthoredInputsBindBothProofsAndSavedProgressEvenWhenTheFittedRouteIsIdentical() throws Exception {
+        var fixture = fixture();
+        var approval = fixture.approvals.getFirst();
+        var original = fixture.staged.fits().get(17);
+        var initial = PlatformMotion.atHome(original.route());
+        var accepted = NovalisPlatforms.stepControlled(original, initial, false, true, (top, delta) -> true);
+        var state = new NovalisPlatforms(fixture.staged.fits());
+        state.recordControlled(original, initial, accepted);
+        var stored = state.save(new CompoundTag(), null);
+
+        var same = ControlledLiftInstall.stage(fixture.scan, LAYOUT, PROFILE, IDENTITY, collision(floors()),
+                fixture.approvals);
+        assertEquals(accepted.progress(), NovalisPlatforms.loadControlled(stored, same.fits())
+                .controlledState(original.route()).progress());
+
+        for (var change : AuthoredChange.values()) {
+            var scan = Rac1LiftSources.scan(Rac1LiftSourcesTest.alteredFirstLift(change), NAMESPACE, fixture.scan.area());
+            var source = scan.candidates().getFirst();
+            assertEquals(original.source().source(), source.source(), change.name());
+            assertEquals(original.source().witnessExtent(), source.witnessExtent(), change.name());
+            assertEquals(original.source().lower(), source.lower(), change.name());
+            assertEquals(original.source().upper(), source.upper(), change.name());
+            assertNotEquals(original.source().authoredFitDigest(), source.authoredFitDigest(), change.name());
+            assertEquals(fixture.scan.candidates().getLast(), scan.candidates().getLast(), change.name());
+
+            var fresh = proved(source, approval);
+            for (var refused : List.of(approval, withProof(approval, approval.serverLayoutDigest(), fresh.clientLayoutDigest()),
+                    withProof(approval, fresh.serverLayoutDigest(), approval.clientLayoutDigest()))) {
+                var staged = ControlledLiftInstall.stage(scan, LAYOUT, PROFILE, IDENTITY, fixture.collision,
+                        List.of(refused, fixture.approvals.getLast()));
+                assertEquals(Set.of(41), staged.fits().keySet(), change.name());
+                assertReport(staged, 17, "EXACT_FIT_REFUSED");
+            }
+            var fit = assertOldProgressRefused(fixture, scan, fresh, stored, original);
+            assertEquals(original.route(), fit.route(), change.name());
+        }
+
+        var otherEdition = new SourceNamespace(ARCHIVE, "synthetic-verified-l02-alt");
+        var foreign = Rac1LiftSources.scan(Rac1LiftSourcesTest.twoLiftGameplay(), otherEdition, fixture.scan.area());
+        assertTrue(ControlledLiftInstall.stage(foreign, LAYOUT, PROFILE, IDENTITY, fixture.collision,
+                fixture.approvals).fits().isEmpty());
+        var foreignSource = foreign.candidates().getFirst();
+        assertEquals(original.source().authoredFitDigest(), foreignSource.authoredFitDigest());
+        assertOldProgressRefused(fixture, foreign, proved(foreignSource, approval), stored, original);
+    }
+
+    @Test
+    void attachedTallLiftWaitsForLoadedColumnsAndAFreeShaftThenSpawnsAndTraversesBothDocks() throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+
+        var fixture = fixture();
+        var source = fixture.scan.candidates().getLast();
+        var inputs = fixture.approvals.getLast();
+        // Put both exact footing witnesses across the chunk boundary from the cap and the shaft.
+        var approval = proved(source, new Approval(inputs.source(), IDENTITY, inputs.area(), inputs.sweep(),
+                inputs.capHalfWidth(), inputs.capDepth(), inputs.capAbovePivot(),
+                new Point(32.125, 22, 42.75), new Point(32.125, 22, 58.75),
+                inputs.travelTicks(), inputs.rampTicks(), null, null));
+        var faces = new ArrayList<Triangle>();
+        floor(faces, 32.125, 42.75, -22, .6);
+        floor(faces, 32.125, 58.75, -22, .6);
+        var collision = collision(faces);
+        var staged = ControlledLiftInstall.stage(fixture.scan, LAYOUT, PROFILE, IDENTITY, collision, List.of(approval));
+        assertEquals(Set.of(41), staged.fits().keySet(), staged.coverage().toString());
+        var fit = staged.fits().get(41);
+        assertEquals(16, fit.route().stop(true).y - fit.route().stop(false).y);
+        assertTrue(fit.sweep().getYsize() > 16);
+
+        var level = level(TickLevel.class);
+        level.chunks = allocate(TickChunks.class);
+        level.chunks.loaded = allocate(TickChunk.class);
+        level.border = new WorldBorder();
+        level.clock = new TickRateManager();
+        level.entities = new ArrayList<>();
+        level.data = new DimensionDataStorage(null, null, null) {
+            @Override @SuppressWarnings("unchecked")
+            public <T extends SavedData> T computeIfAbsent(SavedData.Factory<T> factory, String name) {
+                assertEquals("racmc_controlled_lifts", name);
+                if (level.saved == null) level.saved = (NovalisPlatforms) factory.constructor().get();
+                return (T) level.saved;
+            }
+        };
+        var caller = allocate(TickPlayer.class);
+        field(net.minecraft.world.entity.player.Player.class, "abilities").set(caller, new Abilities());
+        level.players = List.of(caller);
+        place(caller, new Vec3(70, 30, -22));
+        var unload = new LevelEvent.Unload(level);
+        try {
+            prepared(collision, staged).attach(level, false, false, false);
+            assertSame(fit.route(), NovalisPlatforms.route(level, 41));
+            level.chunks.missing = new ChunkPos(2, -2);
+            level.tickPlatforms();
+            level.assertUnspawned();
+            assertEquals(0, level.blockQueries, "Missing dock column must stop setup before collision reads");
+            level.chunks.missing = null;
+            level.entitiesLoading = new ChunkPos(2, -2);
+            level.tickPlatforms();
+            level.assertUnspawned();
+            assertEquals(0, level.blockQueries, "Block availability alone does not establish occupant clearance");
+            level.entitiesLoading = null;
+            level.ticking = false;
+            level.tickPlatforms();
+            level.assertUnspawned();
+            assertEquals(0, level.blockQueries);
+            level.ticking = true;
+
+            var occupant = allocate(TickPlayer.class);
+            place(occupant, new Vec3(27.4, 59, -22)); // Rider space above the cap at the upper end.
+            level.entities.add(occupant);
+            level.tickPlatforms();
+            level.assertUnspawned();
+            assertEquals(new Vec3(27.4, 59, -22), occupant.position());
+            level.entities.remove(occupant);
+
+            level.obstacle = new AABB(25.75, 43, -22.25, 26.25, 43.5, -21.75); // Near the lower end.
+            level.tickPlatforms();
+            level.assertUnspawned();
+            level.obstacle = null;
+            level.tickPlatforms();
+            assertEquals(1, level.entities.size());
+            var view = assertInstanceOf(NovalisPlatformEntity.class, level.entities.getFirst());
+            var route = fit.route();
+            assertEquals(route.stop(true), view.position());
+            assertFalse(level.saved.isDirty());
+
+            var lowerCall = new Vec3(34, 42.75, -22);
+            place(caller, lowerCall);
+            level.tickPlatforms();
+            assertTrue(view.position().y < route.stop(true).y && view.position().y > route.stop(false).y);
+            assertTrue(level.saved.isDirty());
+            for (int tick = 1; tick < route.travelTicks(); tick++) level.tickPlatforms();
+            assertEquals(route.stop(false), view.position());
+            assertEquals(lowerCall, caller.position());
+
+            var upperCall = new Vec3(34, 58.75, -22);
+            place(caller, upperCall);
+            for (int tick = 0; tick < route.travelTicks(); tick++) level.tickPlatforms();
+            assertEquals(route.stop(true), view.position());
+            assertEquals(upperCall, caller.position());
+            assertEquals(List.of(view), level.entities);
+            assertEquals(fit.layoutDigest(), level.saved.save(new CompoundTag(), null).getCompound("41").getString("Layout"));
+        } finally {
+            NovalisPlatforms.onLevelUnload(unload);
+            releaseLevelMesh(unload);
+        }
+    }
+
+    @Test
     void blockedStepHasNoReceiptAndRetryUsesTheSameAuthoredControlAndTrajectory() throws Exception {
         var fixture = fixture();
         var state = new NovalisPlatforms(fixture.staged.fits());
@@ -176,14 +345,6 @@ class ControlledLiftInstallTest {
         assertTrue(second.atOppositeDock(secondLower.add(0, -.25, 0), secondLower));
         assertFalse(second.atOppositeDock(secondLower.add(0, .75, 0), secondLower));
 
-        var calls = new AtomicInteger();
-        assertFalse(NovalisPlatforms.initialClear(first, area -> false, area -> fail("Unloaded chunks were queried")));
-        assertTrue(NovalisPlatforms.initialClear(first, area -> true, area -> {
-            calls.incrementAndGet();
-            return !area.intersects(new AABB(80, 31, -11, 81, 32, -10));
-        }));
-        assertEquals(3, calls.get());
-        assertFalse(NovalisPlatforms.initialClear(first, area -> true, area -> area != first.upperDock()));
         var home = state.controlledState(first.route());
         var secondHome = state.controlledState(second.route());
         assertEquals(upper, first.route().at(home.progress()));
@@ -298,13 +459,27 @@ class ControlledLiftInstallTest {
 
     private static Approval proved(LiftImportSpec source, Approval inputs) {
         String digest = ControlledLiftInstall.layoutDigest(source, inputs, LAYOUT, PROFILE);
-        return withProof(inputs, digest, digest);
+        return new Approval(source.source(), inputs.collision(), inputs.area(), inputs.sweep(), inputs.capHalfWidth(),
+                inputs.capDepth(), inputs.capAbovePivot(), inputs.lowerFooting(), inputs.upperFooting(),
+                inputs.travelTicks(), inputs.rampTicks(), digest, digest);
     }
 
     private static Approval withProof(Approval inputs, String server, String client) {
         return new Approval(inputs.source(), inputs.collision(), inputs.area(), inputs.sweep(), inputs.capHalfWidth(),
                 inputs.capDepth(), inputs.capAbovePivot(), inputs.lowerFooting(), inputs.upperFooting(),
                 inputs.travelTicks(), inputs.rampTicks(), server, client);
+    }
+
+    private static Fit assertOldProgressRefused(Fixture fixture, Rac1LiftSources.LiftScan scan, Approval fresh,
+                                               CompoundTag stored, Fit original) {
+        var staged = ControlledLiftInstall.stage(scan, LAYOUT, PROFILE, IDENTITY, fixture.collision, List.of(fresh));
+        assertEquals(Set.of(17), staged.fits().keySet());
+        var fit = staged.fits().get(17);
+        assertNotEquals(original.layoutDigest(), fit.layoutDigest());
+        var reopened = NovalisPlatforms.loadControlled(stored, staged.fits());
+        assertEquals(PlatformMotion.atHome(fit.route()), reopened.controlledState(fit.route()));
+        assertFalse(reopened.isDirty());
+        return fit;
     }
 
     private static List<Triangle> floors() {
@@ -327,18 +502,104 @@ class ControlledLiftInstallTest {
 
     private static Result collision(List<Triangle> triangles) {
         return new Result(new TriangleMesh(triangles), Collections.nCopies(triangles.size(), 8), List.of(), List.of(),
-                Optional.of(new AABB(8, 27, -24, 30, 60, -8)), IDENTITY.digest(), null, triangles.size(), 1);
+                Optional.of(new AABB(8, 27, -24, 33, 60, -8)), IDENTITY.digest(), null, triangles.size(), 1);
     }
 
     private static <T extends Level> T level(Class<T> type) throws Exception {
-        var unsafe = Class.forName("sun.misc.Unsafe");
-        var field = unsafe.getDeclaredField("theUnsafe");
-        field.setAccessible(true);
-        var level = type.cast(unsafe.getMethod("allocateInstance", Class.class).invoke(field.get(null), type));
-        var dimension = Level.class.getDeclaredField("dimension");
-        dimension.setAccessible(true);
-        dimension.set(level, PROFILE.level());
+        var level = allocate(type);
+        field(Level.class, "dimension").set(level, PROFILE.level());
         return level;
+    }
+
+    private static <T> T allocate(Class<T> type) throws Exception {
+        var unsafe = Class.forName("sun.misc.Unsafe");
+        return type.cast(unsafe.getMethod("allocateInstance", Class.class)
+                .invoke(field(unsafe, "theUnsafe").get(null), type));
+    }
+
+    private static Field field(Class<?> owner, String name) throws ReflectiveOperationException {
+        var field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static void place(Entity entity, Vec3 feet) throws ReflectiveOperationException {
+        field(Entity.class, "position").set(entity, feet);
+        entity.setBoundingBox(new AABB(feet.x - .3, feet.y, feet.z - .3, feet.x + .3, feet.y + 1.8, feet.z + .3));
+    }
+
+    // In-memory boundaries only; the level event, platform spawn, clearance, movement and save dispatch are production.
+    private static final class TickLevel extends ServerLevel {
+        TickChunks chunks;
+        WorldBorder border;
+        TickRateManager clock;
+        DimensionDataStorage data;
+        NovalisPlatforms saved;
+        List<Entity> entities;
+        List<ServerPlayer> players;
+        AABB obstacle;
+        ChunkPos entitiesLoading;
+        int blockQueries;
+        boolean ticking;
+
+        private TickLevel() { super(null, null, null, null, null, null, null, false, 0, List.of(), false, null); }
+        @Override public WorldBorder getWorldBorder() { return border; }
+        @Override public TickRateManager tickRateManager() { return clock; }
+        @Override public TickChunks getChunkSource() { return chunks; }
+        @Override public DimensionDataStorage getDataStorage() { return data; }
+        @Override public int getHeight() { return 96; }
+        @Override public int getMinBuildHeight() { return 0; }
+        @Override public boolean isPositionEntityTicking(BlockPos pos) { return ticking; }
+        @Override public boolean areEntitiesLoaded(long chunk) {
+            return entitiesLoading == null || entitiesLoading.toLong() != chunk;
+        }
+        @Override public boolean noBlockCollision(Entity entity, AABB area) {
+            return !getBlockCollisions(entity, area).iterator().hasNext();
+        }
+        @Override public Iterable<VoxelShape> getBlockCollisions(Entity entity, AABB area) {
+            blockQueries++;
+            return obstacle != null && obstacle.intersects(area) ? List.of(Shapes.create(obstacle)) : List.of();
+        }
+        @Override public List<Entity> getEntities(Entity except, AABB area, Predicate<? super Entity> predicate) {
+            return entities.stream().filter(entity -> entity != except && entity.getBoundingBox().intersects(area)
+                    && predicate.test(entity)).toList();
+        }
+        @Override public boolean addFreshEntity(Entity entity) { return entities.add(entity); }
+        @Override public Entity getEntity(UUID id) {
+            return entities.stream().filter(entity -> id.equals(entity.getUUID())).findFirst().orElse(null);
+        }
+        @Override public List<ServerPlayer> players() { return players; }
+
+        void tickPlatforms() { NovalisPlatforms.onLevelTick(new LevelTickEvent.Post(() -> true, this)); }
+        void assertUnspawned() {
+            assertTrue(entities.stream().noneMatch(NovalisPlatformEntity.class::isInstance));
+            assertFalse(saved.isDirty());
+            assertEquals(Set.of("Version"), saved.save(new CompoundTag(), null).getAllKeys());
+        }
+    }
+
+    private static final class TickChunks extends ServerChunkCache {
+        TickChunk loaded;
+        ChunkPos missing;
+
+        private TickChunks() { super(null, null, null, null, null, null, 0, 0, false, null, null, null); }
+        @Override public LevelChunk getChunkNow(int x, int z) {
+            return missing != null && missing.x == x && missing.z == z ? null : loaded;
+        }
+    }
+
+    private static final class TickChunk extends LevelChunk {
+        private TickChunk() { super(null, new ChunkPos(0, 0)); }
+        @Override public FullChunkStatus getFullStatus() { return FullChunkStatus.ENTITY_TICKING; }
+    }
+
+    private static final class TickPlayer extends ServerPlayer {
+        private TickPlayer() { super(null, null, null, null); }
+        @Override public boolean isAlive() { return true; }
+        @Override public boolean isSpectator() { return false; }
+        @Override public boolean isSleeping() { return false; }
+        @Override public boolean isVehicle() { return false; }
+        @Override public boolean isPassenger() { return false; }
     }
 
     private static void releaseLevelMesh(LevelEvent.Unload event) throws Exception {
