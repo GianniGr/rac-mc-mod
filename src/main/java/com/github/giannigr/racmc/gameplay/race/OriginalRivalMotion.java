@@ -5,7 +5,11 @@ import static com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCourseTransform
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarRacerMedia.Path;
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarRacerMedia.Routes;
 import com.github.giannigr.racmc.gameplay.collision.TriangleMesh;
+import com.github.giannigr.racmc.gameplay.collision.TriangleMesh.Triangle;
 import com.github.giannigr.racmc.gameplay.hoverboard.Rac1Hoverboard;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import net.minecraft.util.Mth;
@@ -45,9 +49,13 @@ final class OriginalRivalMotion {
     private double yaw;
     private double yawSpeed;
     private Vec3 feet;
-    private double stepDownTravel;
+    private @Nullable StepDownDeck stepDown;
+    private boolean retryTakeoff;
 
     private record SupportedStep(Vec3 end, @Nullable Vec3 seam) {}
+    private record JumpState(int landing, int steps, boolean usedTakeoff, double verticalSpeed) {}
+    private record SupportSpan(Triangle face, double start, double end) {}
+    private record StepDownDeck(List<Triangle> faces, double travel) {}
 
     OriginalRivalMotion(Routes routes, int number, TriangleMesh mesh, Vec3 start, IntSupplier branchRoll,
                         @Nullable Predicate<AABB> liveClear) {
@@ -71,20 +79,13 @@ final class OriginalRivalMotion {
 
     /** Returns the accepted seam when the step follows two distinct support faces. */
     @Nullable Vec3 step(double speed) {
-        chooseTarget();
-        var target = path.points().get(waypoint).position();
-        var offset = target.subtract(feet);
-        if (offset.horizontalDistanceSqr() > 0) {
-            double targetYaw = heading(offset);
-            double turn = Mth.wrapDegrees(targetYaw - yaw);
-            double limit = Math.min(MAX_TURN, Math.abs(turn));
-            yawSpeed = Mth.clamp(.7 * yawSpeed + .035 * turn, -limit, limit);
-            yaw = Mth.wrapDegrees(yaw + yawSpeed);
-            if (Math.abs(Mth.wrapDegrees(targetYaw - yaw)) < .01 * MAX_TURN) {
-                yaw = targetYaw;
-                yawSpeed = 0;
-            }
-        }
+        if (retryTakeoff && speed <= 0) return null;
+        if (!retryTakeoff) chooseTarget();
+        double previousYaw = yaw;
+        double previousYawSpeed = yawSpeed;
+        steerToTarget();
+        var departure = stepDown;
+        var savedJump = departure != null ? new JumpState(landing, jumpSteps, usedTakeoff, verticalSpeed) : null;
         guideJump(speed);
         Vec3 forward = forward();
         Vec3 next = feet.add(forward.scale(speed));
@@ -93,19 +94,25 @@ final class OriginalRivalMotion {
         }
         verticalSpeed -= GRAVITY;
         Vec3 end = next.add(0, verticalSpeed, 0);
-        if (stepDownTravel > 0) {
+        if (departure != null && savedJump != null) {
             // An authored launch can interrupt the descent. Its first flight segment still has
             // to leave the footprint-supported pose without crossing anything.
             var body = bodyAt(feet);
-            if (measuredSupport(body, 0) == null || !clearBodyPath(body, end.subtract(feet))) {
-                if (verticalSpeed <= 0) {
-                    verticalSpeed = 0;
-                    landing = -1;
-                }
+            if (!hasSupportFrom(body, departure.faces()) || !clearBodyPath(body, end.subtract(feet))) {
+                landing = savedJump.landing();
+                jumpSteps = savedJump.steps();
+                usedTakeoff = savedJump.usedTakeoff();
+                verticalSpeed = savedJump.verticalSpeed();
+                yaw = previousYaw;
+                yawSpeed = previousYawSpeed;
+                // Retry the already selected target, including its branch roll, from the same
+                // takeoff state until the first flight segment is actually accepted.
+                retryTakeoff = true;
                 return null;
             }
+            retryTakeoff = false;
             airborne = true;
-            stepDownTravel = 0;
+            stepDown = null;
             feet = end;
             return null;
         }
@@ -144,6 +151,20 @@ final class OriginalRivalMotion {
         return null;
     }
 
+    private void steerToTarget() {
+        var offset = path.points().get(waypoint).position().subtract(feet);
+        if (offset.horizontalDistanceSqr() == 0) return;
+        double targetYaw = heading(offset);
+        double turn = Mth.wrapDegrees(targetYaw - yaw);
+        double limit = Math.min(MAX_TURN, Math.abs(turn));
+        yawSpeed = Mth.clamp(.7 * yawSpeed + .035 * turn, -limit, limit);
+        yaw = Mth.wrapDegrees(yaw + yawSpeed);
+        if (Math.abs(Mth.wrapDegrees(targetYaw - yaw)) < .01 * MAX_TURN) {
+            yaw = targetYaw;
+            yawSpeed = 0;
+        }
+    }
+
     private @Nullable SupportedStep supportedTakeoff(Vec3 next, double jumpY, TriangleMesh.RayHit hit) {
         // The airborne proposal met the upper surface of the ramp while the racer still had
         // footing. Continue on that ramp only; once airborne this path cannot be used again.
@@ -171,7 +192,8 @@ final class OriginalRivalMotion {
         verticalSpeed = 0;
         airborne = false;
         landing = -1;
-        stepDownTravel = 0;
+        stepDown = null;
+        retryTakeoff = false;
         return true;
     }
 
@@ -181,8 +203,8 @@ final class OriginalRivalMotion {
         double top = feet.y + PROBE;
         double bottom = feet.y - GROUND_DROP;
         var support = floorHit(mesh, next, top, bottom);
-        if (stepDownTravel > 0) {
-            var accepted = supportedStepDown(next, support);
+        if (stepDown != null) {
+            var accepted = supportedStepDown(next, support, stepDown.faces(), stepDown.travel());
             if (accepted == null) return null;
             feet = accepted.end();
             return accepted.seam();
@@ -202,7 +224,7 @@ final class OriginalRivalMotion {
                 }
                 if (liveClear != null && hit.triangleId() == start.triangleId()
                         && start.normal().y >= 1 - CONTACT_EPSILON && end.y < feet.y - SKIN) {
-                    var accepted = supportedStepDown(next, support);
+                    var accepted = supportedStepDown(next, support, List.of(mesh.triangle(start.triangleId())), 0);
                     if (accepted != null) {
                         feet = accepted.end();
                         return accepted.seam();
@@ -220,7 +242,8 @@ final class OriginalRivalMotion {
         return null;
     }
 
-    private @Nullable SupportedStep supportedStepDown(Vec3 next, @Nullable TriangleMesh.RayHit support) {
+    private @Nullable SupportedStep supportedStepDown(Vec3 next, @Nullable TriangleMesh.RayHit support,
+                                                       List<Triangle> departure, double carriedDistance) {
         var clearance = liveClear;
         if (clearance == null || support == null || support.normal().y < 1 - CONTACT_EPSILON) return null;
         var end = support.point();
@@ -230,32 +253,122 @@ final class OriginalRivalMotion {
         var stride = across.subtract(feet);
         if (stride.horizontalDistanceSqr() == 0) return null;
         var body = bodyAt(feet);
-        var startSupport = measuredSupport(body, 0);
-        if (startSupport == null || !clearBodyPath(body, stride)) return null;
+        if (!hasSupportFrom(body, departure) || !clearBodyPath(body, stride)) return null;
 
         var acrossBody = body.move(stride);
-        var upper = measuredSupport(acrossBody, 0);
-        if (upper != null) {
-            // Contact on the same flat face at both ends proves support along the segment:
-            // the footprint and triangle are convex. Re-measure it on every substep.
-            if (upper.triangleId() != startSupport.triangleId()) return null;
-            double travel = stepDownTravel + stride.horizontalDistance();
-            if (drop > SKIN && travel >= Math.hypot(body.getXsize(), body.getZsize())) return null;
-            stepDownTravel = drop > SKIN ? travel : 0;
+        if (hasFlatSupport(acrossBody)) {
+            var connected = connectedDeckAtEnd(body, stride, departure);
+            if (connected.isEmpty()) return null;
+            double travel = carriedDistance + stride.horizontalDistance();
+            if (drop > SKIN) {
+                if (travel >= Math.hypot(body.getXsize(), body.getZsize())) return null;
+                stepDown = new StepDownDeck(connected, travel);
+            } else {
+                if (!connected.contains(mesh.triangle(support.triangleId()))) return null;
+                stepDown = null;
+            }
             return new SupportedStep(across, null);
         }
-        if (drop <= SKIN || measuredSupport(acrossBody, drop) == null) return null;
+        if (drop <= SKIN) return null;
         var down = end.subtract(across);
-        if (mesh.overlaps(acrossBody.move(down)) || !clearance.test(acrossBody.expandTowards(down))) return null;
-        stepDownTravel = 0;
+        var receivingBody = acrossBody.move(down);
+        var sweep = mesh.sweep(acrossBody, down.add(0, -SKIN, 0));
+        var hit = sweep.contact().orElse(null);
+        if (sweep.embedded() || hit == null
+                || Math.abs(hit.fraction() * (drop + SKIN) - drop) > CONTACT_EPSILON
+                || !hasFlatSupport(receivingBody) || mesh.overlaps(receivingBody)
+                || !clearance.test(acrossBody.expandTowards(down))) return null;
+        stepDown = null;
         return new SupportedStep(end, across);
     }
 
-    private @Nullable TriangleMesh.Contact measuredSupport(AABB body, double depth) {
-        var sweep = mesh.sweep(body, new Vec3(0, -depth - SKIN, 0));
-        if (sweep.embedded()) return null;
-        return sweep.contact().filter(hit -> hit.normal().y >= 1 - CONTACT_EPSILON
-                && Math.abs(hit.fraction() * (depth + SKIN) - depth) <= CONTACT_EPSILON).orElse(null);
+    private boolean hasFlatSupport(AABB body) {
+        return hasSupportFrom(body, deckFaces(body));
+    }
+
+    private static boolean hasSupportFrom(AABB body, List<Triangle> faces) {
+        return faces.stream().anyMatch(face -> supportSpan(face, body, Vec3.ZERO) != null);
+    }
+
+    private List<Triangle> deckFaces(AABB area) {
+        return mesh.triangles(new AABB(area.minX, area.minY - CONTACT_EPSILON, area.minZ,
+                area.maxX, area.minY + CONTACT_EPSILON, area.maxZ));
+    }
+
+    private List<Triangle> connectedDeckAtEnd(AABB body, Vec3 stride, List<Triangle> departure) {
+        var spans = new ArrayList<SupportSpan>();
+        var reachable = new ArrayDeque<Integer>();
+        for (var face : deckFaces(body.expandTowards(stride))) {
+            var span = supportSpan(face, body, stride);
+            if (span == null) continue;
+            if (span.start() < 0 && departure.contains(face)) reachable.add(spans.size());
+            spans.add(span);
+        }
+        var visited = new boolean[spans.size()];
+        for (int i : reachable) visited[i] = true;
+        // The chain must overlap in time and cross real shared edges. Seed it with the deck
+        // actually carried from the previous step so one footprint cannot join two decks.
+        var connected = new ArrayList<Triangle>();
+        while (!reachable.isEmpty()) {
+            var current = spans.get(reachable.removeFirst());
+            if (current.end() > 1) connected.add(current.face());
+            for (int i = 0; i < spans.size(); i++) {
+                var next = spans.get(i);
+                if (!visited[i] && current.start() < next.end() && next.start() < current.end()
+                        && sharesDeckEdge(current.face(), next.face())) {
+                    visited[i] = true;
+                    reachable.addLast(i);
+                }
+            }
+        }
+        return connected;
+    }
+
+    /** Open time interval for positive-area overlap of the translating sole and a flat triangle. */
+    private static @Nullable SupportSpan supportSpan(Triangle face, AABB body, Vec3 stride) {
+        if (Math.abs(face.a().y - body.minY) > CONTACT_EPSILON || Math.abs(face.b().y - body.minY) > CONTACT_EPSILON
+                || Math.abs(face.c().y - body.minY) > CONTACT_EPSILON) return null;
+        var ab = face.b().subtract(face.a());
+        var ac = face.c().subtract(face.a());
+        var normal = ab.cross(ac);
+        if (normal.y == 0 || Math.abs(normal.y) < (1 - CONTACT_EPSILON) * normal.length()) return null;
+        var center = body.getCenter().subtract(face.a());
+        double start = Double.NEGATIVE_INFINITY;
+        double end = Double.POSITIVE_INFINITY;
+        for (var axis : List.of(new Vec3(1, 0, 0), new Vec3(0, 0, 1),
+                planarNormal(ab), planarNormal(ac), planarNormal(ac.subtract(ab)))) {
+            double b = ab.dot(axis);
+            double c = ac.dot(axis);
+            double radius = (body.getXsize() * Math.abs(axis.x) + body.getZsize() * Math.abs(axis.z)) / 2;
+            double guard = CONTACT_EPSILON * axis.horizontalDistance();
+            double low = Math.min(0, Math.min(b, c)) - radius - center.dot(axis) + guard;
+            double high = Math.max(0, Math.max(b, c)) + radius - center.dot(axis) - guard;
+            double rate = stride.dot(axis);
+            if (rate == 0) {
+                if (low >= 0 || high <= 0) return null;
+            } else {
+                start = Math.max(start, Math.min(low / rate, high / rate));
+                end = Math.min(end, Math.max(low / rate, high / rate));
+                if (start >= end || start >= 1 || end <= 0) return null;
+            }
+        }
+        return new SupportSpan(face, start, end);
+    }
+
+    private static Vec3 planarNormal(Vec3 edge) {
+        return new Vec3(edge.z, 0, -edge.x);
+    }
+
+    private static boolean sharesDeckEdge(Triangle first, Triangle second) {
+        var vertices = List.of(second.a(), second.b(), second.c());
+        Vec3 shared = null;
+        double epsilonSquared = CONTACT_EPSILON * CONTACT_EPSILON;
+        for (var point : List.of(first.a(), first.b(), first.c())) {
+            if (vertices.stream().noneMatch(vertex -> vertex.distanceToSqr(point) <= epsilonSquared)) continue;
+            if (shared == null) shared = point;
+            else if (shared.distanceToSqr(point) > 4 * epsilonSquared) return true;
+        }
+        return false;
     }
 
     private boolean clearBodyPath(AABB body, Vec3 step) {

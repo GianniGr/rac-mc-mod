@@ -188,22 +188,105 @@ class OriginalRivalMotionTest {
     }
 
     @Test
-    void authoredTakeoffCanLeaveTheMeasuredUpperSupport() {
+    void vetoedAuthoredTakeoffRetriesWithoutSpendingTheFlight() {
         var mesh = new TriangleMesh(stepDown(15, 15));
         var branch = path(point(13), point(16.6), point(18.9, 0, 0, 1),
                 point(22), point(25, .12, 0, 2), point(29), point(33));
-        var motion = new OriginalRivalMotion(new Routes(line(), List.of(branch), List.of(LANE)),
-                0, mesh, OriginalRivalMotion.launchFeet(LANE, mesh), () -> 99, bounds -> true);
+        var routes = new Routes(line(), List.of(branch), List.of(LANE));
+        var start = OriginalRivalMotion.launchFeet(LANE, mesh);
+        assertNotNull(start);
+        var blocks = new StepDownBlocks();
+        var motion = new OriginalRivalMotion(routes, 0, mesh, start, () -> 99,
+                RilgarRacers.nativeClearance(bounds -> blocks.loaded ? blocks : null));
+        var control = new OriginalRivalMotion(routes, 0, mesh, start, () -> 99, bounds -> true);
         for (int step = 0; step < 105; step++) {
             assertNull(motion.step(.24));
+            control.step(.24);
             assertFalse(motion.airborne());
         }
         assertEquals(15.20, motion.feet().x, 1e-8);
         assertEquals(.12, motion.feet().y, 1e-8);
+        var carried = motion.feet();
+        float heading = motion.yaw();
+        blocks.loaded = false;
+        for (int step = 0; step < 30; step++) {
+            assertNull(motion.step(.24));
+            assertEquals(carried, motion.feet());
+            assertEquals(heading, motion.yaw());
+            assertFalse(motion.airborne());
+        }
+        blocks.loaded = true;
         assertNull(motion.step(.24));
+        control.step(.24);
         assertEquals(15.44, motion.feet().x, 1e-8);
         assertTrue(motion.airborne());
         assertTrue(motion.feet().y > .12);
+        boolean landed = false;
+        for (int step = 0; step < 80; step++) {
+            assertEquals(control.feet(), motion.feet());
+            assertEquals(control.airborne(), motion.airborne());
+            landed |= !motion.airborne();
+            assertEquals(control.step(.24), motion.step(.24));
+        }
+        assertTrue(landed);
+    }
+
+    @Test
+    void coplanarDeckReachesTheSameLandingAcrossFaceOrders() {
+        for (double stride : List.of(.05, .08, .10, .12, .17, .24, .26)) {
+            for (double split : List.of(2.65, 2.72, 2.78, 2.82, 2.86, 2.90, 2.94)) {
+                var tiles = new ArrayList<Triangle>();
+                surface(tiles, -15, split, .12, .12);
+                surface(tiles, split, 3, .12, .12);
+                for (var order : List.of(tiles, tiles.reversed())) {
+                    var triangles = new ArrayList<>(order);
+                    surface(triangles, 3, 60, 0, 0);
+                    var motion = atStepDown(new TriangleMesh(triangles), bounds -> true);
+                    for (int step = 0; step < 30; step++) motion.step(stride);
+                    String geometry = "stride=" + stride + ", split=" + split;
+                    assertEquals(2.96 + 30 * stride, motion.feet().x, 1e-8, geometry);
+                    assertEquals(0, motion.feet().y, 1e-8, geometry);
+                    assertFalse(motion.airborne(), geometry);
+                }
+            }
+        }
+    }
+
+    @Test
+    void coplanarButDisconnectedDeckCannotTakeOverFromTheCarriedFace() {
+        var triangles = stepDown(3);
+        // The footprint already overlaps this separate shelf on the first accepted step.
+        // The center never goes over it, and there is no shared edge to the departure deck.
+        var a = new Vec3(3.55, .12, .28);
+        var b = new Vec3(4.5, .12, .28);
+        var c = new Vec3(4.5, .12, .35);
+        var d = new Vec3(3.55, .12, .35);
+        triangles.add(new Triangle(a, b, c));
+        triangles.add(new Triangle(a, c, d));
+        var motion = atStepDown(new TriangleMesh(triangles), bounds -> true);
+        assertNull(motion.step(.24));
+        var carried = motion.feet();
+        assertEquals(3.20, carried.x, 1e-8);
+        assertEquals(.12, carried.y, 1e-8);
+        assertNull(motion.step(.24));
+        assertEquals(carried, motion.feet());
+    }
+
+    @Test
+    void verticalFaceEdgeCannotSubstituteForFlatUpperDeck() {
+        var triangles = new ArrayList<Triangle>();
+        var low = new Vec3(2.5, -.2, .30);
+        var high = new Vec3(4.5, .12, .30);
+        triangles.add(new Triangle(low, high, new Vec3(4.5, -.2, .30)));
+        triangles.add(new Triangle(low, new Vec3(2.5, .12, .30), high));
+        surface(triangles, -15, 3, .12, .12);
+        surface(triangles, 3, 60, 0, 0);
+        var motion = atStepDown(new TriangleMesh(triangles), bounds -> true);
+        for (int step = 0; step < 10; step++) assertNull(motion.step(.12));
+        // The edge is not a deck; the intact mesh must still veto descent through the wall.
+        assertEquals(3.32, motion.feet().x, 1e-8);
+        assertEquals(.12, motion.feet().y, 1e-8);
+        assertFalse(motion.airborne());
     }
 
     @Test
