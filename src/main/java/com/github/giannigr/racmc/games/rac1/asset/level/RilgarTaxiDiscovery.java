@@ -23,6 +23,7 @@ public final class RilgarTaxiDiscovery {
     public static final int CLASS_ID = 998;
     private static final int BRANCH_STOP = 2;
     private static final int STOP_COUNT = 5;
+    private static final int MISSIONS_PER_LEVEL = 16;
 
     public record ServiceId(Rac1ArtLevel level, int ownerGroup) {}
 
@@ -168,7 +169,8 @@ public final class RilgarTaxiDiscovery {
     }
 
     private static boolean missionComplete(ServiceId id, int operand, Inputs inputs) throws AssetFormatException {
-        require(operand >= 0, operand == -1 ? "Mission operand: authored none" : "Invalid mission operand " + operand);
+        require(operand >= 0 && operand < MISSIONS_PER_LEVEL,
+                operand == -1 ? "Mission operand: authored none" : "Invalid mission operand " + operand);
         var value = inputs.missionByte(id, operand);
         require(value.isPresent(), "Unresolved mission operand " + operand);
         int missionByte = value.getAsInt();

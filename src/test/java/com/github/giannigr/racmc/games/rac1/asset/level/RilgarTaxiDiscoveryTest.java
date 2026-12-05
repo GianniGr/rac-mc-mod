@@ -74,6 +74,10 @@ final class RilgarTaxiDiscoveryTest {
         assertEquals(List.of(4, 5, 6), unknown.services().get(2).members().stream().map(Moby::row).toList());
         assertWithheld(fixture.resolve(new Inputs(Set.of(), Map.of(7, 0x1ff))), 2, "Invalid mission byte");
         assertWithheld(fixture.resolve(new Inputs(Set.of(), Map.of(7, 0x01))), 2, "Unresolved mission operand 8");
+        fixture.pvar(1, 0xb8, -1);
+        assertWithheld(fixture.resolve(COMPLETE_FIRST), 2, "Mission operand: authored none");
+        fixture.pvar(1, 0xb8, 16);
+        assertWithheld(fixture.resolve(new Inputs(Set.of(), Map.of(16, 0xff))), 2, "Invalid mission operand 16");
     }
 
     @Test
