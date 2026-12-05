@@ -4,7 +4,10 @@
   "package": "com.github.giannigr.racmc.presentation.client.swingshot.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "SwingshotAcceptedFrameMixin"
+    "SwingshotAcceptedFrameMixin",
+    "SwingshotCameraMixin",
+    "SwingshotCameraCorrectionMixin",
+    "SwingshotCameraCorrectionMixin$CrankReturn"
   ],
   "injectors": {
     "defaultRequire": 1
