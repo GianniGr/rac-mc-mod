@@ -1,13 +1,14 @@
 package com.github.giannigr.racmc.levels.rac1.rilgar.taxi;
 
-import com.github.giannigr.racmc.games.rac1.asset.level.RilgarTaxiRailSource;
-import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCourseTransform;
 import com.github.giannigr.racmc.gameplay.taxi.TaxiRoute.Deck;
 import com.github.giannigr.racmc.gameplay.taxi.TaxiRoute.Motion;
 import com.github.giannigr.racmc.gameplay.taxi.TaxiRoute.Pose;
 import com.github.giannigr.racmc.gameplay.taxi.TaxiRoute.Rail;
 import com.github.giannigr.racmc.gameplay.taxi.TaxiRoute.Segment;
 import com.github.giannigr.racmc.gameplay.taxi.TaxiRoute.Stop;
+import com.github.giannigr.racmc.games.rac1.asset.level.RilgarTaxiDiscovery;
+import com.github.giannigr.racmc.games.rac1.asset.level.RilgarTaxiRailSource;
+import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCourseTransform;
 import java.util.ArrayList;
 import net.minecraft.util.Mth;
 
@@ -20,6 +21,12 @@ final class RilgarStandingRoute {
         var plaza = stop(source.plaza());
         return new com.github.giannigr.racmc.gameplay.taxi.TaxiRoute(rail(TaxiRoute.OUTBOUND, waterfront, plaza),
                 rail(TaxiRoute.RETURN, plaza, waterfront), deck);
+    }
+
+    /** Called only after both source directions match the pinned override. */
+    static Rail fitted(RilgarTaxiDiscovery.Departure departure) {
+        return rail(departure.from().stop() == 2 ? TaxiRoute.OUTBOUND : TaxiRoute.RETURN,
+                stop(departure.from()), stop(departure.to()));
     }
 
     static Rail rail(TaxiRoute seated, Stop from, Stop to) {
@@ -43,7 +50,16 @@ final class RilgarStandingRoute {
 
     private static Stop stop(RilgarTaxiRailSource.Dock dock) {
         var centre = dock.centre();
-        var pivot = RilgarCourseTransform.sourceToWorld(centre.x, centre.y, centre.z);
-        return new Stop(dock.stop(), new Pose(pivot, RilgarCourseTransform.sourceToWorldYaw(dock.yaw())));
+        return stop(dock.stop(), centre.x, centre.y, centre.z, dock.yaw());
+    }
+
+    private static Stop stop(RilgarTaxiDiscovery.Dock dock) {
+        var centre = dock.cuboid().centre();
+        return stop(dock.stop(), centre.x(), centre.y(), centre.z(), dock.cuboid().rotation().z());
+    }
+
+    private static Stop stop(int id, double x, double y, double z, float yaw) {
+        var pivot = RilgarCourseTransform.sourceToWorld(x, y, z);
+        return new Stop(id, new Pose(pivot, RilgarCourseTransform.sourceToWorldYaw(yaw)));
     }
 }

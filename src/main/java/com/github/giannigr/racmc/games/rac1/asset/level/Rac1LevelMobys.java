@@ -97,7 +97,7 @@ final class Rac1LevelMobys {
             throws AssetFormatException {
         require(placement.row() == target.row() && placement.classId() == target.kind().classId()
                 && target.matches(placement.sourcePose())
-                && (target.uid().isEmpty() || target.uid().getAsInt() == uid),
+                && target.matchesIdentityWord(uid),
                 "mismatched authored Versa-Target placement");
     }
 

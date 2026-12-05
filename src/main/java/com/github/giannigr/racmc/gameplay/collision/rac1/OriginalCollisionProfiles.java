@@ -1,12 +1,15 @@
 package com.github.giannigr.racmc.gameplay.collision.rac1;
 
+import com.github.giannigr.racmc.games.rac1.asset.level.Rac1ArtLevel;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.LevelId;
 import com.github.giannigr.racmc.levels.rac1.aridia.AridiaLevel;
-import com.github.giannigr.racmc.gameplay.collision.rac1.OriginalCollisionProfile;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanLevel;
+import com.github.giannigr.racmc.levels.rac1.novalis.NovalisGoldRoom;
 import com.github.giannigr.racmc.levels.rac1.novalis.NovalisLevel;
 import com.github.giannigr.racmc.levels.rac1.novalis.NovalisRoomTerrainGenerator;
 import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCollisionProfile;
+import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarRaceCourse;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -32,7 +35,18 @@ final class OriginalCollisionProfiles {
                     AridiaLevel.ORIGINAL_COLLISION, KerwanLevel.ORIGINAL_COLLISION, KerwanLevel.BAKED_COLLISION,
                     RilgarCollisionProfile.DISTRICT, RilgarCollisionProfile.ORIGINAL));
 
+    private static final Map<ResourceKey<Level>, Rac1ArtLevel> ARCHIVES = Map.of(
+            NovalisLevel.LEVEL, Rac1ArtLevel.NOVALIS,
+            NovalisGoldRoom.LEVEL, Rac1ArtLevel.NOVALIS,
+            AridiaLevel.KEY, Rac1ArtLevel.ARIDIA,
+            KerwanLevel.LEVEL, Rac1ArtLevel.KERWAN,
+            RilgarRaceCourse.LEVEL, Rac1ArtLevel.RILGAR_RACE_COURSE);
+
     private OriginalCollisionProfiles() {}
+
+    static LevelId archive(OriginalCollisionProfile profile) {
+        return LevelId.rac1(ARCHIVES.get(profile.level()));
+    }
 
     static OriginalCollisionProfile freshProfile(ResourceKey<Level> level, boolean integrated) {
         if (level.equals(NovalisLevel.LEVEL) && (!integrated || !CHAIRMAN_FOR_FRESH_INTEGRATED)) {

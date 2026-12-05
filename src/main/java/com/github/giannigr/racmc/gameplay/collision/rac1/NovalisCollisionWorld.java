@@ -8,11 +8,13 @@ import com.github.giannigr.racmc.gameplay.collision.rac1.OriginalCollisionProfil
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeTraversal;
 import com.github.giannigr.racmc.games.rac1.iso.Rac1DiscValidator;
 import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaManager;
+import com.github.giannigr.racmc.levels.loading.LevelLoader.Coverage;
 import com.github.giannigr.racmc.levels.rac1.novalis.NovalisLevel;
 import com.github.giannigr.racmc.levels.rac1.novalis.NovalisCrankWorld;
 import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisTerrainGenerator;
 import com.github.giannigr.racmc.levels.rac1.rilgar.taxi.RilgarTaxiMedia;
+import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -20,10 +22,13 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.StringJoiner;
 import java.util.WeakHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -127,15 +132,8 @@ public final class NovalisCollisionWorld {
             }
             Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared> prepared = Map.of();
             if (!requested.isEmpty()) {
-                prepared = integrated == null ? dedicatedMedia(required, requested.values())
-                        : NovalisCollisionMedia.await(integrated, requested.values(), true);
-                for (var entry : saved.entrySet()) {
-                    if (!entry.getValue().original()) continue;
-                    var local = prepared.get(entry.getKey());
-                    if (local == null || !entry.getValue().equals(local.identity())) {
-                        throw new IOException("Verified collision does not match the saved identity for " + entry.getKey().location());
-                    }
-                }
+                prepared = integrated == null ? dedicatedMedia(required, requested.values(), saved)
+                        : NovalisCollisionMedia.await(integrated, requested.values(), saved, true);
             }
             LAUNCHES.put(storage, new Launch(saved, prepared, fresh));
         } catch (InterruptedException interrupted) {
@@ -185,9 +183,21 @@ public final class NovalisCollisionWorld {
             }
             ACTIVE.put(server, launch.prepared);
             activateCranks(server, world, launch.fresh);
+            var logger = LogUtils.getLogger();
+            launch.prepared.forEach((level, prepared) -> reportCoverage(level, prepared.coverage(), logger::info));
         } catch (Exception failure) {
             throw startupFailure(failure);
         }
+    }
+
+    private static void reportCoverage(ResourceKey<Level> level, List<Coverage> coverage, Consumer<String> report) {
+        if (coverage.isEmpty()) return;
+        // Admitted level keys are registered profiles; assembly bounds the entries and supplies synthesized text.
+        var message = new StringJoiner("; ", "Original collision coverage for " + level.location() + ": ", "");
+        for (var item : coverage) {
+            message.add(item.support().name() + " " + item.scope() + ": " + item.detail());
+        }
+        report.accept(message.toString());
     }
 
     private static Map<ResourceKey<Level>, NovalisCollisionIdentity> readIdentities(Path world) throws IOException {
@@ -216,7 +226,8 @@ public final class NovalisCollisionWorld {
     }
 
     private static Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared> dedicatedMedia(boolean required,
-            Collection<OriginalCollisionProfile> profiles) throws Exception {
+            Collection<OriginalCollisionProfile> profiles, Map<ResourceKey<Level>, NovalisCollisionIdentity> saved)
+            throws Exception {
         Path config = FMLPaths.CONFIGDIR.get().resolve(RacMcConstants.MOD_ID).resolve(OPT_IN);
         if (Files.notExists(config, LinkOption.NOFOLLOW_LINKS)) {
             if (required) throw new IOException("This world requires dedicated original Novalis collision media");
@@ -233,7 +244,7 @@ public final class NovalisCollisionWorld {
         Path image = config.getParent().resolve(selection);
         try (var manager = new Rac1MediaManager(new Rac1DiscValidator(), config)) {
             manager.verifyTemporarily(image).get(NovalisCollisionMedia.LOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            return NovalisCollisionMedia.await(manager::leaseCurrent, profiles, false);
+            return NovalisCollisionMedia.await(manager::leaseCurrent, profiles, saved, false);
         }
     }
 

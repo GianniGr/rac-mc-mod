@@ -74,11 +74,13 @@ public final class NovalisCollisionClient {
             }
             return;
         }
+        var media = RacMcClient.media();
+        long generation = media.generation();
         var loaded = new CompletableFuture<Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared>>();
         LOADING.put(connection, loaded);
         var worker = Util.backgroundExecutor().submit(() -> {
             try {
-                var prepared = NovalisCollisionMedia.loadMatching(RacMcClient.media()::leaseCurrent,
+                var prepared = NovalisCollisionMedia.loadMatching(media::leaseCurrent,
                         offer.identities(), offer.movers());
                 NovalisCollisionMedia.requireMatchingStoneTop(
                         NovalisCollisionMedia.stoneTopDigest(prepared), offer.stoneTopDigest());
@@ -91,7 +93,7 @@ public final class NovalisCollisionClient {
             worker.cancel(true);
             context.enqueueWork(() -> {
                 if (!LOADING.remove(connection, loaded) || !connection.isConnected()) return;
-                if (failure != null) {
+                if (failure != null || generation != media.generation() || !media.isReady() || media.isChecking()) {
                     context.disconnect(Component.literal("A matching verified local disc is required for original collision"));
                 } else {
                     READY.put(connection, new Admission(prepared, offer.movers().standingTaxi()));

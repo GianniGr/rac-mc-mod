@@ -12,7 +12,7 @@ import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
-/** Explicit Versa-Target enrollment for one original collision profile, in authored order. */
+/** Versa-Target enrollment for one original collision profile, in authored order. */
 public record AuthoredVersaTargets(Rac1ArtLevel artLevel, OriginalCollisionProfile profile, long identityNamespace,
                                   PointTransform sourceToWorld, List<Entry> entries) {
     public AuthoredVersaTargets {
@@ -34,9 +34,17 @@ public record AuthoredVersaTargets(Rac1ArtLevel artLevel, OriginalCollisionProfi
         }
 
         public boolean matches(Rac1LevelArt.Transform pose) {
+            return matchesPivot(pose.x(), pose.y(), pose.z());
+        }
+
+        public boolean matchesPivot(double x, double y, double z) {
             // The archive stores IEEE float pivots; retain the deployed double anchors.
-            return (float) sourcePivot.x == pose.x() && (float) sourcePivot.y == pose.y()
-                    && (float) sourcePivot.z == pose.z();
+            return (float) sourcePivot.x == x && (float) sourcePivot.y == y && (float) sourcePivot.z == z;
+        }
+
+        public boolean matchesIdentityWord(int identityWord) {
+            // +0x0c is a UID only for bindings with independently established UID evidence.
+            return uid.isEmpty() || uid.getAsInt() == identityWord;
         }
     }
 
