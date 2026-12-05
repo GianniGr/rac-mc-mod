@@ -2,7 +2,9 @@ package com.github.giannigr.racmc.gameplay.collision;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.gameplay.collision.rac1.NovalisCollisionIdentity;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
@@ -116,12 +118,73 @@ public final class Rac1LedgeNetwork {
         @Override public Type<ShimmyFrame> type() { return TYPE; }
     }
 
+    /** Owner only. One follow leg followed by the accepted source-step endpoints, in order. */
+    public record MovingFrame(Frame base, Rac1MovingLedge.Stamp pose, Vec3 priorPivot, Vec3 start, List<Vec3> ends)
+            implements CustomPacketPayload {
+        public static final Type<MovingFrame> TYPE = new Type<>(id("ledge_moving_frame"));
+        static final StreamCodec<FriendlyByteBuf, MovingFrame> CODEC = StreamCodec.of((buf, frame) -> {
+            Frame.CODEC.encode(buf, frame.base);
+            buf.writeResourceLocation(frame.pose.key().provider());
+            buf.writeVarInt(frame.pose.key().placement());
+            buf.writeUUID(frame.pose.key().incarnation());
+            buf.writeVarLong(frame.pose.revision());
+            writeVec(buf, frame.pose.pivot());
+            writeVec(buf, frame.priorPivot);
+            writeVec(buf, frame.start);
+            buf.writeByte(frame.ends.size());
+            frame.ends.forEach(end -> writeVec(buf, end));
+        }, buf -> {
+            var base = Frame.CODEC.decode(buf);
+            var key = new Rac1MovingLedge.Key(buf.readResourceLocation(), buf.readVarInt(), buf.readUUID());
+            var pose = new Rac1MovingLedge.Stamp(key, buf.readVarLong(), readVec(buf));
+            var prior = readVec(buf);
+            var start = readVec(buf);
+            int count = buf.readUnsignedByte();
+            if (count < 1 || count > 4) throw new IllegalArgumentException("Invalid moving ledge path length");
+            var ends = new ArrayList<Vec3>(count);
+            for (int i = 0; i < count; i++) ends.add(readVec(buf));
+            return new MovingFrame(base, pose, prior, start, ends);
+        });
+
+        public MovingFrame {
+            ends = List.copyOf(ends);
+        }
+
+        public boolean valid() {
+            if (!base.valid() || base.phase() == Phase.IDLE || base.onGround() || !pose.valid()
+                    || !Double.isFinite(priorPivot.lengthSqr()) || !Double.isFinite(start.lengthSqr())
+                    || ends.isEmpty() || ends.size() > 4 || !base.feet().equals(ends.getLast())) return false;
+            var hullDelta = pose.pivot().subtract(priorPivot);
+            if (hullDelta.lengthSqr() > 2.25
+                    || !TriangleMovement.reaches(ends.getFirst().subtract(start), hullDelta)) return false;
+            var previous = start;
+            for (var end : ends) {
+                if (!Double.isFinite(end.lengthSqr()) || end.distanceToSqr(previous) > 2.25) return false;
+                previous = end;
+            }
+            return true;
+        }
+
+        @Override public Type<MovingFrame> type() { return TYPE; }
+    }
+
+    private static Vec3 readVec(FriendlyByteBuf buf) {
+        return new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble());
+    }
+
+    private static void writeVec(FriendlyByteBuf buf, Vec3 vec) {
+        buf.writeDouble(vec.x);
+        buf.writeDouble(vec.y);
+        buf.writeDouble(vec.z);
+    }
+
     static final class Controls {
         private final long epoch;
         private final Set<Long> heldFrames = new HashSet<>();
         private long afterHangSerial = Long.MAX_VALUE;
         private long received = -1;
         private long holdTick = -1;
+        private long lastAppliedHold = -1;
         private Input latest;
         private boolean forward;
         private boolean left;
@@ -157,6 +220,7 @@ public final class Rac1LedgeNetwork {
         void cutShimmy() {
             afterHangSerial = Long.MAX_VALUE;
             heldFrames.clear();
+            lastAppliedHold = -1;
         }
 
         private void offer(Input input, long heldFrame, boolean forwardDown, boolean leftDown, boolean rightDown, long tick) {
@@ -165,6 +229,7 @@ public final class Rac1LedgeNetwork {
             latest = input;
             received = tick;
             holdTick = heldFrame;
+            if (heldFrame >= 0) lastAppliedHold = Math.max(lastAppliedHold, heldFrame);
             forward = forwardDown;
             left = leftDown;
             right = rightDown;
@@ -181,6 +246,10 @@ public final class Rac1LedgeNetwork {
                     ? new Rac1LedgeHang.Controls(latest.jump(), latest.crouch(), latest.back(),
                             postHang && forward, postHang && left, postHang && right) : null;
         }
+
+        boolean appliedHold(long tick) {
+            return lastAppliedHold >= 0 && lastAppliedHold <= tick && tick - lastAppliedHold <= TIMEOUT;
+        }
     }
 
     @FunctionalInterface
@@ -189,11 +258,16 @@ public final class Rac1LedgeNetwork {
     }
 
     private static ClientReceiver receiver = (source, frame, channel) -> {};
+    private static java.util.function.BiConsumer<Connection, MovingFrame> movingReceiver = (source, frame) -> {};
 
     private Rac1LedgeNetwork() {}
 
     public static void receiveOnClient(ClientReceiver listener) {
         receiver = listener;
+    }
+
+    public static void receiveMovingOnClient(java.util.function.BiConsumer<Connection, MovingFrame> listener) {
+        movingReceiver = listener;
     }
 
     @SubscribeEvent
@@ -210,6 +284,8 @@ public final class Rac1LedgeNetwork {
         });
         shimmy.playToClient(ShimmyFrame.TYPE, ShimmyFrame.CODEC,
                 (frame, context) -> receiver.receive(context.connection(), frame.base(), Channel.SHIMMY));
+        event.registrar("ledge-moving-1").optional().playToClient(MovingFrame.TYPE, MovingFrame.CODEC,
+                (frame, context) -> movingReceiver.accept(context.connection(), frame));
     }
 
     private static ResourceLocation id(String key) {

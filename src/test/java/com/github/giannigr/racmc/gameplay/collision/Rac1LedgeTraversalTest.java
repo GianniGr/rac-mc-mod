@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.gameplay.collision;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.giannigr.racmc.games.rac1.asset.level.Rac1StaticCollision;
+import com.github.giannigr.racmc.games.rac1.asset.level.KerwanTowerMedia;
 import com.github.giannigr.racmc.gameplay.clank.Rac1ClankConnectionAccess;
 import com.github.giannigr.racmc.gameplay.clank.Rac1ClankEquipment;
 import com.github.giannigr.racmc.gameplay.clank.Rac1ClankInput;
@@ -11,6 +12,7 @@ import com.github.giannigr.racmc.gameplay.clank.Rac1ClankRuntime;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Channel;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Frame;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Input;
+import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.MovingFrame;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Phase;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.ShimmyFrame;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.ShimmyInput;
@@ -20,6 +22,13 @@ import com.github.giannigr.racmc.gameplay.collision.rac1.NovalisCollisionMedia.P
 import com.github.giannigr.racmc.gameplay.collision.rac1.NovalisCollisionWorld;
 import com.github.giannigr.racmc.gameplay.traversal.walljump.WallJumpTraversal;
 import com.github.giannigr.racmc.gameplay.collision.rac1.OriginalCollisionProfile;
+import com.github.giannigr.racmc.gameplay.movers.platform.PlatformCarryFrames;
+import com.github.giannigr.racmc.gameplay.movers.platform.PlatformMovement;
+import com.github.giannigr.racmc.gameplay.movers.platform.PlatformCarryNetwork;
+import com.github.giannigr.racmc.gameplay.movers.platform.NovalisPlatformEntity;
+import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanLevel;
+import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanTowerPreview;
+import com.github.giannigr.racmc.presentation.level.NovalisPlatformClient;
 import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -32,11 +41,15 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import net.minecraft.core.BlockPos;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -50,6 +63,7 @@ import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.RelativeMovement;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
@@ -281,7 +295,8 @@ class Rac1LedgeTraversalTest {
     @ParameterizedTest
     @ValueSource(strings = {"climb", "edit", "occupant", "missing", "unavailable", "replacement", "duplicate",
             "stale", "gap", "predecessor", "entityCoverage", "neighbor", "ownWall", "bodyMismatch",
-            "timeout", "crouch", "staticPeer", "production", "noFloor", "backface", "wetTop"})
+            "timeout", "unapplied", "competing", "crouch", "staticPeer", "shimmyPeer", "production", "noFloor",
+            "backface", "wetTop"})
     @SuppressWarnings("unchecked")
     void translatingGripUsesExactPostAndSeparatelySweptTravel(String scenario) throws Exception {
         var server = allocate(DedicatedServer.class);
@@ -296,6 +311,7 @@ class Rac1LedgeTraversalTest {
         var player = fixturePlayer(level);
         var transport = (ProbeConnection) player.connection;
         transport.shimmy = !scenario.equals("staticPeer");
+        transport.moving = !scenario.equals("shimmyPeer");
         var approach = new Vec3(-.38, 66.32, 2.12);
         player.setPos(approach);
         player.setYRot(-90);
@@ -318,12 +334,13 @@ class Rac1LedgeTraversalTest {
             prepared.attach(level);
             assertTrue(scenario.equals("production")
                     ? Rac1LedgeTraversal.enroll(level, floor, identity, null, unused -> false)
-                    : Rac1LedgeTraversal.enroll(level, floor, identity, null, unused -> false, true));
+                    : Rac1LedgeTraversal.enroll(level, floor, identity, null, unused -> level.competing,
+                            new Rac1LedgeTraversal.MovingOwner(unused -> true, unused -> true, (owner, stamp) -> true)));
             MovingTriangleViews.attach(level, moving);
             assertFalse(Rac1LedgeTraversal.travel(player, false));
             transport.press(player, 0, false, false, false);
             Rac1LedgeTraversal.acceptedOrdinary(player, new Vec3(0, -.01, 0));
-            if (List.of("staticPeer", "production", "noFloor", "backface", "wetTop").contains(scenario)) {
+            if (List.of("staticPeer", "shimmyPeer", "production", "noFloor", "backface", "wetTop").contains(scenario)) {
                 assertFalse(Rac1LedgeTraversal.hasGrip(player));
                 return;
             }
@@ -344,6 +361,18 @@ class Rac1LedgeTraversalTest {
             var first = player.position();
             assertTrue(Rac1LedgeTraversal.travel(player, false));
             assertEquals(first, player.position(), "The same Post cannot be consumed twice");
+            if (scenario.equals("climb")) checkMovingPlayback(level, moving, transport.movingFrame, approach);
+            if (scenario.equals("unapplied")) {
+                for (int i = 1; i <= Rac1LedgeNetwork.TIMEOUT + 1; i++) {
+                    level.tick++;
+                    moving.post(moving.pose.stamp().pivot());
+                    Rac1LedgeTraversal.accept(player, new Input(transport.frame.epoch(), i + 1, false, false, false));
+                    assertEquals(i <= Rac1LedgeNetwork.TIMEOUT, Rac1LedgeTraversal.travel(player, false));
+                }
+                assertFalse(Rac1LedgeTraversal.hasGrip(player));
+                assertNull(transport.correction);
+                return;
+            }
 
             for (int serial = 2; serial <= 8; serial++) {
                 level.tick++;
@@ -382,6 +411,7 @@ class Rac1LedgeTraversalTest {
                 case "missing" -> moving.visible = false;
                 case "unavailable" -> moving.available = false;
                 case "entityCoverage" -> level.entitiesLoaded = false;
+                case "competing" -> level.competing = true;
                 case "bodyMismatch" -> {
                     player.setPos(held.add(0, .01, 0));
                     held = player.position();
@@ -425,25 +455,124 @@ class Rac1LedgeTraversalTest {
             assertTrue(player.getZ() < held.z - .1, "The shimmy crosses the local coplanar wall seam");
             assertEquals(held.y, player.getY(), 1e-8);
             var arc = new ArrayList<Vec3>();
-            for (int i = 0; i < 30 && transport.frame.phase() == Phase.HOLD; i++) {
+            for (int i = 0; i < 30 && transport.correction == null && transport.frame.phase() == Phase.HOLD; i++) {
                 level.tick++;
                 moving.post(new Vec3(0, 0, .002 * i));
                 transport.press(player, i + 15, i == 0, false, false);
                 assertTrue(Rac1LedgeTraversal.travel(player, false));
                 arc.add(player.position());
             }
-            assertEquals(Phase.RELEASE, transport.frame.phase());
-            assertTrue(transport.frame.onGround(), () -> "Climb arc did not land: " + arc);
+            assertNotNull(transport.correction, () -> "Climb arc did not land: " + arc);
+            assertTrue(player.onGround());
             assertEquals(67.4, player.getY(), 1e-8);
             assertTrue(Rac1MovingLedge.supported(moving.pose, player.getBoundingBox()));
-            assertTrue(Rac1LedgeTraversal.ownsPacket(player), "Landing is published with the mover's exact support");
+            assertFalse(Rac1LedgeTraversal.ownsPacket(player), "The correction has retired ledge packet ownership");
             assertFalse(Rac1LedgeTraversal.hasGrip(player));
+            assertFalse(Rac1LedgeTraversal.travel(player, false), "Awaiting this correction cannot re-grab");
             level.tick++;
             assertFalse(Rac1LedgeTraversal.vetoMoverCarry(player, moving.pose), "The terminal pose is an ordinary rider");
+            var carry = (PlatformMovement) (Object) transport;
+            var correction = transport.correction;
+            assertEquals(1, transport.corrections);
+            assertEquals(Set.of(RelativeMovement.X_ROT, RelativeMovement.Y_ROT), correction.getRelativeArguments());
+            assertEquals(0, correction.getXRot());
+            assertEquals(0, correction.getYRot());
+            assertFalse(carry.canCarryOnPlatform(), "No ordinary carry before the matching correction ACK");
+            transport.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(correction.getId() - 1));
+            assertFalse(carry.canCarryOnPlatform(), "A stale ACK cannot clear the pending position");
+            var confirmed = new Vec3(correction.getX(), correction.getY(), correction.getZ());
+            assertEquals(player.position(), confirmed);
+            // A lost ACK triggers the native retry, whose new ID retires the first receipt.
+            field(ServerGamePacketListenerImpl.class, "tickCount").setInt(transport, 21);
+            var retry = ServerGamePacketListenerImpl.class.getDeclaredMethod("updateAwaitingTeleport");
+            retry.setAccessible(true);
+            assertEquals(true, retry.invoke(transport));
+            assertEquals(2, transport.corrections);
+            assertNotEquals(correction.getId(), transport.correction.getId());
+            transport.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(correction.getId()));
+            assertFalse(carry.canCarryOnPlatform());
+            try (var client = queuedCarryClient(moving)) {
+                var accepted = client.applyCorrection(transport.correction);
+                assertEquals(confirmed, client.player().position());
+                transport.handleAcceptTeleportPacket(accepted);
+                assertTrue(carry.canCarryOnPlatform());
+                var step = new Vec3(0, 0, .02);
+                var platform = NovalisPlatformEntity.createTracked(level, 1, moving.pose.stamp().pivot());
+                platform.stampLedgePose(moving.pose.stamp().revision());
+                assertEquals(moving.pose.stamp().revision(), platform.trackedLedgeRevision());
+                platform.publishAcceptedPose(platform.position().add(step), step, List.of(player));
+                assertNotNull(transport.carry);
+                var receipt = client.applyCarry(transport.carry);
+                carry.acknowledgePlatformStep(receipt.sequence());
+                assertEquals(confirmed.add(step), client.player().position(), "No client travel between the two receipts");
+                assertEquals(player.position(), client.player().position(), "Carry rebases from the installed absolute feet");
+                assertFalse(carry.hasPendingPlatformCarry());
+            }
         } finally {
             active.remove(server);
             NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));
         }
+    }
+
+    private static void checkMovingPlayback(ProbeLevel level, TestMover moving, MovingFrame frame, Vec3 start)
+            throws ReflectiveOperationException {
+        var recipient = fixturePlayer(level);
+        recipient.setPos(start);
+        moving.visible = false;
+        assertEquals(Rac1MovingLedge.Replay.PENDING, Rac1MovingLedge.replay(recipient, frame, false));
+        moving.visible = true;
+        assertEquals(Rac1MovingLedge.Replay.READY, Rac1MovingLedge.replay(recipient, frame, false));
+        level.nativeWall = recipient.getBoundingBox();
+        assertEquals(Rac1MovingLedge.Replay.BLOCKED, Rac1MovingLedge.replay(recipient, frame, false));
+        assertEquals(start, recipient.position(), "Playback proof never installs either pose");
+        level.nativeWall = null;
+    }
+
+    private static QueuedCarryClient queuedCarryClient(TestMover moving) throws ReflectiveOperationException {
+        var world = allocate(MissingViewLevel.class);
+        field(Level.class, "dimension").set(world, KerwanLevel.LEVEL);
+        var hull = moving.pose.hull();
+        var faces = IntStream.range(0, hull.mesh().size()).mapToObj(hull.mesh()::triangle).toList();
+        var client = allocate(CarryRecipient.class);
+        field(Entity.class, "level").set(client, world);
+        field(Entity.class, "position").set(client, Vec3.ZERO);
+        field(Entity.class, "blockPosition").set(client, BlockPos.ZERO);
+        field(Entity.class, "chunkPosition").set(client, ChunkPos.ZERO);
+        client.setLevelCallback(EntityInLevelCallback.NULL);
+        KerwanTowerPreview.attach(world, List.of(new KerwanTowerMedia.Route(1, Vec3.ZERO, Vec3.ZERO, faces,
+                hull.mesh(), hull.types(), hull.bounds(), 0, 0)));
+        return new QueuedCarryClient(world, client);
+    }
+
+    private record QueuedCarryClient(MissingViewLevel world, CarryRecipient player) implements AutoCloseable {
+        ServerboundAcceptTeleportationPacket applyCorrection(ClientboundPlayerPositionPacket absolute) {
+            // This is the absolute XYZ installed by the cached vanilla handler before it emits its ACK.
+            player.setPos(absolute.getX(), absolute.getY(), absolute.getZ());
+            return new ServerboundAcceptTeleportationPacket(absolute.getId());
+        }
+
+        PlatformCarryNetwork.Ack applyCarry(PlatformCarryNetwork.Carry carry) throws ReflectiveOperationException {
+            var apply = NovalisPlatformClient.class.getDeclaredMethod("applyAcceptedCarry",
+                    net.minecraft.world.entity.player.Player.class, PlatformCarryNetwork.Carry.class);
+            apply.setAccessible(true);
+            var ack = (PlatformCarryNetwork.Ack) apply.invoke(null, player, carry);
+            assertNotNull(ack);
+            return ack;
+        }
+
+        @Override public void close() {
+            NeoForge.EVENT_BUS.post(new LevelEvent.Unload(world));
+        }
+    }
+
+    private static final class MissingViewLevel extends ClientLevel {
+        MissingViewLevel() { super(null, null, null, null, 0, 0, null, null, false, 0); }
+        @Override public Entity getEntity(int id) { return null; }
+    }
+
+    private static final class CarryRecipient extends LocalPlayer {
+        CarryRecipient() { super(null, null, null, null, null, false, false); }
+        @Override public void setPos(double x, double y, double z) { setPosRaw(x, y, z); }
     }
 
     private static Triangle translated(Triangle face, Vec3 offset) {
@@ -460,7 +589,10 @@ class Rac1LedgeTraversalTest {
         field(Entity.class, "forgeFluidTypeHeight").set(player, new Object2DoubleOpenHashMap<>());
         player.setLevelCallback(EntityInLevelCallback.NULL);
         player.abilities = new Abilities();
-        player.connection = allocate(ProbeConnection.class);
+        var connection = allocate(ProbeConnection.class);
+        connection.player = player;
+        field(ServerGamePacketListenerImpl.class, "racmc$platformFrames").set(connection, new PlatformCarryFrames());
+        player.connection = connection;
         player.setPos(Vec3.ZERO);
         player.setDeltaMovement(Vec3.ZERO);
         return player;
@@ -548,6 +680,7 @@ class Rac1LedgeTraversalTest {
         AABB nativeWall;
         ProbePlayer occupant;
         boolean entitiesLoaded;
+        boolean competing;
 
         ProbeLevel() {
             super(null, null, null, null, null, null, null, false, 0, List.of(), false, null);
@@ -625,24 +758,53 @@ class Rac1LedgeTraversalTest {
         Channel channel;
         Object wallFrame;
         boolean shimmy;
+        boolean moving;
+        ClientboundPlayerPositionPacket correction;
+        MovingFrame movingFrame;
+        PlatformCarryNetwork.Carry carry;
+        int corrections;
         long clankSerial;
         long clankEpoch = -1;
 
         ProbeConnection() { super(null, null, null, null); }
 
         @Override public boolean hasChannel(CustomPacketPayload.Type<?> type) {
+            if (type == MovingFrame.TYPE) return moving;
             return shimmy || type != ShimmyFrame.TYPE && type != ShimmyInput.TYPE;
         }
         @Override public boolean isAcceptingMessages() { return true; }
-        @Override public boolean racmc$clankAwaitingTeleport() { return false; }
-        public boolean hasPendingPlatformCarry() { return false; } // Overrides the transformed connection method.
+        @Override public boolean racmc$clankAwaitingTeleport() {
+            try {
+                return field(ServerGamePacketListenerImpl.class, "awaitingPositionFromClient").get(this) != null;
+            } catch (ReflectiveOperationException error) {
+                throw new AssertionError(error);
+            }
+        }
+        public boolean hasPendingPlatformCarry() {
+            try {
+                var frames = (PlatformCarryFrames) field(ServerGamePacketListenerImpl.class, "racmc$platformFrames").get(this);
+                return frames != null && frames.hasPending();
+            } catch (ReflectiveOperationException error) {
+                throw new AssertionError(error);
+            }
+        }
         @Override public void resetPosition() {}
 
         @Override public void send(Packet<?> packet) {
+            if (packet instanceof ClientboundPlayerPositionPacket next) {
+                correction = next;
+                corrections++;
+            }
             if (packet instanceof ClientboundCustomPayloadPacket custom) {
                 switch (custom.payload()) {
                     case Frame update -> { frame = update; channel = Channel.BASE; }
                     case ShimmyFrame update -> { frame = update.base(); channel = Channel.SHIMMY; }
+                    case MovingFrame update -> {
+                        movingFrame = update;
+                        frame = update.base();
+                        channel = Channel.SHIMMY;
+                    }
+                    case PlatformCarryNetwork.Carry update -> carry = update;
                     default -> {
                         if (custom.payload().type().id().getPath().equals("wall_jump_owner_frame_v2")) {
                             wallFrame = custom.payload();

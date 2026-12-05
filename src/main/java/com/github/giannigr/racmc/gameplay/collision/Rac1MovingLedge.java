@@ -57,6 +57,44 @@ public final class Rac1MovingLedge {
 
     private Rac1MovingLedge() {}
 
+    public enum Replay { READY, PENDING, BLOCKED }
+
+    public static boolean matches(Level level, Stamp stamp) {
+        var exact = MovingTriangleViews.ledge(level, stamp.key());
+        return exact != null && exact.stamp().equals(stamp) && covered(level, exact.placed().bounds().inflate(1));
+    }
+
+    /** Read-only owner playback proof. No replay may install a new platform pose. */
+    public static Replay replay(Player player, Rac1LedgeNetwork.MovingFrame frame, boolean alreadyApplied) {
+        var level = player.level();
+        var exact = MovingTriangleViews.ledge(level, frame.pose().key());
+        if (exact == null || !exact.stamp().equals(frame.pose())) return Replay.PENDING;
+        var current = player.getBoundingBox();
+        if (!covered(level, exact.placed().bounds().inflate(1)) || !covered(level, current.inflate(1))) return Replay.PENDING;
+        if (alreadyApplied) return clearTravel(player, current, Vec3.ZERO) ? Replay.READY : Replay.BLOCKED;
+        var pivot = frame.priorPivot();
+        var previousHull = new TriangleMesh.Placed(exact.hull().mesh(), pivot, exact.hull().bounds().move(pivot));
+        var delta = frame.start().subtract(player.position());
+        // A predicted approach or a skipped delivery may differ from the accepted origin. Validate that
+        // real correction separately against both hull positions before replaying any accepted leg.
+        if (delta.lengthSqr() > .75 * .75 || !clearTravel(player, current, delta)
+                || !clearHull(previousHull, upright(player, current), delta)) return Replay.BLOCKED;
+        var body = current.move(delta);
+        var follow = frame.ends().getFirst().subtract(frame.start());
+        if (!covered(level, previousHull.bounds().minmax(exact.placed().bounds()).inflate(1))
+                || !clearHull(previousHull, upright(player, body), follow.subtract(exact.stamp().pivot().subtract(pivot)))) {
+            return Replay.BLOCKED;
+        }
+        var feet = frame.start();
+        for (var end : frame.ends()) {
+            var step = end.subtract(feet);
+            if (!clearTravel(player, body, step)) return Replay.BLOCKED;
+            body = body.move(step);
+            feet = end;
+        }
+        return Replay.READY;
+    }
+
     public static boolean covered(Level level, AABB area) {
         if (!Rac1LedgeProbe.loaded(level, area)) return false;
         if (!(level instanceof ServerLevel server)) return true;

@@ -4,6 +4,8 @@ import com.github.giannigr.racmc.RacMcConstants;
 import java.util.List;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -68,6 +70,26 @@ public final class NovalisPlatformEntity extends Entity {
 
     public boolean hasAcceptedTop() {
         return !getEntityData().get(ACCEPTED_TOP).isEmpty();
+    }
+
+    /** Kerwan's revision belongs to the exact pivot in the same tracked item. */
+    public void stampLedgePose(long revision) {
+        var top = getEntityData().get(ACCEPTED_TOP).copy();
+        top.putLong("LedgeRevision", revision);
+        getEntityData().set(ACCEPTED_TOP, top);
+    }
+
+    public long trackedLedgeRevision() {
+        var top = getEntityData().get(ACCEPTED_TOP);
+        return top.contains("LedgeRevision", Tag.TAG_LONG)
+                && position().equals(new Vec3(top.getDouble("X"), top.getDouble("Y"), top.getDouble("Z")))
+                ? top.getLong("LedgeRevision") : -1;
+    }
+
+    /** The owner may need the dirty item before the next vanilla entity tracking tick. */
+    public ClientboundSetEntityDataPacket acceptedTopPacket() {
+        return new ClientboundSetEntityDataPacket(getId(),
+                List.of(SynchedEntityData.DataValue.create(ACCEPTED_TOP, getEntityData().get(ACCEPTED_TOP).copy())));
     }
 
     public @Nullable PlatformRoute route() {

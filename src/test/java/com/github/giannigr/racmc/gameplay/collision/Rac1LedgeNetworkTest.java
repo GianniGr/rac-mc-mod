@@ -5,11 +5,13 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Channel;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Frame;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Input;
+import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.MovingFrame;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Phase;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.ShimmyFrame;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.ShimmyInput;
 import com.github.giannigr.racmc.gameplay.collision.rac1.NovalisCollisionIdentity;
 import io.netty.buffer.Unpooled;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.network.FriendlyByteBuf;
@@ -107,6 +109,46 @@ class Rac1LedgeNetworkTest {
         } finally {
             bytes.release();
         }
+    }
+
+    @Test
+    void movingWirePinsOrderAndExactPoseButCannotReplayAGroundedTerminal() {
+        var key = new Rac1MovingLedge.Key(ResourceLocation.parse("racmc:kerwan_tower"), 7, new UUID(0, 3));
+        var pivot = new Vec3(0, 0, .2);
+        var pose = new Rac1MovingLedge.Stamp(key, 17, pivot);
+        var start = new Vec3(5, 65, -12);
+        var follow = start.add(pivot);
+        var end = follow.add(.01, 0, 0);
+        var frame = frame(3, 17, 5, Phase.HOLD, false, end);
+        var accepted = new MovingFrame(frame, pose, Vec3.ZERO, start, List.of(follow, end));
+        var bytes = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            assertTrue(accepted.valid());
+            MovingFrame.CODEC.encode(bytes, accepted);
+            assertEquals(accepted, MovingFrame.CODEC.decode(bytes));
+            assertFalse(bytes.isReadable());
+        } finally {
+            bytes.release();
+        }
+        assertFalse(new MovingFrame(frame, pose, pivot, start, List.of(follow, end)).valid());
+        assertFalse(new MovingFrame(frame(3, 18, 5, Phase.RELEASE, true, end),
+                pose, Vec3.ZERO, start, List.of(follow, end)).valid());
+    }
+
+    @Test
+    void pendingMovingInputCannotAcknowledgeAFrameOrEraseThePreviousFreshReceipt() {
+        var controls = new Rac1LedgeNetwork.Controls(12);
+        controls.recordHeldFrame(20);
+        controls.offer(new Input(12, 0, false, false, false), 20);
+        assertFalse(controls.appliedHold(20));
+        controls.offer(new ShimmyInput(new Input(12, 1, false, false, false), 20, false, true, false), 21);
+        assertTrue(controls.appliedHold(21));
+        controls.offer(new Input(12, 2, false, false, false), 22);
+        assertTrue(controls.appliedHold(24));
+        assertFalse(controls.at(24, true).leftDown());
+        assertFalse(controls.appliedHold(25));
+        controls.cutShimmy();
+        assertFalse(controls.appliedHold(23));
     }
 
     @Test

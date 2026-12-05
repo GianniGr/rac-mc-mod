@@ -7,6 +7,8 @@ import com.github.giannigr.racmc.gameplay.collision.rac1.NovalisCollisionMedia;
 import com.github.giannigr.racmc.gameplay.collision.rac1.NovalisCollisionWorld;
 import com.github.giannigr.racmc.levels.rac1.novalis.waterworks.WaterworksSlide;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.MoverType;
@@ -35,7 +37,8 @@ public final class Rac1LedgeActor {
     private final ServerLevel level;
     private final NovalisCollisionMedia.Prepared original;
     private final @Nullable AABB site;
-    private final boolean allowMoving;
+    private final BooleanSupplier allowMoving;
+    private final Predicate<Rac1MovingLedge.Stamp> admitsMover;
     private final Rac1LedgeHang hang = new Rac1LedgeHang();
     private final Rac1LedgeShimmy shimmy = new Rac1LedgeShimmy();
     private final Rac1LedgeHandoff handoff;
@@ -47,24 +50,27 @@ public final class Rac1LedgeActor {
     private int stepsThisTick;
 
     private Rac1LedgeActor(ServerPlayer player, ServerLevel level, NovalisCollisionMedia.Prepared original,
-                          @Nullable AABB site, boolean allowMoving) {
+                          @Nullable AABB site, BooleanSupplier allowMoving, Predicate<Rac1MovingLedge.Stamp> admitsMover) {
         this.player = player;
         this.level = level;
         this.original = original;
         this.site = site;
         this.allowMoving = allowMoving;
+        this.admitsMover = admitsMover;
         handoff = new Rac1LedgeHandoff(new Rac1LedgeHandoff.Scope(level, player.connection, original));
     }
 
     /** Allocate one driver per actor and admission; this does not register events or arbitrate packets. */
     public static Optional<Rac1LedgeActor> attach(ServerPlayer player) {
-        return attach(player, null, false);
+        return attach(player, null, () -> false, unused -> false);
     }
 
-    static Optional<Rac1LedgeActor> attach(ServerPlayer player, @Nullable AABB site, boolean allowMoving) {
+    static Optional<Rac1LedgeActor> attach(ServerPlayer player, @Nullable AABB site, BooleanSupplier allowMoving,
+                                           Predicate<Rac1MovingLedge.Stamp> admitsMover) {
         var level = player.serverLevel();
         return level.getServer().isSameThread()
-                ? NovalisCollisionWorld.activeOriginal(level).map(original -> new Rac1LedgeActor(player, level, original, site, allowMoving))
+                ? NovalisCollisionWorld.activeOriginal(level)
+                        .map(original -> new Rac1LedgeActor(player, level, original, site, allowMoving, admitsMover))
                 : Optional.empty();
     }
 
@@ -158,7 +164,7 @@ public final class Rac1LedgeActor {
         var pose = new Rac1LedgeProbe.Pose(sourceStep, level.getGameTime(), player.position(),
                 player.getBoundingBox().getXsize() * .5);
         var sample = sample(pose, actual, 0);
-        return liveContact(sample, Rac1LedgeProbe.findNative(player, sample, allowMoving).contact());
+        return liveContact(sample, Rac1LedgeProbe.findNative(player, sample, allowMoving.getAsBoolean()).contact());
     }
 
     private Step advance(long sourceStep, Vec3 delta, double gravityStep, Rac1LedgeHang.Controls controls, boolean nativeMove) {
@@ -221,7 +227,8 @@ public final class Rac1LedgeActor {
 
     private Step observe(Vec3 actual, double gravityStep, Rac1LedgeHang.Controls controls, boolean nativeMove) {
         var sample = sample(pose(), actual, gravityStep);
-        var result = nativeMove ? Rac1LedgeProbe.findNative(player, sample, allowMoving) : Rac1LedgeProbe.findBaked(player, sample);
+        var result = nativeMove ? Rac1LedgeProbe.findNative(player, sample, allowMoving.getAsBoolean())
+                : Rac1LedgeProbe.findBaked(player, sample);
         var contact = result.contact();
         boolean live = liveContact(sample, contact);
         var command = nativeMove ? hang.observeNative(sample, contact, live, controls)
@@ -235,6 +242,7 @@ public final class Rac1LedgeActor {
 
     private boolean liveContact(Rac1LedgeProbe.Sample sample, @Nullable Rac1LedgeProbe.Contact contact) {
         return contact != null && withinSite(contact)
+                && (contact.mover() == null || admitsMover.test(contact.mover().stamp()))
                 && Rac1LedgeProbe.recheck(player, original, contact, sample.pose(), sample.feet(), sample.ground())
                         == Rac1LedgeProbe.Status.HIT;
     }
