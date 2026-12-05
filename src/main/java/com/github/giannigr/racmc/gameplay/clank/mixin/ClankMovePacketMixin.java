@@ -30,6 +30,7 @@ abstract class ClankMovePacketMixin implements Rac1ClankConnectionAccess {
     @Override public boolean racmc$clankAwaitingTeleport(){return awaitingPositionFromClient!=null;}
     @Inject(method="teleport(DDDFFLjava/util/Set;)V",at=@At("HEAD"),require=1)
     private void racmc$clearClankFallOnTeleport(CallbackInfo callback) {
+        if (KerwanCableTravel.sendingRelease(player)) return;
         Rac1GoldBoltStage.teleport(player);
         Rac1ClankRuntime.teleport(player);
         SwingshotServer.invalidate(player);
