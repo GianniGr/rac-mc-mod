@@ -44,6 +44,28 @@ class Rac1ClankIndependentTest {
         assertFalse(views.accept(snapshot(player, 2, 1000, 1000), 25));
     }
 
+    @Test void respawnPublicationSupersedesEmptyTrackingSnapshotAfterOldEntityLeaves() throws IOException {
+        var owner = new Rac1ClankViews();
+        var tracker = new Rac1ClankViews();
+        var player = UUID.randomUUID();
+        var worn = new Rac1ClankEquipment(true, true, false, true, Rac1ClankEquipment.Module.HELI);
+        var death = snapshot(player, 2, 2, 50);
+        var replacement = new Rac1ClankSession.Snapshot(player, 3, 3, 50, worn, Action.IDLE, 0, 0, 0);
+        for (var views : java.util.List.of(owner, tracker)) {
+            assertTrue(views.accept(death));
+            views.forget(player);
+            assertNull(views.get(player));
+        }
+        // Server add/StartTracking can run before PlayerRespawnEvent restores the projection.
+        assertTrue(tracker.accept(death));
+        var received = Rac1ClankWire.snapshot(Rac1ClankWire.encode(replacement));
+        for (var views : java.util.List.of(owner, tracker)) {
+            assertTrue(views.accept(received));
+            assertFalse(views.accept(death));
+            assertEquals(replacement, views.get(player));
+        }
+    }
+
     @Test void everyUnknownIntentDiscriminantAndNonbooleanWornByteIsRejected() {
         byte[] valid = Rac1ClankWire.encode(new Rac1ClankSession.Intent(
                 1, 2, Rac1ClankSession.IntentKind.EQUIPMENT, 0, false));
