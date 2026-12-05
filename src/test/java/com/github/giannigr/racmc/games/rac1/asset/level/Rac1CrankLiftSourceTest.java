@@ -115,7 +115,8 @@ public class Rac1CrankLiftSourceTest {
         assertEquals(List.of(Problem.AREA_BOUNDARY), moved.getFirst().problems());
         var outside = new Extent(new Point(-10, -10, -10), new Point(0, 0, 0));
         var noWitness = Rac1CrankLiftSource.scan(gameplay(fixture()), EUDORA, outside);
-        assertEquals(Support.SCENERY_ONLY, noWitness.getFirst().coverage().support());
+        assertEquals(Support.UNRESOLVED, noWitness.getFirst().coverage().support());
+        assertEquals("OUTSIDE_WITNESSES", noWitness.getFirst().coverage().detail());
         assertTrue(noWitness.stream().allMatch(row -> row.candidate().isEmpty()));
         var otherArchive = new SourceNamespace(new LevelId(Game.RAC1, 2), EUDORA.verifiedEdition());
         var elsewhere = Rac1CrankLiftSource.scan(gameplay(fixture()), otherArchive, AREA);

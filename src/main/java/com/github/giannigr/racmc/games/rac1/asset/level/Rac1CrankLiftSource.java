@@ -73,7 +73,7 @@ public final class Rac1CrankLiftSource {
             String scope = "crank lift row " + lift.moby().row() + " class " + CLASS_ID;
             if (candidate.isPresent()) return new Coverage(scope, Support.UNRESOLVED, "JOINT_AND_COLLISION_FIT_PENDING");
             Support support = problems.contains(Problem.ARCHIVE_HANDLER_UNVERIFIED) ? Support.UNSUPPORTED
-                    : problems.equals(List.of(Problem.OUTSIDE_WITNESSES)) ? Support.SCENERY_ONLY : Support.UNRESOLVED;
+                    : Support.UNRESOLVED;
             return new Coverage(scope, support, String.join(", ", problems.stream().map(Problem::name).toList()));
         }
     }
