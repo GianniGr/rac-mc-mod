@@ -1,5 +1,6 @@
 package com.github.giannigr.racmc.gameplay.hoverboard;
 
+import com.github.giannigr.racmc.gameplay.collision.TriangleMesh;
 import com.github.giannigr.racmc.gameplay.collision.TriangleMovement;
 import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarLiquid;
 import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarTerrain;
@@ -8,13 +9,17 @@ import java.util.List;
 import java.util.function.BiFunction;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction.Axis;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.level.CollisionGetter;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
 /** Clips the board and standing rider together, including the admitted Rilgar terrain. */
@@ -24,10 +29,14 @@ final class HoverboardSpace {
     static final double DECK = 0.18;
     static final double RAMP_STEP = 0.35;
     private static final double BLOCK_STEP = 1.0;
+    private static final double BAKED_LIP_RISE = 0.25;
     private static final double CONTACT = 0.08;
+    private static final double SUPPORT_DEPTH = 0.001;
     private static final double EPSILON = 1.0E-6;
 
     record Path(List<Vec3> offsets, Vec3 end, boolean blocked) {}
+
+    record RaceTerrain(TriangleMesh mesh, CollisionGetter level, @Nullable Entity context) {}
 
     static AABB bounds(Rac1Hoverboard board, ServerPlayer rider, Vec3 feet) {
         return board.getType().getDimensions().makeBoundingBox(feet)
@@ -96,17 +105,15 @@ final class HoverboardSpace {
         return safeBoard(level, board, rider, board.position()) ? board.position() : null;
     }
 
-    static Path move(ServerLevel level, ServerPlayer rider, AABB bounds, Vec3 delta, boolean walking, double probeRise) {
-        var regular = move(bounds, delta, walking, area -> loaded(level, area),
-                (body, displacement) -> clip(level, rider, body, displacement));
-        if (probeRise <= 0 || !regular.blocked() || delta.horizontalDistanceSqr() == 0) return regular;
-        var raised = move(bounds, delta, walking, area -> loaded(level, area),
-                (body, displacement) -> clip(level, rider, body, displacement, probeRise));
-        return raised.end().horizontalDistanceSqr() > regular.end().horizontalDistanceSqr() + EPSILON ? raised : regular;
+    static Path move(ServerLevel level, ServerPlayer rider, AABB bounds, Vec3 delta, boolean walking, boolean race) {
+        var mesh = race ? RilgarTerrain.mesh(level) : null;
+        var terrain = mesh == null ? null : new RaceTerrain(mesh, level, rider);
+        return move(bounds, delta, walking, area -> loaded(level, area),
+                (body, displacement) -> clip(level, rider, body, displacement), terrain);
     }
 
     static Path move(AABB bounds, Vec3 delta, boolean walking, Predicate<AABB> loaded,
-                     BiFunction<AABB, Vec3, Vec3> clip) {
+                     BiFunction<AABB, Vec3, Vec3> clip, @Nullable RaceTerrain terrain) {
         AABB sweep = bounds.expandTowards(delta).expandTowards(0, -CONTACT, 0);
         if (walking) sweep = sweep.expandTowards(0, RAMP_STEP, 0);
         if (!loaded.test(sweep)) return new Path(List.of(), Vec3.ZERO, true);
@@ -135,6 +142,10 @@ final class HoverboardSpace {
                     if (step != null && (!landed || step.end().y > RAMP_STEP + EPSILON)) return step;
                 }
             }
+            if (landed && terrain != null) {
+                var lip = stepOntoBakedLip(bounds, delta, flat, loaded, clip, terrain);
+                if (lip != null) return lip;
+            }
             if (ramp != null) return ramp;
         }
         List<Vec3> offsets = new ArrayList<>(4);
@@ -149,6 +160,47 @@ final class HoverboardSpace {
         return new Path(offsets, flat, clipped);
     }
 
+    private static @Nullable Path stepOntoBakedLip(AABB bounds, Vec3 delta, Vec3 flat, Predicate<AABB> loaded,
+                                                  BiFunction<AABB, Vec3, Vec3> clip, RaceTerrain terrain) {
+        var footing = bounds.move(0, flat.y, 0);
+        var across = new Vec3(delta.x, 0, delta.z);
+        var approach = footing.expandTowards(across);
+        var sweep = approach.expandTowards(0, BAKED_LIP_RISE, 0).expandTowards(0, -CONTACT, 0);
+        var mesh = terrain.mesh();
+        if (!loaded.test(sweep) || !TriangleMovement.near(mesh, approach)
+                || !clear(bounds, terrain) || !clear(footing, terrain) || !hasUpwardSupport(footing, terrain)) return null;
+
+        // The small raised sole classifies the forward contact. It never supplies movement offsets.
+        var shapes = collisionShapes(terrain.level(), terrain.context(), approach);
+        var raised = TriangleMovement.resolveWithRaisedBakedSole(mesh, footing, across, shapes, BAKED_LIP_RISE);
+        if (raised.distanceToSqr(across) > EPSILON * EPSILON) return null;
+
+        var step = stepUp(footing, delta, BAKED_LIP_RISE, flat.horizontalDistanceSqr(), flat.y, loaded, clip);
+        if (step == null || step.blocked()
+                || new Vec3(step.end().x, 0, step.end().z).distanceToSqr(across) > EPSILON * EPSILON) return null;
+        var landing = bounds.move(step.end());
+        return clear(landing, terrain) && hasUpwardSupport(landing, terrain) ? step : null;
+    }
+
+    private static boolean clear(AABB bounds, RaceTerrain terrain) {
+        return !terrain.mesh().overlaps(bounds) && terrain.level().noCollision(terrain.context(), bounds);
+    }
+
+    private static boolean hasUpwardSupport(AABB bounds, RaceTerrain terrain) {
+        var down = new Vec3(0, -SUPPORT_DEPTH, 0);
+        var area = bounds.expandTowards(down);
+        var shapes = collisionShapes(terrain.level(), terrain.context(), area);
+        if (Shapes.collide(Axis.Y, bounds, shapes, down.y) > down.y + EPSILON) return true;
+
+        // SAT can report an upward edge normal on the top edge of a vertical triangle.
+        // Require an actual walkable face in the same footprint and contact band.
+        var floors = terrain.mesh().triangles(area).stream().filter(triangle -> {
+            var normal = triangle.b().subtract(triangle.a()).cross(triangle.c().subtract(triangle.a())).normalize();
+            return Math.abs(normal.y) >= Math.sqrt(0.5) - EPSILON;
+        }).toList();
+        return !floors.isEmpty() && TriangleMovement.supported(new TriangleMesh(floors), bounds, SUPPORT_DEPTH);
+    }
+
     private static @Nullable Path stepUp(AABB bounds, Vec3 delta, double maxRise, double previousDistanceSqr,
                                          double approachY, Predicate<AABB> loaded, BiFunction<AABB, Vec3, Vec3> clip) {
         double rise = clip.apply(bounds, new Vec3(0, maxRise, 0)).y;
@@ -160,7 +212,7 @@ final class HoverboardSpace {
         double down = clip.apply(above, new Vec3(0, -rise - CONTACT, 0)).y;
         double elevation = rise + down;
         var landing = above.move(0, down, 0);
-        var supportProbe = new Vec3(0, -0.001, 0);
+        var supportProbe = new Vec3(0, -SUPPORT_DEPTH, 0);
         if (elevation <= EPSILON || !loaded.test(landing.expandTowards(supportProbe))
                 || clip.apply(landing, supportProbe).y <= supportProbe.y + EPSILON) return null;
 
@@ -173,25 +225,21 @@ final class HoverboardSpace {
     }
 
     private static Vec3 clip(ServerLevel level, Entity context, AABB bounds, Vec3 delta) {
-        return clip(level, context, bounds, delta, 0);
-    }
-
-    private static Vec3 clip(ServerLevel level, Entity context, AABB bounds, Vec3 delta, double probeRise) {
         var area = bounds.expandTowards(delta);
-        var entities = level.getEntityCollisions(context, area);
         var mesh = RilgarTerrain.mesh(level);
         if (mesh != null && TriangleMovement.near(mesh, area)) {
-            var shapes = new ArrayList<>(entities);
-            level.getBlockCollisions(context, area).forEach(shapes::add);
             // The board emits the individual Y/major/minor segments to race timing.
             // Only stepUp may add rise and descent; the kernel must not slide along a face.
-            var regular = TriangleMovement.resolve(mesh, bounds, delta, shapes, false, 0).displacement();
-            if (probeRise <= 0 || regular.horizontalDistanceSqr() + EPSILON >= delta.horizontalDistanceSqr()) return regular;
-            var raised = TriangleMovement.resolveWithRaisedBakedSole(mesh, bounds, delta, shapes, probeRise);
-            return raised.horizontalDistanceSqr() > regular.horizontalDistanceSqr() + EPSILON ? raised : regular;
+            return TriangleMovement.resolve(mesh, bounds, delta, collisionShapes(level, context, area), false, 0)
+                    .displacement();
         }
-        return Entity.collideBoundingBox(context, delta, bounds, level,
-                entities);
+        return Entity.collideBoundingBox(context, delta, bounds, level, level.getEntityCollisions(context, area));
+    }
+
+    private static List<VoxelShape> collisionShapes(CollisionGetter level, @Nullable Entity context, AABB area) {
+        var shapes = new ArrayList<>(level.getEntityCollisions(context, area));
+        level.getBlockCollisions(context, area).forEach(shapes::add);
+        return shapes;
     }
 
     private static void appendAxes(List<Vec3> offsets, Vec3 actual, Vec3 requested) {

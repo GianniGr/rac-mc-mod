@@ -58,7 +58,7 @@ final class RilgarRaceInstallation implements RaceCourse {
     @Override public @Nullable List<RaceRival> rivalField(ServerLevel level) {
         if (usesOriginalGeometry(level)) {
             var prepared = NovalisCollisionWorld.originalRaceMedia(level);
-            return prepared == null ? null : RilgarRacers.original(prepared.rilgarRacers(), prepared.mesh(), route);
+            return prepared == null ? null : RilgarRacers.original(prepared.rilgarRacers(), prepared.mesh(), route, level);
         }
         return NovalisCollisionWorld.matchesActiveGeometry(level) ? RaceCourse.super.rivalField(level) : null;
     }

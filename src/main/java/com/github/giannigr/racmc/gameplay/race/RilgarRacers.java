@@ -3,10 +3,18 @@ package com.github.giannigr.racmc.gameplay.race;
 import static com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCourseTransform.BLOCKS_PER_SOURCE_UNIT;
 
 import com.github.giannigr.racmc.games.rac1.asset.level.RilgarRacerMedia.Routes;
+import com.github.giannigr.racmc.gameplay.collision.LevelTriangleMeshes;
+import com.github.giannigr.racmc.gameplay.collision.MovingTriangleViews;
 import com.github.giannigr.racmc.gameplay.collision.TriangleMesh;
+import com.github.giannigr.racmc.levels.rac1.novalis.terrain.NovalisTerrainSupport;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.CollisionGetter;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -21,16 +29,29 @@ final class RilgarRacers {
 
     private RilgarRacers() {}
 
-    static @Nullable List<RaceRival> original(Routes routes, TriangleMesh mesh, RaceRoute route) {
+    static @Nullable List<RaceRival> original(Routes routes, TriangleMesh mesh, RaceRoute route, ServerLevel level) {
         var random = RandomSource.create();
         var rivals = new ArrayList<RaceRival>();
+        var clear = nativeClearance(bounds -> {
+            if (!level.getServer().isSameThread() || LevelTriangleMeshes.get(level).orElse(null) != mesh
+                    || !MovingTriangleViews.candidates(level, bounds).isEmpty()) return null;
+            return NovalisTerrainSupport.loadedBlocks(level, bounds);
+        });
         for (int i = 0; i < routes.lanes().size(); i++) {
             var feet = OriginalRivalMotion.launchFeet(routes.lanes().get(i), mesh);
             if (feet == null) return null;
-            var motion = new OriginalRivalMotion(routes, i, mesh, feet, () -> random.nextInt(100));
+            var motion = new OriginalRivalMotion(routes, i, mesh, feet, () -> random.nextInt(100), clear);
             rivals.add(new RaceRival(i, pace(i), motion, route));
         }
         return List.copyOf(rivals);
+    }
+
+    static Predicate<AABB> nativeClearance(Function<AABB, @Nullable CollisionGetter> loadedBlocks) {
+        return bounds -> {
+            var blocks = loadedBlocks.apply(bounds);
+            // Conservatively test the entire swept box, including board and rider clearance.
+            return blocks != null && blocks.noBlockCollision(null, bounds);
+        };
     }
 
     static List<RaceRival.Lane> fit(List<RaceCourse.Pose> grid, List<List<Vec3>> legs, RaceGate line) {
