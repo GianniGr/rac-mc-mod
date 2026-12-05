@@ -108,8 +108,10 @@ final class RaceRival {
             var seam = motion.step(speed / OriginalRivalMotion.STEPS);
             var to = motion.feet();
             if (seam != null) {
-                double across = seam.subtract(from).horizontalDistance();
-                double weight = across > 0 ? across / to.subtract(from).horizontalDistance()
+                double before = seam.subtract(from).horizontalDistance();
+                double after = to.subtract(seam).horizontalDistance();
+                // A vertical lift or drop still needs its own interval in the accepted path.
+                double weight = before > 0 && after > 0 ? before / to.subtract(from).horizontalDistance()
                         : from.distanceTo(seam) / (from.distanceTo(seam) + seam.distanceTo(to));
                 double split = Mth.lerp(weight, start, end);
                 if (split > start && split < end) {
