@@ -1,7 +1,5 @@
 package com.github.giannigr.racmc.presentation.audio.level;
 
-import static com.github.giannigr.racmc.presentation.audio.level.NovalisMusicMedia.section;
-import static com.github.giannigr.racmc.presentation.audio.level.NovalisMusicMedia.vector;
 import static com.github.giannigr.racmc.games.rac1.disc.Rac1DiscTables.SECTOR_SIZE;
 
 import com.github.giannigr.racmc.levels.rac1.aridia.AridiaLevel;
@@ -13,6 +11,7 @@ import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.levels.rac1.rilgar.RilgarCourseTransform;
 import com.github.giannigr.racmc.games.rac1.wad.WadDecoder;
 import com.github.giannigr.racmc.games.rac1.wad.WadFormatException;
+import com.github.giannigr.racmc.presentation.audio.level.Rac1MusicBoxReader.Parameters;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -33,7 +32,8 @@ enum PlanetMusicMedia {
                     "b3f6b2da4fafa965d860b18058d6f948b94bef125f77cd61f43feab76b135b2e"),
             new int[]{96_800, 2_854_560, 179_232, 3_046_432, 161_312, 3_225_632, 151_232, 151_232, 151_232},
             new int[]{0, 1, 2, 3, 4, 5, 6, 7, 8}, "a3647c8d7357da7f517157bfc6b73583950428b47c08487bf60b2c72bd324f9a",
-            List.of(new Crossing(0, 8, 4, 7), new Crossing(0, 8, 2, 6), new Crossing(2, 6, 0, 8))),
+             List.of(new Parameters(0, 4, 0, 8, 7), new Parameters(0, 2, 0, 8, 6),
+                     new Parameters(2, 0, 0, 6, 8))),
     RILGAR(5, 30, 36,
             new Edition(0x10, 1_928_409, 1_937_447, 282, 576_080, 1_810_176, 1_565_003,
                     "7687b55adbf5dc81766fcf7c28bea6afd4829e9b244e752220b91730e0d3fbba"),
@@ -42,22 +42,15 @@ enum PlanetMusicMedia {
             new int[]{171_616, 2_916_672, 75_632, 2_419_232, 85_824, 2_916_800, 151_392, 151_392, 151_392},
             // Slots 2, 3 and 6 belong to the separate race program.
             new int[]{0, 1, 4, 5, 7, 8}, "f8824488d86ef0676cc513851e6ebbfa595d093c7d7323d2c440013fccd40220",
-            List.of(new Crossing(0, 8, 4, 7), new Crossing(4, 7, 0, 8)));
+             List.of(new Parameters(0, 4, 0, 8, 7), new Parameters(4, 0, 0, 7, 8)));
 
     private static final int HEADER_SECTORS = 5;
     private static final int TRACK_TABLE = 0x148;
     private static final int TRACK_SLOTS = 15;
-    private static final int SOUND_STRIDE = 0x90;
     private static final int OPENING = 0;
 
     record Edition(int gameplayField, int headerSector, int gameplaySector, int gameplaySectors,
                    int packedBytes, int gameplayBytes, int firstTrackSector, String gameplayHash) {}
-
-    private record Crossing(NovalisMusicBox.Request negative, NovalisMusicBox.Request positive) {
-        Crossing(int trackA, int cueA, int trackB, int cueB) {
-            this(new NovalisMusicBox.Request(trackA, cueA), new NovalisMusicBox.Request(trackB, cueB));
-        }
-    }
 
     private final int level;
     private final int soundRows;
@@ -67,10 +60,10 @@ enum PlanetMusicMedia {
     private final int[] bodyBytes;
     private final int[] walkingSlots;
     private final String walkingHash;
-    private final List<Crossing> crossings;
+    private final List<Parameters> crossings;
 
     PlanetMusicMedia(int level, int soundRows, int firstPvar, Edition ntsc, Edition pal,
-                     int[] bodyBytes, int[] walkingSlots, String walkingHash, List<Crossing> crossings) {
+                     int[] bodyBytes, int[] walkingSlots, String walkingHash, List<Parameters> crossings) {
         this.level = level;
         this.soundRows = soundRows;
         this.firstPvar = firstPvar;
@@ -153,37 +146,26 @@ enum PlanetMusicMedia {
     }
 
     List<NovalisMusicBox> boxes(ByteBuffer gameplay) throws IOException {
-        var sounds = section(gameplay, 0x0c);
-        var table = section(gameplay, 0x54);
-        var data = section(gameplay, 0x58);
-        require(sounds.limit() >= 0x10 + soundRows * SOUND_STRIDE && sounds.getInt(0) == soundRows, "sound row count");
+        var sounds = Rac1MusicBoxReader.read(gameplay);
+        require(sounds.rowCount() == soundRows, "sound row count");
+        var rows = sounds.musicRows();
+        require(rows.size() == crossings.size(), "class-6 row count");
         int firstBox = soundRows - crossings.size();
         var boxes = new ArrayList<NovalisMusicBox>(crossings.size());
-        for (int row = 0; row < soundRows; row++) {
-            int at = 0x10 + row * SOUND_STRIDE;
-            boolean music = sounds.getShort(at) == 6;
-            require(music == (row >= firstBox), "class-6 row identity");
-            if (!music) continue;
+        for (int crossing = 0; crossing < rows.size(); crossing++) {
+            var row = rows.get(crossing);
+            require(row.index() == firstBox + crossing, "class-6 row identity");
+            require(row.pvarIndex() == firstPvar + crossing, "music PVAR index");
+            var authored = row.parameters();
+            require(authored.equals(crossings.get(crossing)), "music crossing request or initial arm");
 
-            int crossing = row - firstBox;
-            int pvar = sounds.getInt(at + 8);
-            require(pvar == firstPvar + crossing && fits(table.limit(), pvar * 8L, 8), "music PVAR index");
-            int offset = table.getInt(pvar * 8);
-            require(table.getInt(pvar * 8 + 4) == 16 && fits(data.limit(), offset, 16)
-                    && data.getInt(offset + 8) == 0, "music PVAR extent or initial arm");
-            var authored = new Crossing(data.getInt(offset), data.getShort(offset + 12),
-                    data.getInt(offset + 4), data.getShort(offset + 14));
-            require(authored.equals(crossings.get(crossing)), "music crossing request");
-
-            var center = vector(sounds, at + 0x40, 4);
-            var x = vector(sounds, at + 0x50, 16);
-            var y = vector(sounds, at + 0x54, 16);
-            var z = vector(sounds, at + 0x58, 16);
-            require(x.dot(y.cross(z)) != 0, "singular music volume");
+            var volume = row.volume();
+            var center = volume.center();
             var world = this == ARIDIA ? AridiaLevel.sourceToWorld(center.x, center.y, center.z)
                     : RilgarCourseTransform.sourceToWorld(center.x, center.y, center.z);
-            boxes.add(new NovalisMusicBox(world, worldProjection(x), worldProjection(y), worldProjection(z),
-                    authored.negative(), authored.positive()));
+            boxes.add(new NovalisMusicBox(world, worldProjection(volume.inverseX()), worldProjection(volume.inverseY()),
+                    worldProjection(volume.inverseZ()), new NovalisMusicBox.Request(authored.trackA(), authored.stingerA()),
+                    new NovalisMusicBox.Request(authored.trackB(), authored.stingerB())));
         }
         return List.copyOf(boxes);
     }

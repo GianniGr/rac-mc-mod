@@ -116,6 +116,25 @@ class NovalisMusicPlaybackTest {
         assertEquals(0, playback.currentTrack());
     }
 
+    @Test void unacknowledgedStingerExpiresAtOneSecondWithoutFadingOrRetrying() {
+        var output = new Output();
+        var playback = new NovalisMusicPlayback(score(), output::play, 0, true);
+        playback.tick(0, IDLE);
+        var main = output.voices.getFirst();
+        main.started = true;
+        playback.tick(ms(10), CAVE);
+        var stinger = output.voices.getLast();
+        playback.tick(ms(1009), IDLE);
+        assertTrue(stinger.active);
+        playback.tick(ms(1010), IDLE);
+        assertFalse(stinger.active);
+        playback.tick(ms(1011), IDLE);
+        assertEquals(2, output.voices.size());
+        assertTrue(main.active);
+        assertEquals(1, main.gain);
+        assertEquals(0, playback.currentTrack());
+    }
+
     @Test void suspensionClosesAllSoundsAndResumesBodyWithoutAQueuedStinger() {
         var output = new Output();
         var playback = new NovalisMusicPlayback(score(), output::play, 0, true);

@@ -59,6 +59,9 @@ class PlanetMusicMediaTest {
         long limit = (gameplaySector + (long) gameplaySectors) * SECTOR_SIZE;
         assertArrayEquals(Arrays.stream(relativeSectors).mapToLong(lba -> (firstTrack + (long) lba) * SECTOR_SIZE)
                 .toArray(), planet.trackOffsets(header.array(), edition, limit));
+        header.putInt(0, id == 2 ? 5 : 2);
+        assertThrows(IOException.class, () -> planet.trackOffsets(header.array(), edition, limit));
+        header.putInt(0, id);
         assertThrows(IOException.class, () -> planet.trackOffsets(header.array(), edition, limit - 1));
         header.putInt(field, gameplaySector + 1);
         assertThrows(IOException.class, () -> planet.trackOffsets(header.array(), edition, limit + SECTOR_SIZE));
@@ -125,6 +128,24 @@ class PlanetMusicMediaTest {
                 .putInt(table + firstPvar * 8, Integer.MAX_VALUE);
         assertThrows(IOException.class, () -> planet.boxes(gameplay));
         gameplay.putInt(table + firstPvar * 8, 0).putFloat(first + 0x60, Float.NaN);
+        assertThrows(IOException.class, () -> planet.boxes(gameplay));
+        gameplay.putFloat(first + 0x60, (float) rows.getFirst().x().y).putInt(data + 8, 1);
+        assertThrows(IOException.class, () -> planet.boxes(gameplay));
+        gameplay.putInt(data + 8, 0).putShort(data + 12, (short) -1);
+        assertThrows(IOException.class, () -> planet.boxes(gameplay));
+        gameplay.putShort(data + 12, (short) rows.getFirst().negative().stinger());
+
+        if (planet == PlanetMusicMedia.RILGAR) {
+            gameplay.putInt(data + 4, 2);
+            assertThrows(IOException.class, () -> planet.boxes(gameplay), "Race opening stays held");
+            gameplay.putInt(data + 4, 3);
+            assertThrows(IOException.class, () -> planet.boxes(gameplay), "Race loop stays held");
+            gameplay.putInt(data + 4, 4).putShort(data + 14, (short) 6);
+            assertThrows(IOException.class, () -> planet.boxes(gameplay), "Race cue stays held");
+            gameplay.putShort(data + 14, (short) 7);
+        }
+        // A structurally valid class-6 row with the original PVAR is still not the surveyed row.
+        gameplay.put(first - 0x90, gameplay, first, 0x90).putShort(first, (short) 0);
         assertThrows(IOException.class, () -> planet.boxes(gameplay));
     }
 

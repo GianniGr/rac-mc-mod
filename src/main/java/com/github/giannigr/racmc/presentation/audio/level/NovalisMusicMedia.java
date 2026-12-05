@@ -28,8 +28,8 @@ final class NovalisMusicMedia {
             96_800, 2_806_304, 193_440, 2_709_408, 193_568, 3_773_856, 151_392, 151_392, 151_408
     };
     private static final int FIRST_BOX = 45;
+    private static final int FIRST_MUSIC_PVAR = 52;
     private static final int SOUND_ROWS = 49;
-    private static final int SOUND_STRIDE = 0x90;
 
     private record Edition(int gameplayField, int gameplayBytes, int compressedBytes) {}
 
@@ -112,38 +112,28 @@ final class NovalisMusicMedia {
     }
 
     static List<NovalisMusicBox> boxes(ByteBuffer gameplay) throws IOException {
-        ByteBuffer sounds = section(gameplay, 0x0c);
-        ByteBuffer table = section(gameplay, 0x54);
-        ByteBuffer data = section(gameplay, 0x58);
-        require(sounds.limit() >= 0x10 + SOUND_ROWS * SOUND_STRIDE && sounds.getInt(0) == SOUND_ROWS,
-                "sound instance count");
+        var sounds = Rac1MusicBoxReader.read(gameplay);
+        require(sounds.rowCount() == SOUND_ROWS, "sound instance count");
+        var rows = sounds.musicRows();
+        require(rows.size() == SOUND_ROWS - FIRST_BOX, "class-6 instance count");
         var boxes = new ArrayList<NovalisMusicBox>(SOUND_ROWS - FIRST_BOX);
-        for (int row = 0; row < SOUND_ROWS; row++) {
-            int at = 0x10 + row * SOUND_STRIDE;
-            boolean music = sounds.getShort(at) == 6;
-            require(music == (row >= FIRST_BOX), "class-6 instance identity");
-            if (!music) continue;
-
-            int pvar = sounds.getInt(at + 8);
-            require(pvar == 52 + row - FIRST_BOX && fits(table.limit(), pvar * 8L, 8), "music pvar index");
-            int offset = table.getInt(pvar * 8);
-            int length = table.getInt(pvar * 8 + 4);
-            require(length == 16 && fits(data.limit(), offset, length) && data.getInt(offset + 8) == 0,
-                    "music pvar extent or initial arm");
-            int left = data.getShort(offset + 12);
-            int right = data.getShort(offset + 14);
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            require(row.index() == FIRST_BOX + i, "class-6 instance identity");
+            require(row.pvarIndex() == FIRST_MUSIC_PVAR + i, "music pvar index");
+            var authored = row.parameters();
+            require(authored.initialArm() == 0, "music pvar initial arm");
+            int left = authored.stingerA();
+            int right = authored.stingerB();
             if (left == -1 && right == -1) continue; // Retail's all-ones disabled word.
             if (left == -1) left = right;
             if (right == -1) right = left;
-            var negative = request(data.getInt(offset), left);
-            var positive = request(data.getInt(offset + 4), right);
+            var negative = request(authored.trackA(), left);
+            var positive = request(authored.trackB(), right);
 
-            Vec3 center = vector(sounds, at + 0x40, 4);
-            Vec3 x = vector(sounds, at + 0x50, 16);
-            Vec3 y = vector(sounds, at + 0x54, 16);
-            Vec3 z = vector(sounds, at + 0x58, 16);
-            require(x.dot(y.cross(z)) != 0, "singular music volume");
-            boxes.add(NovalisMusicBox.fromSource(center, x, y, z, negative, positive));
+            var volume = row.volume();
+            boxes.add(NovalisMusicBox.fromSource(volume.center(), volume.inverseX(), volume.inverseY(),
+                    volume.inverseZ(), negative, positive));
         }
         return List.copyOf(boxes);
     }
@@ -155,21 +145,11 @@ final class NovalisMusicMedia {
     }
 
     static Vec3 vector(ByteBuffer bytes, int start, int stride) throws IOException {
-        float x = bytes.getFloat(start), y = bytes.getFloat(start + stride), z = bytes.getFloat(start + 2 * stride);
-        require(Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z), "non-finite music volume");
-        return new Vec3(x, y, z);
+        return Rac1MusicBoxReader.vector(bytes, start, stride);
     }
 
     static ByteBuffer section(ByteBuffer gameplay, int field) throws IOException {
-        require(gameplay.limit() >= 0x94, "gameplay header");
-        int start = gameplay.getInt(field);
-        require(start >= 0x94 && start < gameplay.limit(), "gameplay section offset");
-        int end = gameplay.limit();
-        for (int at = 0; at <= 0x8c; at += 4) {
-            int pointer = gameplay.getInt(at);
-            if (pointer > start && pointer < end) end = pointer;
-        }
-        return gameplay.slice(start, end - start).order(ByteOrder.LITTLE_ENDIAN);
+        return Rac1MusicBoxReader.section(gameplay, field);
     }
 
     private static ByteBuffer littleEndian(byte[] bytes) {

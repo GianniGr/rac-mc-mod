@@ -10,6 +10,7 @@ import com.github.giannigr.racmc.games.rac1.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanLevel;
 import com.github.giannigr.racmc.games.rac1.wad.WadDecoder;
 import com.github.giannigr.racmc.games.rac1.wad.WadFormatException;
+import com.github.giannigr.racmc.presentation.audio.level.Rac1MusicBoxReader.Parameters;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -26,8 +27,9 @@ final class KerwanMusicMedia {
     private static final int MAX_ADPCM_BYTES = 6 * 1024 * 1024;
     private static final int GAMEPLAY_SECTORS = 312;
     private static final int SOUND_ROWS = 22;
-    private static final int SOUND_STRIDE = 0x90;
     private static final int FIRST_BOX = 20;
+    private static final int FIRST_MUSIC_PVAR = 54;
+    private static final Parameters WALKING_CROSSING = new Parameters(0, 2, 0, 8, 6);
     private static final int[] BODY_BYTES = {
             179_232, 5_824_032, 179_232, 3_225_632, 44_832, 1_478_432, 151_392, 151_376, 151_376
     };
@@ -114,41 +116,30 @@ final class KerwanMusicMedia {
     }
 
     static List<NovalisMusicBox> boxes(ByteBuffer gameplay) throws IOException {
-        var sounds = section(gameplay, 0x0c);
-        var pvarTable = section(gameplay, 0x54);
-        var pvarData = section(gameplay, 0x58);
-        require(sounds.limit() >= 0x10 + SOUND_ROWS * SOUND_STRIDE && sounds.getInt(0) == SOUND_ROWS,
-                "sound row count");
+        var sounds = Rac1MusicBoxReader.read(gameplay);
+        require(sounds.rowCount() == SOUND_ROWS, "sound row count");
         int environmentRows = 0;
         for (int row = 0; row < FIRST_BOX; row++) {
-            int soundClass = sounds.getShort(0x10 + row * SOUND_STRIDE);
+            int soundClass = sounds.soundClass(row);
             require(soundClass == 0 || soundClass == 3, "unexpected sound row");
             if (soundClass == 3) environmentRows++;
         }
         require(environmentRows == 2, "environment row count");
 
+        var rows = sounds.musicRows();
+        require(rows.size() == SOUND_ROWS - FIRST_BOX, "music box count");
         var boxes = new ArrayList<NovalisMusicBox>(SOUND_ROWS - FIRST_BOX);
-        for (int row = FIRST_BOX; row < SOUND_ROWS; row++) {
-            int at = 0x10 + row * SOUND_STRIDE;
-            require(sounds.getShort(at) == 6, "music box class");
-            int pvar = sounds.getInt(at + 8);
-            require(pvar == 54 + row - FIRST_BOX && fits(pvarTable.limit(), pvar * 8L, 8), "music box pvar index");
-            int offset = pvarTable.getInt(pvar * 8);
-            require(pvarTable.getInt(pvar * 8 + 4) == 16 && fits(pvarData.limit(), offset, 16), "music box pvar");
-            int trackA = pvarData.getInt(offset);
-            int trackB = pvarData.getInt(offset + 4);
-            int cueA = pvarData.getShort(offset + 12);
-            int cueB = pvarData.getShort(offset + 14);
-            require(trackA == 0 && trackB == 2 && cueA == 8 && cueB == 6 && pvarData.getInt(offset + 8) == 0,
-                    "music box request");
-            var center = vector(sounds, at + 0x40, 4);
-            var x = vector(sounds, at + 0x50, 16);
-            var y = vector(sounds, at + 0x54, 16);
-            var z = vector(sounds, at + 0x58, 16);
-            require(x.dot(y.cross(z)) != 0, "singular music box");
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            require(row.pvarIndex() == FIRST_MUSIC_PVAR + i, "music box pvar index");
+            var authored = row.parameters();
+            require(authored.equals(WALKING_CROSSING), "music box request or initial arm");
+            var volume = row.volume();
+            var center = volume.center();
             boxes.add(new NovalisMusicBox(KerwanLevel.sourceToWorld(center.x, center.y, center.z),
-                    worldProjection(x), worldProjection(y), worldProjection(z),
-                    new NovalisMusicBox.Request(trackA, cueA), new NovalisMusicBox.Request(trackB, cueB)));
+                    worldProjection(volume.inverseX()), worldProjection(volume.inverseY()),
+                    worldProjection(volume.inverseZ()), new NovalisMusicBox.Request(authored.trackA(), authored.stingerA()),
+                    new NovalisMusicBox.Request(authored.trackB(), authored.stingerB())));
         }
         return List.copyOf(boxes);
     }
@@ -156,26 +147,6 @@ final class KerwanMusicMedia {
     private static Vec3 worldProjection(Vec3 sourceRow) {
         return KerwanLevel.sourceToWorldDirection(sourceRow.x, sourceRow.y, sourceRow.z)
                 .scale(1 / KerwanLevel.BLOCKS_PER_SOURCE_UNIT);
-    }
-
-    private static Vec3 vector(ByteBuffer bytes, int at, int stride) throws IOException {
-        float x = bytes.getFloat(at);
-        float y = bytes.getFloat(at + stride);
-        float z = bytes.getFloat(at + 2 * stride);
-        require(Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z), "nonfinite music box");
-        return new Vec3(x, y, z);
-    }
-
-    private static ByteBuffer section(ByteBuffer gameplay, int field) throws IOException {
-        require(gameplay.limit() >= 0x94, "truncated gameplay header");
-        int start = gameplay.getInt(field);
-        require(start >= 0x94 && start < gameplay.limit(), "gameplay section offset");
-        int end = gameplay.limit();
-        for (int at = 0; at <= 0x8c; at += Integer.BYTES) {
-            int pointer = gameplay.getInt(at);
-            if (pointer > start && pointer < end) end = pointer;
-        }
-        return gameplay.slice(start, end - start).order(ByteOrder.LITTLE_ENDIAN);
     }
 
     private static ByteBuffer littleEndian(byte[] bytes) {

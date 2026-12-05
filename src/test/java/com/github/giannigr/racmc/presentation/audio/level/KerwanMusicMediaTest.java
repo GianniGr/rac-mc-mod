@@ -78,6 +78,40 @@ class KerwanMusicMediaTest {
         assertThrows(IOException.class, () -> KerwanMusicMedia.trackOffsets(table, first, headerAt));
     }
 
+    @Test
+    void admitsOnlyTheSurveyedSoundRowsAndExactWalkingRequests() throws Exception {
+        int sounds = 0xa0, table = 0xd20, data = 0xf00;
+        var gameplay = ByteBuffer.allocate(0xf40).order(ByteOrder.LITTLE_ENDIAN);
+        gameplay.putInt(0x0c, sounds).putInt(0x54, table).putInt(0x58, data).putInt(sounds, 22);
+        int first = sounds + 0x10 + 20 * 0x90;
+        gameplay.putShort(sounds + 0x10, (short) 3).putShort(sounds + 0xa0, (short) 3);
+        for (int i = 0; i < 2; i++) {
+            int row = first + i * 0x90, pvar = 54 + i, offset = 32 - i * 16;
+            gameplay.putShort(row, (short) 6).putInt(row + 8, pvar).putFloat(row + 0x40, i * 10);
+            gameplay.putFloat(row + 0x50, 1).putFloat(row + 0x64, 1).putFloat(row + 0x78, 1);
+            gameplay.putInt(table + pvar * 8, offset).putInt(table + pvar * 8 + 4, 16);
+            gameplay.putInt(data + offset + 4, 2).putShort(data + offset + 12, (short) 8)
+                    .putShort(data + offset + 14, (short) 6);
+        }
+        var boxes = KerwanMusicMedia.boxes(gameplay);
+        assertEquals(2, boxes.size());
+        assertEquals(world(0, 0, 0), boxes.getFirst().center());
+        assertEquals(world(10, 0, 0), boxes.getLast().center());
+        walkBothWays(boxes, world(-2, 0, 0), world(0, 0, 0), world(2, 0, 0));
+
+        int firstParameters = data + 32;
+        gameplay.putShort(firstParameters + 12, (short) -1);
+        assertThrows(IOException.class, () -> KerwanMusicMedia.boxes(gameplay));
+        gameplay.putShort(firstParameters + 12, (short) 8).putInt(firstParameters + 4, 4);
+        assertThrows(IOException.class, () -> KerwanMusicMedia.boxes(gameplay));
+        gameplay.putInt(firstParameters + 4, 2).putInt(firstParameters + 8, 1);
+        assertThrows(IOException.class, () -> KerwanMusicMedia.boxes(gameplay));
+        gameplay.putInt(firstParameters + 8, 0).putInt(first + 8, 55);
+        assertThrows(IOException.class, () -> KerwanMusicMedia.boxes(gameplay));
+        gameplay.putInt(first + 8, 54).putShort(sounds + 0xa0, (short) 0);
+        assertThrows(IOException.class, () -> KerwanMusicMedia.boxes(gameplay));
+    }
+
     private void verify(String setting, Rac1DiscRevision revision, String tableHash) throws Exception {
         String path = System.getenv(setting);
         assumeTrue(path != null && !path.isBlank(), "No approved in-place retail fixture specified");
