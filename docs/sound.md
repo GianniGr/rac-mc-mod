@@ -172,8 +172,8 @@ or written to disk.
 
 ## Focused verification
 
-`gradlew.bat test --tests "com.github.giannigr.racmc.sound.*" --tests
-"com.github.giannigr.racmc.client.sound.*"` runs synthetic parser/map/decoder,
+`gradlew.bat test --tests "com.github.giannigr.racmc.games.rac1.audio.*" --tests
+"com.github.giannigr.racmc.presentation.client.sound.*"` runs synthetic parser/map/decoder,
 cache, threshold, packet-boundary and stream checks without playback.
 
 `RealSoundDiscTest` is opt-in with the existing `-Dracmc.isoImage=<path>`.

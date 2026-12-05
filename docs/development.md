@@ -22,145 +22,30 @@ Gradle toolchain resolver provision a Java 21 toolchain (the
 
 ## Project layout
 
-```
-rac-mc-mod/
-├── build.gradle                     # Build definition (ModDevGradle, runs, tests, metadata)
-├── settings.gradle                  # Plugin management and root project name
-├── gradle.properties                # Single source of truth for the mod identity and versions
-├── LICENSE                          # The MIT licence of the source code
-├── gradlew / gradlew.bat            # Committed Gradle wrapper
-├── gradle/wrapper/                  # Committed wrapper jar and pinned distribution
-├── .github/workflows/ci.yml         # CI foundation (build + test on Java 21, Linux/Windows/macOS)
-├── docs/development.md              # This file
-├── docs/assets.md                   # The conversion of the assets and the cache
-├── src/main/java/com/github/giannigr/racmc/
-│   ├── RacMcConstants.java          # Mod id / mod name, free of Minecraft imports
-│   ├── RacMcMod.java                # @Mod entry point
-│   ├── client/
-│   │   ├── RacMcClient.java         # Client only: the gate, the menu button and the media
-│   │   ├── render/
-│   │   │   ├── Rac1ClientTextures.java  # The textures of the game in the texture manager
-│   │   │   ├── Rac1MeshRenderer.java    # The renderer of the meshes of the game
-│   │   │   ├── Rac1CrateDrawing.java    # The drawing of a crate of the game
-│   │   │   ├── Rac1CrateRenderer.java   # The renderer of a crate in the world
-│   │   │   └── Rac1CrateItemRenderer.java # The renderer of a crate as an item
-│   │   └── screen/
-│   │       └── IsoSelectionScreen.java  # The screen where the disc image is chosen
-│   ├── asset/
-│   │   ├── Rac1AssetExtractor.java   # Reads the assets of a level out of the disc
-│   │   ├── Rac1CrateDefinition.java  # The description of a crate of the game
-│   │   ├── Rac1Crates.java           # The table of the crates of the game
-│   │   ├── Rac1CrateAsset.java       # A crate of the game that was converted
-│   │   ├── Rac1Mesh.java             # The geometry of a piece of scenery
-│   │   ├── Rac1SkinnedMesh.java      # The geometry of a character and the joints it follows
-│   │   ├── Rac1Skeleton.java         # The joints of a character and their bind matrices
-│   │   ├── Rac1Animation.java        # One animation sequence of a character
-│   │   ├── Rac1AnimationEvaluator.java # Turns the keys of a sequence into the matrices of the joints
-│   │   ├── Rac1Texture.java          # A texture of the game
-│   │   ├── Rac1TextureReader.java    # Reads a texture out of the core data and the palette
-│   │   ├── TieClassReader.java       # Reads the classes of the scenery of the game
-│   │   ├── MobyClassReader.java      # Reads the classes of the characters of the game
-│   │   ├── MobySequenceReader.java   # Reads the animation sequences of the game
-│   │   ├── VifCommandList.java       # Reads the command lists of the graphics chip of the console
-│   │   └── Rac1CoordinateTransform.java # The change from the axes of the game to the axes of the blocks
-│   ├── block/
-│   │   ├── RacMcBlocks.java          # The blocks of the mod: the crates of the game
-│   │   ├── Rac1CrateBlock.java       # A crate of the game as a block
-│   │   ├── Rac1CrateBlockEntity.java # The block entity of a crate
-│   │   ├── RacMcBlockEntities.java   # The kinds of block entity of the mod
-│   │   └── Rac1CrateFit.java         # The place of a crate inside one block
-│   ├── cache/
-│   │   ├── Rac1CacheCodec.java       # The format of the cache file and its three versions
-│   │   ├── Rac1CacheStore.java       # The place where the cache is kept
-│   │   ├── Rac1CacheLocation.java    # The configured place of the cache and its rules
-│   │   ├── Rac1AssetCacheManager.java # The life of the cache: read, build, fail, retry
-│   │   ├── Rac1CacheState.java       # The states of the cache
-│   │   ├── Rac1CacheContent.java      # The assets that a cache holds
-│   │   └── Rac1DiscIdentity.java     # The identity of the disc the assets come from
-│   ├── disc/
-│   │   ├── Rac1DiscTables.java       # The table of contents of the disc
-│   │   ├── Rac1LevelHeader.java      # The header of a level of the game
-│   │   ├── Rac1LevelData.java        # The container of the data of a level
-│   │   ├── Rac1CoreIndex.java        # The index of the core data of a level
-│   │   ├── Rac1LevelAssets.java      # The data of a level: the index, the core data, the palettes
-│   │   ├── Rac1ClassEntry.java       # An entry of a class table of a level
-│   │   ├── Rac1TextureEntry.java     # An entry of a texture table of a level
-│   │   └── DiscFormatException.java  # A damaged or unexpected table
-│   ├── wad/
-│   │   ├── WadDecoder.java           # The decoder of the compressed streams of the game
-│   │   └── WadFormatException.java   # A damaged or unexpected stream
-│   └── iso/
-│       ├── Rac1DiscCatalog.java     # The supported revisions and their digests
-│       ├── DiscProfile.java         # The identity of one supported revision
-│       ├── Rac1DiscRevision.java    # PAL v2.00 and NTSC-U v1.00
-│       ├── Rac1DiscImage.java       # Read only access to a validated disc image
-│       ├── Iso9660DiscImage.java    # An ISO 9660 image behind that interface
-│       ├── Rac1DiscValidator.java   # The validation of a candidate disc image
-│       ├── Rac1IsoSelectionService.java  # Keeps the image the player selected
-│       ├── Rac1IsoSelectionResult.java   # The outcome of a validation
-│       ├── Rac1MediaManager.java    # The state of the media and the background verification
-│       ├── Rac1MediaConfig.java     # The remembered path of the image
-│       ├── Rac1MediaGate.java       # The rule that decides whether the game may be entered
-│       ├── Rac1MediaState.java      # The states of the media
-│       ├── IsoValidationResult.java # What was found, and why it was refused
-│       ├── IsoValidationStatus.java # The possible outcomes
-│       ├── IsoVerificationProgress.java # The progress of a running verification
-│       ├── IsoImagePath.java        # The safety rules for paths inside an image
-│       └── IsoFormatException.java  # A damaged or unexpected image
-├── src/main/resources/assets/racmc/lang/en_us.json  # Translations of the client side
-├── src/main/templates/META-INF/
-│   └── neoforge.mods.toml           # Mod metadata template, expanded at build time
-└── src/test/java/com/github/giannigr/racmc/
-    ├── ModBootstrapMetadataTest.java # Focused checks for the metadata wiring
-    ├── ModDescriptionTest.java        # Focused checks for the mod description
-    ├── ModDisplayNameTest.java        # Focused checks for the canonical project name
-    ├── ModLicenseTest.java            # Focused checks for the MIT licence
-    ├── ModNamespaceTest.java          # Focused checks for the mod namespace
-    ├── asset/
-    │   ├── MobyClassReaderTest.java   # Focused checks for the reader of the characters
-    │   ├── MobySequenceReaderTest.java # Focused checks for the reader of the sequences
-    │   ├── SyntheticMobySequence.java  # The animation sequences that the checks are built from
-    │   ├── Rac1AnimationEvaluatorTest.java # Focused checks for the skinning of the meshes
-    │   ├── Rac1CoordinateTransformTest.java # Focused checks for the change of the axes
-    │   ├── Rac1TextureReaderTest.java # Focused checks for the reader of the textures
-    │   ├── TieClassReaderTest.java   # Focused checks for the reader of the scenery
-    │   ├── VifCommandListTest.java   # Focused checks for the commands of the graphics chip
-    │   ├── RealDiscAssetTest.java    # The opt-in check of the conversion of a real disc image
-    │   └── DiscFactsDiagnosticTest.java # The opt-in check of the facts the demo of the Blaster uses
-    ├── cache/
-    │   ├── SyntheticAssets.java       # The assets that the checks of the cache use
-    │   ├── Rac1CacheCodecTest.java    # Focused checks for the format of the cache file
-    │   ├── Rac1CacheStoreTest.java    # Focused checks for the place of the cache
-    │   ├── Rac1CacheLocationTest.java # Focused checks for the configured place of the cache
-    │   ├── Rac1CacheInterruptionTest.java # Focused checks for an interrupted write of a cache
-    │   └── Rac1AssetCacheManagerTest.java # Focused checks for the life of the cache
-    ├── client/
-    │   ├── Rac1BlasterDemoTest.java   # Focused checks for the pose of the demo of the Blaster
-    │   └── render/
-    │       └── Rac1MeshRendererTest.java # Focused checks for the way the triangles are written
-    ├── disc/
-    │   └── Rac1CoreIndexTest.java     # Focused checks for the reader of the core index
-    ├── wad/
-    │   └── WadDecoderTest.java       # Focused checks for the decoder of the compressed streams
-    └── iso/
-        ├── SyntheticIso.java          # Builds synthetic ISO 9660 images for the tests
-        ├── SyntheticDisc.java         # A synthetic image with the profile that describes it
-        ├── Rac1DiscValidatorTest.java # Focused checks for the validation of a disc image
-        ├── IsoPathSafetyTest.java     # Focused checks for the handling of paths
-        ├── Rac1IsoSelectionServiceTest.java  # Focused checks for the selection service
-        ├── Rac1MediaManagerTest.java  # Focused checks for the state of the media
-        ├── Rac1MediaGateTest.java     # Focused checks for the rule of the gate
-        └── RealDiscImageTest.java     # The opt-in check of a real disc image
-```
+The Java source and verification trees share the base package
+`com.github.giannigr.racmc` (`mod_group_id`). `RacMcMod` and `RacMcConstants`
+remain at that root. Under it:
 
-Package conventions follow the NeoForge documentation:
+| Package | Responsibility |
+| --- | --- |
+| `games.rac1` | RaC1 disc and ISO readers, asset decoding, game audio and converted-asset cache |
+| `levels.rac1` | Planet-specific data and adapters for Novalis, Kerwan, Rilgar and Aridia |
+| `gameplay` | Shared runtime systems such as collision, traversal, movers, terrain, weapons and travel |
+| `content` | Mod items, blocks and named NPC content |
+| `presentation` | Client screens, rendering, audio playback and other client presentation |
+| `platform` | NeoForge wiring and platform-facing media admission |
 
-- `mod_group_id` (`com.github.giannigr.racmc`) is the group id and the base package of the sources.
-- The mod id (`racmc`) is the inner package and the namespace for all resources, blocks, items and
-  data added later.
-- Client-only and server-only code is not separated into its own source set at this stage. When
-  the first client-only feature lands, the `client` / `server` split is introduced through the
-  ModDevGradle run configuration, not by duplicating the source tree.
+Game readers and planet data have separate homes from the shared runtime. This
+layout prepares for reuse and future game support. [#103](https://github.com/GianniGr/rac-mc-mod/issues/103)
+owns the comparison and migration of all four RaC1 level consumers to supported
+shared pipelines, including `loadLevel(level, game)` and the fresh-level smoke
+test. RaC2/3 readers are future work.
+
+`src/test/java` mirrors the Java package layout, including tests that need
+package-private access. Opt-in fixtures keep their independent source roots
+under `src/test/fixtures` and are selected using their existing Gradle init
+scripts. `src/main/resources` and `src/main/templates/META-INF/neoforge.mods.toml`
+retain the `racmc` resource namespace and mod identity.
 
 Generated and local-only directories (never committed):
 
@@ -185,7 +70,7 @@ grants no rights to the original game assets.
 ## The disc importer
 
 The importer is the part of the mod that reads the disc image of the player. It lives in
-`com.github.giannigr.racmc.iso` and has no Minecraft imports, so it can be tested on a plain JVM.
+`com.github.giannigr.racmc.games.rac1.iso` and has no Minecraft imports, so it can be tested on a plain JVM.
 
 ### What a candidate image has to look like
 
@@ -236,7 +121,7 @@ that was modified is refused with a `CORRUPT_IMAGE` result.
 
 - It does not extract anything on its own. `Rac1DiscImage` only hands out the bytes of the files
   of the image and the bytes of its sectors; the conversion of the assets lives in
-  `com.github.giannigr.racmc.asset` and is described in `docs/assets.md`.
+  `com.github.giannigr.racmc.games.rac1.asset` and is described in `docs/assets.md`.
 - It does not write to the image and does not copy it anywhere. The configuration of the mod
   stores the path of the image and a few facts about it, never any part of the image.
 - It does not keep the image in memory. The image is read in chunks of one megabyte for the
@@ -322,9 +207,9 @@ active instance directory, exact `.properties` extension and readability. A repo
 **No disc image is configured yet** after a manual edit does not establish ISO rejection
 or prove the file contained a BOM.
 
-Everything under `com.github.giannigr.racmc.client` is client only: the event subscribers are
-registered with `Dist.CLIENT` and the screen is never referenced from common code, so a dedicated
-server neither loads them nor opens the screen.
+The gate UI lives in `presentation.client.screen` under the Java base package. Its NeoForge
+entry points in `platform.neoforge.client` subscribe with `Dist.CLIENT`, so the dedicated server
+does not load the gate UI.
 
 ### Quick play and other ways around the gate
 
@@ -367,12 +252,12 @@ command above.
 
 The importer only proves that the disc image of the player is the disc of the game. The assets of
 the game - the geometry, the textures and the animation of the characters - live in the data of the
-levels, which the game reads by absolute sector. `com.github.giannigr.racmc.disc` and
-`com.github.giannigr.racmc.asset` read that data and turn it into the format the game of blocks
+levels, which the game reads by absolute sector. `com.github.giannigr.racmc.games.rac1.disc` and
+`com.github.giannigr.racmc.games.rac1.asset` read that data and turn it into the format the game of blocks
 uses. `docs/assets.md` describes the whole path, the format facts it is based on and the sources
 those facts come from.
 
-The converted assets are kept in a local cache file (`com.github.giannigr.racmc.cache`). The file
+The converted assets are kept in a local cache file (`com.github.giannigr.racmc.games.rac1.cache`). The file
 is written by the player, into the cache directory of the mod, and it is never part of this
 repository. The standard place of that directory is `config/racmc/cache` of the Minecraft instance
 - a directory of the instance, never a file inside the mod jar. `Rac1CacheLocation` reads the

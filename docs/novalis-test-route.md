@@ -83,7 +83,7 @@ leaving the managed route ends the visit.
 
 ## Verification
 
-Run on Java 21: `.\gradlew.bat --offline --max-workers=2 compileJava test --tests 'com.github.giannigr.racmc.novalis.NovalisRoomTest' --tests 'com.github.giannigr.racmc.asset.Rac1CoordinateTransformTest'`. The unit fixture uses registered states, vanilla block collision and ray picking without opening a world or network session.
+Run on Java 21: `.\gradlew.bat --offline --max-workers=2 compileJava test --tests 'com.github.giannigr.racmc.levels.rac1.novalis.NovalisRoomTest' --tests 'com.github.giannigr.racmc.games.rac1.asset.Rac1CoordinateTransformTest'`. The unit fixture uses registered states, vanilla block collision and ray picking without opening a world or network session.
 
 On the combined tree with the exterior generator, the opt-in travel fixture runs an ISO-free
 Minecraft GameTest server without opening a listening socket. Use a fresh private directory

@@ -209,3 +209,9 @@ The fixture exercises cold arrival preparation, exact ticket coverage and
 cleanup, native movement and shape rays, and blocked return followed by exact
 berth retry after restart. A live client pass is still needed for map input,
 cinematic handoff and original art alignment.
+
+The separate wall stages (`kerwanWallCompatibility`, `kerwanOriginalLowerWall`,
+and `kerwanOriginalLowerWallCreative`) are unavailable from a clean checkout.
+They require the private P170 wall overlay. A migrated overlay must provide
+`com/github/giannigr/racmc/gameplay/traversal/walljump/KerwanLowerWallGameTests.java`
+under the source root supplied by `-Pp173Overlay`.
