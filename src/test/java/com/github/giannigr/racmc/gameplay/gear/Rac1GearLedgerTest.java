@@ -122,6 +122,72 @@ class Rac1GearLedgerTest {
         assertFalse(reopened.looseAuthentic(old));
     }
 
+    @Test void equippedTokenStaysInWearerEscrowAcrossEmptyReplacementInventories() throws Exception {
+        for (UUID wearer : java.util.List.of(A, B)) {
+            var ledger = new Rac1GearLedger();
+            var original = new Inventory(null);
+            assertEquals(NEWLY_UNLOCKED, ledger.rescue(A));
+            Rac1GearServer.deliverRescue(original, A, ledger);
+            var stamp = Rac1ClankItem.rewardId(original.getItem(0));
+            if (wearer.equals(B)) {
+                var gift = original.removeItemNoUpdate(0);
+                original = new Inventory(null);
+                original.setItem(0, gift);
+            }
+            assertEquals(EQUIPPED, Rac1GearServer.takeIntoEscrow(original, wearer, ledger, 0, true));
+            assertTrue(original.getItem(0).isEmpty());
+            var equipped = ledger.record(wearer).effectiveBack();
+            assertTrue(equipped.worn());
+            assertEquals(Rac1ClankEquipment.Module.HELI, equipped.selected());
+            assertTrue(equipped.heliOwned());
+            assertFalse(equipped.thrusterOwned());
+
+            var saved = ledger.save(new CompoundTag(), RegistryAccess.EMPTY);
+            for (int life = 0; life < 2; life++) {
+                var replacement = new Inventory(null);
+                assertEquals(equipped, ledger.record(wearer).effectiveBack());
+                assertEquals(stamp.token(), ledger.record(wearer).escrow());
+                assertFalse(ledger.looseAuthentic(stamp));
+                Rac1GearServer.deliverRescue(replacement, wearer, ledger);
+                assertEquals(NONE, Rac1GearServer.deliverReturn(replacement, wearer, ledger,
+                        ignored -> fail("An equipped token cannot be dropped by return delivery")));
+                assertTrue(replacement.isEmpty());
+                assertEquals(saved, ledger.save(new CompoundTag(), RegistryAccess.EMPTY));
+            }
+
+            var rejoined = reopen(ledger);
+            assertEquals(equipped, rejoined.record(wearer).effectiveBack());
+            assertTrue(rejoined.beginReturn(wearer));
+            var inventory = new Inventory(null);
+            assertEquals(INVENTORY, Rac1GearServer.deliverReturn(inventory, wearer, rejoined,
+                    ignored -> fail("Inventory has room")));
+            var returned = Rac1ClankItem.rewardId(inventory.getItem(0));
+            assertEquals(stamp.token(), returned.token());
+            assertNotEquals(stamp.seal(), returned.seal());
+        }
+    }
+
+    @Test void looseClankRemainsSubjectToTheInventoryResultOfDeath() {
+        var ledger = new Rac1GearLedger();
+        var original = new Inventory(null);
+        assertEquals(NEWLY_UNLOCKED, ledger.rescue(A));
+        Rac1GearServer.deliverRescue(original, A, ledger);
+        var loose = original.removeItemNoUpdate(0);
+        var stamp = Rac1ClankItem.rewardId(loose);
+
+        for (boolean nativeInventoryRetained : new boolean[] {false, true}) {
+            var replacement = new Inventory(null);
+            if (nativeInventoryRetained) replacement.setItem(0, loose);
+            Rac1GearServer.deliverRescue(replacement, A, ledger);
+            assertEquals(NONE, Rac1GearServer.deliverReturn(replacement, A, ledger,
+                    ignored -> fail("A loose token cannot be dropped by Gear")));
+            assertEquals(nativeInventoryRetained ? 0 : -1, Rac1GearServer.looseSlot(replacement, ledger));
+            assertEquals(nativeInventoryRetained ? stamp : null, Rac1ClankItem.rewardId(replacement.getItem(0)));
+            assertEquals(Rac1ClankEquipment.EMPTY, ledger.record(A).effectiveBack());
+            assertNull(ledger.record(A).escrow());
+        }
+    }
+
     @Test void counterfeitPackAndNetworkCopyCannotGrant() {
         var ledger = new Rac1GearLedger();
         var inventory = new Inventory(null);
@@ -159,6 +225,7 @@ class Rac1GearLedgerTest {
         var old = Rac1GearLedger.load(tag, RegistryAccess.EMPTY);
         assertFalse(old.available());
         assertEquals(Rac1GearServer.RescueResult.DENIED, old.rescue(A));
+        assertEquals(Rac1ClankEquipment.EMPTY, old.record(A).effectiveBack());
         assertFalse(old.isDirty());
         assertThrows(IllegalStateException.class, () -> old.save(new CompoundTag(), RegistryAccess.EMPTY));
     }

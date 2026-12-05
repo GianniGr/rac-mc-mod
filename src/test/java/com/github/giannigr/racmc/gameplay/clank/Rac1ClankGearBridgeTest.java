@@ -6,6 +6,31 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class Rac1ClankGearBridgeTest {
+    @Test void deathClearsPreviewAndRespawnProjectsOnlyPermanentBack() {
+        var physical = new Rac1ClankEquipment(true, true, false, true, Rac1ClankEquipment.Module.HELI);
+        for (var back : java.util.List.of(Rac1ClankEquipment.EMPTY, physical)) {
+            var session = new Rac1ClankSession(UUID.randomUUID(), 1, back);
+            for (int life = 0; life < 2; life++) {
+                session.testEquipment(Rac1ClankEquipment.Module.THRUSTER);
+                assertTrue(session.testHydro());
+
+                session.gearEquipment(Rac1ClankEquipment.EMPTY);
+                session.invalidate();
+                var death = session.snapshot(30);
+                assertEquals(Rac1ClankEquipment.EMPTY, death.equipment());
+
+                session.gearEquipment(back);
+                session.invalidate();
+                var replacement = session.snapshot(30);
+                assertTrue(replacement.epoch() > death.epoch());
+                assertEquals(back, replacement.equipment());
+                assertEquals(Rac1ClankEquipment.Module.NONE, session.fixture());
+                assertFalse(session.hydroAvailable(false));
+                assertEquals(back.worn(), session.hydroAvailable(true));
+            }
+        }
+    }
+
     @Test void identicalHeliGearAndHeliFixtureKeepSeparateHydroAccess() {
         var id = UUID.randomUUID();
         var heliBack = new Rac1ClankEquipment(true, true, false, true, Rac1ClankEquipment.Module.HELI);

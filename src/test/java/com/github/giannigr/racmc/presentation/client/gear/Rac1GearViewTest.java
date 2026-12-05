@@ -57,6 +57,29 @@ class Rac1GearViewTest {
         assertTrue(view.state(after).isEmpty());
     }
 
+    @Test void firstOwnerSnapshotAfterEachReplacementShowsPhysicalBackWithoutFixture() {
+        var view = new Rac1GearView();
+        var connection = new Object();
+        var world = new Object();
+        var current = new Rac1GearView.Context(connection, world, new Object());
+        var worn = new Rac1ClankEquipment(true, true, false, true, Rac1ClankEquipment.Module.HELI);
+        var snapshot = new Rac1GearState(1, 1, worn, false, false, false,
+                Rac1ClankEquipment.Module.THRUSTER);
+        view.accept(current, snapshot);
+
+        for (int epoch = 2; epoch <= 4; epoch++) {
+            // Same-world checkpoint, then a different-world respawn, then an ordinary transfer.
+            world = epoch == 2 ? world : new Object();
+            current = new Rac1GearView.Context(connection, world, new Object());
+            assertTrue(view.state(current).isEmpty());
+            var replacement = new Rac1GearState(epoch, epoch, worn, false, false, false);
+            view.accept(current, replacement);
+            view.accept(current, snapshot);
+            assertEquals(replacement, view.state(current).orElseThrow());
+            snapshot = replacement;
+        }
+    }
+
     @Test void nativeUseSnapshotCanAtomicallyUnlockAndShowWornWithNoLooseItem() {
         var view = new Rac1GearView();
         var current = new Rac1GearView.Context(new Object(), new Object(), new Object());
