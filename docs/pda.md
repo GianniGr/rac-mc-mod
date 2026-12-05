@@ -3,7 +3,7 @@
 ## Stable acquisition interface (P38)
 
 - Registry ID: **`racmc:pda`**.
-- Java holder: `com.github.giannigr.racmc.item.RacMcItems.PDA`.
+- Java holder: `com.github.giannigr.racmc.content.item.RacMcItems.PDA`.
 - Standard valid stack: `new ItemStack(RacMcItems.PDA.get())` (count 1).
 - No UUID, custom data, entitlement, charge, durability or initialization component is required.
   Session identity is ephemeral server state, not loot NBT. Maximum stack size is 1.
