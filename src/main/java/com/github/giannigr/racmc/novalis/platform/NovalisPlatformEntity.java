@@ -66,6 +66,10 @@ public final class NovalisPlatformEntity extends Entity {
         return getEntityData().get(PLACEMENT);
     }
 
+    public boolean hasAcceptedTop() {
+        return !getEntityData().get(ACCEPTED_TOP).isEmpty();
+    }
+
     public @Nullable PlatformRoute route() {
         return NovalisPlatforms.route(level(), placement());
     }
@@ -116,15 +120,24 @@ public final class NovalisPlatformEntity extends Entity {
         getEntityData().set(ACCEPTED_TOP, coordinates);
     }
 
-    /** Publish the admitted deck and carry each accepted rider in the same server tick. */
     public void publishAcceptedPose(Vec3 top, Vec3 step, List<Entity> riders) {
+        publishAcceptedPose(top, step, riders, List.of());
+    }
+
+    /** Publish the admitted deck and translate all checked bodies in the same server tick. */
+    public void publishAcceptedPose(Vec3 top, Vec3 step, List<Entity> riders, List<ServerPlayer> pushed) {
         setAcceptedTop(top);
-        for (var rider : riders) {
-            rider.setPos(rider.position().add(step));
-            rider.setOnGround(true);
-            rider.resetFallDistance();
-            if (rider instanceof ServerPlayer player) PlatformCarryNetwork.send(player, this, step);
+        for (var rider : riders) translate(rider, step, true);
+        for (var actor : pushed) translate(actor, step, false);
+    }
+
+    private void translate(Entity actor, Vec3 step, boolean supported) {
+        actor.setPos(actor.position().add(step));
+        if (supported) {
+            actor.setOnGround(true);
+            actor.resetFallDistance();
         }
+        if (actor instanceof ServerPlayer player) PlatformCarryNetwork.send(player, this, step);
     }
 
     /** A local rider sees the exact collision pose associated with the accepted carriage frame. */

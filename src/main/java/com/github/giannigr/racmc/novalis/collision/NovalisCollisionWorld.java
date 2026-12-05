@@ -12,6 +12,7 @@ import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.NovalisCrankWorld;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainGenerator;
+import com.github.giannigr.racmc.rilgar.taxi.RilgarTaxiMedia;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -96,7 +97,8 @@ public final class NovalisCollisionWorld {
         var prepared = ACTIVE.getOrDefault(server, Map.of());
         Map<ResourceKey<Level>, NovalisCollisionIdentity> result = new LinkedHashMap<>();
         prepared.forEach((level, local) -> result.put(level, local.identity()));
-        return new NovalisCollisionNetwork.Offer(result, NovalisCollisionMedia.stoneTopDigest(prepared));
+        return new NovalisCollisionNetwork.Offer(result, NovalisCollisionMedia.stoneTopDigest(prepared),
+                NovalisCollisionMedia.movers(prepared, server.isSingleplayer() && RilgarTaxiMedia.standingEnabled()));
     }
 
     /** Both vanilla entry points can write level.dat before the server startup event. */
@@ -126,7 +128,7 @@ public final class NovalisCollisionWorld {
             Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared> prepared = Map.of();
             if (!requested.isEmpty()) {
                 prepared = integrated == null ? dedicatedMedia(required, requested.values())
-                        : NovalisCollisionMedia.await(integrated, requested.values());
+                        : NovalisCollisionMedia.await(integrated, requested.values(), true);
                 for (var entry : saved.entrySet()) {
                     if (!entry.getValue().original()) continue;
                     var local = prepared.get(entry.getKey());
@@ -231,7 +233,7 @@ public final class NovalisCollisionWorld {
         Path image = config.getParent().resolve(selection);
         try (var manager = new Rac1MediaManager(new Rac1DiscValidator(), config)) {
             manager.verifyTemporarily(image).get(NovalisCollisionMedia.LOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            return NovalisCollisionMedia.await(manager::leaseCurrent, profiles);
+            return NovalisCollisionMedia.await(manager::leaseCurrent, profiles, false);
         }
     }
 

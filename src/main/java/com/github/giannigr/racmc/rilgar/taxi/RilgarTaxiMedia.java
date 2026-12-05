@@ -38,8 +38,10 @@ public final class RilgarTaxiMedia {
         return new RilgarTaxiCollision(level, hull, baked, generation);
     }
 
-    public void attachParkedPreview(Level level) {
-        if (RilgarStandingRide.ENABLED) {
+    public static boolean standingEnabled() { return RilgarStandingRide.ENABLED; }
+
+    public void attach(Level level, boolean standing) {
+        if (standing) {
             if (level.isClientSide) RilgarStandingRide.attachClient(level, this);
         } else {
             RilgarParkedTaxiPreview.attach(level, hull, baked.mesh(), generation);

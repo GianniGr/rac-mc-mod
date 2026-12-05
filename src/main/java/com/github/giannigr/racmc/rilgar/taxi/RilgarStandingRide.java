@@ -191,9 +191,10 @@ public final class RilgarStandingRide implements RilgarStandingLink.Geometry, Au
             if (BlockPos.betweenClosedStream(envelope.deflate(1e-7))
                     .anyMatch(pos -> !level.getFluidState(pos).isEmpty())) return Status.BLOCKED;
             if (!level.getEntities(cab, envelope, actor -> actor != counterpart && TaxiRiders.occupant(actor)
-                    && !riders.contains(actor)).isEmpty()
+                    && !riders.contains(actor) && hull.hitsActor(segment, actor.getBoundingBox())).isEmpty()
                     || level.players().stream().anyMatch(player -> TaxiRiders.occupant(player) && !riders.contains(player)
-                            && player.getBoundingBox().intersects(envelope))) return Status.BLOCKED;
+                            && player.getBoundingBox().intersects(envelope)
+                            && hull.hitsActor(segment, player.getBoundingBox()))) return Status.BLOCKED;
             for (var surface : MovingTriangleViews.candidates(level, envelope)) {
                 if (ownSurface(surface, cab) || ownSurface(surface, counterpart)) continue;
                 if (surface.mesh() == null) return Status.UNAVAILABLE;
@@ -362,7 +363,7 @@ public final class RilgarStandingRide implements RilgarStandingLink.Geometry, Au
 
     /** Keep an in-flight stander on the accepted deck while leaving ordinary on-deck walking intact. */
     public static Vec3 keepOnDeck(Entity entity, Vec3 movement) {
-        if (!ENABLED || !(entity instanceof Player player) || player.noPhysics || movement.equals(Vec3.ZERO)) return movement;
+        if (!(entity instanceof Player player) || player.noPhysics || movement.equals(Vec3.ZERO)) return movement;
         var level = player.level();
         var ride = level instanceof ServerLevel server ? SERVER.get(server) : null;
         var collision = ride == null ? clientCollision(level) : ride.collision;

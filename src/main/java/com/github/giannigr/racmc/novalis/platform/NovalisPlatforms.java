@@ -12,6 +12,7 @@ import com.github.giannigr.racmc.novalis.terrain.NovalisMeshContacts;
 import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import com.github.giannigr.racmc.trigger.AuthoredGroundedInput;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -212,16 +213,23 @@ public final class NovalisPlatforms extends SavedData {
                 && (!(player.connection instanceof PlatformMovement movement) || !movement.canCarryOnPlatform()))) {
             return requested.blocked(route);
         }
-        if (!PlatformSweep.clear(level, view, deck, step, obstacles(level, view, deck, step, riders))) {
+        var contacts = level.getEntities(view, deck.expandTowards(step), actor -> body(actor) && !riders.contains(actor)
+                && PlatformSweep.hits(deck, step, actor.getBoundingBox()));
+        var pushed = PlatformSweep.sidePushes(level, view, step, contacts, riders, deck::intersects,
+                NovalisPlatforms::body, surface -> false);
+        if (pushed == null) return requested.blocked(route);
+        var moved = new ArrayList<>(riders);
+        moved.addAll(pushed);
+        if (!PlatformSweep.clear(level, view, deck, step, obstacles(level, view, deck, step, moved))) {
             return requested.blocked(route);
         }
         for (Entity rider : riders) {
             var box = rider.getBoundingBox();
-            if (!PlatformSweep.clear(level, rider, box, step, obstacles(level, view, box, step, riders))) {
+            if (!PlatformSweep.clear(level, rider, box, step, obstacles(level, view, box, step, moved))) {
                 return requested.blocked(route);
             }
         }
-        view.publishAcceptedPose(nextTop, step, riders);
+        view.publishAcceptedPose(nextTop, step, riders, pushed);
         return next;
     }
 
@@ -232,8 +240,8 @@ public final class NovalisPlatforms extends SavedData {
     }
 
     private static List<AABB> obstacles(ServerLevel level, NovalisPlatformEntity platform, AABB area,
-                                        Vec3 step, List<Entity> riders) {
-        return level.getEntities(platform, area.expandTowards(step), entity -> body(entity) && !riders.contains(entity))
+                                        Vec3 step, List<Entity> moved) {
+        return level.getEntities(platform, area.expandTowards(step), entity -> body(entity) && !moved.contains(entity))
                 .stream().map(Entity::getBoundingBox).toList();
     }
 

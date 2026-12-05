@@ -33,7 +33,9 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
 public final class NovalisCollisionClient {
-    private static final Map<Connection, Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared>> READY =
+    private record Admission(Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared> levels, boolean standingTaxi) {}
+
+    private static final Map<Connection, Admission> READY =
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<Connection, CompletableFuture<Map<ResourceKey<Level>, NovalisCollisionMedia.Prepared>>> LOADING =
             new WeakHashMap<>(); // accessed on the client thread
@@ -65,7 +67,7 @@ public final class NovalisCollisionClient {
             return;
         }
         if (offer.identities().isEmpty()) {
-            if (offer.stoneTopDigest().isEmpty()) {
+            if (offer.stoneTopDigest().isEmpty() && offer.movers().equals(NovalisCollisionNetwork.Movers.NONE)) {
                 context.reply(new NovalisCollisionNetwork.Confirm(Map.of(), ""));
             } else {
                 context.disconnect(Component.literal("Unexpected Waterworks stone collision identity"));
@@ -76,7 +78,8 @@ public final class NovalisCollisionClient {
         LOADING.put(connection, loaded);
         var worker = Util.backgroundExecutor().submit(() -> {
             try {
-                var prepared = NovalisCollisionMedia.loadMatching(RacMcClient.media()::leaseCurrent, offer.identities());
+                var prepared = NovalisCollisionMedia.loadMatching(RacMcClient.media()::leaseCurrent,
+                        offer.identities(), offer.movers());
                 NovalisCollisionMedia.requireMatchingStoneTop(
                         NovalisCollisionMedia.stoneTopDigest(prepared), offer.stoneTopDigest());
                 loaded.complete(prepared);
@@ -91,30 +94,37 @@ public final class NovalisCollisionClient {
                 if (failure != null) {
                     context.disconnect(Component.literal("A matching verified local disc is required for original collision"));
                 } else {
-                    READY.put(connection, prepared);
+                    READY.put(connection, new Admission(prepared, offer.movers().standingTaxi()));
                     if (wall != null && wall.identity().equals(exterior)) WALL.put(connection, wall);
                     if (bridge != null && bridge.identity().equals(exterior)) BRIDGE.put(connection, bridge);
                     context.reply(new NovalisCollisionNetwork.Confirm(
-                            offer.identities(), NovalisCollisionMedia.stoneTopDigest(prepared)));
+                            offer.identities(), NovalisCollisionMedia.stoneTopDigest(prepared), offer.movers()));
                 }
             });
         });
     }
 
     public static void attach(ClientLevel level, Connection connection) {
-        var prepared = READY.getOrDefault(connection, Map.of()).get(level.dimension());
+        var admission = READY.get(connection);
+        var prepared = admission == null ? null : admission.levels().get(level.dimension());
         var wall = WALL.get(connection);
         var bridge = BRIDGE.get(connection);
         if (prepared != null) prepared.attach(level,
                 wall != null && wall.opened() && wall.identity().equals(prepared.identity()),
-                bridge != null && bridge.identity().equals(prepared.identity()) && bridge.deployed());
+                bridge != null && bridge.identity().equals(prepared.identity()) && bridge.deployed(),
+                admission.standingTaxi());
         RilgarLiftClient.attach(level, prepared == null ? java.util.List.of() : prepared.rilgarLifts());
     }
 
     public static boolean matchesAttached(ClientLevel level, Connection connection, NovalisCollisionIdentity identity) {
-        var prepared = READY.getOrDefault(connection, Map.of()).get(level.dimension());
+        var prepared = prepared(connection, level.dimension());
         return prepared != null && prepared.identity().equals(identity)
                 && LevelTriangleMeshes.baked(level) == prepared.mesh();
+    }
+
+    private static NovalisCollisionMedia.Prepared prepared(Connection connection, ResourceKey<Level> level) {
+        var admission = READY.get(connection);
+        return admission == null ? null : admission.levels().get(level);
     }
 
     private static void wallOpened(NovalisCollisionNetwork.WallState packet, IPayloadContext context) {
@@ -123,7 +133,7 @@ public final class NovalisCollisionClient {
             WALL.put(connection, packet);
             return;
         }
-        var prepared = READY.getOrDefault(connection, Map.of()).get(NovalisLevel.LEVEL);
+        var prepared = prepared(connection, NovalisLevel.LEVEL);
         var client = Minecraft.getInstance();
         var listener = client.getConnection();
         if (!packet.opened() || prepared == null || !prepared.identity().equals(packet.identity())
@@ -138,15 +148,18 @@ public final class NovalisCollisionClient {
             BRIDGE.put(connection, packet);
             return;
         }
-        var prepared = READY.getOrDefault(connection, Map.of()).get(NovalisLevel.LEVEL);
+        var prepared = prepared(connection, NovalisLevel.LEVEL);
+        var previous = BRIDGE.get(connection);
+        if (prepared == null || !prepared.identity().equals(packet.identity())
+                || previous == null || !packet.advances(previous)) return;
+        // Login can report a deployment that happened while the guest was verifying media.
+        // Save it to this connection even if the corresponding client level is not attached yet.
+        BRIDGE.put(connection, packet);
         var client = Minecraft.getInstance();
         var listener = client.getConnection();
-        var previous = BRIDGE.get(connection);
-        if (prepared == null || !prepared.identity().equals(packet.identity()) || listener == null
-                || listener.getConnection() != connection || previous == null
-                || !previous.identity().equals(packet.identity()) || previous.deployed() || !packet.deployed()) return;
-        BRIDGE.put(connection, packet);
-        NovalisChairmanBridge.deployClient(client.level, packet.identity());
+        if (listener != null && listener.getConnection() == connection) {
+            NovalisChairmanBridge.deployClient(client.level, packet.identity());
+        }
     }
 
     @SubscribeEvent

@@ -116,6 +116,15 @@ class PlatformMotionTest {
     }
 
     @Test
+    void horizontalPushAllowsAuthoredHeightDriftWithoutTurningLiftTravelIntoASidePush() {
+        assertTrue(PlatformSweep.lateral(new Vec3(.04, 0, -.02)));
+        assertTrue(PlatformSweep.lateral(new Vec3(0, .00001, .04)));
+        assertFalse(PlatformSweep.lateral(new Vec3(.04, -.01, 0)));
+        assertFalse(PlatformSweep.lateral(new Vec3(0, .04, 0)));
+        assertFalse(PlatformSweep.lateral(Vec3.ZERO));
+    }
+
+    @Test
     void onlyOrderedAcknowledgementsRetireEarlierMovement() {
         var frames = new PlatformCarryFrames();
         var step = new Vec3(.25, -.125, 0);

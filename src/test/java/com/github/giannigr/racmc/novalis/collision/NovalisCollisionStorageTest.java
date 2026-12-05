@@ -148,6 +148,11 @@ class NovalisCollisionStorageTest {
         var profile = NovalisExteriorProfile.CHAIRMAN_BRIDGE;
         var identity = new NovalisCollisionIdentity(profile.version(), profile.digests().iterator().next());
         var digest = com.github.giannigr.racmc.asset.level.NovalisChairmanBridgeMedia.COLLIDER_DIGEST;
+        var waiting = new NovalisCollisionNetwork.BridgeState(identity, digest, false);
+        var crossed = new NovalisCollisionNetwork.BridgeState(identity, digest, true);
+        assertTrue(crossed.advances(waiting));
+        assertFalse(waiting.advances(crossed));
+        assertFalse(crossed.advances(crossed));
         var buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
             for (boolean deployed : new boolean[] {false, true}) {
@@ -302,6 +307,31 @@ class NovalisCollisionStorageTest {
             assertThrows(IOException.class, () -> NovalisCollisionMedia.requireMatchingStoneTop(stoneTop, ""));
             assertThrows(IOException.class, () -> NovalisCollisionMedia.requireMatchingStoneTop("", stoneTop));
             assertThrows(IOException.class, () -> NovalisCollisionMedia.requireMatchingStoneTop(stoneTop, different.stoneTopDigest()));
+        } finally {
+            buffer.release();
+        }
+    }
+
+    @Test
+    void guestMustConfirmTheServersStandingTaxiAndExactKerwanRoutes() {
+        var identities = Map.of(KerwanLevel.LEVEL, new NovalisCollisionIdentity(2, DIGEST),
+                RilgarRaceCourse.LEVEL, new NovalisCollisionIdentity(2, DIGEST));
+        var movers = new NovalisCollisionNetwork.Movers(true, DIGEST);
+        var offer = new NovalisCollisionNetwork.Offer(identities, "", movers);
+        var match = new NovalisCollisionNetwork.Confirm(identities, "", movers);
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            NovalisCollisionNetwork.Offer.CODEC.encode(buffer, offer);
+            assertEquals(offer, NovalisCollisionNetwork.Offer.CODEC.decode(buffer));
+            assertFalse(buffer.isReadable());
+            NovalisCollisionNetwork.Confirm.CODEC.encode(buffer, match);
+            assertTrue(offer.matches(NovalisCollisionNetwork.Confirm.CODEC.decode(buffer)));
+            assertFalse(buffer.isReadable());
+            assertFalse(offer.matches(new NovalisCollisionNetwork.Confirm(identities, "")));
+            assertFalse(offer.matches(new NovalisCollisionNetwork.Confirm(identities, "",
+                    new NovalisCollisionNetwork.Movers(false, DIGEST))));
+            assertFalse(offer.matches(new NovalisCollisionNetwork.Confirm(identities, "",
+                    new NovalisCollisionNetwork.Movers(true, "b".repeat(64)))));
         } finally {
             buffer.release();
         }

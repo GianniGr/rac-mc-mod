@@ -15,10 +15,13 @@ import com.github.giannigr.racmc.novalis.terrain.NovalisTerrainSupport;
 import com.mojang.logging.LogUtils;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -32,18 +35,25 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import org.jetbrains.annotations.Nullable;
 
-/** Integrated-only tower motion. The otherwise unmodified baked mesh remains in all actor queries. */
+/** Server-tracked tower motion in integrated worlds. Baked geometry remains in actor queries. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID)
 public final class KerwanTowerPreview {
     private static final double SOLE = .0025;
     private static final Vec3 DOWN = new Vec3(0, -SOLE, 0);
+    private static final AtomicLong NEXT_VISIT = new AtomicLong();
     private static final Map<Level, District> DISTRICTS = Collections.synchronizedMap(new WeakHashMap<>());
 
-    private record District(List<Deck> decks) {}
-    private record Art(Object scene, Set<Integer> placements) {}
+    private record District(List<Deck> decks, Map<ServerPlayer, Viewer> viewers) {}
+
+    private static final class Viewer {
+        final long visit = NEXT_VISIT.incrementAndGet();
+        boolean sent;
+        boolean ready;
+    }
 
     private static final class Deck {
         final Route route;
@@ -80,14 +90,12 @@ public final class KerwanTowerPreview {
         }
     }
 
-    private static final Map<ServerLevel, Art> READY_ART = Collections.synchronizedMap(new WeakHashMap<>());
-
     private KerwanTowerPreview() {}
 
     public static void attach(Level level, List<Route> routes) {
         if (routes.isEmpty() || !level.dimension().equals(KerwanLevel.LEVEL)
                 || level instanceof ServerLevel server && !server.getServer().isSingleplayer()) return;
-        var district = new District(routes.stream().map(Deck::new).toList());
+        var district = new District(routes.stream().map(Deck::new).toList(), new IdentityHashMap<>());
         DISTRICTS.put(level, district);
         MovingTriangleViews.attach(level, () -> surfaces(level, district));
     }
@@ -96,19 +104,28 @@ public final class KerwanTowerPreview {
         return DISTRICTS.containsKey(level);
     }
 
-    /** A local exterior scene must contain both original draw parts before its integrated server publishes movers. */
-    public static void artReady(ServerLevel level, Object scene, Set<Integer> placements) {
-        if (attached(level)) READY_ART.put(level, new Art(scene, placements));
+    public static boolean hasMoverArt(Level level, Set<Integer> placements) {
+        var district = DISTRICTS.get(level);
+        return district != null && district.decks().stream().allMatch(deck -> placements.contains(deck.route.row()));
     }
 
-    public static void retireArt(ServerLevel level, Object scene) {
-        READY_ART.computeIfPresent(level, (key, pending) -> pending.scene() == scene ? null : pending);
+    static void ready(ServerPlayer player, long visit, boolean drawn) {
+        var district = DISTRICTS.get(player.level());
+        var viewer = district == null ? null : district.viewers().get(player);
+        if (viewer != null && viewer.sent && viewer.visit == visit) viewer.ready = drawn;
+    }
+
+    @SubscribeEvent
+    public static void onDimensionChange(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        var previous = player.getServer().getLevel(event.getFrom());
+        var district = DISTRICTS.get(previous);
+        if (district != null) district.viewers().remove(player);
     }
 
     @SubscribeEvent
     public static void unload(LevelEvent.Unload event) {
         if (event.getLevel() instanceof Level level) DISTRICTS.remove(level);
-        if (event.getLevel() instanceof ServerLevel server) READY_ART.remove(server);
     }
 
     private static List<MovingTriangleViews.Surface> surfaces(Level level, District district) {
@@ -122,24 +139,53 @@ public final class KerwanTowerPreview {
                 }
                 continue;
             }
-            var views = level.getEntitiesOfClass(NovalisPlatformEntity.class, deck.track,
-                    view -> view.placement() == deck.route.row() && !view.isRemoved() && deck.track.contains(view.position()));
-            if (views.size() == 1) result.add(deck.surface(views.getFirst().position()));
+            var pose = trackedPose(level, deck);
+            if (pose != null) result.add(deck.surface(pose));
         }
         return result;
     }
 
+    /** Rendering and collision must use the same unique, installed tracked view. */
+    public static Map<Integer, Vec3> trackedPoses(Level level) {
+        var district = DISTRICTS.get(level);
+        if (district == null) return Map.of();
+        var result = new HashMap<Integer, Vec3>();
+        for (var deck : district.decks()) {
+            var pose = trackedPose(level, deck);
+            if (pose != null) result.put(deck.route.row(), pose);
+        }
+        return result;
+    }
+
+    private static @Nullable Vec3 trackedPose(Level level, Deck deck) {
+        var views = level.getEntitiesOfClass(NovalisPlatformEntity.class, deck.track, view ->
+                view.placement() == deck.route.row() && !view.isRemoved() && view.hasAcceptedTop()
+                        && deck.track.contains(view.position()));
+        return views.size() == 1 ? views.getFirst().position() : null;
+    }
+
     @SubscribeEvent
     public static void tick(LevelTickEvent.Post event) {
-        if (!(event.getLevel() instanceof ServerLevel level) || !level.tickRateManager().runsNormally()
-                || level.getServer().isPublished() || level.players().size() != 1
-                || !level.getServer().isSingleplayerOwner(level.players().getFirst().getGameProfile())) return;
-        var art = READY_ART.get(level);
+        if (!(event.getLevel() instanceof ServerLevel level) || !level.tickRateManager().runsNormally()) return;
         var district = DISTRICTS.get(level);
         var baked = LevelTriangleMeshes.baked(level);
-        if (art == null || district == null || baked == null) return;
+        if (district == null || baked == null) return;
+        var viewers = district.viewers();
+        viewers.keySet().removeIf(player -> player.isRemoved() || player.level() != level
+                || !player.connection.isAcceptingMessages());
+        for (var player : level.players()) {
+            var viewer = viewers.computeIfAbsent(player, unused -> new Viewer());
+            if (!viewer.sent) viewer.sent = KerwanTowerNetwork.ticket(player, viewer.visit);
+        }
+        if (viewers.values().stream().noneMatch(viewer -> viewer.ready)) return;
         for (var deck : district.decks()) {
-            if (art.placements().contains(deck.route.row())) advance(level, baked, district, deck);
+            // Hold only a nearby mover while a joining or reloading client catches up.
+            var approach = deck.route.bounds().move(deck.route.first())
+                    .minmax(deck.route.bounds().move(deck.route.last())).inflate(8);
+            if (viewers.entrySet().stream().noneMatch(entry -> !entry.getValue().ready
+                    && occupies(entry.getKey()) && approach.intersects(entry.getKey().getBoundingBox()))) {
+                advance(level, baked, district, deck);
+            }
         }
     }
 
@@ -189,15 +235,24 @@ public final class KerwanTowerPreview {
         }
         var nearby = level.getEntities(view, sweep.inflate(1, .2, 1), KerwanTowerPreview::occupies);
         var riders = nearby.stream().filter(actor -> rider(level, baked, current, actor)).toList();
-        if (nearby.stream().anyMatch(actor -> !riders.contains(actor)
-                && hullBlocks(current, actor.getBoundingBox(), step))
-                || riders.stream().anyMatch(actor -> !clearCarry(level, baked, district, deck, actor, step))) {
+        var contacts = nearby.stream().filter(actor -> !riders.contains(actor)
+                && hullBlocks(current, actor.getBoundingBox(), step)).toList();
+        var pushed = PlatformSweep.sidePushes(level, view, step, contacts, riders,
+                body -> hullBlocks(current, body, Vec3.ZERO), KerwanTowerPreview::occupies,
+                surface -> surface.identity().placement() == route.row());
+        if (pushed == null || pushed.stream().anyMatch(player -> !readyToCarry(district, player))) {
+            deck.hold("actor clearance");
+            return;
+        }
+        var moved = new ArrayList<>(riders);
+        moved.addAll(pushed);
+        if (riders.stream().anyMatch(actor -> !clearCarry(level, baked, district, deck, (ServerPlayer) actor, step, moved))) {
             deck.hold("actor clearance");
             return;
         }
         deck.held = null;
         deck.tick = nextTick;
-        view.publishAcceptedPose(next, step, riders);
+        view.publishAcceptedPose(next, step, riders, pushed);
     }
 
     private static boolean anotherDeckAt(District district, Deck deck, TriangleMesh.Placed from, Vec3 step) {
@@ -285,11 +340,15 @@ public final class KerwanTowerPreview {
                 .allMatch(chunk -> level.areEntitiesLoaded(chunk.toLong()));
     }
 
+    private static boolean readyToCarry(District district, ServerPlayer player) {
+        var viewer = district.viewers().get(player);
+        return viewer != null && viewer.ready && player.connection instanceof PlatformMovement movement
+                && player.connection.isAcceptingMessages() && movement.canCarryOnPlatform();
+    }
+
     private static boolean clearCarry(ServerLevel level, TriangleMesh baked, District district, Deck own,
-                                      Entity actor, Vec3 step) {
-        var player = (ServerPlayer) actor;
-        if (!(player.connection instanceof PlatformMovement movement) || !player.connection.isAcceptingMessages()
-                || !movement.canCarryOnPlatform()) return false;
+                                      ServerPlayer player, Vec3 step, List<Entity> moved) {
+        if (!readyToCarry(district, player)) return false;
         var body = player.getBoundingBox().minmax(player.getDimensions(Pose.STANDING).makeBoundingBox(player.position()));
         var area = body.expandTowards(step);
         var blocks = NovalisTerrainSupport.loadedBlocks(level, area.inflate(1));
@@ -300,7 +359,7 @@ public final class KerwanTowerPreview {
             if (shape.toAabbs().stream().anyMatch(box -> PlatformSweep.hits(body, step, box))) return false;
         }
         if (level.getEntities(player, area, KerwanTowerPreview::occupies).stream()
-                .anyMatch(other -> PlatformSweep.hits(body, step, other.getBoundingBox()))) return false;
+                .anyMatch(other -> !moved.contains(other) && PlatformSweep.hits(body, step, other.getBoundingBox()))) return false;
         return district.decks().stream().noneMatch(other -> other != own && other.view != null
                 && !other.view.isRemoved() && blocked(other.route.at(other.view.position()).sweep(body, step)));
     }

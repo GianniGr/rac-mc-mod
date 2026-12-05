@@ -144,6 +144,7 @@ final class RilgarStandingLink implements AutoCloseable {
             for (var cab : parked.values()) {
                 if (!cab.collisionReady() || !cab.runtime.supported(player)) continue;
                 geometry.observe(player, cab.entity, cab.runtime.accepted());
+                if (geometry.carryScope(cab.entity, player, cab.runtime.accepted()) == null) continue;
                 var offer = cab.runtime.offer(player);
                 if (offer != null) {
                     RilgarTaxiPromptNetwork.offer(player, offer, cab::confirm);
