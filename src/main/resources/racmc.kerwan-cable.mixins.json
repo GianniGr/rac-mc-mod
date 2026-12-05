@@ -3,6 +3,7 @@
   "minVersion": "0.8",
   "package": "com.github.giannigr.racmc.levels.rac1.kerwan.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["KerwanCablePlayerMixin"],
+  "mixins": ["KerwanCablePlayerMixin", "KerwanCableConnectionMixin", "KerwanCableTrackerMixin"],
+  "client": ["KerwanCableClientPacketMixin", "KerwanCableLocalPlayerMixin"],
   "injectors": { "defaultRequire": 1 }
 }

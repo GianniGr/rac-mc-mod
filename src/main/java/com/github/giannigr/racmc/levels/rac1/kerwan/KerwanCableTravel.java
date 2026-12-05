@@ -13,15 +13,28 @@ import com.github.giannigr.racmc.gameplay.crank.CrankServer;
 import com.github.giannigr.racmc.gameplay.gold.Rac1GoldBoltStage;
 import com.github.giannigr.racmc.content.item.RacMcItems;
 import com.github.giannigr.racmc.gameplay.swingshot.SwingshotServer;
+import com.github.giannigr.racmc.levels.rac1.kerwan.KerwanCableNetwork.Update;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import net.minecraft.core.SectionPos;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.RelativeMovement;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.EventPriority;
@@ -39,10 +52,15 @@ public final class KerwanCableTravel {
     private static final int GRAB_BLEND_TICKS = 6;
     private static final Map<ServerLevel, Course> COURSES = new WeakHashMap<>();
     private static final Map<ServerPlayer, Rider> RIDERS = new WeakHashMap<>();
+    // The tracker can run after a stopped ride has already been removed.
+    private static final Set<ServerPlayer> OBSERVER_RELEASES = Collections.newSetFromMap(new WeakHashMap<>());
+    private static final AtomicLong OWNER_EPOCH = new AtomicLong();
+    private static final Set<RelativeMovement> KEEP_LOOK = Set.of(RelativeMovement.Y_ROT, RelativeMovement.X_ROT);
 
     private record Course(TriangleMesh mesh, List<Route> routes) {}
 
-    private static final class Rider {
+    static final class Rider {
+        private Course course;
         Route route;
         Vec3 lastFeet;
         Vec3 expectedFeet;
@@ -55,6 +73,15 @@ public final class KerwanCableTravel {
         long lastTick = Long.MIN_VALUE;
         long attackTick = Long.MIN_VALUE;
         boolean syncingPosition;
+        boolean sendingRelease;
+        boolean releasedOwner;
+        long ownerEpoch;
+        long ownerStep;
+        int entryTeleport;
+
+        boolean slideNow() {
+            return ++poseTicks == GRAB_BLEND_TICKS;
+        }
     }
 
     private KerwanCableTravel() {}
@@ -75,6 +102,8 @@ public final class KerwanCableTravel {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         var course = course(player);
         if (course == null) {
+            var rider = RIDERS.get(player);
+            if (rider != null && rider.route != null && rider.ownerEpoch != 0) stop(player, rider, Vec3.ZERO);
             invalidate(player);
             return;
         }
@@ -90,24 +119,59 @@ public final class KerwanCableTravel {
             if (rider.route != null) stop(player, rider, Vec3.ZERO);
             return;
         }
-        if (rider.route != null && (rider.expectedFeet == null
+        if (rider.route != null && (!course.equals(rider.course) || rider.expectedFeet == null
                 || !TriangleMovement.reaches(feet, rider.expectedFeet))) {
             stop(player, rider, Vec3.ZERO);
             return;
         }
         if (!(player.connection instanceof Rac1ClankConnectionAccess access)
                 || access.racmc$clankAwaitingTeleport()) return;
-        if (rider.route == null) {
+        boolean entering = rider.route == null;
+        boolean negotiatedRide = !entering && rider.ownerEpoch != 0;
+        if (entering) {
             if (now < rider.regrabAfter || player.onGround() || Math.abs(motion.y) < EPSILON
                     || !grab(player, course, rider, motion, now)) return;
         } else {
-            Vec3 velocity = advance(player, course.mesh(), rider);
+            player.setDeltaMovement(Vec3.ZERO);
+            Vec3 velocity = advance(rider, player::position,
+                    (requested, accepted) -> move(player, course.mesh(), requested, accepted)
+                            && RIDERS.get(player) == rider,
+                    () -> KerwanCableSpace.landingReady(player, rider.route.landing()),
+                    () -> ((KerwanCablePose) player).racmc$cableHeading(Float.NaN));
+            if (RIDERS.get(player) != rider) return; // A real teleport during a movement callback won.
             if (velocity != null) stop(player, rider, velocity);
-            else if (++rider.poseTicks == GRAB_BLEND_TICKS) pose(player, KerwanCablePose.SLIDE);
+            else {
+                player.resetFallDistance();
+                if (rider.slideNow()) pose(player, KerwanCablePose.SLIDE);
+            }
         }
         rider.controlledTick = now;
         rider.expectedFeet = rider.lastFeet = player.position();
-        if (!TriangleMovement.reaches(feet, player.position())) sync(player, rider);
+        if (entering && player.connection.hasChannel(Update.TYPE)) {
+            rider.ownerEpoch = OWNER_EPOCH.incrementAndGet();
+            rider.ownerStep = 0;
+            // Pre runs inside doTick, before the listener's final absMoveTo(firstGood).
+            rebaseAcceptedPosition(player);
+            if (RIDERS.get(player) == rider) sync(player, rider, KEEP_LOOK);
+        } else if (negotiatedRide) {
+            if (rider.route != null) {
+                rebaseAcceptedPosition(player);
+                if (RIDERS.get(player) != rider) return;
+                rider.ownerStep++;
+                player.connection.send(ownerUpdate(player, rider));
+            }
+        } else if (!TriangleMovement.reaches(feet, player.position())) {
+            sync(player, rider, Set.of());
+        }
+    }
+
+    static void rebaseAcceptedPosition(ServerPlayer player) {
+        // Keep the accepted feet through doTick and keep inbound look packets zero-displacement.
+        player.connection.resetPosition();
+        // The owner may send no movement packet to advance vanilla's distance-manager origin.
+        if (!SectionPos.of(player).equals(player.getLastSectionPos())) {
+            player.serverLevel().getChunkSource().move(player);
+        }
     }
 
     private static boolean grab(ServerPlayer player, Course course, Rider rider, Vec3 motion, long now) {
@@ -129,8 +193,11 @@ public final class KerwanCableTravel {
             }
             if (!KerwanCableSpace.landingReady(player, route.landing())) return false;
             player.move(MoverType.SELF, align);
-            if (!TriangleMovement.reaches(player.position().subtract(feet), align)) return false;
+            if (RIDERS.get(player) != rider || !TriangleMovement.reaches(player.position().subtract(feet), align)) return false;
+            rider.course = course;
             rider.route = route;
+            rider.releasedOwner = false;
+            OBSERVER_RELEASES.remove(player);
             rider.progress = progress;
             rider.speed = Math.clamp(motion.dot(route.direction()) * .5 / SUBSTEPS, 0, CRUISE);
             rider.exitStep = rider.poseTicks = 0;
@@ -151,26 +218,30 @@ public final class KerwanCableTravel {
                 && KerwanCableSpace.accepts(player, mesh, player.getBoundingBox(), align, align) ? align : null;
     }
 
+    @FunctionalInterface
+    interface CableMove {
+        boolean accept(Vec3 requested, Vec3 accepted);
+    }
+
     /** Null continues the ride. Any other result surrenders control with that native velocity. */
-    private static Vec3 advance(ServerPlayer player, TriangleMesh mesh, Rider rider) {
+    static Vec3 advance(Rider rider, Supplier<Vec3> feet, CableMove move, BooleanSupplier landingReady,
+                        Runnable clearHeading) {
         var route = rider.route;
-        player.setDeltaMovement(Vec3.ZERO);
         for (int step = 0; step < SUBSTEPS; step++) {
             if (rider.progress < route.length()) {
                 double to = Math.min(route.length(), rider.progress + rider.speed);
-                Vec3 movement = route.railFeet(to).subtract(player.position());
-                if (!move(player, mesh, movement, movement)) return Vec3.ZERO;
+                Vec3 movement = route.railFeet(to).subtract(feet.get());
+                if (!move.accept(movement, movement)) return Vec3.ZERO;
                 rider.progress = to;
                 rider.speed = Math.min(CRUISE, rider.speed + ACCELERATION);
             } else {
-                if (!KerwanCableSpace.landingReady(player, route.landing())) return Vec3.ZERO;
-                if (rider.exitStep == 0) ((KerwanCablePose) player).racmc$cableHeading(Float.NaN);
+                if (!landingReady.getAsBoolean()) return Vec3.ZERO;
+                if (rider.exitStep == 0) clearHeading.run();
                 var exit = route.exit().get(rider.exitStep++);
-                if (!move(player, mesh, exit.request(), exit.accepted())) return Vec3.ZERO;
+                if (!move.accept(exit.request(), exit.accepted())) return Vec3.ZERO;
                 if (rider.exitStep == route.exit().size()) return exit.accepted().scale(SUBSTEPS);
             }
         }
-        player.resetFallDistance();
         return null;
     }
 
@@ -203,22 +274,71 @@ public final class KerwanCableTravel {
 
     private static void stop(ServerPlayer player, Rider rider, Vec3 velocity) {
         rider.route = null;
+        rider.course = null;
         rider.regrabAfter = player.serverLevel().getGameTime() + (REGRAB_SOURCE_STEPS + SUBSTEPS - 1) / SUBSTEPS;
         pose(player, KerwanCablePose.IDLE);
         player.resetFallDistance();
         player.setDeltaMovement(velocity);
-        player.hurtMarked = true;
+        if (rider.ownerEpoch == 0) {
+            player.hurtMarked = true;
+        } else if (player.connection.isAcceptingMessages()) {
+            rider.releasedOwner = true;
+            rider.sendingRelease = true;
+            try {
+                sync(player, rider, KEEP_LOOK);
+            } finally {
+                rider.sendingRelease = false;
+            }
+            rebaseAcceptedPosition(player);
+        }
+        rider.ownerEpoch = 0;
     }
 
-    private static void sync(ServerPlayer player, Rider rider) {
+    public static ClientboundBundlePacket releaseBaseline(ServerPlayer player, ClientboundPlayerPositionPacket baseline) {
+        // The absolute position clears client velocity. Restore exit momentum in the same owner bundle.
+        var bundle = new ClientboundBundlePacket(List.of(baseline, new ClientboundSetEntityMotionPacket(player)));
+        OBSERVER_RELEASES.add(player);
+        return bundle;
+    }
+
+    public static void sendObserverRelease(ServerPlayer player, Consumer<Packet<?>> broadcast) {
+        // At the vanilla motion send point, a real hurtMarked update already covers both recipients.
+        if (OBSERVER_RELEASES.remove(player) && !player.hurtMarked) {
+            broadcast.accept(new ClientboundSetEntityMotionPacket(player));
+        }
+    }
+
+    private static Update ownerUpdate(ServerPlayer player, Rider rider) {
+        return new Update(player.getId(), player.getUUID(), rider.ownerEpoch, rider.entryTeleport,
+                rider.ownerStep, player.position(), player.getDeltaMovement(), player.onGround(), KerwanCablePose.of(player));
+    }
+
+    public static Update entryUpdate(ServerPlayer player, int teleport) {
+        var rider = RIDERS.get(player);
+        if (rider == null || !rider.syncingPosition || rider.ownerEpoch == 0 || rider.ownerStep != 0) return null;
+        rider.entryTeleport = teleport;
+        return ownerUpdate(player, rider);
+    }
+
+    private static void sync(ServerPlayer player, Rider rider, Set<RelativeMovement> relatives) {
         // This transmits an already accepted position; it never supplies movement or bypasses a sweep.
         rider.syncingPosition = true;
         try {
             player.connection.teleport(player.getX(), player.getY(), player.getZ(), player.getYRot(),
-                    player.getXRot(), Set.of());
+                    player.getXRot(), relatives);
         } finally {
             rider.syncingPosition = false;
         }
+    }
+
+    public static boolean sendingRelease(ServerPlayer player) {
+        var rider = RIDERS.get(player);
+        return rider != null && rider.sendingRelease;
+    }
+
+    public static boolean replacesClientTravel(Player player) {
+        return player instanceof KerwanCableLocalOwner owner ? owner.racmc$cableOwnsTravel()
+                : KerwanCablePose.of(player) != KerwanCablePose.IDLE;
     }
 
     public static boolean ownsTravel(ServerPlayer player) {
@@ -228,8 +348,15 @@ public final class KerwanCableTravel {
     }
 
     public static ServerboundMovePlayerPacket authoritativePacket(ServerPlayer player, ServerboundMovePlayerPacket packet) {
-        return ownsTravel(player) ? new ServerboundMovePlayerPacket.PosRot(player.getX(), player.getY(), player.getZ(),
-                packet.getYRot(player.getYRot()), packet.getXRot(player.getXRot()), player.onGround()) : packet;
+        if (!ownsTravel(player)) return packet;
+        var rider = RIDERS.get(player);
+        // The native pending teleport rejects older input. Once its ACK arrives, the next real movement wins,
+        // including a PosRot received during the release tick while server-side travel is still suppressed.
+        if (rider.releasedOwner) return packet;
+        float yaw = packet.getYRot(player.getYRot());
+        float pitch = packet.getXRot(player.getXRot());
+        return rider.ownerEpoch != 0 ? new ServerboundMovePlayerPacket.Rot(yaw, pitch, player.onGround())
+                : new ServerboundMovePlayerPacket.PosRot(player.getX(), player.getY(), player.getZ(), yaw, pitch, player.onGround());
     }
 
     public static void attack(ServerPlayer player) {
@@ -239,7 +366,9 @@ public final class KerwanCableTravel {
 
     public static void teleport(ServerPlayer player) {
         var rider = RIDERS.get(player);
-        if (rider != null && !rider.syncingPosition) invalidate(player);
+        if (rider != null && rider.syncingPosition) return;
+        OBSERVER_RELEASES.remove(player);
+        invalidate(player);
     }
 
     private static void invalidate(ServerPlayer player) {
@@ -248,12 +377,16 @@ public final class KerwanCableTravel {
 
     @SubscribeEvent
     public static void leave(EntityLeaveLevelEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player) invalidate(player);
+        if (event.getEntity() instanceof ServerPlayer player) {
+            OBSERVER_RELEASES.remove(player);
+            invalidate(player);
+        }
     }
 
     @SubscribeEvent
     public static void unload(LevelEvent.Unload event) {
         if (event.getLevel() instanceof ServerLevel level && COURSES.remove(level) != null) {
+            OBSERVER_RELEASES.removeIf(player -> player.serverLevel() == level);
             level.players().forEach(KerwanCableTravel::invalidate);
         }
     }
