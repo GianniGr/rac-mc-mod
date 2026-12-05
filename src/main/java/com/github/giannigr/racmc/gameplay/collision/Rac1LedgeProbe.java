@@ -140,6 +140,21 @@ public final class Rac1LedgeProbe {
     @FunctionalInterface
     interface Lines {
         Ray clip(Vec3 from, Vec3 to, RayMode mode);
+
+        default Lines afterTop(Ray top) {
+            return this;
+        }
+    }
+
+    private record LiveLines(ServerPlayer player, int bakedCount, boolean selectMovingTop,
+                             @Nullable Rac1MovingLedge.Snapshot required) implements Lines {
+        @Override public Ray clip(Vec3 from, Vec3 to, RayMode mode) {
+            return clipLoaded(player, bakedCount, from, to, mode, selectMovingTop, required);
+        }
+
+        @Override public Lines afterTop(Ray top) {
+            return new LiveLines(player, bakedCount, false, top.mover());
+        }
     }
 
     private record Edge(Status status, @Nullable Vec3 lastSupported, @Nullable Vec3 firstFree) {}
@@ -175,8 +190,7 @@ public final class Rac1LedgeProbe {
             return failure(Phase.ADMISSION, Status.REJECTED);
         }
         var result = find(sample, collision.blocksPerSourceUnit(), collision.solidSurfaceTypes()::get,
-                (from, to, mode) -> clipLoaded(player, collision.bakedSolidCount(), from, to, mode,
-                        allowMoving, null),
+                new LiveLines(player, collision.bakedSolidCount(), allowMoving, null),
                 new Binding(player, level, original), nativeMove);
         if (result.contact() == null) return result;
         var hang = body.move(result.contact().geometry().hangFeet().subtract(sample.feet()));
@@ -430,73 +444,85 @@ public final class Rac1LedgeProbe {
         if (!loaded(level, bounds)) return Ray.UNAVAILABLE;
         var mesh = LevelTriangleMeshes.get(level).orElse(null);
         if (mesh == null) return Ray.UNAVAILABLE;
-        boolean movingProbe = allowMoving || required != null;
-        if (movingProbe && !Rac1MovingLedge.covered(level, bounds.inflate(HIT_TIE))) return Ray.UNAVAILABLE;
-        var ray = clipMesh(mesh, bakedCount, from, to, required == null ? mode : RayMode.PHYSICAL);
-        double length = from.distanceTo(to);
-        if (movingProbe) {
-            double obstruction = ray.status() == Status.OBSTRUCTED || required != null && ray.hit() != null
-                    ? ray.hit().fraction() : Double.POSITIVE_INFINITY;
-            if (obstruction < Double.POSITIVE_INFINITY) ray = Ray.MISS;
-            for (var surface : MovingTriangleViews.candidates(level, bounds.inflate(HIT_TIE))) {
-                if (surface.mesh() == null) return Ray.UNAVAILABLE;
-                var hit = surface.mesh().clip(from, to).orElse(null);
-                if (hit == null) continue;
-                var mover = surface.ledge();
-                if (mover == null || !sameMover(mover, MovingTriangleViews.ledge(level, mover.stamp().key()))
-                        || mover.postTick() != level.getGameTime() || required != null && !sameMover(required, mover)) {
-                    obstruction = Math.min(obstruction, hit.fraction());
-                    continue;
-                }
-                var pivot = mover.stamp().pivot();
-                var local = mover.hull().mesh().clipFaces(from.subtract(pivot), to.subtract(pivot), 0,
-                        mover.hull().mesh().size(), mode == RayMode.CANDIDATE).orElse(null);
-                if (local == null || (local.fraction() - hit.fraction()) * length > HIT_TIE) {
-                    obstruction = Math.min(obstruction, hit.fraction());
-                    continue;
-                }
-                if (ray.hit() != null && Math.abs(local.fraction() - ray.hit().fraction()) * length <= HIT_TIE) {
-                    obstruction = Math.min(obstruction, local.fraction());
-                } else if (ray.hit() == null || local.fraction() < ray.hit().fraction()) {
-                    ray = new Ray(Status.HIT, new TriangleMesh.RayHit(local.triangleId(), local.fraction(),
-                            local.point().add(pivot), local.normal()), mover);
-                }
-            }
-            if (obstruction < Double.POSITIVE_INFINITY
-                    && (ray.hit() == null || (obstruction - ray.hit().fraction()) * length <= HIT_TIE)) return Ray.BLOCKED;
+        var area = bounds.inflate(HIT_TIE);
+        var ray = clipMesh(mesh, bakedCount, from, to, mode);
+        // Negotiation only adds a candidate. If no mover wins, keep the exact baked ray and
+        // its original obstruction order, including for unavailable or nonadmitted movers.
+        if (allowMoving || required != null) {
+            var selected = clipMoving(level, area, from, to, mode,
+                    clipMesh(mesh, bakedCount, from, to, RayMode.PHYSICAL), required);
+            if (required != null || selected.mover() != null) ray = selected;
         }
+        boolean movingProbe = required != null || ray.mover() != null;
+        if (movingProbe && !Rac1MovingLedge.covered(level, area)) return Ray.UNAVAILABLE;
+        if (movingProbe && ray.status() != Status.HIT && ray.status() != Status.MISS) return ray;
+        double length = from.distanceTo(to);
         double distance = ray.hit() == null ? length : ray.hit().fraction() * length;
         var nativeHit = TriangleRays.clipLoadedBlocks(level, new ClipContext(
                 from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
         if (!TriangleRays.misses(nativeHit) && from.distanceTo(nativeHit.getLocation()) <= distance + HIT_TIE) {
             return Ray.BLOCKED;
         }
-        for (var receiver : NovalisMechanismCollision.pieces(level, bounds.inflate(HIT_TIE))) {
+        for (var receiver : NovalisMechanismCollision.pieces(level, area)) {
             if (receiver.clip(from, to) * length <= distance + HIT_TIE) return Ray.BLOCKED;
         }
-        for (var top : WaterworksStones.nativeTops(level, bounds.inflate(HIT_TIE))) {
+        for (var top : WaterworksStones.nativeTops(level, area)) {
             var hit = top.mesh().clip(from.subtract(top.origin()), to.subtract(top.origin())).orElse(null);
             if (hit != null && hit.fraction() * length <= distance + HIT_TIE) return Ray.BLOCKED;
         }
         if (!movingProbe) {
-            for (var surface : MovingTriangleViews.candidates(level, bounds.inflate(HIT_TIE))) {
+            for (var surface : MovingTriangleViews.candidates(level, area)) {
                 if (surface.mesh() == null) return Ray.UNAVAILABLE;
                 var hit = surface.mesh().clip(from, to).orElse(null);
                 if (hit != null && hit.fraction() * length <= distance + HIT_TIE) return Ray.BLOCKED;
             }
         }
-        for (var shape : level.getEntityCollisions(player, bounds.inflate(HIT_TIE))) {
+        for (var shape : level.getEntityCollisions(player, area)) {
             var hit = shape.clip(from, to, BlockPos.ZERO);
             if (hit != null && from.distanceTo(hit.getLocation()) <= distance + HIT_TIE) return Ray.BLOCKED;
         }
         if (movingProbe) {
-            for (var actor : level.getEntities(player, bounds.inflate(HIT_TIE), Rac1MovingLedge::occupies)) {
+            for (var actor : level.getEntities(player, area, Rac1MovingLedge::occupies)) {
                 var box = actor.getBoundingBox();
                 if (box.contains(from) || box.clip(from, to)
                         .filter(hit -> from.distanceTo(hit) <= distance + HIT_TIE).isPresent()) return Ray.BLOCKED;
             }
         }
         return ray;
+    }
+
+    /** A two-sided world obstruction wins ties; only the selected hull can supply a typed face. */
+    private static Ray clipMoving(ServerLevel level, AABB area, Vec3 from, Vec3 to, RayMode mode, Ray baked,
+                                  @Nullable Rac1MovingLedge.Snapshot required) {
+        double length = from.distanceTo(to);
+        double obstruction = baked.hit() == null ? Double.POSITIVE_INFINITY : baked.hit().fraction();
+        var ray = Ray.MISS;
+        for (var surface : MovingTriangleViews.candidates(level, area)) {
+            if (surface.mesh() == null) return Ray.UNAVAILABLE;
+            var hit = surface.mesh().clip(from, to).orElse(null);
+            if (hit == null) continue;
+            var mover = surface.ledge();
+            if (mover == null || !sameMover(mover, MovingTriangleViews.ledge(level, mover.stamp().key()))
+                    || mover.postTick() != level.getGameTime() || required != null && !sameMover(required, mover)) {
+                obstruction = Math.min(obstruction, hit.fraction());
+                continue;
+            }
+            var pivot = mover.stamp().pivot();
+            var local = mover.hull().mesh().clipFaces(from.subtract(pivot), to.subtract(pivot), 0,
+                    mover.hull().mesh().size(), mode == RayMode.CANDIDATE).orElse(null);
+            if (local == null || (local.fraction() - hit.fraction()) * length > HIT_TIE) {
+                obstruction = Math.min(obstruction, hit.fraction());
+                continue;
+            }
+            if (ray.hit() != null && Math.abs(local.fraction() - ray.hit().fraction()) * length <= HIT_TIE) {
+                obstruction = Math.min(obstruction, local.fraction());
+            } else if (ray.hit() == null || local.fraction() < ray.hit().fraction()) {
+                ray = new Ray(Status.HIT, new TriangleMesh.RayHit(local.triangleId(), local.fraction(),
+                        local.point().add(pivot), local.normal()), mover);
+            }
+        }
+        return obstruction < Double.POSITIVE_INFINITY
+                && (ray.hit() == null || (obstruction - ray.hit().fraction()) * length <= HIT_TIE) ? Ray.BLOCKED : ray;
     }
 
     static Ray clipMesh(TriangleMesh mesh, int bakedCount, Vec3 from, Vec3 to, RayMode mode) {
@@ -548,6 +574,7 @@ public final class Rac1LedgeProbe {
         Vec3 predicted = nativeMove ? feet : feet.add(sample.resolvedStep().scale(2)).add(0, -3 * sample.gravityStep(), 0);
         var top = topAhead(lines, predicted, facing, sample.radius(), scale, surfaceType);
         if (top.status() != Status.HIT) return failure(Phase.TOP, top.status());
+        lines = lines.afterTop(top);
         var topHit = top.hit();
         if (topHit.point().y - feet.y > 1.65 * scale || topHit.point().y - floor.point().y < 1.8 * scale) {
             return failure(Phase.GROUND, Status.REJECTED);
@@ -610,6 +637,7 @@ public final class Rac1LedgeProbe {
             if (ray.status() == Status.MISS) continue;
             if (ray.status() != Status.HIT) return ray;
             if (eligibleTop(ray, surfaceType)) return ray;
+            if (ray.mover() != null) return new Ray(Status.REJECTED, ray.hit(), ray.mover());
             rejected = new Ray(Status.REJECTED, ray.hit());
         }
         return rejected;
