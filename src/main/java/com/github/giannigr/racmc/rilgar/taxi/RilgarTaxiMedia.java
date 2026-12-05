@@ -37,4 +37,16 @@ public final class RilgarTaxiMedia {
     RilgarTaxiCollision collision(Level level) {
         return new RilgarTaxiCollision(level, hull, baked, generation);
     }
+
+    public void attachParkedPreview(Level level) {
+        if (RilgarStandingRide.ENABLED) {
+            if (level.isClientSide) RilgarStandingRide.attachClient(level, this);
+        } else {
+            RilgarParkedTaxiPreview.attach(level, hull, baked.mesh(), generation);
+        }
+    }
+
+    com.github.giannigr.racmc.taxi.TaxiRoute fittedRoute(RilgarTaxiCollision collision) {
+        return RilgarStandingRoute.fitted(rails, collision);
+    }
 }

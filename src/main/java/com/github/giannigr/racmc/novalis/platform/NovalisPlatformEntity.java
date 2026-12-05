@@ -52,14 +52,22 @@ public final class NovalisPlatformEntity extends Entity {
     }
 
     static NovalisPlatformEntity create(Level level, PlatformRoute route, Vec3 top) {
+        return createTracked(level, route.placement(), top);
+    }
+
+    public static NovalisPlatformEntity createTracked(Level level, int placement, Vec3 top) {
         var entity = new NovalisPlatformEntity(type, level);
-        entity.getEntityData().set(PLACEMENT, route.placement());
+        entity.getEntityData().set(PLACEMENT, placement);
         entity.setAcceptedTop(top);
         return entity;
     }
 
+    public int placement() {
+        return getEntityData().get(PLACEMENT);
+    }
+
     public @Nullable PlatformRoute route() {
-        return NovalisPlatforms.route(level(), getEntityData().get(PLACEMENT));
+        return NovalisPlatforms.route(level(), placement());
     }
 
     @Override
@@ -109,7 +117,7 @@ public final class NovalisPlatformEntity extends Entity {
     }
 
     /** Publish the admitted deck and carry each accepted rider in the same server tick. */
-    void publishAcceptedPose(Vec3 top, Vec3 step, List<Entity> riders) {
+    public void publishAcceptedPose(Vec3 top, Vec3 step, List<Entity> riders) {
         setAcceptedTop(top);
         for (var rider : riders) {
             rider.setPos(rider.position().add(step));

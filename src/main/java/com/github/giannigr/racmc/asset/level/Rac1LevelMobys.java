@@ -42,7 +42,8 @@ final class Rac1LevelMobys {
             int at = id * STRIDE;
             int clazz = Rac1MobyPlacement.classId(placements, id);
             var target = versaTargets == null ? null : versaTargets.entryAt(id);
-            if (target == null && !profile.staticMobys().contains(clazz)) continue;
+            boolean tower = profile.level() == Rac1ArtLevel.KERWAN && KerwanTowerMedia.matchesArt(id, clazz);
+            if (target == null && !tower && !profile.staticMobys().contains(clazz)) continue;
             checkpoint(lease);
             try {
                 var key = new ClassKey(SceneryKind.MOBY, clazz);
@@ -68,8 +69,17 @@ final class Rac1LevelMobys {
                 int bit = placements.getInt(at + 0x5c) == 0
                         ? bits.getOrDefault(placements.getInt(at + 0x0c), Rac1LevelVisibility.ALWAYS_VISIBLE)
                         : Rac1LevelVisibility.ALWAYS_VISIBLE;
-                scenery.addInstance(placement.row(), key, bit, distance, placement.sourcePose(), mesh, List.of());
+                if (tower) {
+                    scenery.addInstance(id, key, Rac1LevelVisibility.ALWAYS_VISIBLE, distance,
+                            KerwanTowerMedia.artPose(id, placements, source.gameplay()), mesh, List.of());
+                } else {
+                    scenery.addInstance(placement.row(), key, bit, distance, placement.sourcePose(), mesh, List.of());
+                }
             } catch (AssetFormatException malformed) {
+                if (tower) {
+                    LogUtils.getLogger().warn("Kerwan preview platform art at row {} unavailable", id, malformed);
+                    continue;
+                }
                 if (target != null) {
                     LogUtils.getLogger().debug("Original {} Versa-Target art at row {} unavailable",
                             profile.level(), id, malformed);

@@ -79,20 +79,25 @@ final class NovalisWallJumpActor {
             WallJumpRoutes.Route route, boolean chained, @Nullable KerwanWallJumpTrace.Sample trace) {
         var level = player.level();
         double scale = route.collision().blocksPerSourceUnit();
-        if (player.getDeltaMovement().y < -scale
-                || mesh.sweep(box, new Vec3(0, -.4 * scale, 0)).contact().isPresent()) return null;
         double yaw = Math.toRadians(player.getYRot());
         var facing = new Vec3(-Math.sin(yaw), 0, Math.cos(yaw));
+        var moving = MovingTriangleViews.candidates(level, NovalisWallContact.probeBounds(box, facing, chained, scale));
+        if (moving.stream().anyMatch(surface -> surface.mesh() == null)) return null;
+        var down = new Vec3(0, -.4 * scale, 0);
+        if (player.getDeltaMovement().y < -scale
+                || mesh.sweep(box, down).contact().isPresent()
+                || moving.stream().anyMatch(wall -> wall.mesh().sweep(box, down).contact()
+                        .filter(hit -> hit.normal().y > .7).isPresent())) return null;
         return NovalisWallContact.find(route, mesh, box, facing, chained,
                 probe -> loaded(player, probe) && level.noCollision(player, probe)
-                        && NovalisMechanismCollision.pieces(level, probe).stream().noneMatch(piece -> piece.overlaps(probe))
-                        && MovingTriangleViews.candidates(level, probe).stream().noneMatch(surface ->
-                                surface.mesh() == null || surface.mesh().overlaps(probe)),
-                trace == null ? null : trace::probe);
+                        && NovalisMechanismCollision.pieces(level, probe).stream().noneMatch(piece -> piece.overlaps(probe)),
+                moving, trace == null ? null : trace::probe);
     }
 
     private static boolean supported(Player player, TriangleMesh mesh, AABB box) {
-        return TriangleMovement.supported(mesh, box) || TriangleMovement.supportedByVanilla(player, box)
+        var composed = MovingTriangleViews.movement(player.level(), box.expandTowards(0, -.0025, 0)).mesh();
+        return TriangleMovement.supported(composed == null ? mesh : composed, box)
+                || TriangleMovement.supportedByVanilla(player, box)
                 || TriangleMovement.supportedByReceiver(player, box);
     }
 

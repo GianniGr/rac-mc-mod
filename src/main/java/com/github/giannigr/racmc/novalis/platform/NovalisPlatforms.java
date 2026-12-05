@@ -5,6 +5,7 @@ import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.aridia.AridiaLiftRoutes;
 import com.github.giannigr.racmc.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.collision.TriangleMesh;
+import com.github.giannigr.racmc.kerwan.KerwanTowerPreview;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorWater;
 import com.github.giannigr.racmc.novalis.terrain.NovalisMeshContacts;
@@ -117,7 +118,7 @@ public final class NovalisPlatforms extends SavedData {
 
     public static boolean supportsLevel(Level level) {
         var registration = LEVEL_ROUTES.get(level.dimension());
-        return registration != null && registration.ready(level);
+        return registration != null && registration.ready(level) || KerwanTowerPreview.attached(level);
     }
 
     @SubscribeEvent
@@ -288,6 +289,7 @@ public final class NovalisPlatforms extends SavedData {
     /** Vanilla's floating check only looks for blocks. Recognize actual cap contact, not a rider tag. */
     public static boolean hasCurrentDeckFooting(ServerPlayer player) {
         ServerLevel level = player.serverLevel();
+        if (KerwanTowerPreview.supports(player)) return true;
         var registration = LEVEL_ROUTES.get(level.dimension());
         if (registration == null || !registration.ready(level) || !eligible(player)) return false;
         var body = player.getBoundingBox();

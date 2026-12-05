@@ -17,6 +17,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -26,6 +28,7 @@ import org.jetbrains.annotations.Nullable;
 
 /** Rilgar policy for the 2–4 link, attached only after its deck and dock geometry is admitted. */
 final class RilgarStandingLink implements AutoCloseable {
+    private static final AtomicLong NEXT_CAB = new AtomicLong();
     private static final Pose WATERFRONT = neutralPose(
             61.976768493652344, 55.999876976013184, 122.32255744934082, 1.6123393F);
     private static final Pose PLAZA = neutralPose(
@@ -35,7 +38,11 @@ final class RilgarStandingLink implements AutoCloseable {
         Status dock(Stop stop, List<ServerPlayer> riders);
         Status hull(Entity cab, @Nullable Entity counterpart, Motion motion, List<ServerPlayer> riders);
         Status rider(Motion motion, ServerPlayer player, AABB body);
-        void publish(Entity cab, Accepted accepted);
+        void publish(Entity cab, int placement, long incarnation, Accepted accepted);
+        void withdraw(Entity cab);
+        void observe(ServerPlayer player, Entity cab, Accepted accepted);
+        void arrived(Entity cab, Stop stop);
+        boolean available();
         @Nullable Scope carryScope(Entity cab, ServerPlayer player, Accepted predecessor);
         void carry(Entity cab, ServerPlayer player, Carry carry);
     }
@@ -48,8 +55,9 @@ final class RilgarStandingLink implements AutoCloseable {
     private @Nullable Cab trip;
     private @Nullable Stop destination;
     private boolean closed;
+    private int heldTicks;
 
-    /** The explicit original-hull path; no production level currently creates this binding. */
+    /** The explicit original-hull path for the admitted district. */
     RilgarStandingLink(ServerLevel level, TaxiRoute route, Geometry geometry, RilgarTaxiCollision collision) {
         if (!RilgarRaceCourse.LEVEL.equals(level.dimension())
                 || route.outbound().source().id() != 2 || route.outbound().destination().id() != 4) {
@@ -66,7 +74,7 @@ final class RilgarStandingLink implements AutoCloseable {
         this.collision = collision;
     }
 
-    StandingTaxi park(Stop stop, Entity entity) {
+    void park(Stop stop, Entity entity) {
         route.departure(stop); // Reject any stop other than these two authored route endpoints.
         var existing = parked.get(stop);
         if (closed || trip != null || existing != null && !existing.entity.isRemoved()
@@ -74,13 +82,28 @@ final class RilgarStandingLink implements AutoCloseable {
                 || !(entity instanceof StandingTaxi.View)) {
             throw new IllegalStateException("Rilgar taxi dock already in service or view unavailable");
         }
+        if (existing != null) retire(existing);
         var cab = new Cab(stop, entity);
-        if (!collision.publish(cab.placement, entity, cab.runtime.accepted())) {
+        if (!collision.publish(cab.placement, cab.incarnation, entity, cab.runtime.accepted())) {
             throw new IllegalStateException("Rilgar taxi's starting collision pose is not available");
         }
-        if (existing != null) retire(existing);
+        geometry.publish(entity, cab.placement, cab.incarnation, cab.runtime.accepted());
         parked.put(stop, cab);
-        return cab.runtime;
+    }
+
+    void unpark(Entity entity) {
+        parked.values().removeIf(cab -> {
+            if (cab.entity != entity) return false;
+            retire(cab);
+            return true;
+        });
+    }
+
+    boolean active() { return trip != null; }
+
+    boolean supports(Entity entity, ServerPlayer player) {
+        if (trip != null && trip.entity == entity) return trip.runtime.supported(player);
+        return parked.values().stream().anyMatch(cab -> cab.entity == entity && cab.runtime.supported(player));
     }
 
     private static Pose neutralPose(double x, double y, double z, float sourceYaw) {
@@ -90,19 +113,37 @@ final class RilgarStandingLink implements AutoCloseable {
     void tick() {
         if (closed) return;
         var moving = trip;
-        if (moving != null && moving.runtime.tick() == Status.STALE) {
-            retire(moving);
-            parked.values().remove(moving);
-            trip = null;
-            destination = null;
+        if (moving != null) {
+            for (var player : level.players()) {
+                if (moving.runtime.supported(player)) geometry.observe(player, moving.entity, moving.runtime.accepted());
+            }
+        }
+        if (moving != null) {
+            var status = moving.runtime.tick();
+            if (status == Status.STALE) {
+                retire(moving);
+                moving.entity.discard();
+                parked.values().remove(moving);
+                trip = null;
+                destination = null;
+            } else if (status == Status.READY) {
+                heldTicks = 0;
+            } else if (trip != null && ++heldTicks == 20) {
+                for (var player : level.players()) {
+                    if (moving.runtime.supported(player)) {
+                        player.displayClientMessage(Component.translatable("hud.racmc.taxi.standing_wait"), true);
+                    }
+                }
+            }
         }
         for (var player : level.players()) refresh(player);
     }
 
     void refresh(ServerPlayer player) {
-        if (!closed && trip == null && RilgarTaxiPromptNetwork.available(player)) {
+        if (!closed && trip == null && geometry.available() && RilgarTaxiPromptNetwork.available(player)) {
             for (var cab : parked.values()) {
-                if (!cab.collisionReady()) continue;
+                if (!cab.collisionReady() || !cab.runtime.supported(player)) continue;
+                geometry.observe(player, cab.entity, cab.runtime.accepted());
                 var offer = cab.runtime.offer(player);
                 if (offer != null) {
                     RilgarTaxiPromptNetwork.offer(player, offer, cab::confirm);
@@ -115,7 +156,8 @@ final class RilgarStandingLink implements AutoCloseable {
 
     private void retire(Cab cab) {
         cab.runtime.retire();
-        collision.withdraw(cab.placement, cab.entity);
+        collision.withdraw(cab.entity);
+        geometry.withdraw(cab.entity);
     }
 
     @Override public void close() {
@@ -161,6 +203,7 @@ final class RilgarStandingLink implements AutoCloseable {
     private final class Cab implements StandingTaxi.World {
         private final Entity entity;
         private final int placement;
+        private final long incarnation = NEXT_CAB.incrementAndGet();
         private final StandingTaxi runtime;
         private final Set<ServerPlayer> recoveryOwners = new HashSet<>();
 
@@ -171,15 +214,19 @@ final class RilgarStandingLink implements AutoCloseable {
         }
 
         private boolean collisionReady() {
-            return collision.published(placement, entity, runtime.accepted());
+            return collision.published(placement, incarnation, entity, runtime.accepted());
         }
 
         private boolean confirm(ServerPlayer player, StandingTaxi.Offer offer) {
-            if (closed || trip != null || parked.get(offer.source()) != this || !collisionReady()
-                    || !RilgarTaxiPromptNetwork.available(player)
-                    || runtime.confirm(player, offer) != Status.READY) return false;
+            if (closed || trip != null || !geometry.available() || parked.get(offer.source()) != this || !collisionReady()
+                    || !RilgarTaxiPromptNetwork.available(player)) return false;
+            if (runtime.confirm(player, offer) != Status.READY) {
+                player.displayClientMessage(Component.translatable("hud.racmc.taxi.standing_wait"), true);
+                return false;
+            }
             trip = this;
             destination = offer.destination();
+            heldTicks = 0;
             for (var other : level.players()) RilgarTaxiPromptNetwork.clear(other);
             return true;
         }
@@ -227,8 +274,8 @@ final class RilgarStandingLink implements AutoCloseable {
                     other.entity.discard();
                 }
             }
-            geometry.publish(entity, accepted);
-            if (!collision.publish(placement, entity, accepted)) {
+            geometry.publish(entity, placement, incarnation, accepted);
+            if (!collision.publish(placement, incarnation, entity, accepted)) {
                 throw new IllegalStateException("Rilgar standing view did not commit its accepted pose");
             }
         }
@@ -249,9 +296,10 @@ final class RilgarStandingLink implements AutoCloseable {
         }
 
         @Override public void arrived(Stop stop, List<ServerPlayer> riders) {
-            for (var player : riders) RilgarTaxiRecovery.clear(player.getPersistentData());
+            for (var player : riders) RilgarTaxiRecovery.remember(player.getPersistentData(), stop.id(), true);
             recoveryOwners.clear();
             parked.put(stop, this);
+            geometry.arrived(entity, stop);
             trip = null;
             destination = null;
         }
@@ -263,7 +311,12 @@ final class RilgarStandingLink implements AutoCloseable {
         }
 
         @Override public boolean eligible(ServerPlayer player) {
-            return recoveryOwners.contains(player) || RilgarTaxiRecovery.origin(player.getPersistentData()) == null;
+            var data = player.getPersistentData();
+            var origin = RilgarTaxiRecovery.origin(data);
+            var dock = runtime.accepted().dock();
+            return recoveryOwners.contains(player) || origin == null || dock != null && RilgarTaxiRecovery.standing(data)
+                    && origin == (dock.id() == 2 ? com.github.giannigr.racmc.rilgar.taxi.TaxiRoute.Stop.LANDING
+                                                 : com.github.giannigr.racmc.rilgar.taxi.TaxiRoute.Stop.PLAZA);
         }
 
         @Override public boolean canConfirm(ServerPlayer player, Pose pose) {

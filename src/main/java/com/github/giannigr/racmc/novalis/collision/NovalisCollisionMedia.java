@@ -2,6 +2,7 @@ package com.github.giannigr.racmc.novalis.collision;
 
 import com.github.giannigr.racmc.asset.AssetFormatException;
 import com.github.giannigr.racmc.asset.level.KerwanCableMedia;
+import com.github.giannigr.racmc.asset.level.KerwanTowerMedia;
 import com.github.giannigr.racmc.asset.level.NovalisCaveWallMedia;
 import com.github.giannigr.racmc.asset.level.NovalisChairmanBridgeMedia;
 import com.github.giannigr.racmc.asset.level.NovalisWaterworksMedia;
@@ -20,6 +21,7 @@ import com.github.giannigr.racmc.iso.Rac1MediaLease;
 import com.github.giannigr.racmc.kerwan.KerwanCableLayout;
 import com.github.giannigr.racmc.kerwan.KerwanCablePose;
 import com.github.giannigr.racmc.kerwan.KerwanCableTravel;
+import com.github.giannigr.racmc.kerwan.KerwanTowerPreview;
 import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.mechanism.NovalisChairmanBridge;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
@@ -56,12 +58,14 @@ public final class NovalisCollisionMedia {
                            @Nullable Rac1ExplosiveHits.Geometry caveWall,
                            @Nullable NovalisChairmanBridgeMedia.Endpoint chairmanBridge,
                            @Nullable AuthoredVersaTargets rilgarSewerTargets,
-                           Optional<RilgarButtonGeometry.Prepared> rilgarButtons,
-                           @Nullable RilgarTaxiMedia rilgarStandingTaxi,
-                           @Nullable RilgarFloatMedia.Definition rilgarFloat) {
+                            Optional<RilgarButtonGeometry.Prepared> rilgarButtons,
+                            @Nullable RilgarTaxiMedia rilgarStandingTaxi,
+                            @Nullable RilgarFloatMedia.Definition rilgarFloat,
+                            List<KerwanTowerMedia.Route> kerwanTower) {
         public Prepared {
             cables = List.copyOf(cables);
             rilgarLifts = List.copyOf(rilgarLifts);
+            kerwanTower = List.copyOf(kerwanTower);
             boolean bridgeProfile = NovalisExteriorProfile.hasChairmanBridge(identity);
             if (bridgeProfile != (profile == NovalisExteriorProfile.CHAIRMAN_BRIDGE)
                     || bridgeProfile != (chairmanBridge != null)) {
@@ -89,7 +93,7 @@ public final class NovalisCollisionMedia {
                         Rac1StaticCollision.Result collision, NovalisWaterworksMedia.Ready waterworks,
                         List<KerwanCableLayout.Route> cables) {
             this(profile, identity, collision, waterworks, cables, List.of(),
-                    null, null, null, null, Optional.empty(), null, null);
+                    null, null, null, null, Optional.empty(), null, null, List.of());
         }
 
         public TriangleMesh mesh() {
@@ -108,14 +112,19 @@ public final class NovalisCollisionMedia {
             if (caveWall == null) LevelTriangleMeshes.register(level, mesh());
             else NovalisCaveWall.attach(level, identity, caveWall, wallOpenedForClient);
             RilgarCollisionProfile.attach(level, profile, mesh());
+            if (rilgarStandingTaxi != null) rilgarStandingTaxi.attachParkedPreview(level);
             if (profile == RilgarCollisionProfile.DISTRICT && level instanceof ServerLevel serverLevel) {
                 RilgarLiftDistrict.attach(serverLevel, identity, rilgarLifts);
             }
             NovalisExteriorProfile.attach(level, profile, collision, waterworks);
             if (!cables.isEmpty()) KerwanCableTravel.attach(level, mesh(), cables);
+            KerwanTowerPreview.attach(level, kerwanTower);
             WallJumpRoutes.attach(level, collision, player -> !cables.isEmpty()
                     && (player instanceof ServerPlayer server ? KerwanCableTravel.ownsTravel(server)
-                            : KerwanCablePose.of(player) != KerwanCablePose.IDLE));
+                            : KerwanCablePose.of(player) != KerwanCablePose.IDLE),
+                    kerwanTower.stream().filter(route -> KerwanTowerMedia.isWallPanel(route.row()))
+                            .map(route -> new WallJumpRoutes.Mover(route.row(), route.hull(), route.surfaceTypes()))
+                            .toList());
             var targets = profile == RilgarCollisionProfile.DISTRICT
                     ? rilgarSewerTargets : AuthoredVersaTargets.forProfile(profile);
             if (targets != null) SwingshotTargets.attach(level, mesh(), targets);
@@ -182,13 +191,25 @@ public final class NovalisCollisionMedia {
                         RilgarCollisionProfile.prepareLifts(profile, collision, lease),
                          includeRaceSimulation ? prepareRacers(profile, lease) : null, caveWall, bridge,
                          prepareSewerTargets(profile, collision, lease),
-                         Optional.empty(), // Door preparation stays dormant pending complete late-join admission.
-                         prepareStandingTaxi(profile, collision, lease),
-                         prepareFloat(profile, collision, lease)));
+                          Optional.empty(), // Door preparation stays dormant pending complete late-join admission.
+                          prepareStandingTaxi(profile, collision, lease),
+                          prepareFloat(profile, collision, lease),
+                          prepareKerwanTower(profile, collision, lease)));
             }
             lease.checkValid();
         }
         return Map.copyOf(prepared);
+    }
+
+    private static List<KerwanTowerMedia.Route> prepareKerwanTower(OriginalCollisionProfile profile,
+            Rac1StaticCollision.Result collision, Rac1MediaLease lease) throws Exception {
+        try {
+            return KerwanTowerMedia.prepare(profile, collision, lease);
+        } catch (AssetFormatException | DiscFormatException | WadFormatException | IOException failure) {
+            lease.checkValid();
+            LogUtils.getLogger().warn("Kerwan preview platforms could not be verified.", failure);
+            return List.of();
+        }
     }
 
     private static @Nullable RilgarTaxiMedia prepareStandingTaxi(OriginalCollisionProfile profile,

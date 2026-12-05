@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.giannigr.racmc.asset.level.Rac1StaticCollision;
+import com.github.giannigr.racmc.collision.MovingTriangleViews;
 import com.github.giannigr.racmc.collision.TriangleMesh;
 import com.github.giannigr.racmc.collision.TriangleMesh.Triangle;
 import io.netty.buffer.Unpooled;
@@ -137,6 +138,54 @@ class WallJumpControlTest {
         assertNull(NovalisWallContact.find(route, route.mesh(), body, WEST, false, box -> false,
                 (family, result) -> probes.add(family + ":" + result)));
         assertEquals(List.of("-1:unloaded or native/receiver blocked"), probes);
+    }
+
+    @Test
+    void translatedPanelKeepsItsWallIdAndUsesTheCurrentCollisionPosition() {
+        var empty = route(new TriangleMesh(List.of()), List.of(), 0);
+        var local = wall(0, 4, 31, 2).mesh();
+        var route = new WallJumpRoutes.Route(empty.collision(), empty.competing(),
+                List.of(new WallJumpRoutes.Mover(957, local, List.of(31, 31))));
+        var body = new AABB(.1, .5, -.3, .7, 2.3, .3);
+        var near = movingWall(0, 0);
+        var far = movingWall(-1, 1);
+        assertTrue(route.admits(near));
+        var face = NovalisWallContact.find(route, route.mesh(), body, WEST, false, box -> true, List.of(near), null);
+        assertNotNull(face);
+        assertEquals(LEFT.inward(), face.inward());
+        assertEquals(face, route.face(face.id()));
+        assertNull(NovalisWallContact.find(route, route.mesh(), body, WEST, false, box -> true, List.of(far), null));
+        assertEquals(face, NovalisWallContact.find(route, route.mesh(), body.move(-1, 0, 0), WEST, false,
+                box -> true, List.of(far), null));
+        assertNull(NovalisWallContact.find(route, route.mesh(), body, WEST, false, box -> false, List.of(near), null));
+    }
+
+    @Test
+    void bakedObstructionStillWinsOverAMovingWallBehindIt() {
+        var fixed = wall(.05, 4, 10, 2);
+        var route = new WallJumpRoutes.Route(fixed.collision(), fixed.competing(),
+                List.of(new WallJumpRoutes.Mover(957, wall(0, 4, 31, 2).mesh(), List.of(31, 31))));
+        var body = new AABB(.1, .5, -.3, .7, 2.3, .3);
+        assertNull(NovalisWallContact.find(route, fixed.mesh(), body, WEST, false,
+                box -> true, List.of(movingWall(0, 0)), null));
+    }
+
+    @Test
+    void anUnenrolledMovingFaceOnlyBlocksAnActualWallProbeHit() {
+        var fixed = wall(0, 4, 31, 2);
+        var body = new AABB(.25, .5, -.3, .85, 2.3, .3);
+        var besideRay = new Triangle(new Vec3(.1, 2.4, .15), new Vec3(.1, 2.7, .15), new Vec3(.1, 2.5, .28));
+        var offPath = new MovingTriangleViews.Surface(new MovingTriangleViews.Identity(13, 1, 0),
+                new AABB(.1, 2.4, .15, .1, 2.7, .28), new TriangleMesh(List.of(besideRay)));
+        assertNotNull(NovalisWallContact.find(fixed, fixed.mesh(), body, WEST, false, box -> true,
+                List.of(offPath), null));
+        assertNull(NovalisWallContact.find(fixed, fixed.mesh(), body, WEST, false, box -> true,
+                List.of(movingWall(.1, 0)), null));
+    }
+
+    private static MovingTriangleViews.Surface movingWall(double x, int revision) {
+        return new MovingTriangleViews.Surface(new MovingTriangleViews.Identity(957, 1, revision),
+                new AABB(x, 0, -2, x, 4, 2), wall(x, 4, 31, 2).mesh());
     }
 
     @Test

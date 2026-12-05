@@ -44,6 +44,7 @@ final class TaxiRoute {
             at(51, 58.5, 156), at(58, 56, 144), at(62, 56.2, 125)));
 
     static final double SPEED = .58;
+    static final int SWEEP_STEPS = 3;
     private static final double ACCELERATION_DISTANCE = 4;
     private static final double STEERING_LOOK = .85;
     private static final int CURVE_STEPS = 12;
@@ -96,6 +97,10 @@ final class TaxiRoute {
         double edge = Math.min(distance, length - distance);
         double ramp = Mth.clamp(edge / ACCELERATION_DISTANCE, 0, 1);
         return Math.min(length, distance + Mth.lerp(Math.sqrt(ramp), .09, SPEED));
+    }
+
+    static double sweepDistance(double from, double to, int step) {
+        return from + (to - from) * step / SWEEP_STEPS;
     }
 
     Pose pose(double distance) {

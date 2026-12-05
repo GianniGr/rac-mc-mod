@@ -18,6 +18,7 @@
   "hud.racmc.race.prize_pending": "%s Bolts earned. They'll be credited when your wallet has room.",
     "hud.racmc.race.retry": "Retry: /racmc_rilgar retry",
   "prompt.racmc.rilgar_taxi": "[%s] Enter Taxi",
+  "hud.racmc.taxi.standing_wait": "Standing taxi waiting for a clear, loaded route.",
   "key.racmc.rilgar_taxi.confirm": "Confirm Taxi Prompt",
   "hud.racmc.race.retry_host": "Talk to the race host to start again.",
   "hud.racmc.race.missed_gate": "Checkpoint missed — go back",

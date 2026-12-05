@@ -3,6 +3,7 @@ package com.github.giannigr.racmc.novalis.collision;
 import com.github.giannigr.racmc.aridia.AridiaLevel;
 import com.github.giannigr.racmc.collision.OriginalCollisionProfile;
 import com.github.giannigr.racmc.kerwan.KerwanLevel;
+import com.github.giannigr.racmc.novalis.NovalisLevel;
 import com.github.giannigr.racmc.novalis.NovalisRoomTerrainGenerator;
 import com.github.giannigr.racmc.novalis.terrain.NovalisExteriorProfile;
 import com.github.giannigr.racmc.rilgar.RilgarCollisionProfile;
@@ -18,6 +19,7 @@ import net.minecraft.world.level.Level;
 /** Ordered common-side admission. Local media loaders stay on the individual profiles. */
 final class OriginalCollisionProfiles {
     static final OriginalCollisionProfile NOVALIS = NovalisExteriorProfile.LEGACY;
+    static final boolean CHAIRMAN_PREVIEW = Boolean.getBoolean("racmc.chairmanBridgePreview");
 
     // Include every supported version, newest first. The first entry sets fresh generation.
     static final Map<ResourceKey<Level>, List<OriginalCollisionProfile>> BY_LEVEL =
@@ -30,6 +32,9 @@ final class OriginalCollisionProfiles {
 
     static OriginalCollisionProfile require(ResourceKey<Level> level, NovalisCollisionIdentity identity)
             throws IOException {
+        var bridge = NovalisExteriorProfile.CHAIRMAN_BRIDGE;
+        if (CHAIRMAN_PREVIEW && level.equals(NovalisLevel.LEVEL) && identity.profile() == bridge.version()
+                && bridge.digests().contains(identity.digest())) return bridge;
         for (var profile : BY_LEVEL.getOrDefault(level, List.of())) {
             if (profile.version() == identity.profile() && profile.digests().contains(identity.digest())) return profile;
         }
