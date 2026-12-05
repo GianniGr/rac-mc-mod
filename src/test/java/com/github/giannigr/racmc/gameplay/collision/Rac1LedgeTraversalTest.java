@@ -11,6 +11,7 @@ import com.github.giannigr.racmc.gameplay.clank.Rac1ClankMovementWire;
 import com.github.giannigr.racmc.gameplay.clank.Rac1ClankRuntime;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Channel;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Frame;
+import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Grip;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Input;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.MovingFrame;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Phase;
@@ -115,6 +116,7 @@ class Rac1LedgeTraversalTest {
         player.connection = allocate(ProbeConnection.class);
         var transport = (ProbeConnection) player.connection;
         transport.shimmy = true;
+        transport.gripChannel = !scenario.equals("hold");
         player.setPos(APPROACH);
         player.setDeltaMovement(Vec3.ZERO);
         player.setYRot(-75); // Catch from an oblique approach.
@@ -211,6 +213,7 @@ class Rac1LedgeTraversalTest {
             assertTrue(Rac1LedgeTraversal.hasGrip(player), "Only the accepted wall move can establish this grip");
             assertTrue(WallJumpTraversal.handedOffThisTick(player));
             assertEquals(Phase.IDLE, transport.frame.phase(), "Observation alone has not yet applied a HOLD");
+            assertNull(transport.grip, "A catch observed in an ordinary wall move cannot publish a grip on its own");
             var handoff = player.position();
             assertFalse(Rac1LedgeTraversal.travel(player, true));
             assertEquals(handoff, player.position(), "Same-tick travel cannot pull a second time");
@@ -224,6 +227,7 @@ class Rac1LedgeTraversalTest {
                 assertFalse(Rac1LedgeTraversal.travel(player, false));
                 assertFalse(Rac1LedgeTraversal.hasGrip(player));
                 assertEquals(Phase.IDLE, transport.frame.phase(), "An obstructed grip must never publish HOLD");
+                assertNull(transport.grip);
                 return;
             }
             // After accepting the grip, looking across the wall must not turn A/D into forward/back.
@@ -231,8 +235,16 @@ class Rac1LedgeTraversalTest {
             boolean hold = scenario.equals("hold");
             advance(level, player, transport, serial++, hold, false, false);
             assertEquals(Phase.HOLD, transport.frame.phase(), "The grip survived to the first applied HOLD");
+            if (transport.gripChannel) {
+                assertEquals(0x20, transport.grip.sequence());
+                assertEquals(transport.frame, transport.grip.base());
+                assertEquals(67.4, transport.grip.lip().y, 1e-8);
+            } else {
+                assertNull(transport.grip, "Unsupported peers still received their existing HOLD");
+            }
             for (int i = 0; i < 5; i++) advance(level, player, transport, serial++, hold, false, false);
             assertEquals(Phase.HOLD, transport.frame.phase());
+            if (transport.gripChannel) assertEquals(0x21, transport.grip.sequence());
             var center = player.position();
 
             player.setYRot(90); // The accepted grip keeps ownership even when looking at the tall wall.
@@ -244,12 +256,23 @@ class Rac1LedgeTraversalTest {
             assertEquals(serial - 1, transport.frame.acknowledged());
             assertEquals(afterLeft, transport.frame.feet());
             assertTrue(Rac1LedgeTraversal.ownsPacket(player));
+            if (transport.gripChannel) assertEquals(0x24, transport.grip.sequence());
 
             for (int i = 0; i < 4; i++) advance(level, player, transport, serial++, false, false, true);
             var afterRight = player.position();
             assertTrue(afterRight.z > afterLeft.z + .1, "D did not reverse along the admitted lip");
             assertEquals(afterRight, transport.frame.feet());
             assertTrue(Rac1LedgeTraversal.ownsPacket(player));
+            if (transport.gripChannel) assertEquals(0x25, transport.grip.sequence());
+
+            // Obstruct the right lookahead without touching the actual body or current lip.
+            var body = player.getBoundingBox();
+            level.nativeWall = new AABB(body.minX, body.minY + .15, body.maxZ + .12,
+                    body.maxX, body.minY + .45, body.maxZ + .15);
+            advance(level, player, transport, serial++, false, false, true);
+            assertEquals(0, afterRight.distanceTo(player.position()), 1e-8);
+            if (transport.gripChannel) assertEquals(0x21, transport.grip.sequence(), "Blocked stride stays in hang");
+            level.nativeWall = null;
 
             var pending = new MovingTriangleViews.Surface(new MovingTriangleViews.Identity(1, 1, 1),
                     player.getBoundingBox(), null);
@@ -263,6 +286,7 @@ class Rac1LedgeTraversalTest {
 
             for (int i = 0; i < 26 && transport.frame.phase() == Phase.HOLD; i++) {
                 advance(level, player, transport, serial++, i == 0, false, false);
+                assertNull(transport.grip, "Climb owns this frame, including before landing");
             }
             assertEquals(Phase.RELEASE, transport.frame.phase());
             assertTrue(transport.frame.onGround(), "Climb did not land on the baked top");
@@ -402,6 +426,7 @@ class Rac1LedgeTraversalTest {
         var transport = (ProbeConnection) player.connection;
         transport.shimmy = !scenario.equals("staticPeer");
         transport.moving = !scenario.equals("shimmyPeer");
+        transport.gripChannel = true;
         var approach = new Vec3(-.38, 66.32, 2.12);
         player.setPos(approach);
         player.setYRot(-90);
@@ -496,6 +521,9 @@ class Rac1LedgeTraversalTest {
             assertTrue(Rac1LedgeTraversal.ownsPacket(player));
             assertEquals(approach.z + .20, player.getZ(), 1e-8, "Follow happens before the pull");
             var first = player.position();
+            var firstLip = transport.grip.lip();
+            assertEquals(0x20, transport.grip.sequence());
+            assertEquals(transport.movingFrame.pose(), transport.grip.pose());
             assertTrue(Rac1LedgeTraversal.travel(player, false));
             assertEquals(first, player.position(), "The same Post cannot be consumed twice");
             if (scenario.equals("climb")) checkMovingPlayback(level, moving, transport.movingFrame, approach);
@@ -516,6 +544,10 @@ class Rac1LedgeTraversalTest {
                 moving.post(serial < 7 ? moving.pose.stamp().pivot() : Vec3.ZERO);
                 transport.press(player, serial, false, false, false);
                 assertTrue(Rac1LedgeTraversal.travel(player, false));
+                if (serial >= 7) {
+                    assertEquals(0x21, transport.grip.sequence(), "Follow with no lateral step must be neutral");
+                    assertEquals(0, firstLip.distanceTo(transport.grip.lip()), 1e-8);
+                }
             }
             assertEquals(approach.z, player.getZ(), 1e-8, "Dwell keeps local contact and reversal restores its world Z");
             var held = player.position();
@@ -579,6 +611,7 @@ class Rac1LedgeTraversalTest {
                 assertFalse(Rac1LedgeTraversal.hasGrip(player));
                 assertFalse(Rac1LedgeTraversal.ownsPacket(player));
                 assertEquals(Phase.IDLE, transport.frame.phase());
+                assertNull(transport.grip);
                 return;
             }
 
@@ -904,6 +937,8 @@ class Rac1LedgeTraversalTest {
         Object wallFrame;
         boolean shimmy;
         boolean moving;
+        boolean gripChannel;
+        Grip grip;
         ClientboundPlayerPositionPacket correction;
         MovingFrame movingFrame;
         PlatformCarryNetwork.Carry carry;
@@ -915,6 +950,7 @@ class Rac1LedgeTraversalTest {
 
         @Override public boolean hasChannel(CustomPacketPayload.Type<?> type) {
             if (type == MovingFrame.TYPE) return moving;
+            if (type == Grip.TYPE) return gripChannel;
             return shimmy || type != ShimmyFrame.TYPE && type != ShimmyInput.TYPE;
         }
         @Override public boolean isAcceptingMessages() { return true; }
@@ -942,12 +978,19 @@ class Rac1LedgeTraversalTest {
             }
             if (packet instanceof ClientboundCustomPayloadPacket custom) {
                 switch (custom.payload()) {
-                    case Frame update -> { frame = update; channel = Channel.BASE; }
-                    case ShimmyFrame update -> { frame = update.base(); channel = Channel.SHIMMY; }
+                    case Frame update -> { frame = update; channel = Channel.BASE; grip = null; }
+                    case ShimmyFrame update -> { frame = update.base(); channel = Channel.SHIMMY; grip = null; }
                     case MovingFrame update -> {
                         movingFrame = update;
                         frame = update.base();
                         channel = Channel.SHIMMY;
+                        grip = null;
+                    }
+                    case Grip update -> {
+                        assertEquals(frame, update.base(), "Send companion only after the exact owner frame");
+                        assertEquals(channel, update.channel());
+                        assertTrue(update.valid());
+                        grip = update;
                     }
                     case PlatformCarryNetwork.Carry update -> carry = update;
                     default -> {

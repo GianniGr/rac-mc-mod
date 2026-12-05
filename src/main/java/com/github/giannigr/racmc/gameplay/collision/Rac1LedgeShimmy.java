@@ -27,6 +27,14 @@ final class Rac1LedgeShimmy {
         return planar.normalize().scale(Math.copySign(Math.min(Math.abs(rate), planar.length()), rate));
     }
 
+    int key() {
+        return key;
+    }
+
+    int sequence() {
+        return side < 0 ? 0x24 : 0x25;
+    }
+
     void end() {
         side = 0;
         key = 0;

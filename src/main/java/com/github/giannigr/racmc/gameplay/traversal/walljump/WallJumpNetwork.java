@@ -2,7 +2,8 @@ package com.github.giannigr.racmc.gameplay.traversal.walljump;
 
 import com.github.giannigr.racmc.RacMcConstants;
 import java.util.UUID;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
+import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -16,7 +17,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 @SuppressWarnings("removal")
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
 final class WallJumpNetwork {
-    static Consumer<Frame> receiver = frame -> {};
+    static BiConsumer<Connection, Frame> receiver = (source, frame) -> {};
 
     record Input(long epoch, long serial, boolean jump, boolean enabled) implements CustomPacketPayload {
         static final Type<Input> TYPE = new Type<>(id("wall_jump_owner_input_v2"));
@@ -79,7 +80,7 @@ final class WallJumpNetwork {
         channel.playToServer(Input.TYPE, Input.CODEC, (input, context) -> {
             if (context.player() instanceof ServerPlayer player) WallJumpTraversal.accept(player, input);
         });
-        channel.playToClient(Frame.TYPE, Frame.CODEC, (frame, context) -> receiver.accept(frame));
+        channel.playToClient(Frame.TYPE, Frame.CODEC, (frame, context) -> receiver.accept(context.connection(), frame));
     }
 
     private static Vec3 readVec(FriendlyByteBuf buf) {

@@ -112,6 +112,10 @@ public final class Rac1LedgeTraversal {
                 }
                 connection.send(moving);
             }
+            if (phase == Rac1LedgeNetwork.Phase.HOLD && connection.hasChannel(Rac1LedgeNetwork.Grip.TYPE)) {
+                var grip = actor.grip(applied, frame, channel, mover);
+                if (grip != null) connection.send(grip);
+            }
             if (phase != Rac1LedgeNetwork.Phase.HOLD) {
                 input.cutShimmy();
                 firstMovingHold = -1;

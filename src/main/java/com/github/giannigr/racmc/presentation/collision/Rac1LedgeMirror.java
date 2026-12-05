@@ -7,6 +7,7 @@ import com.github.giannigr.racmc.gameplay.collision.LevelTriangleMeshes;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Channel;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Frame;
+import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.Grip;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeNetwork.MovingFrame;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeProbe;
 import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeTraversal;
@@ -52,6 +53,7 @@ public final class Rac1LedgeMirror {
                 Rac1LedgeTraversal.installMirror(Rac1LedgeMirror::travel);
                 Rac1LedgeNetwork.receiveOnClient(Rac1LedgeMirror::accept);
                 Rac1LedgeNetwork.receiveMovingOnClient(Rac1LedgeMirror::acceptMoving);
+                Rac1LedgeNetwork.receiveGripOnClient(Rac1LedgeMirror::acceptGrip);
             });
         }
     }
@@ -91,6 +93,23 @@ public final class Rac1LedgeMirror {
         if (connection != null && connection.hasChannel(MovingFrame.TYPE) && moving.valid()) {
             accept(source, moving.base(), Channel.SHIMMY, moving);
         }
+    }
+
+    private static void acceptGrip(Connection source, Grip grip) {
+        sync();
+        if (connection != null && connection.getConnection() == source && connection.hasChannel(Grip.TYPE)
+                && ready() && !wallBlocks(playback.current())) playback.receiveGrip(grip, channel);
+    }
+
+    public static @Nullable Grip visibleGrip(LocalPlayer player) {
+        var game = Minecraft.getInstance();
+        if (player != local || game.player != player || game.getConnection() != connection
+                || !ready() || !connection.hasChannel(Grip.TYPE) || !compatible() || local.onGround()
+                || wallBlocks(playback.current())) return null;
+        var pose = playback.moving();
+        return playback.visibleGrip(player.position(), age(),
+                Rac1MovingLedge.covered(player.level(), player.getBoundingBox().inflate(1))
+                        && (pose == null || Rac1MovingLedge.matches(player.level(), pose.pose())));
     }
 
     private static void accept(Connection source, Frame frame, Channel offered, @Nullable MovingFrame moving) {
@@ -204,6 +223,7 @@ public final class Rac1LedgeMirror {
 
     public static void serverCorrection(ClientPacketListener listener) {
         sync();
+        WallJumpClient.clearPoseOnCorrection(listener);
         var current = playback.current();
         if (listener == connection && current != null) {
             rejectedEpoch = current.epoch();

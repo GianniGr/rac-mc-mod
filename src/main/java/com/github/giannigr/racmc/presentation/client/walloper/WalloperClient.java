@@ -120,6 +120,10 @@ public final class WalloperClient {
         return drawStart == null ? Float.POSITIVE_INFINITY : (player.level().getGameTime() - drawStart + partial) / 20;
     }
 
+    public static boolean takesPose(Player player, float partial) {
+        return WalloperView.thrust(age(player, action(player), partial)) > 0;
+    }
+
     /** Hook after native PlayerModel.setupAnim; it leaves the other arm and idle walk pose alone. */
     public static void afterSetup(PlayerModel<?> model, LivingEntity entity) {
         if (!(entity instanceof Player player)) return;

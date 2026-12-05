@@ -11,7 +11,9 @@ import com.github.giannigr.racmc.levels.rac1.novalis.waterworks.WaterworksSlide;
 import com.github.giannigr.racmc.gameplay.swingshot.SwingshotNetwork;
 import java.util.ArrayList;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.Connection;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
@@ -20,6 +22,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
+import org.jetbrains.annotations.Nullable;
 
 /** Mirrors only server-confirmed arcs. Local input/contact cannot start an authoritative kick. */
 @EventBusSubscriber(modid = RacMcConstants.MOD_ID, value = Dist.CLIENT)
@@ -38,6 +41,11 @@ public final class WallJumpClient {
     private static boolean serverArc;
     private static boolean competingTravel;
     private static Vec3 expectedFeet;
+    private static final WallJumpPoseState POSE = new WallJumpPoseState();
+    private static ClientPacketListener poseConnection;
+
+    /** One slot (0x23) for either wall; side is frozen in body space at the first accepted arc frame. */
+    public record Pose(int side, int age, boolean pushingOff) {}
 
     static {
         WallJumpTraversal.installPrediction(WallJumpClient::travel);
@@ -74,6 +82,19 @@ public final class WallJumpClient {
 
     public static boolean movedThisTick(LocalPlayer player) {
         return player == local && mirroredTick == player.tickCount && moved;
+    }
+
+    public static @Nullable Pose visiblePose(LocalPlayer player) {
+        var client = Minecraft.getInstance();
+        return player == local && client.player == player && poseConnection != null
+                && client.getConnection() == poseConnection && current(player) && serverArc && mirror.active()
+                && !player.onGround() && expectedFeet != null && TriangleMovement.reaches(player.position(), expectedFeet)
+                && player.tickCount >= receivedTick && player.tickCount - receivedTick <= 1
+                && NovalisWallJumpActor.loaded(player, player.getBoundingBox().inflate(1)) ? POSE.pose() : null;
+    }
+
+    public static void clearPoseOnCorrection(ClientPacketListener listener) {
+        if (poseConnection == listener) POSE.suppress();
     }
 
     public static void yieldToLedge(LocalPlayer player, long serverTick) {
@@ -126,7 +147,7 @@ public final class WallJumpClient {
                 || route.competing().test(player);
     }
 
-    private static void frame(WallJumpNetwork.Frame update) {
+    private static void frame(Connection source, WallJumpNetwork.Frame update) {
         sync();
         if (local == null || update.actorId() != local.getId() || !update.actor().equals(local.getUUID())) return;
         if (route == null || !update.dimension().equals(local.level().dimension().location())
@@ -139,6 +160,7 @@ public final class WallJumpClient {
             serial = -1;
             lastFrame = -1;
             clearMirror();
+            POSE.end();
         }
         if (update.tick() <= lastFrame || update.acknowledged() > serial) {
             KerwanWallJumpTrace.client(local, update, "tick or ack rejected");
@@ -146,6 +168,13 @@ public final class WallJumpClient {
         }
         lastFrame = update.tick();
         receivedTick = local.tickCount;
+        var listener = Minecraft.getInstance().getConnection();
+        boolean poseSource = listener != null && listener.getConnection() == source;
+        if (poseSource && listener != poseConnection) {
+            POSE.end();
+            poseConnection = listener;
+        }
+        if (poseSource && !update.active()) POSE.end();
         if (update.tick() <= ledgeAppliedTick) {
             clearMirror();
             return;
@@ -163,6 +192,13 @@ public final class WallJumpClient {
         expectedFeet = local.position();
         serverArc = update.active();
         reconciledTick = local.tickCount;
+        if (poseSource && serverArc && !update.grounded()) {
+            var face = route.face(update.state().takeoffFace());
+            POSE.accept(update.tick(), face.id(), update.state().age(), face.inward(), update.velocity(),
+                    update.state().verticalStep(), local.yBodyRot);
+        } else {
+            POSE.suppress();
+        }
         KerwanWallJumpTrace.client(local, update, "mirrored");
     }
 
@@ -195,6 +231,7 @@ public final class WallJumpClient {
         reconciledTick = -1;
         moved = false;
         expectedFeet = null;
+        POSE.suppress();
     }
 
     private static void sync() {
@@ -211,5 +248,7 @@ public final class WallJumpClient {
         mirroredTick = -1;
         competingTravel = false;
         clearMirror();
+        POSE.end();
+        poseConnection = null;
     }
 }

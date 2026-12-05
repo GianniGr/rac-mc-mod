@@ -124,19 +124,14 @@ public final class Rac1LedgeNetwork {
         public static final Type<MovingFrame> TYPE = new Type<>(id("ledge_moving_frame"));
         static final StreamCodec<FriendlyByteBuf, MovingFrame> CODEC = StreamCodec.of((buf, frame) -> {
             Frame.CODEC.encode(buf, frame.base);
-            buf.writeResourceLocation(frame.pose.key().provider());
-            buf.writeVarInt(frame.pose.key().placement());
-            buf.writeUUID(frame.pose.key().incarnation());
-            buf.writeVarLong(frame.pose.revision());
-            writeVec(buf, frame.pose.pivot());
+            writeStamp(buf, frame.pose);
             writeVec(buf, frame.priorPivot);
             writeVec(buf, frame.start);
             buf.writeByte(frame.ends.size());
             frame.ends.forEach(end -> writeVec(buf, end));
         }, buf -> {
             var base = Frame.CODEC.decode(buf);
-            var key = new Rac1MovingLedge.Key(buf.readResourceLocation(), buf.readVarInt(), buf.readUUID());
-            var pose = new Rac1MovingLedge.Stamp(key, buf.readVarLong(), readVec(buf));
+            var pose = readStamp(buf);
             var prior = readVec(buf);
             var start = readVec(buf);
             int count = buf.readUnsignedByte();
@@ -166,6 +161,58 @@ public final class Rac1LedgeNetwork {
         }
 
         @Override public Type<MovingFrame> type() { return TYPE; }
+    }
+
+    /** Optional owner-only view of a HOLD. The lip is relative to the exact pivot for moving frames. */
+    public record Grip(Frame base, Channel channel, @Nullable Rac1MovingLedge.Stamp pose,
+                       long sourceStep, int sequence, int key, Vec3 lip, Vec3 outward)
+            implements CustomPacketPayload {
+        public static final Type<Grip> TYPE = new Type<>(id("ledge_owner_grip"));
+        static final StreamCodec<FriendlyByteBuf, Grip> CODEC = StreamCodec.of((buf, value) -> {
+            Frame.CODEC.encode(buf, value.base());
+            buf.writeEnum(value.channel());
+            buf.writeBoolean(value.pose() != null);
+            if (value.pose() != null) writeStamp(buf, value.pose());
+            buf.writeVarLong(value.sourceStep());
+            buf.writeByte(value.sequence());
+            buf.writeByte(value.key());
+            writeVec(buf, value.lip());
+            writeVec(buf, value.outward());
+        }, buf -> new Grip(Frame.CODEC.decode(buf), buf.readEnum(Channel.class),
+                buf.readBoolean() ? readStamp(buf) : null, buf.readVarLong(), buf.readUnsignedByte(),
+                buf.readUnsignedByte(), readVec(buf), readVec(buf)));
+
+        public Vec3 worldLip() {
+            return pose == null ? lip : lip.add(pose.pivot());
+        }
+
+        public boolean valid() {
+            if (!base.valid() || base.phase() != Phase.HOLD || sourceStep < 0 || sourceStep / 3 != base.tick()
+                    || pose != null && (channel != Channel.SHIMMY || !pose.valid())
+                    || !Double.isFinite(lip.lengthSqr()) || !(worldLip().distanceToSqr(base.feet()) <= 6.25)
+                    || outward.y != 0 || !(Math.abs(outward.lengthSqr() - 1) < 1e-4)) return false;
+            return switch (sequence) {
+                case 0x20 -> key >= 0 && key <= 13;
+                case 0x21 -> key == 0;
+                case 0x24, 0x25 -> channel == Channel.SHIMMY && key >= 2 && key <= 14;
+                default -> false;
+            };
+        }
+
+        @Override public Type<Grip> type() { return TYPE; }
+    }
+
+    private static Rac1MovingLedge.Stamp readStamp(FriendlyByteBuf buf) {
+        var key = new Rac1MovingLedge.Key(buf.readResourceLocation(), buf.readVarInt(), buf.readUUID());
+        return new Rac1MovingLedge.Stamp(key, buf.readVarLong(), readVec(buf));
+    }
+
+    private static void writeStamp(FriendlyByteBuf buf, Rac1MovingLedge.Stamp stamp) {
+        buf.writeResourceLocation(stamp.key().provider());
+        buf.writeVarInt(stamp.key().placement());
+        buf.writeUUID(stamp.key().incarnation());
+        buf.writeVarLong(stamp.revision());
+        writeVec(buf, stamp.pivot());
     }
 
     private static Vec3 readVec(FriendlyByteBuf buf) {
@@ -259,6 +306,7 @@ public final class Rac1LedgeNetwork {
 
     private static ClientReceiver receiver = (source, frame, channel) -> {};
     private static java.util.function.BiConsumer<Connection, MovingFrame> movingReceiver = (source, frame) -> {};
+    private static java.util.function.BiConsumer<Connection, Grip> gripReceiver = (source, grip) -> {};
 
     private Rac1LedgeNetwork() {}
 
@@ -268,6 +316,10 @@ public final class Rac1LedgeNetwork {
 
     public static void receiveMovingOnClient(java.util.function.BiConsumer<Connection, MovingFrame> listener) {
         movingReceiver = listener;
+    }
+
+    public static void receiveGripOnClient(java.util.function.BiConsumer<Connection, Grip> listener) {
+        gripReceiver = listener;
     }
 
     @SubscribeEvent
@@ -286,6 +338,8 @@ public final class Rac1LedgeNetwork {
                 (frame, context) -> receiver.receive(context.connection(), frame.base(), Channel.SHIMMY));
         event.registrar("ledge-moving-1").optional().playToClient(MovingFrame.TYPE, MovingFrame.CODEC,
                 (frame, context) -> movingReceiver.accept(context.connection(), frame));
+        event.registrar("ledge-grip-1").optional().playToClient(Grip.TYPE, Grip.CODEC,
+                (grip, context) -> gripReceiver.accept(context.connection(), grip));
     }
 
     private static ResourceLocation id(String key) {

@@ -42,6 +42,11 @@ public final class Rac1ClankPrediction {
         Rac1ClankTravel.prediction(Rac1ClankPrediction::travel);
         Rac1ClankNetwork.movementReceiver(Rac1ClankPrediction::correct);
     }
+
+    public static boolean movedThisTick(LocalPlayer player) {
+        return player == Minecraft.getInstance().player && world == player.level() && controlledTick == player.tickCount;
+    }
+
     @SubscribeEvent public static void input(MovementInputUpdateEvent event) {
         var minecraft=Minecraft.getInstance();
         if(!(event.getEntity() instanceof LocalPlayer player)||player!=minecraft.player)return;
