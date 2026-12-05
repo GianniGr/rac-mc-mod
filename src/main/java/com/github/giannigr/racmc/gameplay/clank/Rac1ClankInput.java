@@ -30,12 +30,28 @@ public record Rac1ClankInput(boolean jumpA, boolean jumpB, boolean crouch,
     }
     public double magnitude() { return Math.hypot(left, forward); }
 
+    /** A local or authoritative Minecraft-tick gate; neither packets nor source substeps advance it. */
+    public static final class GlideHold {
+        private static final int ENTRY_TICKS = 3;
+        private long lastTick = -1;
+        private int ticks;
+
+        public boolean sample(long tick, boolean heldAndEligible, boolean interrupted) {
+            if (interrupted || !heldAndEligible || tick > lastTick + 1) ticks = 0;
+            if (heldAndEligible && tick > lastTick) ticks = Math.min(ENTRY_TICKS, ticks + 1);
+            lastTick = Math.max(lastTick, tick);
+            return ticks == ENTRY_TICKS;
+        }
+
+        public void clear() { ticks = 0; }
+    }
+
     /** Connection-owned bounded sampler; one edge is derived by the controller, not trusted. */
     public static final class Stream {
         private final long epoch;
         private long serial = -1, acceptedSerial = -1, receivedTick = -1, rateTick = -1;
         private int receivedThisTick;
-        private boolean acceptedHeld,pressed;
+        private boolean acceptedHeld,pressed,glideBreak;
         private Rac1ClankInput sample = RELEASED;
         private Consumed consumed=new Consumed(-1,-1,-1,false,RELEASED);
         public Stream(long epoch) {
@@ -48,10 +64,14 @@ public record Rac1ClankInput(boolean jumpA, boolean jumpB, boolean crouch,
             if (rateTick != serverTick) { rateTick = serverTick; receivedThisTick = 0; }
             // Consume invalid/excess serials too: a replay cannot become admissible next tick.
             this.serial = serial;
-            if (++receivedThisTick > 2) return false;
+            if (++receivedThisTick > 2) {
+                glideBreak = true; // An excess packet may have carried a release.
+                return false;
+            }
             receivedTick = serverTick;
             acceptedSerial = serial;
             if(input.jumpHeld()&&!acceptedHeld)pressed=true;
+            if(!input.jumpHeld())glideBreak=true;
             acceptedHeld=input.jumpHeld();
             sample = input;
             return true;
@@ -80,6 +100,11 @@ public record Rac1ClankInput(boolean jumpA, boolean jumpB, boolean crouch,
             return consumed;
         }
         public Consumed consumed() { return consumed; }
+        public boolean takeGlideBreak() {
+            boolean interrupted = glideBreak;
+            glideBreak = false;
+            return interrupted;
+        }
         /** An unconsumed newer sample cannot supply proof for an already-running step. */
         public boolean heldForStep(long tick) {
             return consumed.controlTick()==tick&&consumed.fresh()&&consumed.frame().jumpHeld()

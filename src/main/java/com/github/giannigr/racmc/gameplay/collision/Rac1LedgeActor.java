@@ -89,7 +89,9 @@ public final class Rac1LedgeActor {
         }
         if (heldBox == null) return true;
         var anchor = climbing == null ? hang.anchor() : climbing.anchor();
-        return heldBox.equals(player.getBoundingBox()) && anchorStillLive(anchor, pose());
+        var current = new Rac1LedgeProbe.Pose(lastStep, level.getGameTime(), player.position(),
+                player.getBoundingBox().getXsize() * .5);
+        return heldBox.equals(player.getBoundingBox()) && anchorStillLive(anchor, current);
     }
 
     void cancel() {
@@ -103,6 +105,14 @@ public final class Rac1LedgeActor {
                 || !Rac1LedgeProbe.slowEnoughToCatch(actual.y, original.collision().blocksPerSourceUnit(),
                         SOURCE_STEPS_PER_TICK)) return;
         advance(sourceStep, actual, 0, controls, true);
+    }
+
+    boolean canCatchNative(long sourceStep, Vec3 actual) {
+        if (holding() || !admitted() || actual.equals(Vec3.ZERO) || player.onGround()) return false;
+        var pose = new Rac1LedgeProbe.Pose(sourceStep, level.getGameTime(), player.position(),
+                player.getBoundingBox().getXsize() * .5);
+        var sample = sample(pose, actual, 0);
+        return liveContact(sample, Rac1LedgeProbe.findNative(player, sample).contact());
     }
 
     private Step advance(long sourceStep, Vec3 delta, double gravityStep, Rac1LedgeHang.Controls controls, boolean nativeMove) {
@@ -163,13 +173,10 @@ public final class Rac1LedgeActor {
     }
 
     private Step observe(Vec3 actual, double gravityStep, Rac1LedgeHang.Controls controls, boolean nativeMove) {
-        var sample = sample(actual, gravityStep);
+        var sample = sample(pose(), actual, gravityStep);
         var result = nativeMove ? Rac1LedgeProbe.findNative(player, sample) : Rac1LedgeProbe.findBaked(player, sample);
         var contact = result.contact();
-        boolean live = contact != null
-                && withinSite(contact)
-                && Rac1LedgeProbe.recheck(player, original, contact, sample.pose(), sample.feet(), sample.ground())
-                        == Rac1LedgeProbe.Status.HIT;
+        boolean live = liveContact(sample, contact);
         var command = nativeMove ? hang.observeNative(sample, contact, live, controls)
                 : hang.step(sample, contact, live, true, controls);
         if (command.action() != Rac1LedgeHang.Action.HOLD) return new Step(Action.ORDINARY, actual, sample);
@@ -177,6 +184,12 @@ public final class Rac1LedgeActor {
         heldBox = player.getBoundingBox();
         if (!nativeMove) player.setDeltaMovement(Vec3.ZERO);
         return new Step(Action.GRAB, actual, sample);
+    }
+
+    private boolean liveContact(Rac1LedgeProbe.Sample sample, @Nullable Rac1LedgeProbe.Contact contact) {
+        return contact != null && withinSite(contact)
+                && Rac1LedgeProbe.recheck(player, original, contact, sample.pose(), sample.feet(), sample.ground())
+                        == Rac1LedgeProbe.Status.HIT;
     }
 
     private Step holdOrClimb(Rac1LedgeProbe.Pose pose, Rac1LedgeHang.Controls controls) {
@@ -269,8 +282,7 @@ public final class Rac1LedgeActor {
         return new Step(action, actual, null);
     }
 
-    private Rac1LedgeProbe.Sample sample(Vec3 actual, double gravityStep) {
-        var pose = pose();
+    private Rac1LedgeProbe.Sample sample(Rac1LedgeProbe.Pose pose, Vec3 actual, double gravityStep) {
         double yaw = Math.toRadians(player.getYRot());
         var facing = new Vec3(-Math.sin(yaw), 0, Math.cos(yaw));
         var air = player.onGround() ? Rac1LedgeProbe.Airborne.INELIGIBLE

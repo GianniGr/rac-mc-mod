@@ -8,6 +8,56 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class Rac1ClankIntegrationTest {
+    @Test void heliHoldCountsOnlyConsecutiveFreshTicksAndAReleaseBeforeRepressCutsTheStreak() {
+        var stream=new Rac1ClankInput.Stream(4);
+        var gate=new Rac1ClankInput.GlideHold();
+        var held=new Rac1ClankInput(true,false,false,0,0,0);
+        assertTrue(stream.offer(4,1,10,held));
+        assertTrue(stream.offer(4,2,10,held));
+        assertFalse(glideStep(stream,gate,10)); // Two packets still count as one tick.
+        assertFalse(glideStep(stream,gate,10));
+        assertFalse(glideStep(stream,gate,11)); // No fresh serial, even though the held grace remains.
+        assertTrue(stream.offer(4,3,12,held));
+        assertFalse(glideStep(stream,gate,12));
+        assertTrue(stream.offer(4,4,13,held));
+        assertFalse(glideStep(stream,gate,13));
+        assertTrue(stream.offer(4,5,14,Rac1ClankInput.RELEASED));
+        assertTrue(stream.offer(4,6,14,held));
+        assertFalse(glideStep(stream,gate,14)); // Release and re-press before the control tick.
+        assertTrue(stream.offer(4,7,15,held));
+        assertFalse(glideStep(stream,gate,15));
+        assertTrue(stream.offer(4,8,16,held));
+        assertTrue(glideStep(stream,gate,16));
+        gate.clear(); // Incompatible/frozen travel cannot bank a hold.
+        assertTrue(stream.offer(4,9,17,held));
+        assertFalse(glideStep(stream,gate,17));
+        assertTrue(stream.offer(4,10,17,held));
+        assertFalse(glideStep(stream,gate,19)); // Delayed, unconsumed packet.
+    }
+
+    private static boolean glideStep(Rac1ClankInput.Stream stream,Rac1ClankInput.GlideHold gate,long tick) {
+        stream.consume(tick);
+        return gate.sample(tick,stream.heldForStep(tick),stream.takeGlideBreak());
+    }
+
+    @Test void correctionDoesNotTreatAHeldCheckpointAsAnotherEligibleTick() throws Exception {
+        var profile=Rac1ClankClock.Profile.ORIGINAL_60;
+        var motion=new Rac1ClankMotion(profile);
+        var held=new Rac1ClankInput(true,false,false,0,0,0);
+        var heli=new Rac1ClankEquipment(true,true,false,true,Rac1ClankEquipment.Module.HELI);
+        var air=new Rac1ClankMotion.Observation(false,10,false,true,false,2,Rac1ClankMotion.Vector.ZERO);
+        motion.input(held,false);
+        var packet=new Rac1ClankMovementWire.Correction(UUID.randomUUID(),4,8,10,
+                Rac1ClankMotion.Vector.ZERO,motion.state());
+        var decoded=Rac1ClankMovementWire.correction(Rac1ClankMovementWire.encode(packet));
+        var replay=new Rac1ClankMotion(profile);
+        replay.restore(decoded.state());
+        assertTrue(replay.state().input().jumpHeld());
+        for(int substep=0;substep<3;substep++)assertFalse(replay.step(heli,air).controlled());
+        replay.input(held,true); // A later pending frame recorded with three eligible ticks.
+        assertEquals(Rac1ClankCapability.Action.GLIDE,replay.step(heli,air).action());
+    }
+
     @Test void idleLandingCheckpointWireAndPredictionRestoreKeepAuthoritativeNativeVelocity()throws Exception {
         var motion=new Rac1ClankMotion(Rac1ClankClock.Profile.ORIGINAL_60);
         var delta=new net.minecraft.world.phys.Vec3(.12,0,.24);

@@ -34,6 +34,11 @@ final class Rac1LedgePlayback {
         if (blocked) retire();
     }
 
+    /** A newer server ledge frame supersedes an older wall arc on the same connection. */
+    static boolean wallBlocks(Frame frame, long activeWallTick) {
+        return activeWallTick >= frame.tick();
+    }
+
     void retire() {
         usable = false;
         applied = null;
@@ -47,6 +52,10 @@ final class Rac1LedgePlayback {
     boolean holding() {
         return usable && current != null && current.phase() == Phase.HOLD
                 && applied != null && applied.phase() == Phase.HOLD;
+    }
+
+    boolean usable() {
+        return usable;
     }
 
     long appliedHoldTick() {

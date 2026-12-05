@@ -148,8 +148,12 @@ public final class WallJumpTraversal {
     }
 
     private static boolean competing(ServerPlayer player) {
+        return otherOwner(player) || Rac1ClankRuntime.ownsTravel(player);
+    }
+
+    private static boolean otherOwner(ServerPlayer player) {
         return !(player.connection instanceof Rac1ClankConnectionAccess access) || access.racmc$clankAwaitingTeleport()
-                || Rac1GoldBoltStage.blocks(player) || Rac1ClankRuntime.ownsTravel(player)
+                || Rac1GoldBoltStage.blocks(player)
                 || SwingshotServer.replacesTravel(player) || CrankServer.ownsTravel(player)
                 || WaterworksSlide.suppressBasinContact(player);
     }
@@ -174,6 +178,15 @@ public final class WallJumpTraversal {
         return session != null && session.route == WallJumpRoutes.get(player.level())
                 && session.freshInput(player.level().getGameTime()) && !competing(player) && !Rac1LedgeTraversal.hasGrip(player)
                 && NovalisWallJumpActor.hasEligibleContact(player, session.route, session.controller.chained());
+    }
+
+    /** The Clank controller asks before moving, so its current movement claim must not veto this query. */
+    public static boolean hasGlidePriority(ServerPlayer player) {
+        var session = SESSIONS.get(player);
+        if (session == null || session.route != WallJumpRoutes.get(player.level())
+                || !session.freshInput(player.level().getGameTime()) || otherOwner(player)) return false;
+        return NovalisWallJumpActor.hasEligibleContact(player, session.route, session.controller.chained())
+                || session.controller.active() && NovalisWallJumpActor.canContinue(player, session.route);
     }
 
     public static ServerboundMovePlayerPacket authoritativePacket(ServerPlayer player, ServerboundMovePlayerPacket input) {

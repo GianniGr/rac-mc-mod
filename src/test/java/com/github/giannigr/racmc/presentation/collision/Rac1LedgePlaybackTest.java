@@ -18,6 +18,30 @@ class Rac1LedgePlaybackTest {
     private static final NovalisCollisionIdentity GEOMETRY = new NovalisCollisionIdentity(2, "a".repeat(64));
 
     @Test
+    void firstHoldCanApplyAfterTheWallTerminalEvenWithNoClientTickBetweenFrames() {
+        var playback = new Rac1LedgePlayback();
+        assertTrue(playback.receive(frame(7, 10, Phase.IDLE, LEDGE), -1));
+        var firstHold = frame(7, 12, Phase.HOLD, LEDGE);
+        var oldArbitration = new Rac1LedgePlayback();
+        assertTrue(oldArbitration.receive(frame(7, 10, Phase.IDLE, LEDGE), -1));
+        oldArbitration.arbitrate(true); // A terminal reconciliation used to count as wall ownership.
+        assertTrue(oldArbitration.receive(firstHold, 4));
+        oldArbitration.arbitrate(false);
+        assertNull(oldArbitration.endpoint(LEDGE), "Without a newer frame, no HOLD can apply");
+        // The last active wall frame was 11. A terminal reconciliation in the current client
+        // tick is not continuing travel, and a delayed active frame 11 cannot veto tick 12.
+        assertFalse(Rac1LedgePlayback.wallBlocks(firstHold, -1));
+        assertFalse(Rac1LedgePlayback.wallBlocks(firstHold, 11));
+        assertTrue(Rac1LedgePlayback.wallBlocks(firstHold, 12));
+        playback.arbitrate(Rac1LedgePlayback.wallBlocks(firstHold, 11));
+        assertTrue(playback.receive(firstHold, 4));
+        assertEquals(-1, playback.appliedHoldTick());
+        assertSame(firstHold, playback.endpoint(LEDGE));
+        playback.applied(firstHold);
+        assertEquals(12, playback.appliedHoldTick());
+    }
+
+    @Test
     void wallYieldCannotReplayAnAppliedHoldAndANewerSameEpochFrameCanResume() {
         var playback = holding();
         assertEquals(11, playback.appliedHoldTick());

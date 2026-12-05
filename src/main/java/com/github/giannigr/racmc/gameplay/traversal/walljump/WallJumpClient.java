@@ -30,6 +30,7 @@ public final class WallJumpClient {
     private static long epoch = -1;
     private static long serial = -1;
     private static long lastFrame = -1;
+    private static long ledgeAppliedTick = -1;
     private static int receivedTick;
     private static int reconciledTick = -1;
     private static int mirroredTick = -1;
@@ -66,13 +67,32 @@ public final class WallJumpClient {
                 && connection.hasChannel(WallJumpNetwork.Frame.TYPE);
     }
 
-    /** A received wall frame can reconcile the local pose before the next travel arbitration. */
-    public static boolean hasCurrentMirror(LocalPlayer player) {
-        return player == local && route != null && !competingTravel
-                && route == WallJumpRoutes.get(player.level())
-                && (reconciledTick == player.tickCount
-                    || serverArc && player.tickCount - receivedTick <= WallJumpTraversal.INPUT_TIMEOUT)
-                && !competing(player);
+    /** A terminal wall frame reconciles feet but has no continuing authority over a later HOLD. */
+    public static long activeFrameTick(LocalPlayer player) {
+        return current(player) && serverArc ? lastFrame : -1;
+    }
+
+    public static boolean movedThisTick(LocalPlayer player) {
+        return player == local && mirroredTick == player.tickCount && moved;
+    }
+
+    public static void yieldToLedge(LocalPlayer player, long serverTick) {
+        sync();
+        if (player != local) return;
+        ledgeAppliedTick = Math.max(ledgeAppliedTick, serverTick);
+        clearMirror();
+    }
+
+    public static boolean hasGlidePriority(LocalPlayer player) {
+        sync();
+        return player == local && route != null && epoch >= 0 && !competing(player)
+                && (current(player) && (serverArc || reconciledTick == player.tickCount)
+                    || NovalisWallJumpActor.hasEligibleContact(player, route, mirror.chained()));
+    }
+
+    private static boolean current(LocalPlayer player) {
+        return player == local && route != null && route == WallJumpRoutes.get(player.level())
+                && player.tickCount - receivedTick <= WallJumpTraversal.INPUT_TIMEOUT && !competing(player);
     }
 
     private static boolean travel(Player player, boolean blocked) {
@@ -126,6 +146,10 @@ public final class WallJumpClient {
         }
         lastFrame = update.tick();
         receivedTick = local.tickCount;
+        if (update.tick() <= ledgeAppliedTick) {
+            clearMirror();
+            return;
+        }
         boolean controlled = serverArc || update.active();
         String denied = !controlled ? "idle handshake"
                 : competingTravel || competing(local) ? "client inhibited or another owner"
@@ -183,6 +207,7 @@ public final class WallJumpClient {
         epoch = -1;
         serial = -1;
         lastFrame = -1;
+        ledgeAppliedTick = -1;
         mirroredTick = -1;
         competingTravel = false;
         clearMirror();

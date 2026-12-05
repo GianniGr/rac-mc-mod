@@ -4,6 +4,8 @@ import com.github.giannigr.racmc.RacMcConstants;
 import com.github.giannigr.racmc.gameplay.clank.Rac1ClankCapability.Action;
 import com.github.giannigr.racmc.gameplay.clank.Rac1ClankMotion.Vector;
 import com.github.giannigr.racmc.gameplay.gold.Rac1GoldBoltStage;
+import com.github.giannigr.racmc.gameplay.collision.Rac1LedgeTraversal;
+import com.github.giannigr.racmc.gameplay.traversal.walljump.WallJumpTraversal;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -29,9 +31,11 @@ public final class Rac1ClankRuntime {
         final Rac1ClankSession session;
         final long epoch;
         final Rac1ClankInput.Stream input;
+        final Rac1ClankInput.GlideHold glideHold = new Rac1ClankInput.GlideHold();
         final Rac1ClankFallEpisode fall=new Rac1ClankFallEpisode();
         final Rac1ClankLandingGrace grace=new Rac1ClankLandingGrace();
         long tick=-1,steps,creditCount;
+        long frozenInputSerial=-1;
         boolean controlled,stepping,proof,landed;
         boolean settling,heliGlide,heliReleased;
         long heliActionSerial=-1;
@@ -82,9 +86,13 @@ public final class Rac1ClankRuntime {
         if (Rac1GoldBoltStage.blocks(player)) return;
         var c=control(player);
         boolean wasHeld=c.input.acceptedJumpHeld();
-        if(eligible(c)&&c.input.offer(sample.epoch(),sample.serial(),
-                player.serverLevel().getGameTime(),sample.frame())
-                &&c.heliGlide&&!sample.frame().jumpHeld()) {
+        if(!eligible(c)||!c.input.offer(sample.epoch(),sample.serial(),
+                player.serverLevel().getGameTime(),sample.frame()))return;
+        if(!player.serverLevel().tickRateManager().runsNormally()) {
+            c.glideHold.clear();
+            c.frozenInputSerial=sample.serial();
+        }
+        if(c.heliGlide&&!sample.frame().jumpHeld()) {
             if(wasHeld&&!c.heliReleased&&c.fall.active()&&!player.onGround()
                     &&c.session.motion().action()==Action.GLIDE&&c.session.motion().airborne()
                     &&c.session.equipment().selected()==Rac1ClankEquipment.Module.HELI
@@ -103,6 +111,11 @@ public final class Rac1ClankRuntime {
     public static void stepTick(ServerPlayer player) {
         var c=control(player);
         long tick=player.serverLevel().getGameTime();
+        boolean normalTick=player.serverLevel().tickRateManager().runsNormally();
+        if(!normalTick) {
+            c.glideHold.clear();
+            c.frozenInputSerial=c.input.acknowledgedSerial();
+        }
         if(c.tick==tick)return;
         c.tick=tick;c.controlled=false;c.proof=false;c.landed=false;c.actualY=0;
         if(!eligible(c)) {
@@ -127,7 +140,20 @@ public final class Rac1ClankRuntime {
             cancel(c);c.lastPosition=player.position();correct(player);return;
         }
         var motion=c.session.motion();
-        motion.input(c.input.consume(tick).frame());
+        var consumed=c.input.consume(tick);
+        var equipment=c.session.equipment();
+        boolean heli=equipment.selected()==Rac1ClankEquipment.Module.HELI;
+        var nativeMove=player.position().subtract(c.lastPosition);
+        var initial=Rac1ClankNativeCollision.sourceVelocity(
+                motion.action()==Action.IDLE?nativeMove:player.getDeltaMovement());
+        boolean priority=heli&&(consumed.frame().jumpHeld()||motion.action()==Action.GLIDE)
+                &&(WallJumpTraversal.hasGlidePriority(player)||Rac1LedgeTraversal.hasGlidePriority(player,nativeMove));
+        if(priority&&motion.action()==Action.GLIDE)cancelMotion(c);
+        var firstObservation=Rac1ClankNativeCollision.observe(player,initial);
+        boolean glideReady=c.glideHold.sample(tick,normalTick&&heli&&!priority&&consumed.serial()>c.frozenInputSerial
+                &&c.input.heldForStep(tick)
+                &&motion.eligibleGlideHold(equipment,firstObservation),c.input.takeGlideBreak());
+        motion.input(consumed.frame(),glideReady);
         // Re-press may restore damage protection for this still-active action, never its timers.
         if(c.heliReleased&&c.heliGlide&&c.fall.active()
                 &&motion.action()==Action.GLIDE
@@ -136,13 +162,10 @@ public final class Rac1ClankRuntime {
                 &&c.input.heldForStep(tick)&&c.input.consumed().serial()>c.heliReleaseSerial)
             c.heliReleased=false;
         if(c.input.takeJumpEdge(tick))motion.bufferJumpEdge();
-        Vec3 nativeVelocity=player.position().subtract(c.lastPosition);
-        if(motion.action()!=Action.IDLE)nativeVelocity=player.getDeltaMovement();
-        Vector initial=Rac1ClankNativeCollision.sourceVelocity(nativeVelocity);
         Vec3 start=player.position();
         for(int substep=0;substep<3;substep++) {
             if(!eligible(c)){cancel(c);break;}
-            var observed=Rac1ClankNativeCollision.observe(player,
+            var observed=substep==0?firstObservation:Rac1ClankNativeCollision.observe(player,
                     motion.action()==Action.IDLE?initial:motion.velocity());
             if(motion.action()==Action.IDLE&&observed.grounded()&&player.fallDistance>0) {
                 // Settle an unrelated already-grounded fall before granting a new episode.
@@ -207,6 +230,7 @@ public final class Rac1ClankRuntime {
     }
     private static void cancel(Control c) {
         c.grace.clear();
+        c.glideHold.clear();
         cancelMotion(c);
     }
     /** Normal end of glide hands movement/debt back to vanilla without ending the airborne grace. */
